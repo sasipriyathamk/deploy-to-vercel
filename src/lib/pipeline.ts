@@ -65,6 +65,7 @@ import {
   type MarketSnapshot,
 } from "@/lib/logic/funnel";
 import { planDiscovery } from "@/lib/logic/junk";
+import { runPaperStep } from "@/lib/paper/book";
 import {
   applyExternalTrade,
   coerceWebhookBody,
@@ -1054,7 +1055,9 @@ export async function runCron(db: AppDb, route: CronRoute) {
       route === "poll" ? await pollWallets(db, 2, { deadline: started + QUEUE_RUN_BUDGET_MS }) : null;
     const queue = await drainQueue(db, started);
     queue.heldLease = true;
-    return { route, heldLease: true, polled, queue };
+    // Additive: Keel paper book (decide new first alerts, mark/take-profit open positions). Never throws.
+    const paper = route === "poll" || route === "gains" ? await runPaperStep(db) : null;
+    return { route, heldLease: true, polled, queue, paper };
   } finally {
     await releaseDrainLease(db, holder);
     await markPipelineRun(db, route, "finish");

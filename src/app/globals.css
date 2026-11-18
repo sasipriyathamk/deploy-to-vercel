@@ -1700,3 +1700,26 @@ select {
 .database-export input{width:100%;min-width:0;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--paper-2);font:inherit;color:inherit;outline-offset:3px}
 .database-export button{justify-self:start}
 .alert-configuration>summary{cursor:pointer;font-size:12px;color:var(--muted);padding:10px 0}
+
+/* Paper book (additive) */
+.paper-page { display: grid; gap: 1rem; }
+.paper-rule { font-size: 0.85rem; opacity: 0.8; line-height: 1.5; max-width: 70rem; }
+.paper-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); gap: 0.6rem; }
+.paper-stat { border: 1px solid rgba(127,127,127,0.25); border-radius: 0.6rem; padding: 0.6rem 0.75rem; display: grid; gap: 0.15rem; }
+.paper-stat span { font-size: 0.75rem; opacity: 0.7; }
+.paper-stat b { font-size: 1.05rem; font-variant-numeric: tabular-nums; }
+.paper-stat small { font-size: 0.7rem; opacity: 0.6; }
+.paper-buckets { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.paper-tabs { display: flex; gap: 0.4rem; flex-wrap: wrap; }
+.paper-tabs button { border: 1px solid rgba(127,127,127,0.3); border-radius: 999px; padding: 0.3rem 0.8rem; font-size: 0.85rem; }
+.paper-tabs button[aria-selected="true"] { background: rgba(16,185,129,0.15); border-color: rgba(16,185,129,0.6); }
+.paper-table-wrap { overflow-x: auto; }
+.paper-table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+.paper-table th, .paper-table td { text-align: left; padding: 0.45rem 0.55rem; border-bottom: 1px solid rgba(127,127,127,0.18); white-space: nowrap; }
+.paper-table td:last-child { white-space: normal; min-width: 14rem; }
+.paper-token a { text-decoration: underline; text-underline-offset: 2px; }
+.paper-gmgn { font-size: 0.72rem; opacity: 0.7; }
+.side-navigation a { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 12px; border-radius: 9px; color: var(--muted); font-size: 13px; }
+.side-navigation a[aria-current] { color: #25452f; background: #dee8d4; font-weight: 600; }
+.mobile-navigation a { display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 5px; min-width: 65px; min-height: 50px; color: var(--muted); font-size: 10px; flex: 1; }
+.mobile-navigation a[aria-current] { color: #315c38; background: #e5eddb; border-radius: 9px; }
