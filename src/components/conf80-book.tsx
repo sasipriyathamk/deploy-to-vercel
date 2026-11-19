@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Copy, Lock, RefreshCw } from "lucide-react";
 import { compactUsd, fmtTime, signedPct } from "@/lib/format";
-import type { Conf80Summary } from "@/lib/conf80/book";
+import type { Conf80Row, Conf80Summary } from "@/lib/conf80/book";
 
 const tone = (n: number | null | undefined) => (n == null ? "neutral" : n > 0 ? "positive" : n < 0 ? "negative" : "neutral");
 const gmgn = (mint: string) => `https://gmgn.ai/sol/token/${mint}`;
@@ -45,10 +45,22 @@ export function Conf80Book() {
 }
 
 function Content({ d }: { d: Conf80Summary }) {
-  const [sortBy, setSortBy] = useState<"peak" | "latest">("peak");
-  const rows = sortBy === "latest"
-    ? [...d.rows].sort((a, b) => (b.lockedAt ?? "").localeCompare(a.lockedAt ?? ""))
-    : d.rows;
+  type K = keyof Conf80Row;
+  const [sortKey, setSortKey] = useState<K | null>(null);
+  const [asc, setAsc] = useState(false);
+  const rows = sortKey == null ? d.rows : [...d.rows].sort((a, b) => {
+    const x = a[sortKey], y = b[sortKey];
+    if (x == null && y == null) return 0;
+    if (x == null) return 1;
+    if (y == null) return -1;
+    const c = typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y));
+    return asc ? c : -c;
+  });
+  const th = (label: string, k: K) => (
+    <th style={{ cursor: "pointer", userSelect: "none" }} onClick={() => { if (sortKey === k) setAsc(!asc); else { setSortKey(k); setAsc(false); } }}>
+      {label}{sortKey === k ? (asc ? " ▲" : " ▼") : ""}
+    </th>
+  );
   return (
     <>
       <div className="conf80-stats">
@@ -60,26 +72,19 @@ function Content({ d }: { d: Conf80Summary }) {
         <Stat label="Gain now max / min / med" value={`${signedPct(d.now.max)} / ${signedPct(d.now.min)} / ${signedPct(d.now.median)}`} />
         <Stat label="Peak max / min / med" value={`${signedPct(d.peak.max)} / ${signedPct(d.peak.min)} / ${signedPct(d.peak.median)}`} />
       </div>
-      <div className="conf80-sort">
-        Sort:{" "}
-        <select value={sortBy} onChange={(e) => setSortBy(e.target.value as "peak" | "latest")}>
-          <option value="peak">Peak gain</option>
-          <option value="latest">Latest locked</option>
-        </select>
-      </div>
       <div className="conf80-table-wrap">
         <table className="conf80-table">
           <thead>
             <tr>
-              <th>Token</th>
-              <th>Locked at (IST)</th>
-              <th>Entry conf</th>
-              <th>Now conf</th>
-              <th>Entry MC</th>
-              <th>Now MC</th>
-              <th>Peak MC</th>
-              <th>Gain now</th>
-              <th>Peak gain</th>
+              {th("Token", "symbol")}
+              {th("Locked at (IST)", "lockedAt")}
+              {th("Entry conf", "entryConfidence")}
+              {th("Now conf", "curConfidence")}
+              {th("Entry MC", "entryMcapUsd")}
+              {th("Now MC", "curMcapUsd")}
+              {th("Peak MC", "peakMcapUsd")}
+              {th("Gain now", "gainPct")}
+              {th("Peak gain", "peakGainPct")}
             </tr>
           </thead>
           <tbody>
