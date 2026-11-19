@@ -168,7 +168,7 @@ export async function conf80Summary(db: AppDb): Promise<Conf80Summary> {
       SELECT mint, symbol, locked_at, entry_confidence, cur_confidence, min_confidence,
              entry_mcap_usd, cur_mcap_usd, peak_mcap_usd, gain_pct, peak_gain_pct
       FROM conf80_locks
-      ORDER BY locked_at DESC, peak_gain_pct DESC NULLS LAST
+      ORDER BY peak_gain_pct DESC NULLS LAST, gain_pct DESC NULLS LAST, locked_at DESC
     `)),
   );
   const rows: Conf80Row[] = raw.map((row) => ({

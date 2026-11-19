@@ -45,6 +45,10 @@ export function Conf80Book() {
 }
 
 function Content({ d }: { d: Conf80Summary }) {
+  const [sortBy, setSortBy] = useState<"peak" | "latest">("peak");
+  const rows = sortBy === "latest"
+    ? [...d.rows].sort((a, b) => (b.lockedAt ?? "").localeCompare(a.lockedAt ?? ""))
+    : d.rows;
   return (
     <>
       <div className="conf80-stats">
@@ -55,6 +59,13 @@ function Content({ d }: { d: Conf80Summary }) {
         ))}
         <Stat label="Gain now max / min / med" value={`${signedPct(d.now.max)} / ${signedPct(d.now.min)} / ${signedPct(d.now.median)}`} />
         <Stat label="Peak max / min / med" value={`${signedPct(d.peak.max)} / ${signedPct(d.peak.min)} / ${signedPct(d.peak.median)}`} />
+      </div>
+      <div className="conf80-sort">
+        Sort:{" "}
+        <select value={sortBy} onChange={(e) => setSortBy(e.target.value as "peak" | "latest")}>
+          <option value="peak">Peak gain</option>
+          <option value="latest">Latest locked</option>
+        </select>
       </div>
       <div className="conf80-table-wrap">
         <table className="conf80-table">
@@ -72,9 +83,9 @@ function Content({ d }: { d: Conf80Summary }) {
             </tr>
           </thead>
           <tbody>
-            {d.rows.length === 0 ? (
+            {rows.length === 0 ? (
               <tr><td colSpan={9}>No tokens have locked above 80 yet.</td></tr>
-            ) : d.rows.map((row) => {
+            ) : rows.map((row) => {
               const drop = row.curConfidence != null ? row.curConfidence - row.entryConfidence : null;
               return (
                 <tr key={row.mint}>
