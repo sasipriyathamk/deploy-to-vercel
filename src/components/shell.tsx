@@ -6,7 +6,7 @@ import {
   Settings,
   Eye,
   ChartNoAxesCombined,
-  Wallet,
+  Lock,
 } from "lucide-react";
 import { SearchBox } from "@/components/search-box";
 import { SettingsDialog } from "@/components/settings-dialog";
@@ -46,11 +46,10 @@ export function Shell({ children }: { children: ReactNode }) {
       {t.id !== "alerts" && <b>{t.count ?? "—"}</b>}
     </button>
   ));
-  // Additive: link to the paper book page (separate route, not a dashboard tab).
   nav.push(
-    <Link key="paper" href="/paper" aria-current={pathname === "/paper" ? "page" : undefined}>
-      <Wallet size={19} />
-      <span>Paper</span>
+    <Link key="conf80" href="/conf80" aria-current={pathname === "/conf80" ? "page" : undefined}>
+      <Lock size={19} />
+      <span>Conf 80+</span>
     </Link>,
   );
   return (
