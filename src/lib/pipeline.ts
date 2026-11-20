@@ -66,6 +66,7 @@ import {
 } from "@/lib/logic/funnel";
 import { planDiscovery } from "@/lib/logic/junk";
 import { runConf80Step } from "@/lib/conf80/book";
+import { runGmgnStep } from "@/lib/gmgn/step";
 import {
   applyExternalTrade,
   coerceWebhookBody,
@@ -1056,8 +1057,10 @@ export async function runCron(db: AppDb, route: CronRoute) {
     const queue = await drainQueue(db, started);
     queue.heldLease = true;
     // Additive: lock/refresh Conf 80+ stats from tokens already in the DB. Never throws.
+    // Additive, shadow-only GMGN fields + sub-scores. No-op without GMGN_API_KEY. Never throws.
+    const gmgn = route === "poll" ? await runGmgnStep(db, started + 54_000) : null;
     const conf80 = route === "poll" || route === "gains" ? await runConf80Step(db) : null;
-    return { route, heldLease: true, polled, queue, conf80 };
+    return { route, heldLease: true, polled, queue, gmgn, conf80 };
   } finally {
     await releaseDrainLease(db, holder);
     await markPipelineRun(db, route, "finish");

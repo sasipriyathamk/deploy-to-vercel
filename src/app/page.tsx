@@ -1,5 +1,5 @@
-import { Dashboard } from "@/components/dashboard";
+import { Conf80Book } from "@/components/conf80-book";
 
 export default function HomePage() {
-  return <Dashboard />;
+  return <Conf80Book />;
 }

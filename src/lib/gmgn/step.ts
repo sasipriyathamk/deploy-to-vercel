@@ -1,0 +1,196 @@
+import { sql } from "drizzle-orm";
+import type { AppDb } from "@/lib/db/index";
+import { asRows } from "@/lib/db/rows";
+import { countProviderCalls, recordProviderCall } from "@/lib/db/repo";
+import { metricsFromInfo, metricsFromRank, snapshot, type GmgnSnapshot } from "@/lib/gmgn/scores";
+
+/**
+ * GMGN smart pulling, run inside the poll cron's drain lease (one queue, never concurrent).
+ * - One bulk list pull (/v1/market/rank, 100 rows) at most every LIST_EVERY_MS.
+ * - Per-token /v1/token/info only for confidence >= 70 or a volume spike, cached 10 min.
+ * - Hard hourly cap; on 429 pause until GMGN's reset time.
+ * Never throws: with no key or any GMGN failure, Keel behaves exactly as before.
+ */
+
+const HOST = "https://openapi.gmgn.ai";
+const LIST_EVERY_MS = 50_000;
+const ENRICH_PER_RUN = 3;
+const HOURLY_CAP = 140;
+const GAP_MS = 1_100;
+const HISTORY_EVERY_MIN = 5;
+const ENRICH_TTL_MIN = 10;
+
+class GmgnError extends Error {
+  constructor(message: string, readonly status: number, readonly resetAt: number | null = null) {
+    super(message);
+  }
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function getState(db: AppDb, key: string): Promise<string | null> {
+  const rows = asRows<{ v: string | null }>(await db.execute(sql`SELECT v FROM gmgn_state WHERE k = ${key}`));
+  return rows[0]?.v ?? null;
+}
+
+async function setState(db: AppDb, key: string, value: string): Promise<void> {
+  await db.execute(sql`INSERT INTO gmgn_state (k, v, updated_at) VALUES (${key}, ${value}, now())
+    ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v, updated_at = now()`);
+}
+
+async function gmgnGet(db: AppDb, key: string, path: string, query: Record<string, string>): Promise<Record<string, unknown>> {
+  const params = new URLSearchParams({ ...query, timestamp: String(Math.floor(Date.now() / 1000)), client_id: crypto.randomUUID() });
+  let status = 0;
+  try {
+    const res = await fetch(`${HOST}${path}?${params}`, {
+      headers: { "X-APIKEY": key },
+      cache: "no-store",
+      signal: AbortSignal.timeout(8_000),
+    });
+    status = res.status;
+    const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    if (res.status === 429) {
+      const fromBody = Number(body.reset_at);
+      const fromHeader = Number(res.headers.get("x-ratelimit-reset"));
+      const retryAfter = Number(res.headers.get("retry-after"));
+      const resetAt = Number.isFinite(fromBody) && fromBody > 0
+        ? fromBody * 1000
+        : Number.isFinite(fromHeader) && fromHeader > 0
+          ? fromHeader * 1000
+          : Date.now() + (Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 60_000);
+      throw new GmgnError("rate limited", 429, resetAt);
+    }
+    if (!res.ok || (body.code != null && body.code !== 0)) throw new GmgnError(`gmgn ${res.status}`, res.status);
+    const outer = body.data as Record<string, unknown> | undefined;
+    if (outer && typeof outer === "object" && "code" in outer && outer.code !== 0) throw new GmgnError(`gmgn code ${String(outer.code)}`, res.status);
+    const inner = outer && typeof outer === "object" && outer.data && typeof outer.data === "object" ? outer.data : outer;
+    return (inner ?? {}) as Record<string, unknown>;
+  } finally {
+    await recordProviderCall(db, "gmgn", status).catch(() => undefined);
+  }
+}
+
+type Write = { mint: string; snap: GmgnSnapshot; history: boolean };
+
+async function persist(db: AppDb, writes: Write[]): Promise<number> {
+  if (writes.length === 0) return 0;
+  const at = Date.now();
+  const latest = JSON.stringify(writes.map((w) => ({ mint: w.mint, g: { ...w.snap, at } })));
+  await db.execute(sql`UPDATE tokens t SET gmgn = v.g, gmgn_at = now()
+    FROM jsonb_to_recordset(${latest}::jsonb) AS v(mint text, g jsonb)
+    WHERE t.mint = v.mint`);
+  const hist = writes.filter((w) => w.history).map(({ mint, snap: s }) => ({
+    mint,
+    source: s.src,
+    safety: s.safety,
+    momentum: s.momentum,
+    flow: s.flow,
+    price_usd: s.priceUsd,
+    mcap_usd: s.mcapUsd,
+    liq_usd: s.liqUsd,
+    holder_count: s.holderCount == null ? null : Math.round(s.holderCount),
+    bundler_rate: s.bundlerRate,
+    insider_rate: s.insiderRate,
+    dev_hold_rate: s.devHoldRate,
+    top10_rate: s.top10Rate,
+    rug_ratio: s.rugRatio,
+    smart_degen_count: s.smartDegen == null ? null : Math.round(s.smartDegen),
+    renowned_count: s.renowned == null ? null : Math.round(s.renowned),
+    change_5m: s.change5m,
+    change_1h: s.change1h,
+    buy_pressure: s.buyPressure,
+    vol_mcap: s.volMcap,
+    metrics: s,
+  }));
+  if (hist.length) {
+    await db.execute(sql`INSERT INTO token_score_history (
+        mint, source, confidence, safety, momentum, flow, price_usd, mcap_usd, liq_usd, holder_count,
+        bundler_rate, insider_rate, dev_hold_rate, top10_rate, rug_ratio, smart_degen_count, renowned_count,
+        change_5m, change_1h, buy_pressure, vol_mcap, metrics)
+      SELECT h.mint, h.source, t.confidence, h.safety, h.momentum, h.flow, h.price_usd, h.mcap_usd, h.liq_usd, h.holder_count,
+        h.bundler_rate, h.insider_rate, h.dev_hold_rate, h.top10_rate, h.rug_ratio, h.smart_degen_count, h.renowned_count,
+        h.change_5m, h.change_1h, h.buy_pressure, h.vol_mcap, h.metrics
+      FROM jsonb_to_recordset(${JSON.stringify(hist)}::jsonb) AS h(
+        mint text, source text, safety int, momentum int, flow int, price_usd float8, mcap_usd float8, liq_usd float8,
+        holder_count int, bundler_rate float8, insider_rate float8, dev_hold_rate float8, top10_rate float8, rug_ratio float8,
+        smart_degen_count int, renowned_count int, change_5m float8, change_1h float8, buy_pressure float8, vol_mcap float8, metrics jsonb)
+      JOIN tokens t ON t.mint = h.mint`);
+  }
+  return hist.length;
+}
+
+export type GmgnStepResult = { calls: number; listed: number; enriched: number; history: number; note?: string };
+
+export async function runGmgnStep(db: AppDb, deadline: number): Promise<GmgnStepResult> {
+  const result: GmgnStepResult = { calls: 0, listed: 0, enriched: 0, history: 0 };
+  const key = process.env.GMGN_API_KEY?.trim();
+  if (!key) return { ...result, note: "no key" };
+  const timeLeft = () => deadline - Date.now();
+  try {
+    const pausedUntil = Number(await getState(db, "paused_until"));
+    if (Number.isFinite(pausedUntil) && pausedUntil > Date.now()) return { ...result, note: "paused (429)" };
+    let budget = HOURLY_CAP - (await countProviderCalls(db, "gmgn", new Date(Date.now() - 3_600_000)));
+    if (budget <= 0) return { ...result, note: "hourly cap" };
+
+    // 1) Bulk list pull.
+    const lastList = Number(await getState(db, "last_list_at"));
+    if (timeLeft() > 12_000 && (!Number.isFinite(lastList) || Date.now() - lastList >= LIST_EVERY_MS)) {
+      await setState(db, "last_list_at", String(Date.now()));
+      result.calls += 1;
+      budget -= 1;
+      const data = await gmgnGet(db, key, "/v1/market/rank", { chain: "sol", interval: "1h", order_by: "volume", direction: "desc", limit: "100" });
+      const rows = Array.isArray(data.rank) ? (data.rank as Record<string, unknown>[]) : [];
+      const byMint = new Map<string, Record<string, unknown>>();
+      for (const row of rows) if (typeof row.address === "string") byMint.set(row.address, row);
+      if (byMint.size) {
+        const mints = JSON.stringify([...byMint.keys()]);
+        const known = asRows<{ mint: string; stale: boolean }>(await db.execute(sql`
+          SELECT mint, (gmgn_at IS NULL OR gmgn_at < now() - (${HISTORY_EVERY_MIN} * interval '1 minute')) AS stale
+          FROM tokens WHERE mint IN (SELECT jsonb_array_elements_text(${mints}::jsonb))`));
+        const writes = known.map((k) => ({ mint: k.mint, snap: snapshot(metricsFromRank(byMint.get(k.mint)!)), history: Boolean(k.stale) }));
+        result.listed = writes.length;
+        result.history += await persist(db, writes);
+      }
+    }
+
+    // 2) Per-token enrich, only near the lock or on a volume spike.
+    const slots = Math.min(ENRICH_PER_RUN, budget);
+    if (slots > 0 && timeLeft() > 12_000) {
+      const due = asRows<{ mint: string; mint_revoked: boolean | null; freeze_revoked: boolean | null }>(await db.execute(sql`
+        SELECT t.mint, t.mint_revoked, t.freeze_revoked
+        FROM tokens t
+        LEFT JOIN conf80_locks c ON c.mint = t.mint
+        WHERE t.status IN ('watching', 'candidate')
+          AND (t.gmgn_at IS NULL OR t.gmgn_at < now() - (${ENRICH_TTL_MIN} * interval '1 minute'))
+          AND (t.confidence >= 70
+               OR (COALESCE(t.last_vol_m5, 0) >= 3000 AND COALESCE(t.last_vol_m5, 0) * 12 >= 3 * GREATEST(COALESCE(t.last_vol_h1, 0), 1)))
+        ORDER BY (c.entry_safety IS NULL AND c.locked_at > now() - interval '30 minutes') DESC NULLS LAST, t.confidence DESC NULLS LAST, t.gmgn_at ASC NULLS FIRST
+        LIMIT ${slots}`));
+      for (const row of due) {
+        if (timeLeft() < 10_000) break;
+        if (result.calls > 0) await sleep(GAP_MS);
+        result.calls += 1;
+        let info: Record<string, unknown>;
+        try {
+          info = await gmgnGet(db, key, "/v1/token/info", { chain: "sol", address: row.mint });
+        } catch (error) {
+          if (error instanceof GmgnError && error.status === 429) throw error;
+          // Unknown to GMGN or a bad response: back off this token for one TTL instead of retrying every run.
+          await db.execute(sql`UPDATE tokens SET gmgn_at = now() WHERE mint = ${row.mint}`);
+          continue;
+        }
+        const snap = snapshot(metricsFromInfo(info, { mintRevoked: row.mint_revoked, freezeRevoked: row.freeze_revoked }));
+        result.history += await persist(db, [{ mint: row.mint, snap, history: true }]);
+        result.enriched += 1;
+      }
+    }
+    return result;
+  } catch (error) {
+    if (error instanceof GmgnError && error.status === 429 && error.resetAt) {
+      await setState(db, "paused_until", String(Math.max(error.resetAt, Date.now() + 5_000))).catch(() => undefined);
+      return { ...result, note: "429, paused" };
+    }
+    console.warn(`[keel] gmgn step ${error instanceof Error ? error.message.slice(0, 120) : "error"}`);
+    return { ...result, note: "gmgn failed" };
+  }
+}

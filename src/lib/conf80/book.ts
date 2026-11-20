@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
 import { asRows } from "@/lib/db/rows";
+import type { GmgnMetrics } from "@/lib/gmgn/scores";
 
 function num(value: unknown): number | null {
   if (value == null) return null;
@@ -43,6 +44,11 @@ const PEAK_GAIN_SQL = `CASE
   ELSE c.peak_gain_pct
 END`;
 
+/** GMGN snapshot no older than 15 min (shadow sub-scores captured at lock). */
+const FRESH_SQL = `(t.gmgn ? 'safety' AND (t.gmgn->>'at')::bigint >= (extract(epoch from now()) * 1000 - 900000))`;
+/** First GMGN snapshot taken within 15 min of the lock, for locks made before data arrived. */
+const ENTRY_WINDOW_SQL = `(t.gmgn ? 'safety' AND to_timestamp((t.gmgn->>'at')::bigint / 1000.0) BETWEEN c.locked_at - interval '15 minutes' AND c.locked_at + interval '15 minutes')`;
+
 /** Refresh locks from tokens already in the DB. No external API calls. Never throws. */
 export async function runConf80Step(db: AppDb): Promise<{ locked: number; updated: number; note?: string }> {
   try {
@@ -60,12 +66,17 @@ export async function syncConf80(db: AppDb): Promise<{ locked: number; updated: 
         INSERT INTO conf80_locks (
           mint, symbol, locked_at, entry_confidence, entry_price_usd, entry_mcap_usd, entry_liq_usd,
           cur_confidence, cur_price_usd, cur_mcap_usd, gain_pct,
-          peak_price_usd, peak_mcap_usd, peak_gain_pct, peak_at, min_confidence, last_updated_at
+          peak_price_usd, peak_mcap_usd, peak_gain_pct, peak_at, min_confidence, last_updated_at,
+          entry_safety, entry_momentum, entry_flow, entry_gmgn_at
         )
         SELECT
           t.mint, t.symbol, now(), t.confidence, t.last_price_usd, t.last_mcap_usd, t.last_liq_usd,
           t.confidence, t.last_price_usd, t.last_mcap_usd, 0,
-          t.last_price_usd, t.last_mcap_usd, 0, now(), t.confidence, now()
+          t.last_price_usd, t.last_mcap_usd, 0, now(), t.confidence, now(),
+          CASE WHEN ${FRESH_SQL} THEN (t.gmgn->>'safety')::int END,
+          CASE WHEN ${FRESH_SQL} THEN (t.gmgn->>'momentum')::int END,
+          CASE WHEN ${FRESH_SQL} THEN (t.gmgn->>'flow')::int END,
+          CASE WHEN ${FRESH_SQL} THEN to_timestamp((t.gmgn->>'at')::bigint / 1000.0) END
         FROM tokens t
         WHERE t.confidence > 80
           AND NOT EXISTS (SELECT 1 FROM conf80_locks c WHERE c.mint = t.mint)
@@ -103,7 +114,11 @@ export async function syncConf80(db: AppDb): Promise<{ locked: number; updated: 
             WHEN c.min_confidence IS NULL THEN t.confidence
             ELSE LEAST(c.min_confidence, t.confidence)
           END,
-          last_updated_at = now()
+          last_updated_at = now(),
+          entry_safety = CASE WHEN c.entry_safety IS NULL AND ${ENTRY_WINDOW_SQL} THEN (t.gmgn->>'safety')::int ELSE c.entry_safety END,
+          entry_momentum = CASE WHEN c.entry_safety IS NULL AND ${ENTRY_WINDOW_SQL} THEN (t.gmgn->>'momentum')::int ELSE c.entry_momentum END,
+          entry_flow = CASE WHEN c.entry_safety IS NULL AND ${ENTRY_WINDOW_SQL} THEN (t.gmgn->>'flow')::int ELSE c.entry_flow END,
+          entry_gmgn_at = CASE WHEN c.entry_safety IS NULL AND ${ENTRY_WINDOW_SQL} THEN to_timestamp((t.gmgn->>'at')::bigint / 1000.0) ELSE c.entry_gmgn_at END
         FROM tokens t
         WHERE t.mint = c.mint
         RETURNING c.mint
@@ -117,16 +132,33 @@ export async function syncConf80(db: AppDb): Promise<{ locked: number; updated: 
 export type Conf80Row = {
   mint: string;
   symbol: string | null;
+  name: string | null;
+  imageUrl: string | null;
   lockedAt: string | null;
   entryConfidence: number;
   curConfidence: number | null;
   minConfidence: number | null;
+  entryPriceUsd: number | null;
   entryMcapUsd: number | null;
   curMcapUsd: number | null;
   peakMcapUsd: number | null;
   gainPct: number | null;
   peakGainPct: number | null;
+  late: boolean;
+  entrySafety: number | null;
+  entryMomentum: number | null;
+  entryFlow: number | null;
+  safety: number | null;
+  momentum: number | null;
+  flow: number | null;
+  launchpad: string | null;
+  venue: string | null;
+  createdAt: string | null;
+  gmgnAt: string | null;
+  metrics: Partial<GmgnMetrics> | null;
 };
+
+export const LATE_MCAP_USD = 200_000;
 
 export type Conf80Hit = { label: string; count: number; pct: number };
 
@@ -137,6 +169,7 @@ export type Conf80Summary = {
   hits: Conf80Hit[];
   now: { max: number | null; min: number | null; median: number | null };
   peak: { max: number | null; min: number | null; median: number | null };
+  bands: { label: string; count: number; hit2x: number; medianPeak: number | null }[];
   rows: Conf80Row[];
 };
 
@@ -151,39 +184,52 @@ const HIT_LEVELS: { label: string; min: number }[] = [
 
 export async function conf80Summary(db: AppDb): Promise<Conf80Summary> {
   await syncConf80(db);
-  const raw = asRows<{
-    mint: string;
-    symbol: string | null;
-    locked_at: Date | string | null;
-    entry_confidence: unknown;
-    cur_confidence: unknown;
-    min_confidence: unknown;
-    entry_mcap_usd: unknown;
-    cur_mcap_usd: unknown;
-    peak_mcap_usd: unknown;
-    gain_pct: unknown;
-    peak_gain_pct: unknown;
-  }>(
+  const raw = asRows<Record<string, unknown>>(
     await db.execute(sql.raw(`
-      SELECT mint, symbol, locked_at, entry_confidence, cur_confidence, min_confidence,
-             entry_mcap_usd, cur_mcap_usd, peak_mcap_usd, gain_pct, peak_gain_pct
-      FROM conf80_locks
-      ORDER BY peak_gain_pct DESC NULLS LAST, gain_pct DESC NULLS LAST, locked_at DESC
+      SELECT c.mint, COALESCE(c.symbol, t.symbol) AS symbol, t.name, t.image_url, c.locked_at,
+             c.entry_confidence, c.cur_confidence, c.min_confidence, c.entry_price_usd,
+             c.entry_mcap_usd, c.cur_mcap_usd, c.peak_mcap_usd, c.gain_pct, c.peak_gain_pct,
+             c.entry_safety, c.entry_momentum, c.entry_flow, t.venue, t.first_seen_at, t.gmgn_at,
+             t.gmgn - 'src' - 'at' AS gmgn
+      FROM conf80_locks c
+      LEFT JOIN tokens t ON t.mint = c.mint
+      ORDER BY c.peak_gain_pct DESC NULLS LAST, c.gain_pct DESC NULLS LAST, c.locked_at DESC
     `)),
   );
-  const rows: Conf80Row[] = raw.map((row) => ({
-    mint: row.mint,
-    symbol: row.symbol,
-    lockedAt: row.locked_at ? new Date(row.locked_at).toISOString() : null,
-    entryConfidence: num(row.entry_confidence) ?? 0,
-    curConfidence: num(row.cur_confidence),
-    minConfidence: num(row.min_confidence),
-    entryMcapUsd: num(row.entry_mcap_usd),
-    curMcapUsd: num(row.cur_mcap_usd),
-    peakMcapUsd: num(row.peak_mcap_usd),
-    gainPct: num(row.gain_pct),
-    peakGainPct: num(row.peak_gain_pct),
-  }));
+  const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null);
+  const rows: Conf80Row[] = raw.map((row) => {
+    const g = row.gmgn && typeof row.gmgn === "object" ? (row.gmgn as Partial<GmgnMetrics> & Record<string, unknown>) : null;
+    const entryMcap = num(row.entry_mcap_usd);
+    const created = g?.createdAt ? new Date(Number(g.createdAt) * 1000).toISOString() : iso(row.first_seen_at);
+    return {
+      mint: String(row.mint),
+      symbol: (row.symbol as string | null) ?? null,
+      name: (row.name as string | null) ?? null,
+      imageUrl: (row.image_url as string | null) ?? null,
+      lockedAt: iso(row.locked_at),
+      entryConfidence: num(row.entry_confidence) ?? 0,
+      curConfidence: num(row.cur_confidence),
+      minConfidence: num(row.min_confidence),
+      entryPriceUsd: num(row.entry_price_usd),
+      entryMcapUsd: entryMcap,
+      curMcapUsd: num(row.cur_mcap_usd),
+      peakMcapUsd: num(row.peak_mcap_usd),
+      gainPct: num(row.gain_pct),
+      peakGainPct: num(row.peak_gain_pct),
+      late: entryMcap != null && entryMcap >= LATE_MCAP_USD,
+      entrySafety: num(row.entry_safety),
+      entryMomentum: num(row.entry_momentum),
+      entryFlow: num(row.entry_flow),
+      safety: num(g?.safety),
+      momentum: num(g?.momentum),
+      flow: num(g?.flow),
+      launchpad: (g?.launchpad as string | null | undefined) ?? launchpadFromMint(String(row.mint)),
+      venue: (row.venue as string | null) ?? (g?.exchange as string | null | undefined) ?? null,
+      createdAt: created,
+      gmgnAt: iso(row.gmgn_at),
+      metrics: g,
+    };
+  });
   const gains = rows.map((r) => r.gainPct).filter((n): n is number => n != null);
   const peaks = rows.map((r) => r.peakGainPct).filter((n): n is number => n != null);
   const count = rows.length;
@@ -207,6 +253,24 @@ export async function conf80Summary(db: AppDb): Promise<Conf80Summary> {
       min: peaks.length ? Math.min(...peaks) : null,
       median: median(peaks),
     },
+    bands: [
+      { label: "Early <$200k", list: rows.filter((r) => !r.late) },
+      { label: "Late ≥$200k", list: rows.filter((r) => r.late) },
+    ].map(({ label, list }) => ({
+      label,
+      count: list.length,
+      hit2x: list.filter((r) => (r.peakGainPct ?? -1) >= 100).length,
+      medianPeak: median(list.map((r) => r.peakGainPct).filter((n): n is number => n != null)),
+    })),
     rows,
   };
+}
+
+/** Launchpad guess from the vanity suffix when GMGN has not seen the token. */
+function launchpadFromMint(mint: string): string | null {
+  if (mint.endsWith("pump")) return "Pump.fun";
+  if (mint.endsWith("bonk")) return "Bonk";
+  if (mint.endsWith("BAGS")) return "Bags";
+  if (mint.endsWith("moon")) return "Moonshot";
+  return null;
 }

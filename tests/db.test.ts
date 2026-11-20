@@ -19,6 +19,9 @@ describe("postgres schema", () => {
       "0004_candidate_confidence.sql",
       "0005_ai_verdicts.sql",
       "0006_parse_queue.sql",
+      "0010_keel_paper_book.sql",
+      "0011_conf80_locks.sql",
+      "0012_gmgn_phase1.sql",
     ]);
     const quality = await dataQualityCounts(db);
     expect(Number(quality.no_dex_pair)).toBe(0);

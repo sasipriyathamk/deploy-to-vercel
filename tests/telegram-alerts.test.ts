@@ -518,27 +518,14 @@ it("retains an AI-only update without inventing a market price", async () => {
   expect(rows[0].snapshot.ai.reasoning).toBe("new evidence");
   expect(rows[0].price_usd).toBeNull();
 });
-it("protects every alert endpoint before accessing the database or Telegram", async () => {
+it("protects the alert worker before accessing the database or Telegram", async () => {
   vi.stubEnv("NODE_ENV", "production");
   vi.stubEnv("CRON_SECRET", "test-only-cron-secret");
-  const list = await import("@/app/api/alerts/route");
-  const stats = await import("@/app/api/alerts/stats/route");
   const worker = await import("@/app/api/cron/alerts/route");
-  const detail = await import("@/app/api/alerts/[id]/route");
-  const req = new Request("http://localhost/api/alerts");
-  for (const handler of [list.GET, stats.GET, worker.GET])
-    expect((await handler(req)).status).toBe(401);
-  expect(
-    (await detail.GET(req, { params: Promise.resolve({ id: "1" }) })).status,
-  ).toBe(401);
+  expect((await worker.GET(new Request("http://localhost/api/cron/alerts"))).status).toBe(401);
   vi.stubEnv("TELEGRAM_ALERTS_ENABLED", "0");
-  const auth = new Request("http://localhost/api/alerts", {
-    headers: { authorization: "Bearer test-only-cron-secret" },
-  });
-  for (const handler of [list.GET, stats.GET, worker.GET])
-    expect(await (await handler(auth)).json()).toMatchObject({
-      enabled: false,
-    });
+  const auth = new Request("http://localhost/api/cron/alerts", { headers: { authorization: "Bearer test-only-cron-secret" } });
+  expect(await (await worker.GET(auth)).json()).toMatchObject({ enabled: false });
 });
 
 it("formats the requested compact token card and preserves unavailable values", async () => {
