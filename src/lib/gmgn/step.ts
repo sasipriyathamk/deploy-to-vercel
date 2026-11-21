@@ -15,12 +15,12 @@ import { metricsFromInfo, metricsFromRank, snapshot, type GmgnSnapshot } from "@
 const HOST = "https://openapi.gmgn.ai";
 const LIST_EVERY_MS = 50_000;
 const ENRICH_PER_RUN = 3;
-const HOURLY_CAP = 140;
+export const HOURLY_CAP = 140;
 const GAP_MS = 1_100;
 const HISTORY_EVERY_MIN = 5;
 const ENRICH_TTL_MIN = 10;
 
-class GmgnError extends Error {
+export class GmgnError extends Error {
   constructor(message: string, readonly status: number, readonly resetAt: number | null = null) {
     super(message);
   }
@@ -28,7 +28,7 @@ class GmgnError extends Error {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function getState(db: AppDb, key: string): Promise<string | null> {
+export async function getState(db: AppDb, key: string): Promise<string | null> {
   const rows = asRows<{ v: string | null }>(await db.execute(sql`SELECT v FROM gmgn_state WHERE k = ${key}`));
   return rows[0]?.v ?? null;
 }
@@ -38,7 +38,7 @@ async function setState(db: AppDb, key: string, value: string): Promise<void> {
     ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v, updated_at = now()`);
 }
 
-async function gmgnGet(db: AppDb, key: string, path: string, query: Record<string, string>): Promise<Record<string, unknown>> {
+export async function gmgnGet(db: AppDb, key: string, path: string, query: Record<string, string>): Promise<Record<string, unknown>> {
   const params = new URLSearchParams({ ...query, timestamp: String(Math.floor(Date.now() / 1000)), client_id: crypto.randomUUID() });
   let status = 0;
   try {

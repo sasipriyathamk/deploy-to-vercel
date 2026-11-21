@@ -1,0 +1,118 @@
+import { sql } from "drizzle-orm";
+import type { AppDb } from "@/lib/db/index";
+import { asRows } from "@/lib/db/rows";
+import { conf80Summary, type Conf80Row, type Conf80Summary } from "@/lib/conf80/book";
+import type { GmgnMetrics } from "@/lib/gmgn/scores";
+import { LATE_MCAP_USD, drawdownFrom, type LockInfo, type TokenRow } from "@/lib/tokens/view";
+
+export type TokenTable = { rows: TokenRow[]; stats: Omit<Conf80Summary, "rows">; generatedAt: string };
+
+const num = (v: unknown): number | null => {
+  if (v == null) return null;
+  const n = typeof v === "number" ? v : Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null);
+
+export function lockInfo(c: Conf80Row): LockInfo {
+  return {
+    lockedAt: c.lockedAt,
+    entryConfidence: c.entryConfidence,
+    minConfidence: c.minConfidence,
+    entryPriceUsd: c.entryPriceUsd,
+    entryMcapUsd: c.entryMcapUsd,
+    gainPct: c.gainPct,
+    peakGainPct: c.peakGainPct,
+    entrySafety: c.entrySafety,
+    entryMomentum: c.entryMomentum,
+    entryFlow: c.entryFlow,
+  };
+}
+
+export function launchpadFromMint(mint: string): string | null {
+  if (mint.endsWith("pump")) return "Pump.fun";
+  if (mint.endsWith("bonk")) return "Bonk";
+  if (mint.endsWith("BAGS")) return "Bags";
+  if (mint.endsWith("moon")) return "Moonshot";
+  return null;
+}
+
+/** Map a raw tokens row (+ optional lock and 1h-ago confidence) to the table row. */
+export function rowFromToken(t: Record<string, unknown>, lock: Conf80Row | null, confAgo: number | null): TokenRow {
+  const g = t.gmgn && typeof t.gmgn === "object" ? (t.gmgn as Partial<GmgnMetrics> & Record<string, unknown>) : null;
+  const mint = String(t.mint);
+  const mcap = num(t.last_mcap_usd) ?? num(g?.mcapUsd);
+  const peakMcap = Math.max(num(t.ath_mcap_usd) ?? 0, mcap ?? 0) || null;
+  const confidence = num(t.confidence);
+  const createdAt = g?.createdAt ? new Date(Number(g.createdAt) * 1000).toISOString() : iso(t.first_seen_at);
+  const late = lock ? lock.late : mcap != null && mcap >= LATE_MCAP_USD;
+  return {
+    mint,
+    symbol: (t.symbol as string | null) ?? lock?.symbol ?? null,
+    name: (t.name as string | null) ?? null,
+    imageUrl: (t.image_url as string | null) ?? null,
+    status: String(t.status ?? "unknown"),
+    createdAt,
+    priceUsd: num(t.last_price_usd) ?? num(g?.priceUsd),
+    mcapUsd: mcap,
+    entryMcapUsd: num(t.first_alert_mcap_usd) ?? num(t.entry_mcap_usd),
+    liqUsd: num(t.last_liq_usd) ?? num(g?.liqUsd),
+    volH1: num(t.last_vol_h1),
+    holders: num(g?.holderCount),
+    confidence,
+    confDelta: confidence != null && confAgo != null ? confidence - confAgo : null,
+    safety: num(g?.safety),
+    momentum: num(g?.momentum),
+    flow: num(g?.flow),
+    gainPct: num(t.gain_pct),
+    peakGainPct: num(t.ath_gain_pct),
+    drawdownPct: drawdownFrom(mcap, peakMcap),
+    late,
+    launchpad: (g?.launchpad as string | null | undefined) ?? launchpadFromMint(mint),
+    gmgn: g,
+    lock: lock ? lockInfo(lock) : null,
+  };
+}
+
+export const TOKEN_COLUMNS = `t.mint, t.symbol, t.name, t.image_url, t.status, t.first_seen_at, t.last_price_usd, t.last_mcap_usd,
+  t.last_liq_usd, t.last_vol_h1, t.last_vol_m5, t.last_buys_m5, t.pair_count, t.t5_vol_m5, t.first_seen_price_usd,
+  t.first_alert_mcap_usd, t.entry_mcap_usd, t.confidence, t.confidence_reasons, t.gain_pct, t.ath_gain_pct, t.ath_mcap_usd,
+  t.promotion_hits, t.gmgn - 'src' - 'at' AS gmgn`;
+
+/** Confidence reading closest to 1h ago (within 24h), per mint. */
+async function confidenceAgo(db: AppDb, mint?: string): Promise<Map<string, number>> {
+  const rows = asRows<{ mint: string; confidence: unknown }>(await db.execute(sql`
+    SELECT DISTINCT ON (mint) mint, confidence FROM token_score_history
+    WHERE observed_at <= now() - interval '1 hour' AND observed_at > now() - interval '24 hours'
+      AND confidence IS NOT NULL ${mint ? sql`AND mint = ${mint}` : sql``}
+    ORDER BY mint, observed_at DESC`));
+  return new Map(rows.map((r) => [r.mint, num(r.confidence)!]));
+}
+
+/** Every scored token (plus any conf80 lock), read-only apart from the existing conf80 sync. */
+export async function tokenTable(db: AppDb): Promise<TokenTable> {
+  const summary = await conf80Summary(db);
+  const locks = new Map(summary.rows.map((r) => [r.mint, r]));
+  const [raw, ago] = await Promise.all([
+    db.execute(sql.raw(`SELECT ${TOKEN_COLUMNS} FROM tokens t
+      WHERE t.confidence IS NOT NULL OR EXISTS (SELECT 1 FROM conf80_locks c WHERE c.mint = t.mint)`)),
+    confidenceAgo(db),
+  ]);
+  const rows = asRows<Record<string, unknown>>(raw).map((t) =>
+    rowFromToken(t, locks.get(String(t.mint)) ?? null, ago.get(String(t.mint)) ?? null),
+  );
+  const { rows: _drop, ...stats } = summary;
+  void _drop;
+  return { rows, stats, generatedAt: new Date().toISOString() };
+}
+
+/** One tracked token with its raw row (for gates), or null if not in the DB. */
+export async function tokenFromDb(db: AppDb, mint: string): Promise<{ row: TokenRow; raw: Record<string, unknown> } | null> {
+  const raw = asRows<Record<string, unknown>>(await db.execute(sql`SELECT ${sql.raw(TOKEN_COLUMNS)} FROM tokens t WHERE t.mint = ${mint}`))[0];
+  if (!raw) return null;
+  const lockRows = asRows<{ mint: string }>(await db.execute(sql`SELECT mint FROM conf80_locks WHERE mint = ${mint}`));
+  let lock: Conf80Row | null = null;
+  if (lockRows.length) lock = (await conf80Summary(db)).rows.find((r) => r.mint === mint) ?? null;
+  const ago = await confidenceAgo(db, mint);
+  return { row: rowFromToken(raw, lock, ago.get(mint) ?? null), raw };
+}

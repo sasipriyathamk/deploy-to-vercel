@@ -9,8 +9,8 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  title: "Keel · Conf 80+",
-  description: "Keel · Conf 80+ lock tracker",
+  title: "Keel · Tracked tokens",
+  description: "Keel token tracker with Conf80 locks",
   robots: { index: false, follow: false },
 };
 

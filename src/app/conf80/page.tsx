@@ -1,7 +1,5 @@
-import { Conf80Book } from "@/components/conf80-book";
-
-export const metadata = { title: "Keel · Conf 80+" };
+import { redirect } from "next/navigation";
 
 export default function Conf80Page() {
-  return <Conf80Book />;
+  redirect("/");
 }

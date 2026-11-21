@@ -1,5 +1,5 @@
-import { Conf80Book } from "@/components/conf80-book";
+import { TokenTable } from "@/components/token-table";
 
 export default function HomePage() {
-  return <Conf80Book />;
+  return <TokenTable />;
 }

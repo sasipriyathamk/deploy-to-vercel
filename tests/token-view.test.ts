@@ -1,0 +1,54 @@
+import { describe, expect, it } from "vitest";
+import { DEFAULT_FILTERS, drawdownFrom, filterRows, inRange, parseAmount, sortRows, type TokenRow } from "@/lib/tokens/view";
+import { evaluateGates } from "@/lib/tokens/lookup";
+
+const row = (p: Partial<TokenRow>): TokenRow => ({
+  mint: "m", symbol: null, name: null, imageUrl: null, status: "watching", createdAt: null, priceUsd: null, mcapUsd: null,
+  entryMcapUsd: null, liqUsd: null, volH1: null, holders: null, confidence: null, confDelta: null, safety: null, momentum: null,
+  flow: null, gainPct: null, peakGainPct: null, drawdownPct: null, late: false, launchpad: null, gmgn: null, lock: null, ...p,
+});
+
+describe("token table filters", () => {
+  it("ranges: open, inclusive, swapped, null values", () => {
+    expect(inRange(null, { min: null, max: null })).toBe(true);
+    expect(inRange(null, { min: 80, max: null })).toBe(false);
+    expect(inRange(80, { min: 80, max: 80 })).toBe(true);
+    expect(inRange(50, { min: 100, max: 10 })).toBe(true);
+    expect(inRange(5, { min: 100, max: 10 })).toBe(false);
+    expect(inRange(5, { min: Number.NaN, max: null })).toBe(true);
+  });
+  it("parses amounts", () => {
+    expect(parseAmount("50k")).toBe(50_000);
+    expect(parseAmount("$1.2M")).toBe(1_200_000);
+    expect(parseAmount(" ")).toBeNull();
+    expect(parseAmount("abc")).toBeNaN();
+  });
+  it("drawdown is positive and 0 at peak", () => {
+    expect(drawdownFrom(50, 100)).toBe(50);
+    expect(drawdownFrom(120, 100)).toBe(0);
+    expect(drawdownFrom(null, 100)).toBeNull();
+  });
+  it("default shows confidence >= 80, labels only/hide, nulls sort last", () => {
+    const rows = [
+      row({ mint: "a", confidence: 85, mcapUsd: 300_000, late: true }),
+      row({ mint: "b", confidence: 80, gmgn: { smartDegen: 2 } }),
+      row({ mint: "c", confidence: 79 }),
+      row({ mint: "d", confidence: null }),
+    ];
+    expect(filterRows(rows, DEFAULT_FILTERS).map((r) => r.mint)).toEqual(["a", "b"]);
+    expect(filterRows(rows, { ...DEFAULT_FILTERS, hide: ["late"] }).map((r) => r.mint)).toEqual(["b"]);
+    expect(filterRows(rows, { ...DEFAULT_FILTERS, only: ["sm"] }).map((r) => r.mint)).toEqual(["b"]);
+    expect(filterRows(rows, { ...DEFAULT_FILTERS, mc: { min: 100_000, max: null } }).map((r) => r.mint)).toEqual(["a"]);
+    expect(sortRows(rows, "mcap", "asc").map((r) => r.mint)).toEqual(["a", "b", "c", "d"]);
+    expect(sortRows(rows, "confidence", "desc").map((r) => r.mint)).toEqual(["a", "b", "c", "d"]);
+  });
+});
+
+describe("lookup gates", () => {
+  it("mirrors pipeline gates", () => {
+    const g = evaluateGates({ mint: "x", pairCount: 1, liqUsd: 5000, mcapUsd: 50_000, volH1: 10_000, volM5: 100, t5VolM5: null, buysM5: 3, priceUsd: 1, firstSeenPrice: null, confidence: 81, honeypot: false });
+    const by = Object.fromEntries(g.map((x) => [x.key, x.pass]));
+    expect(by).toMatchObject({ junk: true, pair: true, t15: true, liq3k: true, vol: true, buys: false, conf80: true, buys5: false, band: true });
+    expect(evaluateGates({ mint: "x", pairCount: 0, liqUsd: null, mcapUsd: null, volH1: null, volM5: null, t5VolM5: null, buysM5: null, priceUsd: null, firstSeenPrice: null, confidence: 80, honeypot: null }).find((x) => x.key === "conf80")!.pass).toBe(false);
+  });
+});

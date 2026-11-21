@@ -610,3 +610,19 @@ export async function tokenBalance(db: AppDb, wallet: string, mint: string): Pro
   const accounts = result?.value ?? [];
   return accounts.reduce((sum, account) => sum + (account.account?.data?.parsed?.info?.tokenAmount?.uiAmount ?? 0), 0);
 }
+
+/** On-chain mint/freeze authority (Helius RPC when keyed). Null authority = renounced. */
+export async function mintAuthorities(db: AppDb, mint: string): Promise<{ mintRevoked: boolean | null; freezeRevoked: boolean | null }> {
+  const hit = await cached<{ mintRevoked: boolean | null; freezeRevoked: boolean | null }>(db, `auth:${mint}`, 30 * 60_000);
+  if (hit) return hit;
+  const result = await rpc<{ value?: { data?: { parsed?: { info?: { mintAuthority?: string | null; freezeAuthority?: string | null } } } } | null } | null>(
+    db,
+    "getAccountInfo",
+    [mint, { encoding: "jsonParsed" }],
+  );
+  const info = result?.value?.data?.parsed?.info;
+  if (!info) return { mintRevoked: null, freezeRevoked: null };
+  const out = { mintRevoked: info.mintAuthority == null, freezeRevoked: info.freezeAuthority == null };
+  await storeCache(db, `auth:${mint}`, out);
+  return out;
+}
