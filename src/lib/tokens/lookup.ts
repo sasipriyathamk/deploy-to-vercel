@@ -12,9 +12,9 @@ import { launchpadFromMint, tokenFromDb } from "@/lib/tokens/table";
 import { LATE_MCAP_USD, type GateRow, type LookupResponse, type TokenRow } from "@/lib/tokens/view";
 
 /** Live lookups per hour across all visitors. Each costs at most 1 GMGN call. */
-export const LOOKUPS_PER_HOUR = 20;
-/** GMGN calls kept free for the pipeline; lookups skip GMGN when fewer remain. */
-export const GMGN_RESERVE = 30;
+export const LOOKUPS_PER_HOUR = 15;
+/** Lookups never push GMGN past the shared hourly cap; they skip GMGN when this few calls remain. */
+export const GMGN_RESERVE = 5;
 const CACHE_MS = 10 * 60_000;
 const PER_IP_PER_MIN = 4;
 const ipHits = new Map<string, number[]>();
