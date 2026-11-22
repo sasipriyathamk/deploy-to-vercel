@@ -128,7 +128,7 @@ function SvItem({ t }: { t: Row }) {
         <div><dt>Since his buy</dt><dd className={tone(gain)}>{signedPct(gain)}</dd></div>
         <div><dt>Conf · S/M/F</dt><dd>{conf ?? "—"} · {n(t.sv_safety) ?? "—"}/{n(t.sv_momentum) ?? "—"}/{n(t.sv_flow) ?? "—"}</dd></div>
         <div><dt>Liq · buys 5m</dt><dd>{compactUsd(n(t.sv_liq_usd))} · {n(t.sv_buys_m5) ?? "—"}</dd></div>
-        <div><dt>Gate stage</dt><dd>{String(t.stage)}</dd></div>
+        <div><dt>Gate · Keel</dt><dd>{String(t.stage)} · {t.keel_handoff ? `${String(t.keel_handoff)} (Sandwich)` : "not yet"}</dd></div>
       </dl>
       {labels.length > 0 && (
         <div className="k-tags" style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 6 }}>

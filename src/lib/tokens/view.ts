@@ -46,6 +46,8 @@ export type TokenRow = {
   launchpad: string | null;
   gmgn: Partial<GmgnMetrics> | null;
   lock: LockInfo | null;
+  /** "Sandwich" when handed off from the wallet-follow survivors. */
+  sourceLabel?: string | null;
 };
 
 export type GateRow = { key: string; label: string; kind: "hard" | "promote" | "signal" | "lock"; pass: boolean | null; detail: string };
@@ -70,15 +72,15 @@ export function drawdownFrom(cur: number | null | undefined, peak: number | null
 
 export const LABEL_KEYS = [
   "locked", "sm", "kol", "renounced",
-  "late", "rug", "bot", "honeypot", "dev", "top10", "serial", "mintOpen",
+  "late", "rug", "bot", "honeypot", "dev", "top10", "serial", "mintOpen", "sandwich",
 ] as const;
 export type LabelKey = (typeof LABEL_KEYS)[number];
-export const GOOD_LABELS: LabelKey[] = ["locked", "sm", "kol", "renounced"];
+export const GOOD_LABELS: LabelKey[] = ["locked", "sm", "kol", "renounced", "sandwich"];
 export const BAD_LABELS: LabelKey[] = ["late", "rug", "bot", "honeypot", "dev", "top10", "serial", "mintOpen"];
 export const LABEL_TEXT: Record<LabelKey, string> = {
   locked: "Conf80 locked", sm: "Smart money", kol: "KOL", renounced: "Mint+Freeze ✓",
   late: "Late ≥$200k", rug: "Rug", bot: "Bundler/bot", honeypot: "Honeypot", dev: "Dev/insider", top10: "Top10 >35%",
-  serial: "Serial dev", mintOpen: "Mint/freeze open",
+  serial: "Serial dev", mintOpen: "Mint/freeze open", sandwich: "Sandwich (wallet-follow)",
 };
 
 /** Same thresholds as tagsFor(), as filterable keys. */
@@ -87,6 +89,7 @@ export function labelsOf(r: TokenRow): Set<LabelKey> {
   const m = r.gmgn;
   if (r.lock) s.add("locked");
   if (r.late) s.add("late");
+  if (r.sourceLabel === "Sandwich") s.add("sandwich");
   if (!m) return s;
   if (m.smartDegen) s.add("sm");
   if (m.renowned) s.add("kol");

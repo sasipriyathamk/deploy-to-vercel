@@ -379,6 +379,7 @@ function TokenCell({ r }: { r: TokenRow }) {
       <div className="k-token-txt">
         <div className="k-sym">
           <b>{r.symbol ?? shortAddress(r.mint)}</b>
+          {r.sourceLabel ? <span className="k-pill" title="From wallet-follow survivors">{r.sourceLabel}</span> : null}
           <a href={gmgnUrl(r.mint)} target="_blank" rel="noreferrer" className="k-gmgn" title="Open on GMGN"><img src="/gmgn.svg" alt="GMGN" /></a>
           <button className="k-copy" onClick={copy} aria-label="Copy address">{copied ? <span className="k-dim">✓</span> : <Copy size={12} />}</button>
         </div>

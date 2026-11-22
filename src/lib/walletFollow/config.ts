@@ -58,6 +58,9 @@ export const WALLET_FOLLOW_CONFIG = {
     gmgnPerRun: 2, // shares the wf GMGN sub-budget
     gmgnEveryMs: 30 * 60_000,
     keelHighConfidence: 80,
+    /** Survivors at Keel 80+ are handed to the main Keel pipeline (status 'seen' + enrich_t0) tagged with this. */
+    handoffLabel: "Sandwich",
+    handoffPerRun: 3,
   },
 
   // Budgets (separate from the main poll).

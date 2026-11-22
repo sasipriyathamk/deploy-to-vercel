@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
 import { asNumber, asRows } from "@/lib/db/rows";
-import { countProviderCalls, recordProviderCall } from "@/lib/db/repo";
+import { countProviderCalls, enqueueJob, insertTokenIfNew, recordProviderCall } from "@/lib/db/repo";
 import { getDexSnapshots, getJupiterPrices, loadRug, mintAuthorities, redactSecrets, type RugReport } from "@/lib/market";
 import { getState, gmgnGet, HOURLY_CAP } from "@/lib/gmgn/step";
 import { metricsFromInfo, snapshot, type GmgnSnapshot } from "@/lib/gmgn/scores";
@@ -34,6 +34,8 @@ export type WfRun = {
   survivorsChecked: number;
   survivors: number;
   survivorsKeel80: number;
+  handedToKeel: number;
+  labelledInKeel: number;
   failedChecks: number;
   marketRefreshed: number;
   gmgnCalls: number;
@@ -515,12 +517,48 @@ async function survivorStep(db: AppDb, run: WfRun, deadline: number): Promise<vo
     WHERE w.wallet = v.wallet AND w.mint = v.mint`);
 }
 
+/**
+ * Continuation into the main Keel pipeline: survivors whose Keel confidence (same buildConfidence) is 80+
+ * are inserted exactly like Keel's own discovery (status 'seen' + enrich_t0), so Keel's normal gates,
+ * conf80 locks and sig-v1 signals decide the rest. Existing Keel tokens only get the label.
+ * Touches shared tables only via: tokens (insert-if-new + source_label), pipeline_jobs (one enrich_t0).
+ * Dedupe: keel_handoff_at is set once; below-80 survivors are retried on the survivor cadence.
+ */
+async function handoffToKeel(db: AppDb, run: WfRun): Promise<void> {
+  const S = CFG.survivor;
+  const rows = asRows<Row>(await db.execute(sql`SELECT w.wallet, w.mint, w.first_buy_at, w.first_buy_sol,
+      (SELECT b.signature FROM wallet_follow_buys b WHERE b.wallet = w.wallet AND b.mint = w.mint AND b.side = 'buy' ORDER BY b.block_time LIMIT 1) AS first_sig
+    FROM wallet_follow_tokens w
+    WHERE w.survivor = true AND w.keel_handoff_at IS NULL AND w.sv_confidence >= ${S.keelHighConfidence}
+    ORDER BY w.sv_confidence DESC LIMIT ${S.handoffPerRun}`));
+  for (const r of rows) {
+    const mint = String(r.mint);
+    const firstBuyAt = r.first_buy_at ? new Date(String(r.first_buy_at)) : null;
+    const created = await insertTokenIfNew(db, {
+      mint,
+      status: "seen",
+      score: 50,
+      firstSeenAt: new Date(),
+      sniperBuyTx: (r.first_sig as string | null) ?? null,
+      sniperBuyAt: firstBuyAt,
+      sniperBuySol: num(r.first_buy_sol),
+      sniperWallet: String(r.wallet),
+    });
+    if (created) await enqueueJob(db, "enrich_t0", { mint }, new Date());
+    await db.execute(sql`UPDATE tokens SET source_label = ${S.handoffLabel} WHERE mint = ${mint} AND source_label IS NULL`);
+    await db.execute(sql`UPDATE wallet_follow_tokens SET keel_handoff = ${created ? "inserted" : "labelled"}, keel_handoff_at = now()
+      WHERE wallet = ${r.wallet as string} AND mint = ${mint}`);
+    if (created) run.handedToKeel += 1;
+    else run.labelledInKeel += 1;
+  }
+}
+
 /** One wallet-follow tick. Never throws; always records its result on the wallet row. */
 export async function runWalletFollow(db: AppDb, startedAt = Date.now()): Promise<WfRun> {
   const deadline = startedAt + CFG.runBudgetMs;
   const run: WfRun = {
     version: CFG.version, wallets: 0, heliusCalls: 0, txs: 0, trades: 0, buys: 0, sells: 0, tokensTouched: 0, archived: 0, rejected: 0,
-    pending: 0, candidates: 0, confluence: 0, checked: 0, passed: 0, survivorsChecked: 0, survivors: 0, survivorsKeel80: 0, failedChecks: 0, marketRefreshed: 0, gmgnCalls: 0, solUsd: null, notes: [], ms: 0,
+    pending: 0, candidates: 0, confluence: 0, checked: 0, passed: 0, survivorsChecked: 0, survivors: 0, survivorsKeel80: 0, handedToKeel: 0, labelledInKeel: 0, failedChecks: 0, marketRefreshed: 0, gmgnCalls: 0, solUsd: null, notes: [], ms: 0,
   };
   const step = async (name: string, fn: () => Promise<void>) => {
     try { await fn(); } catch (error) {
@@ -543,6 +581,7 @@ export async function runWalletFollow(db: AppDb, startedAt = Date.now()): Promis
   await step("gate", () => archiveAndGate(db, run));
   await step("market", () => marketAndChecks(db, run, deadline));
   await step("survivors", () => survivorStep(db, run, deadline));
+  await step("handoff", () => handoffToKeel(db, run));
   run.ms = Date.now() - startedAt;
   await step("record", async () => {
     await db.execute(sql`UPDATE wallet_follow_wallets SET last_scan_at = now(), last_result = ${JSON.stringify(run)}::jsonb WHERE enabled = true`);
@@ -566,7 +605,7 @@ export async function listWalletFollow(db: AppDb, view: WfView = "passed", limit
     db.execute(sql`SELECT mint, wallet, symbol, name, first_buy_at, first_buy_sol, total_buy_sol, total_sell_sol, buy_count, sell_count,
         bought_tokens, sold_tokens, last_sell_at, entry_mcap_usd, current_mcap_usd, peak_mcap_usd, gain_pct, peak_gain_pct, drawdown_pct,
         liq_usd, holders, buys_m5, dex_id, stage, archived, reason, labels, confidence, safety, momentum, flow, checks, market_at, updated_at,
-        survivor, survivor_at, sv_checked_at, sv_mcap_usd, sv_peak_mcap_usd, sv_gain_pct, sv_liq_usd, sv_buys_m5, sv_confidence, sv_safety, sv_momentum, sv_flow, sv_labels, sv_reason
+        survivor, survivor_at, keel_handoff, keel_handoff_at, sv_checked_at, sv_mcap_usd, sv_peak_mcap_usd, sv_gain_pct, sv_liq_usd, sv_buys_m5, sv_confidence, sv_safety, sv_momentum, sv_flow, sv_labels, sv_reason
       FROM wallet_follow_tokens WHERE ${where}
       ORDER BY ${view === "passed" ? sql`confidence DESC NULLS LAST, first_buy_at DESC` : view === "survivors" ? sql`sv_confidence DESC NULLS LAST, sv_gain_pct DESC NULLS LAST` : sql`first_buy_at DESC NULLS LAST`}
       LIMIT ${lim}`),

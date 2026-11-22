@@ -71,13 +71,14 @@ export function rowFromToken(t: Record<string, unknown>, lock: Conf80Row | null,
     launchpad: (g?.launchpad as string | null | undefined) ?? launchpadFromMint(mint),
     gmgn: g,
     lock: lock ? lockInfo(lock) : null,
+    sourceLabel: (t.source_label as string | null) ?? null,
   };
 }
 
 export const TOKEN_COLUMNS = `t.mint, t.symbol, t.name, t.image_url, t.status, t.first_seen_at, t.last_price_usd, t.last_mcap_usd,
   t.last_liq_usd, t.last_vol_h1, t.last_vol_m5, t.last_buys_m5, t.pair_count, t.t5_vol_m5, t.first_seen_price_usd,
   t.first_alert_mcap_usd, t.entry_mcap_usd, t.confidence, t.confidence_reasons, t.gain_pct, t.ath_gain_pct, t.ath_mcap_usd,
-  t.promotion_hits, t.gmgn - 'src' - 'at' AS gmgn`;
+  t.promotion_hits, t.source_label, t.gmgn - 'src' - 'at' AS gmgn`;
 
 /** Confidence reading closest to 1h ago (within 24h), per mint. */
 async function confidenceAgo(db: AppDb, mint?: string): Promise<Map<string, number>> {

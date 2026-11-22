@@ -95,6 +95,7 @@ function SignalItem({ s }: { s: Signal }) {
         <div className="k-sym">
           <span className={`k-pill ${s.type}`}>{s.type.replace("_", " ")}</span>
           <a href={gmgn(s.mint)} target="_blank" rel="noreferrer"><b>{s.symbol ?? shortAddress(s.mint)}</b></a>
+          {s.sourceLabel ? <span className="k-pill">{s.sourceLabel}</span> : null}
         </div>
         <span className="k-dim">{fmtTime(s.createdAt).split(", ")[1]}</span>
       </div>

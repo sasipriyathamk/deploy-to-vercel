@@ -18,6 +18,8 @@ export type Signal = {
   mcapUsd: number | null; priceUsd: number | null; peakMcapUsd: number | null; drawdownPct: number | null; gainPct: number | null;
   sizeUsd: number | null; fraction: number | null; pnlUsd: number | null; tradePnlUsd: number | null;
   entryNo: number; band: string | null; configVersion: string; createdAt: string;
+  /** "Sandwich" when the token came from the wallet-follow survivor handoff. */
+  sourceLabel?: string | null;
 };
 
 function toSignal(r: Raw): Signal {
@@ -52,6 +54,12 @@ export async function listSignals(db: AppDb, q: SignalQuery) {
   }
   const rows = asRows<Raw>(await db.execute(sql`SELECT * FROM keel_signals WHERE ${sql.join(conds, sql` AND `)} ORDER BY id DESC LIMIT ${limit + 1}`));
   const page = rows.slice(0, limit).map(toSignal);
+  if (page.length) {
+    const mints = JSON.stringify([...new Set(page.map((s) => s.mint))]);
+    const tagged = asRows<Raw>(await db.execute(sql`SELECT mint, source_label FROM tokens WHERE source_label IS NOT NULL AND mint IN (SELECT jsonb_array_elements_text(${mints}::jsonb))`).catch(() => []));
+    const byMint = new Map(tagged.map((r) => [String(r.mint), String(r.source_label)]));
+    for (const s of page) s.sourceLabel = byMint.get(s.mint) ?? null;
+  }
   const latest = asRows<Raw>(await db.execute(sql`SELECT MAX(id) AS id FROM keel_signals`));
   return {
     configVersion: SIGNALS_CONFIG.version,
