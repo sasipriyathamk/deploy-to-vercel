@@ -152,3 +152,17 @@ body { margin: 0; -webkit-font-smoothing: antialiased; }
   .k-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .k-head h1 { font-size: 1.25rem; }
 }
+
+/* Signals */
+.k-brand a { color: inherit; text-decoration: none; }
+.k-sec { margin-top: 16px; }
+.k-sec h2 { font-size: 1rem; font-weight: 700; margin: 0 0 8px; }
+.k-list { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 8px; }
+.k-list .k-card { margin: 0; min-width: 0; }
+.k-list .k-sym a { color: inherit; text-decoration: none; }
+.k-reason { font-size: 0.84rem; margin: 6px 0 4px; overflow-wrap: anywhere; }
+.k-pill { font-size: 0.68rem; font-weight: 700; padding: 2px 7px; border-radius: 999px; background: var(--chip); white-space: nowrap; text-transform: uppercase; letter-spacing: 0.02em; }
+.k-pill.BUY, .k-pill.REENTRY, .k-pill.open { background: #e1f1e7; color: var(--gain); }
+.k-pill.TAKE_PARTIAL, .k-pill.partial { background: #f8efd9; color: var(--amber); }
+.k-pill.EXIT, .k-pill.closed { background: #fbe3e3; color: var(--loss); }
+@media (max-width: 900px) { .k-list { grid-template-columns: 1fr; } }

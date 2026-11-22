@@ -1,0 +1,56 @@
+-- Paper-only trade signals for an external agent. Additive only: two new tables.
+CREATE TABLE IF NOT EXISTS keel_signals (
+  id bigserial PRIMARY KEY,
+  mint text NOT NULL,
+  symbol text,
+  type text NOT NULL,
+  reason text NOT NULL,
+  confidence integer,
+  mcap_usd double precision,
+  price_usd double precision,
+  peak_mcap_usd double precision,
+  drawdown_pct double precision,
+  gain_pct double precision,
+  size_usd double precision,
+  fraction double precision,
+  pnl_usd double precision,
+  trade_pnl_usd double precision,
+  entry_no integer NOT NULL,
+  band text,
+  config_version text NOT NULL,
+  meta jsonb,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS keel_signals_once_idx ON keel_signals (mint, entry_no, type);
+CREATE INDEX IF NOT EXISTS keel_signals_created_idx ON keel_signals (created_at DESC);
+CREATE TABLE IF NOT EXISTS keel_positions (
+  mint text PRIMARY KEY,
+  symbol text,
+  status text NOT NULL,
+  entry_no integer NOT NULL,
+  band text,
+  entry_at timestamptz NOT NULL,
+  entry_confidence integer,
+  entry_price_usd double precision,
+  entry_mcap_usd double precision NOT NULL,
+  size_usd double precision NOT NULL,
+  remaining_fraction double precision NOT NULL,
+  partial_taken boolean NOT NULL DEFAULT false,
+  peak_mcap_usd double precision,
+  peak_at timestamptz,
+  last_confidence integer,
+  last_price_usd double precision,
+  last_mcap_usd double precision,
+  gain_pct double precision,
+  drawdown_pct double precision,
+  trade_realized_usd double precision NOT NULL DEFAULT 0,
+  realized_usd double precision NOT NULL DEFAULT 0,
+  unrealized_usd double precision NOT NULL DEFAULT 0,
+  exit_at timestamptz,
+  exit_mcap_usd double precision,
+  post_exit_high_mcap double precision,
+  post_exit_low_mcap double precision,
+  config_version text NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS keel_positions_status_idx ON keel_positions (status)

@@ -51,10 +51,13 @@ export function TokenTable() {
           <h1>Tracked tokens</h1>
           <p className="k-sub">Every scored token. Conf80 entry locks the first time confidence goes above 80 and never changes. Read-only stats, no trades.</p>
         </div>
+        <div style={{ display: "flex", gap: 6 }}>
+        <a className="k-btn" href="/signals">Signals</a>
         <button className="k-btn" disabled={loading} onClick={() => void load()} aria-label="Refresh">
           <RefreshCw size={15} className={loading ? "k-spin" : ""} />
           <span>{data ? fmtTime(data.generatedAt).split(", ")[1] : "Refresh"}</span>
         </button>
+        </div>
       </header>
       <Lookup />
       {error && <div className="k-note" role="alert">Couldn’t load tokens.{data ? " Showing the last data received." : ""}</div>}

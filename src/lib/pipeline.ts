@@ -66,6 +66,7 @@ import {
 } from "@/lib/logic/funnel";
 import { planDiscovery } from "@/lib/logic/junk";
 import { runConf80Step } from "@/lib/conf80/book";
+import { runSignalsStep } from "@/lib/signals/engine";
 import { runGmgnStep } from "@/lib/gmgn/step";
 import {
   applyExternalTrade,
@@ -1060,7 +1061,9 @@ export async function runCron(db: AppDb, route: CronRoute) {
     // Additive, shadow-only GMGN fields + sub-scores. No-op without GMGN_API_KEY. Never throws.
     const gmgn = route === "poll" ? await runGmgnStep(db, started + 54_000) : null;
     const conf80 = route === "poll" || route === "gains" ? await runConf80Step(db) : null;
-    return { route, heldLease: true, polled, queue, gmgn, conf80 };
+    // Additive, paper-only signals from data already in the DB. No external calls. Never throws.
+    const signals = route === "poll" ? await runSignalsStep(db) : null;
+    return { route, heldLease: true, polled, queue, gmgn, conf80, signals };
   } finally {
     await releaseDrainLease(db, holder);
     await markPipelineRun(db, route, "finish");
