@@ -34,7 +34,7 @@ export async function getState(db: AppDb, key: string): Promise<string | null> {
   return rows[0]?.v ?? null;
 }
 
-async function setState(db: AppDb, key: string, value: string): Promise<void> {
+export async function setState(db: AppDb, key: string, value: string): Promise<void> {
   await db.execute(sql`INSERT INTO gmgn_state (k, v, updated_at) VALUES (${key}, ${value}, now())
     ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v, updated_at = now()`);
 }

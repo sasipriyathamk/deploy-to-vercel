@@ -1,7 +1,7 @@
 /**
  * On-click Smart / KOL wallet lists from GMGN GET /v1/market/token_top_holders.
  * Counts (smartDegen / renowned) are already on the token; addresses are not,
- * so this is a cheap cached fetch (15 min). Win rate is not in the holders
+ * so this is a cheap cached fetch (15 min, stored in gmgn_state). Win rate is not in the holders
  * payload, so we only return the address and a display name when GMGN has one.
  */
 import { sql } from "drizzle-orm";
@@ -10,7 +10,7 @@ import { countProviderCalls } from "@/lib/db/repo";
 import { asRows } from "@/lib/db/rows";
 import { isSolanaAddress } from "@/lib/logic/address";
 import { exceedsMaxMcap } from "@/lib/market-bands";
-import { GmgnError, HOURLY_CAP, getState, gmgnGet } from "@/lib/gmgn/step";
+import { GmgnError, HOURLY_CAP, getState, setState, gmgnGet } from "@/lib/gmgn/step";
 
 export const WALLET_LIST_CACHE_MS = 15 * 60_000;
 /** Leave headroom for the poll cron's GMGN enrich/list work. */
@@ -80,18 +80,24 @@ function fromCache(mint: string, row: CacheRow, cached: boolean, note?: string):
   };
 }
 
+function cacheKey(mint: string): string {
+  return `wallets:${mint}`;
+}
+
 async function readCache(db: AppDb, mint: string): Promise<CacheRow | null> {
-  const rows = asRows<CacheRow>(await db.execute(sql`
-    SELECT smart, kol, fetched_at FROM token_wallet_tags WHERE mint = ${mint}`));
-  return rows[0] ?? null;
+  const raw = await getState(db, cacheKey(mint));
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as { smart?: unknown; kol?: unknown; fetchedAt?: unknown; fetched_at?: unknown };
+    return { smart: parsed.smart, kol: parsed.kol, fetched_at: parsed.fetchedAt ?? parsed.fetched_at };
+  } catch {
+    return null;
+  }
 }
 
 async function writeCache(db: AppDb, mint: string, smart: TaggedWallet[], kol: TaggedWallet[]): Promise<Date> {
   const now = new Date();
-  await db.execute(sql`
-    INSERT INTO token_wallet_tags (mint, smart, kol, fetched_at)
-    VALUES (${mint}, ${JSON.stringify(smart)}::jsonb, ${JSON.stringify(kol)}::jsonb, ${now.toISOString()}::timestamptz)
-    ON CONFLICT (mint) DO UPDATE SET smart = EXCLUDED.smart, kol = EXCLUDED.kol, fetched_at = EXCLUDED.fetched_at`);
+  await setState(db, cacheKey(mint), JSON.stringify({ smart, kol, fetchedAt: now.toISOString() }));
   return now;
 }
 

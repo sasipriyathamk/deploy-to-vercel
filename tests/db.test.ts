@@ -26,7 +26,6 @@ describe("postgres schema", () => {
       "0014_wallet_follow.sql",
       "0015_sandwich_handoff.sql",
       "0016_keel_notifications.sql",
-      "0017_token_wallet_tags.sql",
     ]);
     const quality = await dataQualityCounts(db);
     expect(Number(quality.no_dex_pair)).toBe(0);
