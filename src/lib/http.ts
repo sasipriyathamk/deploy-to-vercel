@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { DatabaseNotConfigured, getDb, type AppDb } from "@/lib/db/index";
 
 export class HttpError extends Error {
@@ -43,4 +43,24 @@ export function webhookAuthorized(request: Request): boolean {
 
 export function unauthorized(): NextResponse {
   return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
+}
+
+/**
+ * External schedulers (cron-job.org free tier) cap requests at 30s, shorter than a cron drain.
+ * With `?background=1` the route answers 202 right away and runs the same work after the
+ * response, inside the function's maxDuration. Without it, behaviour is unchanged.
+ */
+export function runCronMaybeInBackground(
+  request: Request,
+  run: (db: AppDb) => Promise<unknown>,
+): Promise<NextResponse> | NextResponse {
+  if (new URL(request.url).searchParams.get("background") !== "1") return withDb(run);
+  after(async () => {
+    try {
+      await run(await getDb());
+    } catch (error) {
+      console.error("[keel] background cron failed", error instanceof Error ? error.message.slice(0, 200) : "error");
+    }
+  });
+  return NextResponse.json({ accepted: true }, { status: 202 });
 }

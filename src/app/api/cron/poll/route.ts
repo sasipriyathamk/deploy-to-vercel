@@ -1,5 +1,5 @@
 import { after } from "next/server";
-import { cronAuthorized, unauthorized, withDb } from "@/lib/http";
+import { cronAuthorized, runCronMaybeInBackground, unauthorized } from "@/lib/http";
 import { runCron } from "@/lib/pipeline";
 
 export const runtime = "nodejs";
@@ -19,5 +19,5 @@ export async function GET(request: Request) {
       console.warn("[keel] wallet-follow trigger failed");
     }
   });
-  return withDb((db) => runCron(db, "poll"));
+  return runCronMaybeInBackground(request, (db) => runCron(db, "poll"));
 }
