@@ -9,6 +9,7 @@ import { buildConfidence } from "@/lib/logic/confidence";
 import type { MarketSnapshot } from "@/lib/logic/funnel";
 import { WALLET_FOLLOW_CONFIG as CFG } from "@/lib/walletFollow/config";
 import { behaviorGate, parseTx, WSOL, type WfTrade } from "@/lib/walletFollow/parse";
+import { flushNtfyAlerts } from "@/lib/alerts/ntfy";
 
 /**
  * Wallet-follow pipeline. Own tables (wallet_follow_*), own budgets, own route.
@@ -582,6 +583,7 @@ export async function runWalletFollow(db: AppDb, startedAt = Date.now()): Promis
   await step("market", () => marketAndChecks(db, run, deadline));
   await step("survivors", () => survivorStep(db, run, deadline));
   await step("handoff", () => handoffToKeel(db, run));
+  await step("ntfy", async () => { await flushNtfyAlerts(db); });
   run.ms = Date.now() - startedAt;
   await step("record", async () => {
     await db.execute(sql`UPDATE wallet_follow_wallets SET last_scan_at = now(), last_result = ${JSON.stringify(run)}::jsonb WHERE enabled = true`);

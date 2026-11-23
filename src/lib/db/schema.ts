@@ -267,3 +267,14 @@ export const telegramAlertMilestones = pgTable("telegram_alert_milestones", {
   telegramMessageId:bigint("telegram_message_id",{mode:"number"}),deliveryError:text("delivery_error"),
   createdAt:timestamp("created_at",{withTimezone:true,mode:"date"}).notNull().defaultNow(),
 });
+
+/** One ntfy push per (mint, kind). Claimed before publish so cron overlap cannot double-send. */
+export const keelNotifications = pgTable(
+  "keel_notifications",
+  {
+    mint: text("mint").notNull(),
+    kind: text("kind").notNull(),
+    notifiedAt: timestamp("notified_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
+  },
+  (table) => [index("keel_notifications_kind_idx").on(table.kind, table.notifiedAt)],
+);

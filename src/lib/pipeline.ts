@@ -1,4 +1,5 @@
 import { flushAlerts } from "@/lib/alerts/telegram";
+import { flushNtfyAlerts } from "@/lib/alerts/ntfy";
 import { runShadowVerdictBatch } from "@/lib/ai/run";
 import type { AppDb } from "@/lib/db/index";
 import {
@@ -1051,7 +1052,8 @@ export async function runCron(db: AppDb, route: CronRoute) {
     if (route === "recheck") {
       const queue = await runRecheck(db, started);
       queue.heldLease = true;
-      return { route, heldLease: true, polled: null, queue };
+      const ntfy = await flushNtfyAlerts(db);
+      return { route, heldLease: true, polled: null, queue, ntfy };
     }
     const polled =
       route === "poll" ? await pollWallets(db, 2, { deadline: started + QUEUE_RUN_BUDGET_MS }) : null;
@@ -1063,7 +1065,8 @@ export async function runCron(db: AppDb, route: CronRoute) {
     const conf80 = route === "poll" || route === "gains" ? await runConf80Step(db) : null;
     // Additive, paper-only signals from data already in the DB. No external calls. Never throws.
     const signals = route === "poll" ? await runSignalsStep(db) : null;
-    return { route, heldLease: true, polled, queue, gmgn, conf80, signals };
+    const ntfy = await flushNtfyAlerts(db);
+    return { route, heldLease: true, polled, queue, gmgn, conf80, signals, ntfy };
   } finally {
     await releaseDrainLease(db, holder);
     await markPipelineRun(db, route, "finish");
