@@ -166,3 +166,21 @@ body { margin: 0; -webkit-font-smoothing: antialiased; }
 .k-pill.TAKE_PARTIAL, .k-pill.partial { background: #f8efd9; color: var(--amber); }
 .k-pill.EXIT, .k-pill.closed { background: #fbe3e3; color: var(--loss); }
 @media (max-width: 900px) { .k-list { grid-template-columns: 1fr; } }
+
+.k-tag-btn { border: 0; cursor: pointer; font: inherit; }
+.k-tag-btn:hover, .k-tag-btn:focus-visible { outline: 2px solid var(--gain); outline-offset: 1px; }
+.k-sheet-bg { position: fixed; inset: 0; background: rgba(20, 28, 24, 0.45); z-index: 40; display: flex; align-items: flex-end; justify-content: center; padding: 12px; }
+.k-sheet { background: var(--card); border: 1px solid var(--line); border-radius: 16px 16px 12px 12px; width: min(520px, 100%); max-height: min(80vh, 720px); overflow: auto; padding: 14px 14px 20px; box-shadow: 0 -8px 30px rgba(0,0,0,0.15); }
+.k-sheet-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 10px; }
+.k-sheet-head b { font-size: 1rem; }
+.k-wgroup { margin-top: 12px; padding: 8px; border-radius: 10px; }
+.k-wgroup.accent { background: #eef6f1; }
+.k-wallets { list-style: none; padding: 0; margin: 6px 0 0; display: flex; flex-direction: column; gap: 6px; }
+.k-wallet { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+.k-wallet-id { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.k-wallet-id a { display: inline-flex; align-items: center; gap: 5px; color: inherit; text-decoration: none; font-size: 0.85rem; overflow-wrap: anywhere; }
+.k-wallet-id a:hover { color: var(--gain); text-decoration: underline; text-underline-offset: 2px; }
+@media (min-width: 701px) {
+  .k-sheet-bg { align-items: center; }
+  .k-sheet { border-radius: 16px; }
+}

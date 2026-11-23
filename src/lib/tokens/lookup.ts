@@ -9,7 +9,8 @@ import { loadMarket, loadRug, mintAuthorities, type RugReport } from "@/lib/mark
 import { metricsFromInfo, snapshot, type GmgnSnapshot } from "@/lib/gmgn/scores";
 import { GmgnError, HOURLY_CAP, getState, gmgnGet } from "@/lib/gmgn/step";
 import { launchpadFromMint, tokenFromDb } from "@/lib/tokens/table";
-import { LATE_MCAP_USD, type GateRow, type LookupResponse, type TokenRow } from "@/lib/tokens/view";
+import { mcapFlags } from "@/lib/market-bands";
+import { type GateRow, type LookupResponse, type TokenRow } from "@/lib/tokens/view";
 
 /** Live lookups per hour across all visitors. Each costs at most 1 GMGN call. */
 export const LOOKUPS_PER_HOUR = 15;
@@ -157,7 +158,8 @@ async function liveLookup(db: AppDb, mint: string): Promise<LookupResponse> {
     gainPct: null,
     peakGainPct: null,
     drawdownPct: null,
-    late: mcap != null && mcap >= LATE_MCAP_USD,
+    late: mcapFlags(mcap).late,
+    conviction: mcapFlags(mcap).conviction,
     launchpad: g?.launchpad ?? launchpadFromMint(mint),
     gmgn: metrics,
     lock: null,
@@ -205,6 +207,6 @@ function emptyRow(mint: string): TokenRow {
   return {
     mint, symbol: null, name: null, imageUrl: null, status: "live", createdAt: null, priceUsd: null, mcapUsd: null, entryMcapUsd: null,
     liqUsd: null, volH1: null, holders: null, confidence: null, confDelta: null, safety: null, momentum: null, flow: null, gainPct: null,
-    peakGainPct: null, drawdownPct: null, late: false, launchpad: null, gmgn: null, lock: null,
+    peakGainPct: null, drawdownPct: null, late: false, conviction: false, launchpad: null, gmgn: null, lock: null,
   };
 }

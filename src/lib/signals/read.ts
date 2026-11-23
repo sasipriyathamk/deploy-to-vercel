@@ -142,7 +142,7 @@ export const SIGNALS_SCHEMA = {
     confidence: "number|null (Keel confidence at signal)", mcapUsd: "number", priceUsd: "number|null", peakMcapUsd: "post-entry peak MC",
     drawdownPct: "% below post-entry peak", gainPct: "% vs entry MC", sizeUsd: "paper USD bought (BUY/REENTRY) or proceeds (sells)",
     fraction: "fraction of the original entry size this signal buys/sells", pnlUsd: "realized paper P&L of this sell", tradePnlUsd: "EXIT only: total P&L of the entry",
-    entryNo: "1 for BUY, 2+ for REENTRY; (mint, entryNo, type) is unique", band: "early | sweet ($30-60k) | late (>=$200k)", configVersion: "rules version",
+    entryNo: "1 for BUY, 2+ for REENTRY; (mint, entryNo, type) is unique", band: "early | sweet ($30-60k) | late ($200k-$500k) | conviction ($500k-$50M)", configVersion: "rules version",
     createdAt: "ISO",
   },
   rules: SIGNALS_CONFIG,

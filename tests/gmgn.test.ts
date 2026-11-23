@@ -11,7 +11,9 @@ describe("gmgn scores", () => {
     for (const v of [s.safety, s.momentum, s.flow]) expect(v).toBeGreaterThanOrEqual(0);
     expect(s.safety).toBeLessThan(snapshot(metricsFromRank({ ...row, rug_ratio: 0, bundler_rate: 0 })).safety);
     const labels = tagsFor(s, true).map((t) => t.label);
-    expect(labels).toEqual(expect.arrayContaining(["Late ≥$200k", "Rug 50%", "Bot 35%", "Dev 12%", "Top10 40%", "SM 3", "KOL 1"]));
+    expect(labels).toEqual(expect.arrayContaining(["Late $200k–$500k", "Rug 50%", "Bot 35%", "Dev 12%", "Top10 40%", "SM 3", "KOL 1"]));
+    expect(tagsFor(s, true, true).map((t) => t.label)).toEqual(expect.arrayContaining(["Conviction $500k–$50M"]));
+    expect(tagsFor(s, true, true).map((t) => t.label)).not.toContain("Late $200k–$500k");
     expect(snapshot(metricsFromRank({ ...row, is_honeypot: 1 })).safety).toBe(0);
   });
   it("handles token info bodies and empty input without throwing", () => {

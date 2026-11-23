@@ -6,6 +6,7 @@ import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
 import { asNumber, asRows } from "@/lib/db/rows";
 import { compactUsd, signedPct } from "@/lib/format";
+import { MAX_MCAP_USD, exceedsMaxMcap } from "@/lib/market-bands";
 
 export const NTFY_SERVER = "https://ntfy.sh";
 export const NTFY_TIMEOUT_MS = 3_000;
@@ -192,7 +193,7 @@ async function sandwichCandidates(db: AppDb, limit: number): Promise<NtfyFacts[]
       AND NOT EXISTS (SELECT 1 FROM keel_notifications n WHERE n.mint = w.mint AND n.kind = 'sandwich')
     ORDER BY w.mint, w.keel_handoff_at DESC
     LIMIT ${limit}`));
-  return rows.filter((r) => r.mint).map(factsFromRow);
+  return rows.filter((r) => r.mint).map(factsFromRow).filter((f) => !exceedsMaxMcap(f.mcapUsd));
 }
 
 async function keel80Candidates(db: AppDb, limit: number): Promise<NtfyFacts[]> {
@@ -205,10 +206,11 @@ async function keel80Candidates(db: AppDb, limit: number): Promise<NtfyFacts[]> 
       ORDER BY w.keel_handoff_at DESC NULLS LAST LIMIT 1
     ) w ON true
     WHERE t.confidence >= 80
+      AND (t.last_mcap_usd IS NULL OR t.last_mcap_usd <= ${MAX_MCAP_USD})
       AND NOT EXISTS (SELECT 1 FROM keel_notifications n WHERE n.mint = t.mint AND n.kind = 'keel80')
     ORDER BY t.confidence DESC NULLS LAST
     LIMIT ${limit}`));
-  return rows.filter((r) => r.mint).map(factsFromRow);
+  return rows.filter((r) => r.mint).map(factsFromRow).filter((f) => !exceedsMaxMcap(f.mcapUsd));
 }
 
 async function deliver(

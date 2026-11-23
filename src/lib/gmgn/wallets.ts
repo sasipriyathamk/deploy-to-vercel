@@ -1,0 +1,181 @@
+/**
+ * On-click Smart / KOL wallet lists from GMGN GET /v1/market/token_top_holders.
+ * Counts (smartDegen / renowned) are already on the token; addresses are not,
+ * so this is a cheap cached fetch (15 min). Win rate is not in the holders
+ * payload, so we only return the address and a display name when GMGN has one.
+ */
+import { sql } from "drizzle-orm";
+import type { AppDb } from "@/lib/db/index";
+import { countProviderCalls } from "@/lib/db/repo";
+import { asRows } from "@/lib/db/rows";
+import { isSolanaAddress } from "@/lib/logic/address";
+import { exceedsMaxMcap } from "@/lib/market-bands";
+import { GmgnError, HOURLY_CAP, getState, gmgnGet } from "@/lib/gmgn/step";
+
+export const WALLET_LIST_CACHE_MS = 15 * 60_000;
+/** Leave headroom for the poll cron's GMGN enrich/list work. */
+export const WALLET_LIST_RESERVE = 20;
+export const WALLET_LIST_LIMIT = 50;
+export const WALLET_LIST_SOURCE = "gmgn_token_top_holders" as const;
+
+export type TaggedWallet = {
+  address: string;
+  name: string | null;
+  winRate: number | null;
+};
+
+export type WalletLists = {
+  mint: string;
+  source: typeof WALLET_LIST_SOURCE;
+  cached: boolean;
+  fetchedAt: string | null;
+  smart: TaggedWallet[];
+  kol: TaggedWallet[];
+  note?: string;
+};
+
+type CacheRow = { smart: unknown; kol: unknown; fetched_at: unknown };
+
+export function parseWalletList(data: unknown): TaggedWallet[] {
+  const raw = data && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, unknown>) : null;
+  const list = Array.isArray(data) ? data : Array.isArray(raw?.list) ? raw.list : [];
+  const out: TaggedWallet[] = [];
+  const seen = new Set<string>();
+  for (const item of list) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as Record<string, unknown>;
+    const address = typeof row.address === "string" ? row.address.trim() : "";
+    if (!address || !isSolanaAddress(address) || seen.has(address)) continue;
+    seen.add(address);
+    const name = typeof row.name === "string" && row.name.trim() ? row.name.trim() : null;
+    out.push({ address, name, winRate: null });
+  }
+  return out;
+}
+
+function asWallets(value: unknown): TaggedWallet[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const row = item as Record<string, unknown>;
+    const address = typeof row.address === "string" ? row.address.trim() : "";
+    if (!address) return [];
+    return [{
+      address,
+      name: typeof row.name === "string" && row.name.trim() ? row.name.trim() : null,
+      winRate: null,
+    }];
+  });
+}
+
+function fromCache(mint: string, row: CacheRow, cached: boolean, note?: string): WalletLists {
+  return {
+    mint,
+    source: WALLET_LIST_SOURCE,
+    cached,
+    fetchedAt: row.fetched_at ? new Date(row.fetched_at as string).toISOString() : null,
+    smart: asWallets(row.smart),
+    kol: asWallets(row.kol),
+    note,
+  };
+}
+
+async function readCache(db: AppDb, mint: string): Promise<CacheRow | null> {
+  const rows = asRows<CacheRow>(await db.execute(sql`
+    SELECT smart, kol, fetched_at FROM token_wallet_tags WHERE mint = ${mint}`));
+  return rows[0] ?? null;
+}
+
+async function writeCache(db: AppDb, mint: string, smart: TaggedWallet[], kol: TaggedWallet[]): Promise<Date> {
+  const now = new Date();
+  await db.execute(sql`
+    INSERT INTO token_wallet_tags (mint, smart, kol, fetched_at)
+    VALUES (${mint}, ${JSON.stringify(smart)}::jsonb, ${JSON.stringify(kol)}::jsonb, ${now.toISOString()}::timestamptz)
+    ON CONFLICT (mint) DO UPDATE SET smart = EXCLUDED.smart, kol = EXCLUDED.kol, fetched_at = EXCLUDED.fetched_at`);
+  return now;
+}
+
+async function remainingBudget(db: AppDb): Promise<number> {
+  const used = await countProviderCalls(db, "gmgn", new Date(Date.now() - 3_600_000));
+  return HOURLY_CAP - used;
+}
+
+export async function getTokenWallets(db: AppDb, mint: string): Promise<WalletLists> {
+  const cached = await readCache(db, mint);
+  const fresh = cached?.fetched_at && Date.now() - new Date(cached.fetched_at as string).getTime() < WALLET_LIST_CACHE_MS;
+  if (cached && fresh) return fromCache(mint, cached, true);
+
+  const mcapRows = asRows<{ last_mcap_usd: unknown; entry_mcap_usd: unknown; first_alert_mcap_usd: unknown }>(
+    await db.execute(sql`
+      SELECT last_mcap_usd, entry_mcap_usd, first_alert_mcap_usd FROM tokens WHERE mint = ${mint}`),
+  );
+  const m = mcapRows[0];
+  if (m && exceedsMaxMcap(Number(m.last_mcap_usd), Number(m.entry_mcap_usd), Number(m.first_alert_mcap_usd))) {
+    return {
+      mint,
+      source: WALLET_LIST_SOURCE,
+      cached: Boolean(cached),
+      fetchedAt: cached?.fetched_at ? new Date(cached.fetched_at as string).toISOString() : null,
+      smart: cached ? asWallets(cached.smart) : [],
+      kol: cached ? asWallets(cached.kol) : [],
+      note: "Token is over the $50M market-cap cap.",
+    };
+  }
+
+  const key = process.env.GMGN_API_KEY?.trim();
+  if (!key) {
+    return cached
+      ? fromCache(mint, cached, true, "Showing last cached list (no GMGN key).")
+      : { mint, source: WALLET_LIST_SOURCE, cached: false, fetchedAt: null, smart: [], kol: [], note: "GMGN key is not configured." };
+  }
+
+  const pausedUntil = Number(await getState(db, "paused_until"));
+  const paused = Number.isFinite(pausedUntil) && pausedUntil > Date.now();
+  const budget = await remainingBudget(db);
+  if (paused || budget < 2 + WALLET_LIST_RESERVE) {
+    const reason = paused ? "GMGN is paused after a rate limit." : "GMGN hourly budget is reserved for scoring.";
+    return cached ? fromCache(mint, cached, true, `${reason} Showing last cached list.`) : {
+      mint, source: WALLET_LIST_SOURCE, cached: false, fetchedAt: null, smart: [], kol: [], note: reason,
+    };
+  }
+
+  const query = (tag: string) => gmgnGet(db, key, "/v1/market/token_top_holders", {
+    chain: "sol",
+    address: mint,
+    tag,
+    order_by: "amount_percentage",
+    direction: "desc",
+    limit: String(WALLET_LIST_LIMIT),
+  });
+
+  const [smartRes, kolRes] = await Promise.allSettled([query("smart_degen"), query("renowned")]);
+  const notes: string[] = [];
+  let smart = cached ? asWallets(cached.smart) : [];
+  let kol = cached ? asWallets(cached.kol) : [];
+  if (smartRes.status === "fulfilled") smart = parseWalletList(smartRes.value);
+  else {
+    const err = smartRes.reason;
+    if (err instanceof GmgnError && err.status === 429) notes.push("GMGN rate-limited the smart-money list.");
+    else notes.push("Could not refresh smart-money wallets.");
+  }
+  if (kolRes.status === "fulfilled") kol = parseWalletList(kolRes.value);
+  else {
+    const err = kolRes.reason;
+    if (err instanceof GmgnError && err.status === 429) notes.push("GMGN rate-limited the KOL list.");
+    else notes.push("Could not refresh KOL wallets.");
+  }
+
+  const fetchedOk = smartRes.status === "fulfilled" || kolRes.status === "fulfilled";
+  let fetchedAt = cached?.fetched_at ? new Date(cached.fetched_at as string) : null;
+  if (fetchedOk) fetchedAt = await writeCache(db, mint, smart, kol);
+
+  return {
+    mint,
+    source: WALLET_LIST_SOURCE,
+    cached: !fetchedOk,
+    fetchedAt: fetchedAt ? fetchedAt.toISOString() : null,
+    smart,
+    kol,
+    note: notes.length ? notes.join(" ") : undefined,
+  };
+}

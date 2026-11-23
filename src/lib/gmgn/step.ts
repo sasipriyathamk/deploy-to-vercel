@@ -3,6 +3,7 @@ import type { AppDb } from "@/lib/db/index";
 import { asRows } from "@/lib/db/rows";
 import { countProviderCalls, recordProviderCall } from "@/lib/db/repo";
 import { metricsFromInfo, metricsFromRank, snapshot, type GmgnSnapshot } from "@/lib/gmgn/scores";
+import { MAX_MCAP_USD, exceedsMaxMcap } from "@/lib/market-bands";
 
 /**
  * GMGN smart pulling, run inside the poll cron's drain lease (one queue, never concurrent).
@@ -147,7 +148,7 @@ export async function runGmgnStep(db: AppDb, deadline: number): Promise<GmgnStep
         const known = asRows<{ mint: string; stale: boolean }>(await db.execute(sql`
           SELECT mint, (gmgn_at IS NULL OR gmgn_at < now() - (${HISTORY_EVERY_MIN} * interval '1 minute')) AS stale
           FROM tokens WHERE mint IN (SELECT jsonb_array_elements_text(${mints}::jsonb))`));
-        const writes = known.map((k) => ({ mint: k.mint, snap: snapshot(metricsFromRank(byMint.get(k.mint)!)), history: Boolean(k.stale) }));
+        const writes = known.map((k) => ({ mint: k.mint, snap: snapshot(metricsFromRank(byMint.get(k.mint)!)), history: Boolean(k.stale) })).filter((w) => !exceedsMaxMcap(w.snap.mcapUsd));
         result.listed = writes.length;
         result.history += await persist(db, writes);
       }
@@ -161,6 +162,7 @@ export async function runGmgnStep(db: AppDb, deadline: number): Promise<GmgnStep
         FROM tokens t
         LEFT JOIN conf80_locks c ON c.mint = t.mint
         WHERE t.status IN ('watching', 'candidate')
+          AND (t.last_mcap_usd IS NULL OR t.last_mcap_usd <= ${MAX_MCAP_USD})
           AND (t.gmgn_at IS NULL OR t.gmgn_at < now() - (${ENRICH_TTL_MIN} * interval '1 minute'))
           AND (t.confidence >= 70
                OR (COALESCE(t.last_vol_m5, 0) >= 3000 AND COALESCE(t.last_vol_m5, 0) * 12 >= 3 * GREATEST(COALESCE(t.last_vol_h1, 0), 1)))

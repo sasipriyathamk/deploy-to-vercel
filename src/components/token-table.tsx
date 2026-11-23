@@ -1,13 +1,18 @@
 "use client";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, Copy, RefreshCw, Search, X } from "lucide-react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { ArrowDown, ArrowUp, Copy, ExternalLink, RefreshCw, Search, X } from "lucide-react";
 import { compactUsd, fmtAge, fmtTime, shortAddress, signedPct } from "@/lib/format";
 import { tagsFor } from "@/lib/gmgn/scores";
+import type { WalletLists } from "@/lib/gmgn/wallets";
+import { MCAP_BANDS, type McapBand } from "@/lib/market-bands";
 import type { TokenTable as TableData } from "@/lib/tokens/table";
 import {
-  BAD_LABELS, DEFAULT_FILTERS, GOOD_LABELS, LABEL_TEXT, SORT_LABEL, filterRows, parseAmount, sortRows,
+  BAD_LABELS, BAND_LABELS, DEFAULT_FILTERS, GOOD_LABELS, LABEL_TEXT, SORT_LABEL, filterRows, parseAmount, sortRows,
   type Filters, type LabelKey, type LookupResponse, type SortKey, type TokenRow,
 } from "@/lib/tokens/view";
+
+type WalletFocus = { mint: string; kind: "sm" | "kol" };
+const WalletFocusCtx = createContext<(v: WalletFocus) => void>(() => undefined);
 
 const PAGE = 50;
 const REFRESH_MS = 120_000;
@@ -60,9 +65,11 @@ export function TokenTable() {
         </button>
         </div>
       </header>
-      <Lookup />
-      {error && <div className="k-note" role="alert">Couldn’t load tokens.{data ? " Showing the last data received." : ""}</div>}
-      {data ? <Content d={data} /> : <div className="k-empty">{error ? "Data unavailable" : "Loading…"}</div>}
+      <WalletHost>
+        <Lookup />
+        {error && <div className="k-note" role="alert">Couldn’t load tokens.{data ? " Showing the last data received." : ""}</div>}
+        {data ? <Content d={data} /> : <div className="k-empty">{error ? "Data unavailable" : "Loading…"}</div>}
+      </WalletHost>
     </div>
   );
 }
@@ -201,6 +208,7 @@ function Content({ d }: { d: TableData }) {
   const [mc, setMc] = useState<RangeText>({ min: "", max: "" });
   const [dd, setDd] = useState<RangeText>({ min: "", max: "" });
   const [labels, setLabels] = useState<LabelState>({});
+  const [band, setBand] = useState<McapBand | null>(null);
   const [sort, setSort] = useState<{ key: SortKey; dir: "asc" | "desc" }>({ key: "confidence", dir: "desc" });
   const [open, setOpen] = useState(false);
 
@@ -210,6 +218,7 @@ function Content({ d }: { d: TableData }) {
     confidence: { min: confR.min, max: confR.max },
     mc: { min: mcR.min, max: mcR.max },
     drawdown: { min: ddR.min, max: ddR.max },
+    band,
     only: (Object.keys(labels) as LabelKey[]).filter((k) => labels[k] === "only"),
     hide: (Object.keys(labels) as LabelKey[]).filter((k) => labels[k] === "hide"),
   };
@@ -222,11 +231,11 @@ function Content({ d }: { d: TableData }) {
   const active = key !== JSON.stringify({ ...DEFAULT_FILTERS });
 
   const cycle = (k: LabelKey) => {
-    const good = GOOD_LABELS.includes(k);
+    const good = GOOD_LABELS.includes(k) || BAND_LABELS.includes(k);
     const order: (undefined | "only" | "hide")[] = good ? [undefined, "only", "hide"] : [undefined, "hide", "only"];
     setLabels((s) => ({ ...s, [k]: order[(order.indexOf(s[k]) + 1) % 3] }));
   };
-  const reset = () => { setQuery(""); setConf({ min: "80", max: "" }); setMc({ min: "", max: "" }); setDd({ min: "", max: "" }); setLabels({}); };
+  const reset = () => { setQuery(""); setConf({ min: "80", max: "" }); setMc({ min: "", max: "" }); setDd({ min: "", max: "" }); setLabels({}); setBand(null); };
   const clickSort = (k: SortKey) => setSort((s) => (s.key === k ? { key: k, dir: s.dir === "desc" ? "asc" : "desc" } : { key: k, dir: "desc" }));
   const s = d.stats;
   const hit2x = s.hits.find((h) => h.label === "2x");
@@ -239,6 +248,9 @@ function Content({ d }: { d: TableData }) {
         <Stat label="Locks in profit" value={`${s.inProfit} · ${s.inProfitPct.toFixed(0)}%`} />
         {hit2x && <Stat label="Locks hit 2x" value={`${hit2x.count} · ${hit2x.pct.toFixed(0)}%`} />}
         <Stat label="Lock median now / peak" value={`${signedPct(s.now.median)} / ${signedPct(s.peak.median)}`} />
+        {s.bands.map((b) => (
+          <Stat key={b.label} label={b.label} value={`${b.count} · 2x ${b.hit2x}`} />
+        ))}
       </section>
 
       <section className="k-filters">
@@ -253,8 +265,15 @@ function Content({ d }: { d: TableData }) {
           <RangeField label="Confidence" unit="0–100" v={conf} set={setConf} bad={confR.bad} />
           <RangeField label="Market cap" unit="e.g. 50k, 1.2m" v={mc} set={setMc} bad={mcR.bad} />
           <RangeField label="Drawdown from peak" unit="% below peak" v={dd} set={setDd} bad={ddR.bad} />
+          <div className="k-chips k-bands" role="group" aria-label="Market cap band">
+            {MCAP_BANDS.map((b) => (
+              <button key={b.key} className={`k-chip ${band === b.key ? "only" : ""}`} aria-pressed={band === b.key} onClick={() => setBand((cur) => cur === b.key ? null : b.key)}>
+                {b.label}
+              </button>
+            ))}
+          </div>
           <div className="k-chips" role="group" aria-label="Labels">
-            {[...GOOD_LABELS, ...BAD_LABELS].map((k) => (
+            {[...GOOD_LABELS, ...BAND_LABELS, ...BAD_LABELS].map((k) => (
               <button key={k} className={`k-chip ${labels[k] ?? ""}`} onClick={() => cycle(k)} title="Click to cycle: only / hide / off">
                 {labels[k] === "only" ? "✓ " : labels[k] === "hide" ? "✕ " : ""}{LABEL_TEXT[k]}
               </button>
@@ -262,7 +281,7 @@ function Content({ d }: { d: TableData }) {
           </div>
         </div>
         <div className="k-frow k-meta">
-          <span className="k-dim">Showing {rows.length} of {d.rows.length}{confR.min === 80 && confR.max == null ? " · confidence ≥ 80" : ""}</span>
+          <span className="k-dim">Showing {rows.length} of {d.rows.length}{confR.min === 80 && confR.max == null ? " · confidence ≥ 80" : ""}{band ? ` · ${MCAP_BANDS.find((b) => b.key === band)?.label}` : ""} · max MC $50M</span>
           <div className="k-frow-r">
             <label className="k-sort k-only-m">
               <select value={sort.key} onChange={(e) => setSort({ key: e.target.value as SortKey, dir: "desc" })} aria-label="Sort by">
@@ -428,8 +447,108 @@ function LockLine({ r }: { r: TokenRow }) {
 }
 
 function Tags({ r }: { r: TokenRow }) {
-  const tags = tagsFor(r.gmgn, r.late);
+  const openWallets = useContext(WalletFocusCtx);
+  const tags = tagsFor(r.gmgn, r.late, r.conviction);
   if (r.lock) tags.unshift({ label: "Conf80", tone: "good" });
   if (!tags.length) return null;
-  return <div className="k-tags">{tags.map((t) => <span key={t.label} className={`k-tag ${t.tone}`}>{t.label}</span>)}</div>;
+  return (
+    <div className="k-tags">
+      {tags.map((t) => {
+        const kind = t.kind;
+        return kind === "sm" || kind === "kol" ? (
+          <button key={t.label} type="button" className={`k-tag ${t.tone} k-tag-btn`} onClick={() => openWallets({ mint: r.mint, kind })} title={`Show ${kind === "sm" ? "smart money" : "KOL"} wallets`}>
+            {t.label}
+          </button>
+        ) : (
+          <span key={t.label} className={`k-tag ${t.tone}`}>{t.label}</span>
+        );
+      })}
+    </div>
+  );
+}
+
+function WalletHost({ children }: { children: ReactNode }) {
+  const [focus, setFocus] = useState<WalletFocus | null>(null);
+  return (
+    <WalletFocusCtx.Provider value={setFocus}>
+      {children}
+      {focus && <WalletSheet mint={focus.mint} kind={focus.kind} onClose={() => setFocus(null)} />}
+    </WalletFocusCtx.Provider>
+  );
+}
+
+function WalletSheet({ mint, kind, onClose }: { mint: string; kind: "sm" | "kol"; onClose: () => void }) {
+  const [data, setData] = useState<WalletLists | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    let live = true;
+    setLoading(true);
+    setError(null);
+    void fetch(`/api/token-wallets?mint=${encodeURIComponent(mint)}`, { cache: "no-store" })
+      .then(async (res) => {
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(body.error || `Failed (${res.status})`);
+        if (live) setData(body as WalletLists);
+      })
+      .catch((err: unknown) => { if (live) setError(err instanceof Error ? err.message : "Could not load wallets"); })
+      .finally(() => { if (live) setLoading(false); });
+    return () => { live = false; };
+  }, [mint]);
+  const smart = data?.smart ?? [];
+  const kol = data?.kol ?? [];
+  return (
+    <div className="k-sheet-bg" onClick={onClose} role="presentation">
+      <div className="k-sheet" role="dialog" aria-label="Smart money and KOL wallets" onClick={(e) => e.stopPropagation()}>
+        <div className="k-sheet-head">
+          <div>
+            <b>{kind === "sm" ? "Smart money" : "KOL"} wallets</b>
+            <div className="k-dim">Tap an address to open GMGN, or copy it</div>
+          </div>
+          <button className="k-copy" onClick={onClose} aria-label="Close"><X size={18} /></button>
+        </div>
+        {loading && <div className="k-dim">Loading wallets…</div>}
+        {error && <div className="k-note" role="alert">{error}</div>}
+        {data?.note && !error && <div className="k-dim">{data.note}</div>}
+        {!loading && data && (
+          <>
+            <WalletGroup title={`Smart money · ${smart.length}`} wallets={smart} accent={kind === "sm"} />
+            <WalletGroup title={`KOL · ${kol.length}`} wallets={kol} accent={kind === "kol"} />
+            {smart.length === 0 && kol.length === 0 && !data.note && <div className="k-dim">No smart money or KOL wallets on this token right now.</div>}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function WalletGroup({ title, wallets, accent }: { title: string; wallets: WalletLists["smart"]; accent: boolean }) {
+  if (!wallets.length) return <div className={`k-wgroup ${accent ? "accent" : ""}`}><div className="k-gate-title">{title}</div><div className="k-dim">None listed</div></div>;
+  return (
+    <div className={`k-wgroup ${accent ? "accent" : ""}`}>
+      <div className="k-gate-title">{title}</div>
+      <ul className="k-wallets">
+        {wallets.map((w) => <WalletRow key={w.address} address={w.address} name={w.name} winRate={w.winRate} />)}
+      </ul>
+    </div>
+  );
+}
+
+function WalletRow({ address, name, winRate }: { address: string; name: string | null; winRate: number | null }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    void navigator.clipboard?.writeText(address).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1200); });
+  };
+  return (
+    <li className="k-wallet">
+      <div className="k-wallet-id">
+        <a href={`https://gmgn.ai/sol/address/${address}`} target="_blank" rel="noreferrer">
+          {name ? <><b>{name}</b> <span className="k-mono">{shortAddress(address)}</span></> : <span className="k-mono">{shortAddress(address)}</span>}
+          <ExternalLink size={11} />
+        </a>
+        {winRate != null && Number.isFinite(winRate) && <span className="k-dim">Win {Math.round(winRate <= 1 ? winRate * 100 : winRate)}%</span>}
+      </div>
+      <button className="k-btn k-icon" onClick={copy} aria-label="Copy wallet">{copied ? "✓" : <Copy size={14} />}</button>
+    </li>
+  );
 }

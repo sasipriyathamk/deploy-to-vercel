@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
 import { asRows } from "@/lib/db/rows";
 import type { GmgnMetrics } from "@/lib/gmgn/scores";
+import { MAX_MCAP_USD, MCAP_BANDS, exceedsMaxMcap, mcapFlags } from "@/lib/market-bands";
 
 function num(value: unknown): number | null {
   if (value == null) return null;
@@ -79,6 +80,7 @@ export async function syncConf80(db: AppDb): Promise<{ locked: number; updated: 
           CASE WHEN ${FRESH_SQL} THEN to_timestamp((t.gmgn->>'at')::bigint / 1000.0) END
         FROM tokens t
         WHERE t.confidence > 80
+          AND (t.last_mcap_usd IS NULL OR t.last_mcap_usd <= ${MAX_MCAP_USD})
           AND NOT EXISTS (SELECT 1 FROM conf80_locks c WHERE c.mint = t.mint)
         RETURNING mint
       )
@@ -145,6 +147,7 @@ export type Conf80Row = {
   gainPct: number | null;
   peakGainPct: number | null;
   late: boolean;
+  conviction: boolean;
   entrySafety: number | null;
   entryMomentum: number | null;
   entryFlow: number | null;
@@ -158,7 +161,7 @@ export type Conf80Row = {
   metrics: Partial<GmgnMetrics> | null;
 };
 
-export const LATE_MCAP_USD = 200_000;
+export { LATE_MCAP_USD, MAX_MCAP_USD } from "@/lib/market-bands";
 
 export type Conf80Hit = { label: string; count: number; pct: number };
 
@@ -216,7 +219,8 @@ export async function conf80Summary(db: AppDb): Promise<Conf80Summary> {
       peakMcapUsd: num(row.peak_mcap_usd),
       gainPct: num(row.gain_pct),
       peakGainPct: num(row.peak_gain_pct),
-      late: entryMcap != null && entryMcap >= LATE_MCAP_USD,
+      late: mcapFlags(entryMcap).late,
+      conviction: mcapFlags(entryMcap).conviction,
       entrySafety: num(row.entry_safety),
       entryMomentum: num(row.entry_momentum),
       entryFlow: num(row.entry_flow),
@@ -229,7 +233,7 @@ export async function conf80Summary(db: AppDb): Promise<Conf80Summary> {
       gmgnAt: iso(row.gmgn_at),
       metrics: g,
     };
-  });
+  }).filter((r) => !exceedsMaxMcap(r.curMcapUsd, r.entryMcapUsd));
   const gains = rows.map((r) => r.gainPct).filter((n): n is number => n != null);
   const peaks = rows.map((r) => r.peakGainPct).filter((n): n is number => n != null);
   const count = rows.length;
@@ -253,10 +257,10 @@ export async function conf80Summary(db: AppDb): Promise<Conf80Summary> {
       min: peaks.length ? Math.min(...peaks) : null,
       median: median(peaks),
     },
-    bands: [
-      { label: "Early <$200k", list: rows.filter((r) => !r.late) },
-      { label: "Late ≥$200k", list: rows.filter((r) => r.late) },
-    ].map(({ label, list }) => ({
+    bands: MCAP_BANDS.map(({ key, label }) => ({
+      label,
+      list: rows.filter((r) => (key === "early" ? !r.late && !r.conviction : key === "late" ? r.late : r.conviction)),
+    })).map(({ label, list }) => ({
       label,
       count: list.length,
       hit2x: list.filter((r) => (r.peakGainPct ?? -1) >= 100).length,

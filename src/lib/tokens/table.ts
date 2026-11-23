@@ -3,7 +3,8 @@ import type { AppDb } from "@/lib/db/index";
 import { asRows } from "@/lib/db/rows";
 import { conf80Summary, type Conf80Row, type Conf80Summary } from "@/lib/conf80/book";
 import type { GmgnMetrics } from "@/lib/gmgn/scores";
-import { LATE_MCAP_USD, drawdownFrom, type LockInfo, type TokenRow } from "@/lib/tokens/view";
+import { exceedsMaxMcap, mcapFlags } from "@/lib/market-bands";
+import { drawdownFrom, type LockInfo, type TokenRow } from "@/lib/tokens/view";
 
 export type TokenTable = { rows: TokenRow[]; stats: Omit<Conf80Summary, "rows">; generatedAt: string };
 
@@ -45,7 +46,9 @@ export function rowFromToken(t: Record<string, unknown>, lock: Conf80Row | null,
   const peakMcap = Math.max(num(t.ath_mcap_usd) ?? 0, mcap ?? 0) || null;
   const confidence = num(t.confidence);
   const createdAt = g?.createdAt ? new Date(Number(g.createdAt) * 1000).toISOString() : iso(t.first_seen_at);
-  const late = lock ? lock.late : mcap != null && mcap >= LATE_MCAP_USD;
+  const flags = mcapFlags(mcap ?? lock?.entryMcapUsd);
+  const late = lock ? lock.late : flags.late;
+  const conviction = lock ? lock.conviction : flags.conviction;
   return {
     mint,
     symbol: (t.symbol as string | null) ?? lock?.symbol ?? null,
@@ -68,6 +71,7 @@ export function rowFromToken(t: Record<string, unknown>, lock: Conf80Row | null,
     peakGainPct: num(t.ath_gain_pct),
     drawdownPct: drawdownFrom(mcap, peakMcap),
     late,
+    conviction,
     launchpad: (g?.launchpad as string | null | undefined) ?? launchpadFromMint(mint),
     gmgn: g,
     lock: lock ? lockInfo(lock) : null,
@@ -101,7 +105,7 @@ export async function tokenTable(db: AppDb): Promise<TokenTable> {
   ]);
   const rows = asRows<Record<string, unknown>>(raw).map((t) =>
     rowFromToken(t, locks.get(String(t.mint)) ?? null, ago.get(String(t.mint)) ?? null),
-  );
+  ).filter((r) => !exceedsMaxMcap(r.mcapUsd, r.entryMcapUsd, r.lock?.entryMcapUsd));
   const { rows: _drop, ...stats } = summary;
   void _drop;
   return { rows, stats, generatedAt: new Date().toISOString() };

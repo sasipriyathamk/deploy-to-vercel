@@ -232,14 +232,15 @@ export function snapshot(m: GmgnMetrics): GmgnSnapshot {
   return { ...m, safety: scoreSafety(m), momentum: scoreMomentum(m), flow: scoreFlow(m) };
 }
 
-export type Tag = { label: string; tone: "bad" | "warn" | "good" };
+export type Tag = { label: string; tone: "bad" | "warn" | "good"; kind?: "sm" | "kol" };
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 
 /** Warning / info tags shown next to a lock. Thresholds follow MemeSniper + AI Trader conventions. */
-export function tagsFor(m: Partial<GmgnMetrics> | null | undefined, late: boolean): Tag[] {
+export function tagsFor(m: Partial<GmgnMetrics> | null | undefined, late: boolean, conviction = false): Tag[] {
   const tags: Tag[] = [];
-  if (late) tags.push({ label: "Late ≥$200k", tone: "warn" });
+  if (conviction) tags.push({ label: "Conviction $500k–$50M", tone: "warn" });
+  else if (late) tags.push({ label: "Late $200k–$500k", tone: "warn" });
   if (!m) return tags;
   if (m.honeypot) tags.push({ label: "Honeypot", tone: "bad" });
   if (m.rugRatio != null && m.rugRatio > 0.3) tags.push({ label: `Rug ${pct(m.rugRatio)}`, tone: "bad" });
@@ -251,7 +252,7 @@ export function tagsFor(m: Partial<GmgnMetrics> | null | undefined, late: boolea
   if (m.mintRenounced === false) tags.push({ label: "Mint open", tone: "warn" });
   if (m.freezeRenounced === false) tags.push({ label: "Freeze open", tone: "warn" });
   if (m.mintRenounced && m.freezeRenounced) tags.push({ label: "Mint+Freeze ✓", tone: "good" });
-  if (m.smartDegen) tags.push({ label: `SM ${m.smartDegen}`, tone: "good" });
-  if (m.renowned) tags.push({ label: `KOL ${m.renowned}`, tone: "good" });
+  if (m.smartDegen) tags.push({ label: `SM ${m.smartDegen}`, tone: "good", kind: "sm" });
+  if (m.renowned) tags.push({ label: `KOL ${m.renowned}`, tone: "good", kind: "kol" });
   return tags;
 }

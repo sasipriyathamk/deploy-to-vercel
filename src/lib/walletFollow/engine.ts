@@ -10,6 +10,7 @@ import type { MarketSnapshot } from "@/lib/logic/funnel";
 import { WALLET_FOLLOW_CONFIG as CFG } from "@/lib/walletFollow/config";
 import { behaviorGate, parseTx, WSOL, type WfTrade } from "@/lib/walletFollow/parse";
 import { flushNtfyAlerts } from "@/lib/alerts/ntfy";
+import { MAX_MCAP_USD } from "@/lib/market-bands";
 
 /**
  * Wallet-follow pipeline. Own tables (wallet_follow_*), own budgets, own route.
@@ -531,6 +532,8 @@ async function handoffToKeel(db: AppDb, run: WfRun): Promise<void> {
       (SELECT b.signature FROM wallet_follow_buys b WHERE b.wallet = w.wallet AND b.mint = w.mint AND b.side = 'buy' ORDER BY b.block_time LIMIT 1) AS first_sig
     FROM wallet_follow_tokens w
     WHERE w.survivor = true AND w.keel_handoff_at IS NULL AND w.sv_confidence >= ${S.keelHighConfidence}
+      AND (COALESCE(w.sv_mcap_usd, w.current_mcap_usd, w.entry_mcap_usd) IS NULL
+           OR COALESCE(w.sv_mcap_usd, w.current_mcap_usd, w.entry_mcap_usd) <= ${MAX_MCAP_USD})
     ORDER BY w.sv_confidence DESC LIMIT ${S.handoffPerRun}`));
   for (const r of rows) {
     const mint = String(r.mint);
@@ -609,6 +612,8 @@ export async function listWalletFollow(db: AppDb, view: WfView = "passed", limit
         liq_usd, holders, buys_m5, dex_id, stage, archived, reason, labels, confidence, safety, momentum, flow, checks, market_at, updated_at,
         survivor, survivor_at, keel_handoff, keel_handoff_at, sv_checked_at, sv_mcap_usd, sv_peak_mcap_usd, sv_gain_pct, sv_liq_usd, sv_buys_m5, sv_confidence, sv_safety, sv_momentum, sv_flow, sv_labels, sv_reason
       FROM wallet_follow_tokens WHERE ${where}
+        AND (COALESCE(current_mcap_usd, sv_mcap_usd, entry_mcap_usd) IS NULL
+             OR COALESCE(current_mcap_usd, sv_mcap_usd, entry_mcap_usd) <= ${MAX_MCAP_USD})
       ORDER BY ${view === "passed" ? sql`confidence DESC NULLS LAST, first_buy_at DESC` : view === "survivors" ? sql`sv_confidence DESC NULLS LAST, sv_gain_pct DESC NULLS LAST` : sql`first_buy_at DESC NULLS LAST`}
       LIMIT ${lim}`),
     db.execute(sql`SELECT CASE WHEN archived THEN 'archived' ELSE stage END AS stage, count(*)::int AS n FROM wallet_follow_tokens GROUP BY 1`),

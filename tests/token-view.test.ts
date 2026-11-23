@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_FILTERS, drawdownFrom, filterRows, inRange, parseAmount, sortRows, type TokenRow } from "@/lib/tokens/view";
+import { exceedsMaxMcap, mcapBand, MAX_MCAP_USD } from "@/lib/market-bands";
 import { evaluateGates } from "@/lib/tokens/lookup";
 
 const row = (p: Partial<TokenRow>): TokenRow => ({
   mint: "m", symbol: null, name: null, imageUrl: null, status: "watching", createdAt: null, priceUsd: null, mcapUsd: null,
   entryMcapUsd: null, liqUsd: null, volH1: null, holders: null, confidence: null, confDelta: null, safety: null, momentum: null,
-  flow: null, gainPct: null, peakGainPct: null, drawdownPct: null, late: false, launchpad: null, gmgn: null, lock: null, ...p,
+  flow: null, gainPct: null, peakGainPct: null, drawdownPct: null, late: false, conviction: false, launchpad: null, gmgn: null, lock: null, ...p,
 });
 
 describe("token table filters", () => {
@@ -41,6 +42,23 @@ describe("token table filters", () => {
     expect(filterRows(rows, { ...DEFAULT_FILTERS, mc: { min: 100_000, max: null } }).map((r) => r.mint)).toEqual(["a"]);
     expect(sortRows(rows, "mcap", "asc").map((r) => r.mint)).toEqual(["a", "b", "c", "d"]);
     expect(sortRows(rows, "confidence", "desc").map((r) => r.mint)).toEqual(["a", "b", "c", "d"]);
+  });
+  it("filters the Conviction band and ignores tokens over $50M", () => {
+    const rows = [
+      row({ mint: "early", confidence: 85, mcapUsd: 80_000 }),
+      row({ mint: "late", confidence: 85, mcapUsd: 300_000, late: true }),
+      row({ mint: "conv", confidence: 85, mcapUsd: 800_000, conviction: true }),
+      row({ mint: "pump", confidence: 85, mcapUsd: 900_000_000 }),
+    ];
+    expect(filterRows(rows, { ...DEFAULT_FILTERS, band: "conviction" }).map((r) => r.mint)).toEqual(["conv"]);
+    expect(filterRows(rows, { ...DEFAULT_FILTERS, band: "late" }).map((r) => r.mint)).toEqual(["late"]);
+    expect(mcapBand(199_999)).toBe("early");
+    expect(mcapBand(200_000)).toBe("late");
+    expect(mcapBand(500_000)).toBe("conviction");
+    expect(mcapBand(MAX_MCAP_USD)).toBe("conviction");
+    expect(mcapBand(MAX_MCAP_USD + 1)).toBeNull();
+    expect(exceedsMaxMcap(null, 51_000_000)).toBe(true);
+    expect(exceedsMaxMcap(40_000_000, 60_000_000)).toBe(false);
   });
 });
 

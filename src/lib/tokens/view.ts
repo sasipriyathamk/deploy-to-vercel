@@ -3,8 +3,9 @@
  * Pure functions only (no DB), so the same rules run in the browser and in tests.
  */
 import type { GmgnMetrics } from "@/lib/gmgn/scores";
+import { mcapBand, type McapBand } from "@/lib/market-bands";
 
-export const LATE_MCAP_USD = 200_000;
+export { LATE_MCAP_USD, CONVICTION_MIN_MCAP_USD, MAX_MCAP_USD, MCAP_BANDS, mcapBand, type McapBand } from "@/lib/market-bands";
 
 export type LockInfo = {
   lockedAt: string | null;
@@ -43,6 +44,7 @@ export type TokenRow = {
   /** Percent below peak MC, 0 = at peak. Always >= 0. */
   drawdownPct: number | null;
   late: boolean;
+  conviction: boolean;
   launchpad: string | null;
   gmgn: Partial<GmgnMetrics> | null;
   lock: LockInfo | null;
@@ -72,14 +74,16 @@ export function drawdownFrom(cur: number | null | undefined, peak: number | null
 
 export const LABEL_KEYS = [
   "locked", "sm", "kol", "renounced",
-  "late", "rug", "bot", "honeypot", "dev", "top10", "serial", "mintOpen", "sandwich",
+  "late", "conviction", "rug", "bot", "honeypot", "dev", "top10", "serial", "mintOpen", "sandwich",
 ] as const;
 export type LabelKey = (typeof LABEL_KEYS)[number];
 export const GOOD_LABELS: LabelKey[] = ["locked", "sm", "kol", "renounced", "sandwich"];
-export const BAD_LABELS: LabelKey[] = ["late", "rug", "bot", "honeypot", "dev", "top10", "serial", "mintOpen"];
+export const BAND_LABELS: LabelKey[] = ["late", "conviction"];
+export const BAD_LABELS: LabelKey[] = ["rug", "bot", "honeypot", "dev", "top10", "serial", "mintOpen"];
 export const LABEL_TEXT: Record<LabelKey, string> = {
   locked: "Conf80 locked", sm: "Smart money", kol: "KOL", renounced: "Mint+Freeze ✓",
-  late: "Late ≥$200k", rug: "Rug", bot: "Bundler/bot", honeypot: "Honeypot", dev: "Dev/insider", top10: "Top10 >35%",
+  late: "Late $200k–$500k", conviction: "Conviction $500k–$50M",
+  rug: "Rug", bot: "Bundler/bot", honeypot: "Honeypot", dev: "Dev/insider", top10: "Top10 >35%",
   serial: "Serial dev", mintOpen: "Mint/freeze open", sandwich: "Sandwich (wallet-follow)",
 };
 
@@ -89,6 +93,7 @@ export function labelsOf(r: TokenRow): Set<LabelKey> {
   const m = r.gmgn;
   if (r.lock) s.add("locked");
   if (r.late) s.add("late");
+  if (r.conviction) s.add("conviction");
   if (r.sourceLabel === "Sandwich") s.add("sandwich");
   if (!m) return s;
   if (m.smartDegen) s.add("sm");
@@ -132,6 +137,8 @@ export type Filters = {
   mc: Range;
   drawdown: Range;
   confidence: Range;
+  /** Exclusive market-cap band. Null = any band under the $50M cap. */
+  band: McapBand | null;
   /** Row must carry every one of these labels. */
   only: LabelKey[];
   /** Row must carry none of these labels. */
@@ -143,9 +150,16 @@ export const DEFAULT_FILTERS: Filters = {
   mc: { min: null, max: null },
   drawdown: { min: null, max: null },
   confidence: { min: 80, max: null },
+  band: null,
   only: [],
   hide: [],
 };
+
+export function rowBand(r: TokenRow): McapBand | null {
+  if (r.conviction) return "conviction";
+  if (r.late) return "late";
+  return mcapBand(r.mcapUsd ?? r.entryMcapUsd);
+}
 
 export function filterRows(rows: TokenRow[], f: Filters): TokenRow[] {
   const q = f.query.trim().toLowerCase();
@@ -154,6 +168,7 @@ export function filterRows(rows: TokenRow[], f: Filters): TokenRow[] {
     if (!inRange(r.mcapUsd, f.mc)) return false;
     if (!inRange(r.drawdownPct, f.drawdown)) return false;
     if (!inRange(r.confidence, f.confidence)) return false;
+    if (f.band && rowBand(r) !== f.band) return false;
     if (f.only.length || f.hide.length) {
       const labels = labelsOf(r);
       if (f.only.some((k) => !labels.has(k))) return false;
