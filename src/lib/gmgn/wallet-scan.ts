@@ -3,17 +3,18 @@ import type { AppDb } from "@/lib/db/index";
 import { asRows } from "@/lib/db/rows";
 import { countProviderCalls } from "@/lib/db/repo";
 import { GmgnError, HOURLY_CAP, getState, gmgnGet, setState } from "@/lib/gmgn/step";
-import { getTokenWallets, type TaggedWallet } from "@/lib/gmgn/wallets";
+import { getTokenWallets, parseWalletList, type TaggedWallet } from "@/lib/gmgn/wallets";
 
 /**
  * Hourly smart-wallet scan. Collects SM/KOL addresses from cached and a few fresh token holder
  * pulls, then refreshes 7d/30d GMGN wallet_stats for the stalest wallets. Leaves RESERVE calls of
  * the shared hourly cap for token scoring; stops on the first 429.
  */
-const TOKENS_PER_RUN = 6; // 2 calls each (smart + kol)
+const TOKENS_PER_RUN = 5; // 3 calls each (smart + kol + bluechip_owner)
 const MAX_WALLETS_PER_RUN = 25; // 2 calls each (7d + 30d)
 const RESERVE = 45;
-const STATS_GAP_MS = 2_600; // wallet_stats is weight 3 of a 5-weight bucket
+const STATS_GAP_MS = 2_600;
+const HOLDER_GAP_MS = 2_600; // token_top_holders is weight 5 = the whole bucket // wallet_stats is weight 3 of a 5-weight bucket
 const RESCAN_TOKEN_MS = 3 * 3_600_000;
 const STATS_TTL_H = 6;
 const DEADLINE_MS = 240_000;
@@ -25,7 +26,8 @@ const num = (v: unknown): number | null => {
 };
 const int = (v: unknown) => { const n = num(v); return n == null ? null : Math.round(n); };
 
-type Seen = { address: string; name: string | null; source: "smart" | "kol"; mint: string };
+type Label = "smart" | "kol" | "bc";
+type Seen = { address: string; name: string | null; source: Label; mint: string; bc?: boolean };
 
 async function budgetLeft(db: AppDb): Promise<number> {
   const used = await countProviderCalls(db, "gmgn", new Date(Date.now() - 3_600_000));
@@ -39,34 +41,56 @@ async function paused(db: AppDb): Promise<boolean> {
 
 async function upsertSeen(db: AppDb, seen: Seen[]): Promise<number> {
   if (!seen.length) return 0;
-  const byAddr = new Map<string, { address: string; name: string | null; source: string; mints: string[] }>();
+  const byAddr = new Map<string, { address: string; name: string | null; source: string; labels: string[]; mints: string[] }>();
+  const rank = (l: string) => (l === "kol" ? 3 : l === "smart" ? 2 : 1);
   for (const s of seen) {
-    const cur = byAddr.get(s.address) ?? { address: s.address, name: null, source: s.source, mints: [] };
+    const cur = byAddr.get(s.address) ?? { address: s.address, name: null, source: s.source, labels: [], mints: [] };
     if (s.name && !cur.name) cur.name = s.name;
-    if (s.source === "kol") cur.source = "kol";
+    if (rank(s.source) > rank(cur.source)) cur.source = s.source;
+    for (const l of [s.source, ...(s.bc ? ["bc"] : [])]) if (!cur.labels.includes(l)) cur.labels.push(l);
     if (!cur.mints.includes(s.mint)) cur.mints.push(s.mint);
     byAddr.set(s.address, cur);
   }
   const rows = JSON.stringify([...byAddr.values()]);
   await db.execute(sql`
-    INSERT INTO smart_wallets AS w (address, name, source, seen_mints, seen_token_count)
+    INSERT INTO smart_wallets AS w (address, name, source, labels, seen_mints, seen_token_count)
     SELECT v.address, NULLIF(v.name, ''), v.source,
+      ARRAY(SELECT jsonb_array_elements_text(v.labels)),
       ARRAY(SELECT jsonb_array_elements_text(v.mints)), jsonb_array_length(v.mints)
-    FROM jsonb_to_recordset(${rows}::jsonb) AS v(address text, name text, source text, mints jsonb)
+    FROM jsonb_to_recordset(${rows}::jsonb) AS v(address text, name text, source text, labels jsonb, mints jsonb)
     ON CONFLICT (address) DO UPDATE SET
       name = COALESCE(w.name, EXCLUDED.name),
-      source = CASE WHEN EXCLUDED.source = 'kol' THEN 'kol' ELSE w.source END,
+      source = CASE WHEN EXCLUDED.source = 'kol' OR w.source = 'kol' THEN 'kol'
+        WHEN EXCLUDED.source = 'smart' OR w.source = 'smart' THEN 'smart' ELSE w.source END,
+      labels = ARRAY(SELECT DISTINCT unnest(w.labels || EXCLUDED.labels)),
       last_seen = now(),
       seen_mints = (SELECT ARRAY(SELECT DISTINCT unnest(w.seen_mints || EXCLUDED.seen_mints) LIMIT 200)),
       seen_token_count = (SELECT count(DISTINCT m)::int FROM unnest(w.seen_mints || EXCLUDED.seen_mints) m)`);
   return byAddr.size;
 }
 
-function fromLists(mint: string, smart: TaggedWallet[], kol: TaggedWallet[]): Seen[] {
-  return [
-    ...smart.map((w) => ({ address: w.address, name: w.name, source: "smart" as const, mint })),
-    ...kol.map((w) => ({ address: w.address, name: w.name, source: "kol" as const, mint })),
-  ];
+function fromLists(mint: string, smart: TaggedWallet[], kol: TaggedWallet[], bc: TaggedWallet[] = []): Seen[] {
+  const map = (list: TaggedWallet[], source: Label): Seen[] => list.map((w) => ({ address: w.address, name: w.name, source, mint, bc: source === "bc" || w.bc === true }));
+  return [...map(smart, "smart"), ...map(kol, "kol"), ...map(bc, "bc")];
+}
+
+const BC_KEY = (mint: string) => `bcwallets:${mint}`;
+
+/** One extra holder pull per token: GMGN's bluechip_owner tag. Cached in gmgn_state. */
+async function pullBc(db: AppDb, key: string, mint: string): Promise<TaggedWallet[] | null> {
+  try {
+    const data = await gmgnGet(db, key, "/v1/market/token_top_holders", {
+      chain: "sol", address: mint, tag: "bluechip_owner", order_by: "amount_percentage", direction: "desc", limit: "50",
+    });
+    const list = parseWalletList(data).map((w) => ({ ...w, bc: true }));
+    await setState(db, BC_KEY(mint), JSON.stringify({ bc: list, fetchedAt: new Date().toISOString() }));
+    return list;
+  } catch (error) {
+    if (error instanceof GmgnError && error.status === 429 && error.resetAt) {
+      await setState(db, "paused_until", String(Math.max(error.resetAt, Date.now() + 5_000))).catch(() => undefined);
+    }
+    return null;
+  }
 }
 
 type Period = { winrate: number | null; profit: number | null; pnl: number | null; buys: number | null; sells: number | null; tokens: number | null; hold: number | null; name: string | null; twitter: string | null; tags: string[] };
@@ -126,12 +150,13 @@ async function stats(db: AppDb, key: string, address: string, period: "7d" | "30
 async function scan(db: AppDb, key: string, started: number, out: ScanOut) {
 
   // 1) Free: every cached token-wallet list.
-  const cached = asRows<{ k: string; v: string }>(await db.execute(sql`SELECT k, v FROM gmgn_state WHERE k LIKE 'wallets:%'`));
+  const cached = asRows<{ k: string; v: string }>(await db.execute(sql`SELECT k, v FROM gmgn_state WHERE k LIKE 'wallets:%' OR k LIKE 'bcwallets:%'`));
   const seen: Seen[] = [];
   for (const row of cached) {
     try {
-      const parsed = JSON.parse(row.v) as { smart?: TaggedWallet[]; kol?: TaggedWallet[] };
-      seen.push(...fromLists(row.k.slice(8), parsed.smart ?? [], parsed.kol ?? []));
+      const parsed = JSON.parse(row.v) as { smart?: TaggedWallet[]; kol?: TaggedWallet[]; bc?: TaggedWallet[] };
+      const mint = row.k.slice(row.k.indexOf(":") + 1);
+      seen.push(...fromLists(mint, parsed.smart ?? [], parsed.kol ?? [], (parsed.bc ?? []).map((w) => ({ ...w, bc: true }))));
       out.cachedLists++;
     } catch { /* skip */ }
   }
@@ -140,19 +165,24 @@ async function scan(db: AppDb, key: string, started: number, out: ScanOut) {
   const cands = asRows<{ mint: string }>(await db.execute(sql`
     SELECT t.mint FROM tokens t
     LEFT JOIN gmgn_state s ON s.k = 'wscan:' || t.mint
+    LEFT JOIN gmgn_state b ON b.k = 'bcwallets:' || t.mint
     WHERE t.gmgn IS NOT NULL AND t.gmgn_at > now() - interval '6 hours'
-      AND COALESCE((t.gmgn->>'smartDegen')::numeric, 0) + COALESCE((t.gmgn->>'renowned')::numeric, 0) > 0
-      AND (s.updated_at IS NULL OR s.updated_at < now() - make_interval(secs => ${RESCAN_TOKEN_MS / 1000}))
+      AND (s.updated_at IS NULL OR b.k IS NULL OR s.updated_at < now() - make_interval(secs => ${RESCAN_TOKEN_MS / 1000}))
     ORDER BY COALESCE((t.gmgn->>'smartDegen')::numeric, 0) + 2 * COALESCE((t.gmgn->>'renowned')::numeric, 0) DESC, t.gmgn_at DESC
     LIMIT ${TOKENS_PER_RUN}`));
   for (const { mint } of cands) {
-    if (Date.now() - started > 60_000 || (await paused(db)) || (await budgetLeft(db)) < 2) break;
+    if (Date.now() - started > 75_000 || (await paused(db)) || (await budgetLeft(db)) < 2) break;
     const lists = await getTokenWallets(db, mint);
-    if (!lists.cached) out.gmgnCalls += 2;
+    if (!lists.cached) { out.gmgnCalls += 2; await sleep(HOLDER_GAP_MS); }
+    let bc: TaggedWallet[] = [];
+    if (!(await paused(db)) && (await budgetLeft(db)) >= 1) {
+      bc = (await pullBc(db, key, mint)) ?? [];
+      out.gmgnCalls++;
+    }
     await setState(db, `wscan:${mint}`, String(Date.now()));
-    seen.push(...fromLists(mint, lists.smart, lists.kol));
+    seen.push(...fromLists(mint, lists.smart, lists.kol, bc));
     out.freshTokens++;
-    await sleep(1_100);
+    await sleep(HOLDER_GAP_MS);
   }
   out.walletsSeen = await upsertSeen(db, seen);
 
@@ -185,6 +215,9 @@ async function scan(db: AppDb, key: string, started: number, out: ScanOut) {
         name = COALESCE(${name}, name), twitter = COALESCE(${twitter}, twitter),
         tags = CASE WHEN cardinality(${tags}) > 0 THEN ${tags} ELSE tags END,
         source = CASE WHEN 'kol' = ANY(${tags}) OR 'renowned' = ANY(${tags}) THEN 'kol' ELSE source END,
+        labels = ARRAY(SELECT DISTINCT unnest(labels || CASE WHEN 'kol' = ANY(${tags}) OR 'renowned' = ANY(${tags}) THEN ARRAY['kol'] ELSE ARRAY[]::text[] END
+          || CASE WHEN 'smart_degen' = ANY(${tags}) THEN ARRAY['smart'] ELSE ARRAY[]::text[] END
+          || CASE WHEN 'bluechip_owner' = ANY(${tags}) THEN ARRAY['bc'] ELSE ARRAY[]::text[] END)),
         winrate_7d = ${d7.winrate}, profit_7d = ${d7.profit}, pnl_7d = ${d7.pnl}, buys_7d = ${d7.buys}, sells_7d = ${d7.sells}, tokens_7d = ${d7.tokens}, hold_7d = ${d7.hold},
         winrate_30d = ${d30.winrate}, profit_30d = ${d30.profit}, pnl_30d = ${d30.pnl}, buys_30d = ${d30.buys}, sells_30d = ${d30.sells}, tokens_30d = ${d30.tokens}, hold_30d = ${d30.hold},
         stats_updated_at = now(), stats_error = NULL
@@ -206,7 +239,7 @@ async function scan(db: AppDb, key: string, started: number, out: ScanOut) {
 }
 
 export type WalletRow = {
-  address: string; name: string | null; twitter: string | null; tags: string[]; source: string;
+  address: string; name: string | null; twitter: string | null; tags: string[]; source: string; labels: string[];
   seenTokens: number; lastSeen: string;
   wr7: number | null; wr30: number | null; profit7: number | null; profit30: number | null;
   pnl7: number | null; pnl30: number | null; tokens7: number | null; tokens30: number | null;
@@ -221,6 +254,7 @@ export async function listWallets(db: AppDb) {
   const wallets: WalletRow[] = rows.map((r) => ({
     address: String(r.address), name: (r.name as string) ?? null, twitter: (r.twitter as string) ?? null,
     tags: Array.isArray(r.tags) ? (r.tags as string[]) : [], source: String(r.source),
+    labels: Array.isArray(r.labels) && r.labels.length ? (r.labels as string[]) : [String(r.source)],
     seenTokens: Number(r.seen_token_count) || 0, lastSeen: iso(r.last_seen) ?? "",
     wr7: num(r.winrate_7d), wr30: num(r.winrate_30d), profit7: num(r.profit_7d), profit30: num(r.profit_30d),
     pnl7: num(r.pnl_7d), pnl30: num(r.pnl_30d), tokens7: int(r.tokens_7d), tokens30: int(r.tokens_30d),

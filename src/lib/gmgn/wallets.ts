@@ -22,6 +22,8 @@ export type TaggedWallet = {
   address: string;
   name: string | null;
   winRate: number | null;
+  /** GMGN tagged this holder bluechip_owner. */
+  bc?: boolean;
 };
 
 export type WalletLists = {
@@ -48,7 +50,8 @@ export function parseWalletList(data: unknown): TaggedWallet[] {
     if (!address || !isSolanaAddress(address) || seen.has(address)) continue;
     seen.add(address);
     const name = typeof row.name === "string" && row.name.trim() ? row.name.trim() : null;
-    out.push({ address, name, winRate: null });
+    const tags = [row.tags, row.maker_token_tags].flatMap((t) => (Array.isArray(t) ? t : []));
+    out.push({ address, name, winRate: null, ...(tags.includes("bluechip_owner") ? { bc: true } : {}) });
   }
   return out;
 }
@@ -64,6 +67,7 @@ function asWallets(value: unknown): TaggedWallet[] {
       address,
       name: typeof row.name === "string" && row.name.trim() ? row.name.trim() : null,
       winRate: null,
+      ...(row.bc === true ? { bc: true } : {}),
     }];
   });
 }

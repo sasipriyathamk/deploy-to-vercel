@@ -29,6 +29,8 @@ const ago = (iso: string | null) => {
 const tone = (v: number | null, good = 0.5, ok = 0.4) => (v == null ? "" : v >= good ? "pos" : v >= ok ? "mid" : "neg");
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 const gmgn = (a: string) => `https://gmgn.ai/sol/address/${a}`;
+const labelsOf = (w: WalletRow) => (w.labels?.length ? w.labels : [w.source]);
+const LABEL_TITLE = { smart: "GMGN smart money (smart_degen)", kol: "GMGN KOL (renowned)", bc: "GMGN blue-chip owner (bluechip_owner)" } as const;
 
 export function WalletBoard() {
   const [data, setData] = useState<Data | null>(null);
@@ -38,7 +40,7 @@ export function WalletBoard() {
   const [minWr, setMinWr] = useState(0);
   const [minTokens, setMinTokens] = useState(20);
   const [profitable, setProfitable] = useState(false);
-  const [kind, setKind] = useState<"all" | "smart" | "kol">("all");
+  const [kind, setKind] = useState<"all" | "smart" | "kol" | "bc">("all");
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "wr30", dir: -1 });
   const [copied, setCopied] = useState<string | null>(null);
 
@@ -72,7 +74,7 @@ export function WalletBoard() {
       if (wr < minWr / 100) return false;
       if ((tk ?? 0) < minTokens) return false;
       if (profitable && !((pr ?? 0) > 0)) return false;
-      if (kind !== "all" && w.source !== kind) return false;
+      if (kind !== "all" && !labelsOf(w).includes(kind)) return false;
       return true;
     });
     const val = (w: WalletRow): number | string | null => {
@@ -112,7 +114,9 @@ export function WalletBoard() {
     <div>
       <div className="k-sym">
         <b>{w.name ?? (w.twitter ? `@${w.twitter}` : "Unnamed")}</b>
-        <span className={`k-tag ${w.source === "kol" ? "warn" : "good"}`}>{w.source === "kol" ? "KOL" : "SM"}</span>
+        {(["smart", "kol", "bc"] as const).filter((l) => labelsOf(w).includes(l)).map((l) => (
+          <span key={l} className={`k-tag k-lab-${l}`} title={LABEL_TITLE[l]}>{l === "smart" ? "SM" : l === "kol" ? "KOL" : "BC"}</span>
+        ))}
       </div>
       <div className="k-links">
         <span className="k-mono">{short(w.address)}</span>
@@ -133,7 +137,7 @@ export function WalletBoard() {
           <div className="k-brand"><a href="/">Keel</a> · Wallets</div>
           <h1>Smart wallet leaderboard</h1>
           <p className="k-sub">
-            Smart money and KOL wallets seen on Keel tokens, with GMGN 7D and 30D stats. Scanned hourly.
+            Smart money (SM), KOL and blue-chip owner (BC) wallets seen on Keel tokens, with GMGN 7D and 30D stats. Scanned hourly.
             {data && <> {data.total} wallets, {data.withStats} with stats{data.lastScan?.at ? `, last scan ${ago(data.lastScan.at)}` : ""}.</>}
           </p>
         </div>
@@ -159,8 +163,8 @@ export function WalletBoard() {
           ))}
         </div>
         <div className="k-seg" role="group" aria-label="Type">
-          {(["all", "smart", "kol"] as const).map((v) => (
-            <button key={v} aria-pressed={kind === v} onClick={() => setKind(v)}>{v === "all" ? "All" : v === "smart" ? "Smart" : "KOL"}</button>
+          {(["all", "smart", "kol", "bc"] as const).map((v) => (
+            <button key={v} aria-pressed={kind === v} onClick={() => setKind(v)}>{v === "all" ? "All" : v === "smart" ? "Smart" : v === "kol" ? "KOL" : "BC"}</button>
           ))}
         </div>
         <label className="k-sort">
