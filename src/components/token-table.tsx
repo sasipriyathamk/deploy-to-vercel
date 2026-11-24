@@ -58,6 +58,7 @@ export function TokenTable() {
         </div>
         <div style={{ display: "flex", gap: 6 }}>
         <a className="k-btn" href="/signals">Signals</a>
+        <a className="k-btn" href="/wallets">Wallets</a>
         <a className="k-btn" href="/wallet">Wallet</a>
         <button className="k-btn" disabled={loading} onClick={() => void load()} aria-label="Refresh">
           <RefreshCw size={15} className={loading ? "k-spin" : ""} />

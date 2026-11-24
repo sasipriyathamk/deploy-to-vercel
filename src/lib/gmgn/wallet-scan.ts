@@ -1,0 +1,201 @@
+import { sql } from "drizzle-orm";
+import type { AppDb } from "@/lib/db/index";
+import { asRows } from "@/lib/db/rows";
+import { countProviderCalls } from "@/lib/db/repo";
+import { GmgnError, HOURLY_CAP, getState, gmgnGet, setState } from "@/lib/gmgn/step";
+import { getTokenWallets, type TaggedWallet } from "@/lib/gmgn/wallets";
+
+/**
+ * Hourly smart-wallet scan. Collects SM/KOL addresses from cached and a few fresh token holder
+ * pulls, then refreshes 7d/30d GMGN wallet_stats for the stalest wallets. Leaves RESERVE calls of
+ * the shared hourly cap for token scoring; stops on the first 429.
+ */
+const TOKENS_PER_RUN = 6; // 2 calls each (smart + kol)
+const MAX_WALLETS_PER_RUN = 25; // 2 calls each (7d + 30d)
+const RESERVE = 45;
+const STATS_GAP_MS = 2_600; // wallet_stats is weight 3 of a 5-weight bucket
+const RESCAN_TOKEN_MS = 3 * 3_600_000;
+const STATS_TTL_H = 6;
+const DEADLINE_MS = 240_000;
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const num = (v: unknown): number | null => {
+  const n = typeof v === "string" ? Number(v) : typeof v === "number" ? v : NaN;
+  return Number.isFinite(n) ? n : null;
+};
+const int = (v: unknown) => { const n = num(v); return n == null ? null : Math.round(n); };
+
+type Seen = { address: string; name: string | null; source: "smart" | "kol"; mint: string };
+
+async function budgetLeft(db: AppDb): Promise<number> {
+  const used = await countProviderCalls(db, "gmgn", new Date(Date.now() - 3_600_000));
+  return HOURLY_CAP - RESERVE - used;
+}
+
+async function paused(db: AppDb): Promise<boolean> {
+  const until = Number(await getState(db, "paused_until"));
+  return Number.isFinite(until) && until > Date.now();
+}
+
+async function upsertSeen(db: AppDb, seen: Seen[]): Promise<number> {
+  if (!seen.length) return 0;
+  const byAddr = new Map<string, { address: string; name: string | null; source: string; mints: string[] }>();
+  for (const s of seen) {
+    const cur = byAddr.get(s.address) ?? { address: s.address, name: null, source: s.source, mints: [] };
+    if (s.name && !cur.name) cur.name = s.name;
+    if (s.source === "kol") cur.source = "kol";
+    if (!cur.mints.includes(s.mint)) cur.mints.push(s.mint);
+    byAddr.set(s.address, cur);
+  }
+  const rows = JSON.stringify([...byAddr.values()]);
+  await db.execute(sql`
+    INSERT INTO smart_wallets AS w (address, name, source, seen_mints, seen_token_count)
+    SELECT v.address, NULLIF(v.name, ''), v.source,
+      ARRAY(SELECT jsonb_array_elements_text(v.mints)), jsonb_array_length(v.mints)
+    FROM jsonb_to_recordset(${rows}::jsonb) AS v(address text, name text, source text, mints jsonb)
+    ON CONFLICT (address) DO UPDATE SET
+      name = COALESCE(w.name, EXCLUDED.name),
+      source = CASE WHEN EXCLUDED.source = 'kol' THEN 'kol' ELSE w.source END,
+      last_seen = now(),
+      seen_mints = (SELECT ARRAY(SELECT DISTINCT unnest(w.seen_mints || EXCLUDED.seen_mints) LIMIT 200)),
+      seen_token_count = (SELECT count(DISTINCT m)::int FROM unnest(w.seen_mints || EXCLUDED.seen_mints) m)`);
+  return byAddr.size;
+}
+
+function fromLists(mint: string, smart: TaggedWallet[], kol: TaggedWallet[]): Seen[] {
+  return [
+    ...smart.map((w) => ({ address: w.address, name: w.name, source: "smart" as const, mint })),
+    ...kol.map((w) => ({ address: w.address, name: w.name, source: "kol" as const, mint })),
+  ];
+}
+
+type Period = { winrate: number | null; profit: number | null; pnl: number | null; buys: number | null; sells: number | null; tokens: number | null; hold: number | null; name: string | null; twitter: string | null; tags: string[] };
+
+function parseStats(d: Record<string, unknown>): Period {
+  const p = (d.pnl_stat ?? {}) as Record<string, unknown>;
+  const c = (d.common ?? {}) as Record<string, unknown>;
+  const wr = num(p.winrate);
+  return {
+    winrate: wr == null ? null : wr,
+    profit: num(d.realized_profit),
+    pnl: num(d.realized_profit_pnl),
+    buys: int(d.buy),
+    sells: int(d.sell),
+    tokens: int(p.token_num),
+    hold: num(p.avg_holding_period),
+    name: typeof c.name === "string" && c.name.trim() ? c.name.trim() : null,
+    twitter: typeof c.twitter_username === "string" && c.twitter_username.trim() ? c.twitter_username.trim() : null,
+    tags: Array.isArray(c.tags) ? c.tags.filter((t): t is string => typeof t === "string" && !t.startsWith("gmgn")) : [],
+  };
+}
+
+export async function runWalletScan(db: AppDb) {
+  const started = Date.now();
+  const key = process.env.GMGN_API_KEY?.trim();
+  const out = { cachedLists: 0, freshTokens: 0, walletsSeen: 0, statsRefreshed: 0, statsFailed: 0, gmgnCalls: 0, note: "" as string };
+  if (!key) return { ...out, note: "no GMGN key" };
+
+  // 1) Free: every cached token-wallet list.
+  const cached = asRows<{ k: string; v: string }>(await db.execute(sql`SELECT k, v FROM gmgn_state WHERE k LIKE 'wallets:%'`));
+  const seen: Seen[] = [];
+  for (const row of cached) {
+    try {
+      const parsed = JSON.parse(row.v) as { smart?: TaggedWallet[]; kol?: TaggedWallet[] };
+      seen.push(...fromLists(row.k.slice(8), parsed.smart ?? [], parsed.kol ?? []));
+      out.cachedLists++;
+    } catch { /* skip */ }
+  }
+
+  // 2) A few fresh holder pulls on active tokens with the most SM/KOL, not scanned recently.
+  const cands = asRows<{ mint: string }>(await db.execute(sql`
+    SELECT t.mint FROM tokens t
+    LEFT JOIN gmgn_state s ON s.k = 'wscan:' || t.mint
+    WHERE t.gmgn IS NOT NULL AND t.gmgn_at > now() - interval '6 hours'
+      AND COALESCE((t.gmgn->>'smartDegen')::numeric, 0) + COALESCE((t.gmgn->>'renowned')::numeric, 0) > 0
+      AND (s.updated_at IS NULL OR s.updated_at < now() - make_interval(secs => ${RESCAN_TOKEN_MS / 1000}))
+    ORDER BY COALESCE((t.gmgn->>'smartDegen')::numeric, 0) + 2 * COALESCE((t.gmgn->>'renowned')::numeric, 0) DESC, t.gmgn_at DESC
+    LIMIT ${TOKENS_PER_RUN}`));
+  for (const { mint } of cands) {
+    if (Date.now() - started > 60_000 || (await paused(db)) || (await budgetLeft(db)) < 2) break;
+    const lists = await getTokenWallets(db, mint);
+    if (!lists.cached) out.gmgnCalls += 2;
+    await setState(db, `wscan:${mint}`, String(Date.now()));
+    seen.push(...fromLists(mint, lists.smart, lists.kol));
+    out.freshTokens++;
+    await sleep(1_100);
+  }
+  out.walletsSeen = await upsertSeen(db, seen);
+
+  // 3) Stats for never-checked or stalest wallets.
+  const left = await budgetLeft(db);
+  const n = Math.max(0, Math.min(MAX_WALLETS_PER_RUN, Math.floor(left / 2)));
+  if (n === 0) return { ...out, note: "no GMGN budget left for stats" };
+  const due = asRows<{ address: string }>(await db.execute(sql`
+    SELECT address FROM smart_wallets
+    WHERE stats_updated_at IS NULL OR stats_updated_at < now() - make_interval(hours => ${STATS_TTL_H})
+    ORDER BY stats_updated_at NULLS FIRST, last_seen DESC LIMIT ${n}`));
+  for (const { address } of due) {
+    if (Date.now() - started > DEADLINE_MS) { out.note = "deadline"; break; }
+    if (await paused(db)) { out.note = "paused (429)"; break; }
+    try {
+      const d7 = parseStats(await gmgnGet(db, key, "/v1/user/wallet_stats", { chain: "sol", wallet_address: address, period: "7d" }));
+      out.gmgnCalls++;
+      await sleep(STATS_GAP_MS);
+      const d30 = parseStats(await gmgnGet(db, key, "/v1/user/wallet_stats", { chain: "sol", wallet_address: address, period: "30d" }));
+      out.gmgnCalls++;
+      const name = d30.name ?? d7.name;
+      const twitter = d30.twitter ?? d7.twitter;
+      const tagList = [...new Set([...d30.tags, ...d7.tags])];
+      const tags = sql`ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(tagList)}::jsonb))`;
+      await db.execute(sql`UPDATE smart_wallets SET
+        name = COALESCE(${name}, name), twitter = COALESCE(${twitter}, twitter),
+        tags = CASE WHEN cardinality(${tags}) > 0 THEN ${tags} ELSE tags END,
+        source = CASE WHEN 'kol' = ANY(${tags}) OR 'renowned' = ANY(${tags}) THEN 'kol' ELSE source END,
+        winrate_7d = ${d7.winrate}, profit_7d = ${d7.profit}, pnl_7d = ${d7.pnl}, buys_7d = ${d7.buys}, sells_7d = ${d7.sells}, tokens_7d = ${d7.tokens}, hold_7d = ${d7.hold},
+        winrate_30d = ${d30.winrate}, profit_30d = ${d30.profit}, pnl_30d = ${d30.pnl}, buys_30d = ${d30.buys}, sells_30d = ${d30.sells}, tokens_30d = ${d30.tokens}, hold_30d = ${d30.hold},
+        stats_updated_at = now(), stats_error = NULL
+        WHERE address = ${address}`);
+      out.statsRefreshed++;
+    } catch (error) {
+      if (error instanceof GmgnError && error.status === 429) {
+        if (error.resetAt) await setState(db, "paused_until", String(Math.max(error.resetAt, Date.now() + 5_000))).catch(() => undefined);
+        out.note = "429, stopped";
+        break;
+      }
+      out.statsFailed++;
+      // Park failures for a full TTL so one bad wallet doesn't eat every run.
+      await db.execute(sql`UPDATE smart_wallets SET stats_updated_at = now(), stats_error = ${error instanceof Error ? error.message.slice(0, 80) : "error"} WHERE address = ${address}`);
+    }
+    await sleep(STATS_GAP_MS);
+  }
+  await setState(db, "wallet_scan_last", JSON.stringify({ at: new Date().toISOString(), ...out })).catch(() => undefined);
+  return out;
+}
+
+export type WalletRow = {
+  address: string; name: string | null; twitter: string | null; tags: string[]; source: string;
+  seenTokens: number; lastSeen: string;
+  wr7: number | null; wr30: number | null; profit7: number | null; profit30: number | null;
+  pnl7: number | null; pnl30: number | null; tokens7: number | null; tokens30: number | null;
+  hold7: number | null; hold30: number | null; buys30: number | null; sells30: number | null;
+  updatedAt: string | null;
+};
+
+export async function listWallets(db: AppDb) {
+  const rows = asRows<Record<string, unknown>>(await db.execute(sql`
+    SELECT * FROM smart_wallets ORDER BY winrate_30d DESC NULLS LAST LIMIT 2000`));
+  const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null);
+  const wallets: WalletRow[] = rows.map((r) => ({
+    address: String(r.address), name: (r.name as string) ?? null, twitter: (r.twitter as string) ?? null,
+    tags: Array.isArray(r.tags) ? (r.tags as string[]) : [], source: String(r.source),
+    seenTokens: Number(r.seen_token_count) || 0, lastSeen: iso(r.last_seen) ?? "",
+    wr7: num(r.winrate_7d), wr30: num(r.winrate_30d), profit7: num(r.profit_7d), profit30: num(r.profit_30d),
+    pnl7: num(r.pnl_7d), pnl30: num(r.pnl_30d), tokens7: int(r.tokens_7d), tokens30: int(r.tokens_30d),
+    hold7: num(r.hold_7d), hold30: num(r.hold_30d), buys30: int(r.buys_30d), sells30: int(r.sells_30d),
+    updatedAt: iso(r.stats_updated_at),
+  }));
+  const lastRaw = await getState(db, "wallet_scan_last");
+  let lastScan: unknown = null;
+  try { lastScan = lastRaw ? JSON.parse(lastRaw) : null; } catch { /* ignore */ }
+  return { wallets, total: wallets.length, withStats: wallets.filter((w) => w.updatedAt && w.wr30 != null).length, lastScan };
+}
