@@ -1055,13 +1055,14 @@ export async function runCron(db: AppDb, route: CronRoute) {
       const ntfy = await flushNtfyAlerts(db);
       return { route, heldLease: true, polled: null, queue, ntfy };
     }
-    const polled =
-      route === "poll" ? await pollWallets(db, 2, { deadline: started + QUEUE_RUN_BUDGET_MS }) : null;
+    // Poll is capped at 20s so a backfill can't starve the steps below.
+    const polled = route === "poll" ? await pollWallets(db, 2, { deadline: started + 20_000 }) : null;
+    // Additive, shadow-only GMGN fields + sub-scores. No-op without GMGN_API_KEY. Never throws.
+    // Runs before the queue drain: a full queue used to eat the whole budget so GMGN never ran.
+    const gmgn = route === "poll" ? await runGmgnStep(db, Math.max(started + 36_000, Date.now() + 14_000)) : null;
     const queue = await drainQueue(db, started);
     queue.heldLease = true;
     // Additive: lock/refresh Conf 80+ stats from tokens already in the DB. Never throws.
-    // Additive, shadow-only GMGN fields + sub-scores. No-op without GMGN_API_KEY. Never throws.
-    const gmgn = route === "poll" ? await runGmgnStep(db, started + 54_000) : null;
     const conf80 = route === "poll" || route === "gains" ? await runConf80Step(db) : null;
     // Additive, paper-only signals from data already in the DB. No external calls. Never throws.
     const signals = route === "poll" ? await runSignalsStep(db) : null;
