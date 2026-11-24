@@ -13,6 +13,7 @@ import {
   failJob,
   finishJob,
   gainRefreshMints,
+  heldPositionMints,
   getRawEvent,
   getToken,
   insertCheck,
@@ -1049,11 +1050,16 @@ export async function runCron(db: AppDb, route: CronRoute) {
     return { route, heldLease: false, polled: null, queue };
   }
   try {
+    // Prices first, before any queue work can eat the budget: held paper positions every run
+    // (one batched DexScreener call), the whole watch list on the gains route. Then mark the
+    // paper portfolio from those fresh prices so gain/drawdown/stops/take-profits can fire.
+    const prices = await refreshPricesFirst(db, route, started);
+    const marked = route === "poll" ? null : await runSignalsStep(db);
     if (route === "recheck") {
       const queue = await runRecheck(db, started);
       queue.heldLease = true;
       const ntfy = await flushNtfyAlerts(db);
-      return { route, heldLease: true, polled: null, queue, ntfy };
+      return { route, heldLease: true, polled: null, prices, signals: marked, queue, ntfy };
     }
     // Poll is capped at 20s so a backfill can't starve the steps below.
     const polled = route === "poll" ? await pollWallets(db, 2, { deadline: started + 20_000 }) : null;
@@ -1067,10 +1073,29 @@ export async function runCron(db: AppDb, route: CronRoute) {
     // Additive, paper-only signals from data already in the DB. No external calls. Never throws.
     const signals = route === "poll" ? await runSignalsStep(db) : null;
     const ntfy = await flushNtfyAlerts(db);
-    return { route, heldLease: true, polled, queue, gmgn, conf80, signals, ntfy };
+    return { route, heldLease: true, prices, polled, queue, gmgn, conf80, signals: signals ?? marked, ntfy };
   } finally {
     await releaseDrainLease(db, holder);
     await markPipelineRun(db, route, "finish");
+  }
+}
+
+async function refreshPricesFirst(db: AppDb, route: CronRoute, started: number): Promise<{ held: number; updated: number } | null> {
+  if (route === "archive") return null;
+  try {
+    if (route === "gains") {
+      // Whole watch list (held first), ~10 batched Dex calls; leaves the rest of the run for the queue.
+      const held = (await heldPositionMints(db)).length;
+      const r = await refreshGains(db, { limit: 450, deadline: started + 32_000, reserveMs: 4_000 });
+      return { held, updated: r.updated };
+    }
+    const mints = await heldPositionMints(db);
+    if (!mints.length) return { held: 0, updated: 0 };
+    const r = await refreshGains(db, { mints, deadline: Date.now() + 12_000, reserveMs: 4_000 });
+    return { held: mints.length, updated: r.updated };
+  } catch (error) {
+    console.warn(`[keel] price refresh failed ${error instanceof Error ? error.message.slice(0, 120) : "error"}`);
+    return { held: 0, updated: 0 };
   }
 }
 
@@ -1125,14 +1150,15 @@ export async function applyRefresh(db: AppDb, mint: string, snap: MarketSnapshot
 
 export async function refreshGains(
   db: AppDb,
-  options?: { limit?: number; deadline?: number },
+  options?: { limit?: number; deadline?: number; mints?: string[]; reserveMs?: number },
 ): Promise<{ updated: number; error?: string }> {
   // Reserve time for the provider's inline wait + 8s request timeout and writes.
   const deadline = options?.deadline ?? Date.now() + 30_000;
-  const canFetch = () => Date.now() + 12_000 < deadline;
+  const reserve = options?.reserveMs ?? 12_000;
+  const canFetch = () => Date.now() + reserve < deadline;
   if (!canFetch()) return { updated: 0 };
   // Select once: an unsuccessful oldest token must not monopolise this run.
-  const mints = await gainRefreshMints(db, options?.limit ?? 200);
+  const mints = options?.mints ?? (await gainRefreshMints(db, options?.limit ?? 200));
   let updated = 0;
   let jupiterAvailable = true;
   for (let index = 0; index < mints.length && canFetch(); index += 30) {

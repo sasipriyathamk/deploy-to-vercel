@@ -818,10 +818,20 @@ export async function watchingFreshness(db: AppDb) {
   };
 }
 
+/** Mints the paper portfolio holds (open/partial) or watches for re-entry (closed < 24h). */
+export async function heldPositionMints(db: AppDb): Promise<string[]> {
+  const result = await db.execute(sql`SELECT mint FROM keel_positions
+    WHERE status <> 'closed' OR exit_at > now() - interval '24 hours'
+    ORDER BY (status <> 'closed') DESC, updated_at ASC LIMIT 60`);
+  return asRows<{ mint: string }>(result).map((row) => row.mint);
+}
+
+/** Held paper positions first (any token status), then the stalest watching tokens. */
 export async function gainRefreshMints(db: AppDb, limit: number): Promise<string[]> {
-  const result = await db.execute(sql`SELECT mint FROM tokens
-    WHERE status = 'watching'
-    ORDER BY last_checked_at ASC NULLS FIRST, score DESC, mint ASC
+  const result = await db.execute(sql`SELECT t.mint FROM tokens t
+    LEFT JOIN keel_positions p ON p.mint = t.mint AND (p.status <> 'closed' OR p.exit_at > now() - interval '24 hours')
+    WHERE t.status = 'watching' OR p.mint IS NOT NULL
+    ORDER BY (p.mint IS NOT NULL) DESC, t.last_checked_at ASC NULLS FIRST, t.score DESC, t.mint ASC
     LIMIT ${limit}`);
   return asRows<{ mint: string }>(result).map((row) => row.mint);
 }
