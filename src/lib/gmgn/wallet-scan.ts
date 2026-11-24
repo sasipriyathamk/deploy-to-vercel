@@ -94,6 +94,34 @@ export async function runWalletScan(db: AppDb) {
   const key = process.env.GMGN_API_KEY?.trim();
   const out = { cachedLists: 0, freshTokens: 0, walletsSeen: 0, statsRefreshed: 0, statsFailed: 0, gmgnCalls: 0, note: "" as string };
   if (!key) return { ...out, note: "no GMGN key" };
+  // One scan at a time: overlapping runs share GMGN's tiny weight bucket and trip 429s.
+  const lock = Number(await getState(db, "wallet_scan_lock"));
+  if (Number.isFinite(lock) && Date.now() - lock < 290_000) return { ...out, note: "another scan is running" };
+  await setState(db, "wallet_scan_lock", String(Date.now()));
+  try {
+    return await scan(db, key, started, out);
+  } finally {
+    await setState(db, "wallet_scan_lock", "0").catch(() => undefined);
+  }
+}
+
+type ScanOut = { cachedLists: number; freshTokens: number; walletsSeen: number; statsRefreshed: number; statsFailed: number; gmgnCalls: number; note: string };
+
+/** wallet_stats with one patient retry when GMGN's bucket resets within ~20s. */
+async function stats(db: AppDb, key: string, address: string, period: "7d" | "30d"): Promise<Record<string, unknown>> {
+  const q = { chain: "sol", wallet_address: address, period };
+  try {
+    return await gmgnGet(db, key, "/v1/user/wallet_stats", q);
+  } catch (error) {
+    if (!(error instanceof GmgnError && error.status === 429)) throw error;
+    const wait = (error.resetAt ?? Date.now() + 5_000) - Date.now();
+    if (wait > 20_000) throw error;
+    await sleep(Math.max(wait, 3_000) + 500);
+    return gmgnGet(db, key, "/v1/user/wallet_stats", q);
+  }
+}
+
+async function scan(db: AppDb, key: string, started: number, out: ScanOut) {
 
   // 1) Free: every cached token-wallet list.
   const cached = asRows<{ k: string; v: string }>(await db.execute(sql`SELECT k, v FROM gmgn_state WHERE k LIKE 'wallets:%'`));
@@ -136,12 +164,16 @@ export async function runWalletScan(db: AppDb) {
     ORDER BY stats_updated_at NULLS FIRST, last_seen DESC LIMIT ${n}`));
   for (const { address } of due) {
     if (Date.now() - started > DEADLINE_MS) { out.note = "deadline"; break; }
-    if (await paused(db)) { out.note = "paused (429)"; break; }
+    const until = Number(await getState(db, "paused_until"));
+    if (Number.isFinite(until) && until > Date.now()) {
+      if (until - Date.now() > 20_000) { out.note = "paused (429)"; break; }
+      await sleep(until - Date.now() + 500);
+    }
     try {
-      const d7 = parseStats(await gmgnGet(db, key, "/v1/user/wallet_stats", { chain: "sol", wallet_address: address, period: "7d" }));
+      const d7 = parseStats(await stats(db, key, address, "7d"));
       out.gmgnCalls++;
       await sleep(STATS_GAP_MS);
-      const d30 = parseStats(await gmgnGet(db, key, "/v1/user/wallet_stats", { chain: "sol", wallet_address: address, period: "30d" }));
+      const d30 = parseStats(await stats(db, key, address, "30d"));
       out.gmgnCalls++;
       const name = d30.name ?? d7.name;
       const twitter = d30.twitter ?? d7.twitter;
