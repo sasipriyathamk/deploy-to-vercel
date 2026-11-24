@@ -500,9 +500,9 @@ export async function lookupPublicMetadata(db: AppDb, mint: string): Promise<Pub
   const hit = await cached<PublicTokenMeta>(db, `meta:${mint}`, 10 * 60_000);
   if (hit) return hit;
   const pump = parsePumpCoin(await softJson(db, "pump", `https://frontend-api-v3.pump.fun/coins/${encodeURIComponent(mint)}`));
-  const gmgn = parseGmgnToken(
-    await softJson(db, "gmgn", `https://gmgn.ai/defi/quotation/v1/tokens/sol/${encodeURIComponent(mint)}`),
-  );
+  // gmgn.ai's public web endpoint 403s every request from Vercel and was eating the
+  // 140/hr openapi budget (same "gmgn" counter). GMGN data comes from the openapi step instead.
+  const gmgn = parseGmgnToken(null);
   const merged = mergeMeta(pump, gmgn);
   if (!merged) return null;
   const stamped = { ...merged, observedAt: new Date().toISOString() };

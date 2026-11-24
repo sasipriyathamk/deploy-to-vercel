@@ -154,7 +154,12 @@ export async function getTokenWallets(db: AppDb, mint: string): Promise<WalletLi
     limit: String(WALLET_LIST_LIMIT),
   });
 
-  const [smartRes, kolRes] = await Promise.allSettled([query("smart_degen"), query("renowned")]);
+  // Sequential with a short gap: two parallel calls tripped GMGN's per-second limit.
+  const settle = <T,>(p: Promise<T>): Promise<PromiseSettledResult<T>> =>
+    p.then((value) => ({ status: "fulfilled" as const, value }), (reason) => ({ status: "rejected" as const, reason }));
+  const smartRes = await settle(query("smart_degen"));
+  await new Promise((resolve) => setTimeout(resolve, 1_100));
+  const kolRes = await settle(query("renowned"));
   const notes: string[] = [];
   let smart = cached ? asWallets(cached.smart) : [];
   let kol = cached ? asWallets(cached.kol) : [];
@@ -173,7 +178,10 @@ export async function getTokenWallets(db: AppDb, mint: string): Promise<WalletLi
 
   const fetchedOk = smartRes.status === "fulfilled" || kolRes.status === "fulfilled";
   let fetchedAt = cached?.fetched_at ? new Date(cached.fetched_at as string) : null;
-  if (fetchedOk) fetchedAt = await writeCache(db, mint, smart, kol);
+  // Only cache a complete pull, so a rate-limited half doesn't stick for 15 minutes.
+  const fetchedAll = smartRes.status === "fulfilled" && kolRes.status === "fulfilled";
+  if (fetchedAll) fetchedAt = await writeCache(db, mint, smart, kol);
+  else if (fetchedOk) fetchedAt = new Date();
 
   return {
     mint,
