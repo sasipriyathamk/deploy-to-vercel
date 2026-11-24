@@ -99,7 +99,9 @@ export async function runWalletScan(db: AppDb) {
   if (Number.isFinite(lock) && Date.now() - lock < 290_000) return { ...out, note: "another scan is running" };
   await setState(db, "wallet_scan_lock", String(Date.now()));
   try {
-    return await scan(db, key, started, out);
+    const res = await scan(db, key, started, out);
+    await setState(db, "wallet_scan_last", JSON.stringify({ at: new Date().toISOString(), ...res })).catch(() => undefined);
+    return res;
   } finally {
     await setState(db, "wallet_scan_lock", "0").catch(() => undefined);
   }
@@ -200,7 +202,6 @@ async function scan(db: AppDb, key: string, started: number, out: ScanOut) {
     }
     await sleep(STATS_GAP_MS);
   }
-  await setState(db, "wallet_scan_last", JSON.stringify({ at: new Date().toISOString(), ...out })).catch(() => undefined);
   return out;
 }
 
