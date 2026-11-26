@@ -158,9 +158,9 @@ body { margin: 0; -webkit-font-smoothing: antialiased; }
 .k-token-txt { min-width: 0; }
 
 @media (max-width: 900px) {
-  .k-main { padding: 10px 10px 32px; }
-  .k-head { flex-direction: column; align-items: stretch; }
-  .k-head h1 { font-size: 1.2rem; margin-right: 0; }
+  .k-main { padding: 8px 10px 32px; }
+  .k-head { flex-direction: column; align-items: stretch; margin: 4px 0 10px; }
+  .k-head h1 { font-size: 1.15rem; margin: 0 0 2px; }
   .k-sub { max-width: none; }
   .k-nav { width: 100%; }
   .k-btn { min-height: 44px; padding: 10px 12px; }
@@ -277,7 +277,10 @@ body { margin: 0; -webkit-font-smoothing: antialiased; }
 .k-ov-grid dd { margin: 2px 0 0; font-size: 0.92rem; font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .k-ov-arch { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 @media (max-width: 900px) {
-  .k-ov-grid { grid-template-columns: 1fr 1fr; }
+  .k-overview { padding: 10px 12px 11px; margin-bottom: 10px; }
+  .k-overview h2 { font-size: 1.15rem; }
+  .k-lookup { margin-bottom: 10px; }
+  .k-ov-grid { grid-template-columns: 1fr 1fr; margin: 8px 0 8px; }
   .k-mcstrip { padding: 8px; gap: 4px; }
   .k-mcstrip b { font-size: 0.78rem; }
   .k-wfilters { gap: 8px; }

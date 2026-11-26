@@ -56,7 +56,7 @@ export function TokenTable() {
         <div>
           <div className="k-brand">Keel</div>
           <h1>Tracked tokens</h1>
-          <p className="k-sub">Every scored token. Conf80 entry locks the first time confidence goes above 80 and never changes. Read-only stats, no trades.</p>
+          <p className="k-sub">Conf80 locks the first time confidence goes above 80. Read-only, no trades.</p>
         </div>
         <AppNav current="tokens">
         <button className="k-btn" disabled={loading} onClick={() => void load()} aria-label="Refresh">
