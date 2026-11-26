@@ -221,7 +221,7 @@ type FilterState = {
 };
 
 function defaultFilterState(): FilterState {
-  return { query: "", conf: { min: "", max: "" }, mc: { min: "", max: "" }, dd: { min: "", max: "" }, labels: {}, band: null, status: "all", sort: { key: "confidence", dir: "desc" } };
+  return { query: "", conf: { min: "", max: "" }, mc: { min: "", max: "" }, dd: { min: "", max: "" }, labels: { locked: "only" }, band: null, status: "all", sort: { key: "confidence", dir: "desc" } };
 }
 
 function readFilterState(): FilterState {
@@ -240,10 +240,17 @@ function readFilterState(): FilterState {
   if (sort && sort in SORT_LABEL) d.sort.key = sort as SortKey;
   const dir = p.get("dir");
   if (dir === "asc" || dir === "desc") d.sort.dir = dir;
-  for (const k of (p.get("only") ?? "").split(",")) {
-    if ((LABEL_KEYS as readonly string[]).includes(k)) d.labels[k as LabelKey] = "only";
+  const onlyRaw = p.get("only");
+  const hideRaw = p.get("hide");
+  const view = p.get("view");
+  if (view === "all" && onlyRaw == null) d.labels = {};
+  if (onlyRaw != null) {
+    d.labels = {};
+    for (const k of onlyRaw.split(",")) {
+      if ((LABEL_KEYS as readonly string[]).includes(k)) d.labels[k as LabelKey] = "only";
+    }
   }
-  for (const k of (p.get("hide") ?? "").split(",")) {
+  for (const k of (hideRaw ?? "").split(",")) {
     if ((LABEL_KEYS as readonly string[]).includes(k)) d.labels[k as LabelKey] = "hide";
   }
   return d;
@@ -266,6 +273,7 @@ function writeFilterUrl(s: FilterState) {
   const only = (Object.keys(s.labels) as LabelKey[]).filter((k) => s.labels[k] === "only");
   const hide = (Object.keys(s.labels) as LabelKey[]).filter((k) => s.labels[k] === "hide");
   if (only.length) p.set("only", only.join(","));
+  else p.set("view", "all");
   if (hide.length) p.set("hide", hide.join(","));
   const qs = p.toString();
   const next = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
@@ -291,7 +299,7 @@ function Content({ d }: { d: TableData }) {
   const [conf, setConf] = useState<RangeText>({ min: "", max: "" });
   const [mc, setMc] = useState<RangeText>({ min: "", max: "" });
   const [dd, setDd] = useState<RangeText>({ min: "", max: "" });
-  const [labels, setLabels] = useState<LabelState>({});
+  const [labels, setLabels] = useState<LabelState>({ locked: "only" });
   const [band, setBand] = useState<McapBand | null>(null);
   const [status, setStatus] = useState<StatusFilter>("all");
   const [sort, setSort] = useState<{ key: SortKey; dir: "asc" | "desc" }>({ key: "confidence", dir: "desc" });
@@ -340,16 +348,19 @@ function Content({ d }: { d: TableData }) {
     const order: (undefined | "only" | "hide")[] = good ? [undefined, "only", "hide"] : [undefined, "hide", "only"];
     setLabels((s) => ({ ...s, [k]: order[(order.indexOf(s[k]) + 1) % 3] }));
   };
-  const reset = () => { setQuery(""); setConf({ min: "", max: "" }); setMc({ min: "", max: "" }); setDd({ min: "", max: "" }); setLabels({}); setBand(null); setStatus("all"); };
+  const reset = () => { setQuery(""); setConf({ min: "", max: "" }); setMc({ min: "", max: "" }); setDd({ min: "", max: "" }); setLabels({ locked: "only" }); setBand(null); setStatus("all"); };
   const clickSort = (k: SortKey) => setSort((s) => (s.key === k ? { key: k, dir: s.dir === "desc" ? "asc" : "desc" } : { key: k, dir: "desc" }));
   const s = d.stats;
   const hit2x = s.hits.find((h) => h.label === "2x");
+  const lockedView = labels.locked === "only";
 
   return (
     <>
       <section className="k-stats">
         <Stat label="Tracked (scored)" value={String(d.rows.length)} />
-        <Stat label="Conf80 locks" value={String(s.count)} />
+        <button type="button" className={`k-stat k-stat-btn${lockedView ? " on" : ""}`} aria-pressed={lockedView} onClick={() => setLabels((cur) => ({ ...cur, locked: "only" }))}>
+          <span>Conf80 locks</span><b>{s.count}</b>
+        </button>
         <Stat label="Locks in profit" value={`${s.inProfit} · ${s.inProfitPct.toFixed(0)}%`} />
         {hit2x && <Stat label="Locks hit 2x" value={`${hit2x.count} · ${hit2x.pct.toFixed(0)}%`} />}
         <Stat label="Lock median now / peak" value={`${signedPct(s.now.median)} / ${signedPct(s.peak.median)}`} />
@@ -359,6 +370,14 @@ function Content({ d }: { d: TableData }) {
       </section>
 
       <section className="k-filters">
+        <div className="k-seg k-view" role="group" aria-label="Token view">
+          <button type="button" aria-pressed={lockedView} onClick={() => setLabels((cur) => ({ ...cur, locked: "only" }))}>
+            Conf80 locked ({s.count})
+          </button>
+          <button type="button" aria-pressed={!lockedView} onClick={() => setLabels((cur) => { const next = { ...cur }; delete next.locked; return next; })}>
+            All tokens ({d.rows.length})
+          </button>
+        </div>
         <div className="k-frow">
           <label className="k-search">
             <Search size={14} />
@@ -381,7 +400,7 @@ function Content({ d }: { d: TableData }) {
               aria-pressed={confR.min === 80 && confR.max == null}
               onClick={() => setConf((c) => (c.min === "80" && !c.max ? { min: "", max: "" } : { min: "80", max: "" }))}
             >
-              Conf ≥ 80
+              Conf ≥ 80 now
             </button>
           </div>
           <div className="k-chips k-bands" role="group" aria-label="Market cap band">
@@ -400,7 +419,7 @@ function Content({ d }: { d: TableData }) {
           </div>
         </div>
         <div className="k-frow k-meta">
-          <span className="k-dim">Showing {rows.length} of {d.rows.length}{confR.min == null && confR.max == null ? "" : ` · conf ${confR.min ?? "0"}–${confR.max ?? "∞"}`}{status !== "all" ? ` · ${status}` : ""}{band ? ` · ${MCAP_BANDS.find((b) => b.key === band)?.label}` : ""} · max MC $50M</span>
+          <span className="k-dim">Showing {rows.length} of {d.rows.length}{lockedView ? " · Conf80 locked" : " · all tokens"}{confR.min == null && confR.max == null ? "" : ` · conf now ${confR.min ?? "0"}–${confR.max ?? "∞"}`}{status !== "all" ? ` · ${status}` : ""}{band ? ` · ${MCAP_BANDS.find((b) => b.key === band)?.label}` : ""} · max MC $50M</span>
           <div className="k-frow-r">
             <label className="k-sort k-only-m">
               <select value={sort.key} onChange={(e) => setSort({ key: e.target.value as SortKey, dir: "desc" })} aria-label="Sort by">
@@ -416,7 +435,7 @@ function Content({ d }: { d: TableData }) {
       </section>
 
       {rows.length === 0 ? (
-        <div className="k-empty">No tokens match these filters.</div>
+        <div className="k-empty">{lockedView ? "No Conf80 locked tokens yet. Tap All tokens to see everything being tracked." : "No tokens match these filters."}</div>
       ) : (
         <>
           <div className="k-table-wrap">

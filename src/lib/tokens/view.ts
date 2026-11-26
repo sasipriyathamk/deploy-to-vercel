@@ -156,7 +156,7 @@ export const DEFAULT_FILTERS: Filters = {
   confidence: { min: null, max: null },
   band: null,
   status: "all",
-  only: [],
+  only: ["locked"],
   hide: [],
 };
 

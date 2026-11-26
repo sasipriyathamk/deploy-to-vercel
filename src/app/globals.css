@@ -47,6 +47,10 @@ body { margin: 0; -webkit-font-smoothing: antialiased; }
 .k-seg { display: inline-flex; background: var(--chip); border-radius: 10px; padding: 3px; }
 .k-seg button { border: 0; background: transparent; padding: 6px 10px; border-radius: 8px; font-size: 0.8rem; cursor: pointer; color: var(--muted); }
 .k-seg button[aria-pressed="true"] { background: var(--card); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,0.08); }
+.k-view { display: flex; width: 100%; }
+.k-view button { flex: 1; min-height: 44px; justify-content: center; font-size: 0.88rem; padding: 10px 12px; }
+.k-stat-btn { font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.k-stat-btn.on, .k-stat-btn:hover, .k-stat-btn:focus-visible { border-color: #b9dcc7; background: #eef6f1; }
 .k-sort { display: inline-flex; align-items: center; gap: 6px; font-size: 0.8rem; color: var(--muted); }
 .k-sort select { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; background: var(--card); color: var(--ink); font-size: 0.82rem; }
 
