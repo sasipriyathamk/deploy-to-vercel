@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, Copy, ExternalLink, RefreshCw } from "lucide-react";
+import { AppNav } from "@/components/app-nav";
 import type { WalletRow } from "@/lib/gmgn/wallet-scan";
 
 type Period = "7d" | "30d";
@@ -141,13 +142,11 @@ export function WalletBoard() {
             {data && <> {data.total} wallets, {data.withStats} with stats{data.lastScan?.at ? `, last scan ${ago(data.lastScan.at)}` : ""}.</>}
           </p>
         </div>
-        <div style={{ display: "flex", gap: 6 }}>
-          <a className="k-btn" href="/">Tokens</a>
-          <a className="k-btn" href="/signals">Signals</a>
+        <AppNav current="wallets">
           <button className="k-btn" disabled={loading} onClick={() => void load()} aria-label="Refresh">
             <RefreshCw size={14} className={loading ? "k-spin" : ""} />
           </button>
-        </div>
+        </AppNav>
       </header>
       {error && <div className="k-note" role="alert">{error}</div>}
 

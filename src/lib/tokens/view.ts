@@ -132,6 +132,8 @@ export function inRange(value: number | null | undefined, range: Range): boolean
   return (min == null || value >= min) && (max == null || value <= max);
 }
 
+export type StatusFilter = "all" | "watching" | "archived" | "other";
+
 export type Filters = {
   query: string;
   mc: Range;
@@ -139,6 +141,8 @@ export type Filters = {
   confidence: Range;
   /** Exclusive market-cap band. Null = any band under the $50M cap. */
   band: McapBand | null;
+  /** all = any status; other = seen/candidate/rejected (not watching or archived). */
+  status: StatusFilter;
   /** Row must carry every one of these labels. */
   only: LabelKey[];
   /** Row must carry none of these labels. */
@@ -149,8 +153,9 @@ export const DEFAULT_FILTERS: Filters = {
   query: "",
   mc: { min: null, max: null },
   drawdown: { min: null, max: null },
-  confidence: { min: 80, max: null },
+  confidence: { min: null, max: null },
   band: null,
+  status: "all",
   only: [],
   hide: [],
 };
@@ -168,6 +173,9 @@ export function filterRows(rows: TokenRow[], f: Filters): TokenRow[] {
     if (!inRange(r.mcapUsd, f.mc)) return false;
     if (!inRange(r.drawdownPct, f.drawdown)) return false;
     if (!inRange(r.confidence, f.confidence)) return false;
+    if (f.status === "watching" && r.status !== "watching") return false;
+    if (f.status === "archived" && r.status !== "archived") return false;
+    if (f.status === "other" && (r.status === "watching" || r.status === "archived")) return false;
     if (f.band && rowBand(r) !== f.band) return false;
     if (f.only.length || f.hide.length) {
       const labels = labelsOf(r);

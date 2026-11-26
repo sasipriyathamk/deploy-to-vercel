@@ -941,6 +941,55 @@ export async function pipelineStats(db: AppDb) {
   };
 }
 
+
+/** Helius + ingest health for the top banner. Reads recent DB rows only — no RPC. */
+export async function ingestBanner(db: AppDb) {
+  const [helius, jobs, poll, buy, token] = await Promise.all([
+    db.execute(sql`SELECT
+      count(*)::int AS calls,
+      count(*) FILTER (WHERE status IS NOT NULL AND status >= 400)::int AS errors,
+      count(*) FILTER (WHERE status = 429)::int AS limited,
+      max(created_at) FILTER (WHERE status = 429) AS last_429
+    FROM provider_calls
+    WHERE provider IN ('helius', 'rpc', 'wf_helius')
+      AND created_at >= now() - interval '30 minutes'`),
+    db.execute(sql`SELECT
+      count(*) FILTER (WHERE status = 'pending')::int AS pending,
+      count(*) FILTER (WHERE status = 'pending' AND run_after <= now())::int AS overdue
+    FROM pipeline_jobs WHERE type = 'parse_rpc'`),
+    db.execute(sql`SELECT max(last_polled_at) AS at FROM wallets`),
+    db.execute(sql`SELECT max(ingested_at) AS at FROM raw_events`),
+    db.execute(sql`SELECT max(first_seen_at) AS at FROM tokens`),
+  ]);
+  const h = asRows<{ calls: unknown; errors: unknown; limited: unknown; last_429: string | Date | null }>(helius)[0];
+  const j = asRows<{ pending: unknown; overdue: unknown }>(jobs)[0];
+  const calls30m = asNumber(h?.calls) ?? 0;
+  const errors30m = asNumber(h?.errors) ?? 0;
+  const rateLimited30m = asNumber(h?.limited) ?? 0;
+  const parseRpcPending = asNumber(j?.pending) ?? 0;
+  const parseRpcOverdue = asNumber(j?.overdue) ?? 0;
+  const lastWalletPollAt = asDate(asRows<{ at: string | Date | null }>(poll)[0]?.at);
+  const lastParsedBuyAt = asDate(asRows<{ at: string | Date | null }>(buy)[0]?.at);
+  const lastNewTokenAt = asDate(asRows<{ at: string | Date | null }>(token)[0]?.at);
+  const stalePoll = !lastWalletPollAt || Date.now() - lastWalletPollAt.getTime() > 25 * 60_000;
+  const status =
+    rateLimited30m > 0 ? "rate_limited" as const
+    : errors30m > 0 || parseRpcOverdue > 0 || stalePoll ? "degraded" as const
+    : "ok" as const;
+  return {
+    status,
+    calls30m,
+    errors30m,
+    rateLimited30m,
+    last429At: asDate(h?.last_429)?.toISOString() ?? null,
+    parseRpcPending,
+    parseRpcOverdue,
+    lastWalletPollAt: lastWalletPollAt?.toISOString() ?? null,
+    lastParsedBuyAt: lastParsedBuyAt?.toISOString() ?? null,
+    lastNewTokenAt: lastNewTokenAt?.toISOString() ?? null,
+  };
+}
+
 export async function watchedAddressSet(db: AppDb): Promise<Set<string>> {
   const rows = await db.select({ address: wallets.address }).from(wallets).where(eq(wallets.enabled, true));
   return new Set(rows.map((row) => row.address));

@@ -29,15 +29,19 @@ describe("token table filters", () => {
     expect(drawdownFrom(120, 100)).toBe(0);
     expect(drawdownFrom(null, 100)).toBeNull();
   });
-  it("default shows confidence >= 80, labels only/hide, nulls sort last", () => {
+  it("default shows every token; conf, status, labels and mcap filters apply", () => {
     const rows = [
-      row({ mint: "a", confidence: 85, mcapUsd: 300_000, late: true }),
-      row({ mint: "b", confidence: 80, gmgn: { smartDegen: 2 } }),
-      row({ mint: "c", confidence: 79 }),
-      row({ mint: "d", confidence: null }),
+      row({ mint: "a", confidence: 85, mcapUsd: 300_000, late: true, status: "watching" }),
+      row({ mint: "b", confidence: 80, gmgn: { smartDegen: 2 }, status: "watching" }),
+      row({ mint: "c", confidence: 79, status: "archived" }),
+      row({ mint: "d", confidence: null, status: "seen" }),
     ];
-    expect(filterRows(rows, DEFAULT_FILTERS).map((r) => r.mint)).toEqual(["a", "b"]);
-    expect(filterRows(rows, { ...DEFAULT_FILTERS, hide: ["late"] }).map((r) => r.mint)).toEqual(["b"]);
+    expect(filterRows(rows, DEFAULT_FILTERS).map((r) => r.mint)).toEqual(["a", "b", "c", "d"]);
+    expect(filterRows(rows, { ...DEFAULT_FILTERS, confidence: { min: 80, max: null } }).map((r) => r.mint)).toEqual(["a", "b"]);
+    expect(filterRows(rows, { ...DEFAULT_FILTERS, status: "watching" }).map((r) => r.mint)).toEqual(["a", "b"]);
+    expect(filterRows(rows, { ...DEFAULT_FILTERS, status: "archived" }).map((r) => r.mint)).toEqual(["c"]);
+    expect(filterRows(rows, { ...DEFAULT_FILTERS, status: "other" }).map((r) => r.mint)).toEqual(["d"]);
+    expect(filterRows(rows, { ...DEFAULT_FILTERS, hide: ["late"] }).map((r) => r.mint)).toEqual(["b", "c", "d"]);
     expect(filterRows(rows, { ...DEFAULT_FILTERS, only: ["sm"] }).map((r) => r.mint)).toEqual(["b"]);
     expect(filterRows(rows, { ...DEFAULT_FILTERS, mc: { min: 100_000, max: null } }).map((r) => r.mint)).toEqual(["a"]);
     expect(sortRows(rows, "mcap", "asc").map((r) => r.mint)).toEqual(["a", "b", "c", "d"]);
