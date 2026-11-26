@@ -11,6 +11,7 @@ import {
   cardThesis,
   buildThesis,
   convictionLabel,
+  sortMilestones,
   type LifeObs,
 } from "@/lib/logic/lifecycle";
 
@@ -109,5 +110,30 @@ describe("lifecycle intelligence", () => {
     for (const text of [card, full, convictionLabel("probe", 0.13)]) {
       expect(text).not.toMatch(/Probe|Normal|Conviction/);
     }
+  });
+
+  it("keeps milestones in chronological order even when a later lock is recorded first", () => {
+    const created = t("2026-06-01T00:00:00Z");
+    const first = t("2026-11-26T07:37:00Z"); // 13:07 IST
+    const lockAt = t("2026-11-26T11:05:00Z"); // 16:35 IST
+    const hist: LifeObs[] = [
+      obs({ now: first, createdAt: created, firstSeenAt: first, lockedAt: lockAt, lockEntryConf: 81, lockEntryMcap: 20_000, confidence: 81, mcapUsd: 20_000, peakMcapUsd: 20_000, volH1: 4_000, volH24: 8_000, buysH1: 20, sellsH1: 16 }),
+      obs({ now: t("2026-11-26T07:55:00Z"), createdAt: created, firstSeenAt: first, lockedAt: lockAt, lockEntryConf: 81, lockEntryMcap: 20_000, confidence: 70, mcapUsd: 14_000, peakMcapUsd: 20_000, volH1: 2_000, volH24: 8_000, buysH1: 8, sellsH1: 20 }),
+      obs({ now: t("2026-11-26T09:35:00Z"), createdAt: created, firstSeenAt: first, lockedAt: lockAt, lockEntryConf: 81, lockEntryMcap: 20_000, confidence: 82, mcapUsd: 18_000, peakMcapUsd: 20_000, volH1: 3_000, volH24: 8_000, buysH1: 18, sellsH1: 14 }),
+    ];
+    const s = applyHistory(hist);
+    const times = s.milestones.map((m) => Date.parse(m.at));
+    expect(times).toEqual([...times].sort((a, b) => a - b));
+    const kinds = s.milestones.map((m) => m.kind);
+    expect(kinds[0]).toBe("first_seen");
+    expect(kinds.indexOf("conf80_lock")).toBeGreaterThan(kinds.lastIndexOf("dip") >= 0 ? kinds.indexOf("dip") : 0);
+    expect(kinds.indexOf("conf80_lock")).toBeGreaterThan(kinds.indexOf("first_seen"));
+    // lock at 16:35 IST sits after the 13:25 dip / 15:05 recovery
+    const lockIdx = s.milestones.findIndex((m) => m.kind === "conf80_lock");
+    const dipIdx = s.milestones.findIndex((m) => m.kind === "dip");
+    expect(dipIdx).toBeGreaterThanOrEqual(0);
+    expect(lockIdx).toBeGreaterThan(dipIdx);
+    const shuffled = sortMilestones([s.milestones[lockIdx], s.milestones[0], s.milestones[dipIdx]].filter(Boolean));
+    expect(shuffled.map((m) => m.kind)).toEqual(["first_seen", "dip", "conf80_lock"]);
   });
 });

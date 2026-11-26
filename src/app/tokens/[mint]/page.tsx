@@ -4,6 +4,7 @@ import { LifePills, LifeThesis } from "@/components/lifecycle-pills";
 import { getDb } from "@/lib/db/index";
 import { compactUsd, fmtAge, fmtTime, shortAddress, signedPct } from "@/lib/format";
 import { loadLifecycle, syncTokenLifecycle } from "@/lib/lifecycle/sync";
+import { sortMilestones } from "@/lib/logic/lifecycle";
 import { tokenFromDb } from "@/lib/tokens/table";
 
 export const dynamic = "force-dynamic";
@@ -93,7 +94,7 @@ export default async function TokenDetail({ params }: { params: Promise<Params> 
         <h3>Milestones (IST)</h3>
         {life && (life.milestones?.length ?? 0) > 0 ? (
           <ol className="k-tl">
-            {(life.milestones ?? []).map((m, i) => (
+            {sortMilestones(life.milestones ?? []).map((m, i) => (
               <li key={`${m.kind}-${m.at}-${i}`}>
                 <time>{fmtTime(m.at)}</time>
                 <div>

@@ -193,6 +193,28 @@ function push(ms: Milestone[], row: Milestone): Milestone[] {
   return [...ms, row];
 }
 
+const KIND_ORDER: Record<MilestoneKind, number> = {
+  first_seen: 0,
+  conf80_lock: 1,
+  new_peak: 2,
+  dip: 3,
+  recovery: 4,
+  dead: 5,
+};
+
+/** Oldest → newest. Same-timestamp ties keep a stable lifecycle order. */
+export function sortMilestones(milestones: Milestone[]): Milestone[] {
+  return [...milestones].sort((a, b) => {
+    const ta = Date.parse(a.at);
+    const tb = Date.parse(b.at);
+    const na = Number.isFinite(ta) ? ta : 0;
+    const nb = Number.isFinite(tb) ? tb : 0;
+    if (na !== nb) return na - nb;
+    return (KIND_ORDER[a.kind] ?? 99) - (KIND_ORDER[b.kind] ?? 99);
+  });
+}
+
+
 function timeToPeakMinutes(start: Date | null, peakAt: string | null): number | null {
   if (!start || !peakAt) return null;
   const mins = (new Date(peakAt).getTime() - start.getTime()) / 60_000;
@@ -421,6 +443,7 @@ export function applyObservation(prev: LifeState | null, obs: LifeObs): LifeStat
   };
   state.lifecycleStage = decideStage(state, obs.lockedAt != null, obs.confidence, deadNow && state.endedAt != null && !(climbed || recrossed));
   state.thesis = buildThesis(state);
+  state.milestones = sortMilestones(state.milestones);
   return state;
 }
 
@@ -482,7 +505,7 @@ export function toPublic(s: LifeState): LifePublic {
     flowLabel: flowLabel(s.flow),
     thesis: buildThesis(s),
     cardThesis: cardThesis(s),
-    milestones: s.milestones,
+    milestones: s.milestones ? sortMilestones(s.milestones) : undefined,
   };
 }
 

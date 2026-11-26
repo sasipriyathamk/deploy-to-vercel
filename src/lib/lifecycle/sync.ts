@@ -10,6 +10,7 @@ import {
   type LifeObs,
   type LifePublic,
   type LifeState,
+  sortMilestones,
   type Milestone,
 } from "@/lib/logic/lifecycle";
 
@@ -61,7 +62,7 @@ function parseState(row: Record<string, unknown> | null): LifeState | null {
     thesis: typeof row.thesis === "string" ? row.thesis : "",
     ageHours: num(mem.ageHours) ?? s.ageHours,
     sniperBuySol: num(mem.sniperBuySol) ?? s.sniperBuySol,
-    milestones: Array.isArray(mem.milestones) ? mem.milestones : [],
+    milestones: Array.isArray(mem.milestones) ? sortMilestones(mem.milestones) : [],
     cursor: mem.cursor ?? s.cursor,
   };
 }
