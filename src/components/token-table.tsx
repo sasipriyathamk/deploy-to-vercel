@@ -105,7 +105,7 @@ function Lookup() {
         <input
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder="Paste any Solana token address to score it"
+          placeholder="Paste a mint address"
           spellCheck={false}
           autoComplete="off"
           aria-label="Token address"
@@ -273,6 +273,19 @@ function writeFilterUrl(s: FilterState) {
   if (cur !== next) window.history.replaceState(null, "", next);
 }
 
+function filterKey(f: Filters): string {
+  return JSON.stringify({
+    query: f.query,
+    confidence: f.confidence,
+    mc: f.mc,
+    drawdown: f.drawdown,
+    band: f.band,
+    status: f.status,
+    only: f.only,
+    hide: f.hide,
+  });
+}
+
 function Content({ d }: { d: TableData }) {
   const [query, setQuery] = useState("");
   const [conf, setConf] = useState<RangeText>({ min: "", max: "" });
@@ -309,13 +322,13 @@ function Content({ d }: { d: TableData }) {
     only: (Object.keys(labels) as LabelKey[]).filter((k) => labels[k] === "only"),
     hide: (Object.keys(labels) as LabelKey[]).filter((k) => labels[k] === "hide"),
   };
-  const key = JSON.stringify(filters);
+  const key = filterKey(filters);
   const rows = useMemo(() => sortRows(filterRows(d.rows, JSON.parse(key) as Filters), sort.key, sort.dir), [d.rows, key, sort]);
   const sig = `${key}|${sort.key}|${sort.dir}`;
   const [paging, setPaging] = useState({ sig, n: PAGE });
   const shown = paging.sig === sig ? paging.n : PAGE;
   const page = rows.slice(0, shown);
-  const active = key !== JSON.stringify({ ...DEFAULT_FILTERS });
+  const active = key !== filterKey(DEFAULT_FILTERS);
   useEffect(() => {
     if (!ready) return;
     writeFilterUrl({ query, conf, mc, dd, labels, band, status, sort });
@@ -349,7 +362,7 @@ function Content({ d }: { d: TableData }) {
         <div className="k-frow">
           <label className="k-search">
             <Search size={14} />
-            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Filter by name, ticker or address" aria-label="Filter" />
+            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Name, ticker or address" aria-label="Filter" />
           </label>
           <button className="k-btn k-only-m" onClick={() => setOpen((o) => !o)} aria-expanded={open}>Filters{active ? " •" : ""}</button>
         </div>
