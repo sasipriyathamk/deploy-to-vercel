@@ -173,6 +173,11 @@ export async function syncTokenLifecycle(db: AppDb, mint: string): Promise<LifeP
   let state = hist.length ? applyHistory(hist) : emptyLifeState();
   state = applyObservation(state, current);
   await save(db, mint, state);
+  rememberScoreContext(mint, {
+    recentVolM5: state.recentVolM5 ?? [],
+    lifecycleStage: state.lifecycleStage,
+    locked: asDate(row.locked_at) != null,
+  });
   try { await maybeRescoreFromLifecycle(db, mint, row, state); } catch (error) {
     console.warn("[keel] lifecycle rescore", mint, error instanceof Error ? error.message : "failed");
   }
@@ -259,4 +264,44 @@ export async function loadLifecycle(db: AppDb, mint: string): Promise<LifePublic
   const existing = asRows<Record<string, unknown>>(await db.execute(sql`SELECT * FROM token_lifecycle WHERE mint = ${mint}`))[0] ?? null;
   const state = parseState(existing);
   return state ? toPublic(state) : null;
+}
+
+
+export type ScoreLifeContext = {
+  recentVolM5: number[];
+  lifecycleStage: string | null;
+  locked: boolean;
+};
+
+const scoreCtx = new Map<string, ScoreLifeContext>();
+
+function rememberScoreContext(mint: string, ctx: ScoreLifeContext): void {
+  scoreCtx.set(mint, ctx);
+}
+
+export function scoreLifeContext(mint: string): ScoreLifeContext | null {
+  return scoreCtx.get(mint) ?? null;
+}
+
+/** Load last known lifecycle context so live scoring can apply post-entry + dead caps. */
+export async function loadScoreContexts(db: AppDb): Promise<number> {
+  const rows = asRows<Record<string, unknown>>(await db.execute(sql`
+    SELECT l.mint, l.stage, l.memory, c.mint IS NOT NULL AS locked
+    FROM token_lifecycle l
+    LEFT JOIN conf80_locks c ON c.mint = l.mint`));
+  scoreCtx.clear();
+  for (const row of rows) {
+    const mem = (asJson(row.memory) ?? {}) as MemoryBlob;
+    const recent = Array.isArray(mem.recentVolM5)
+      ? mem.recentVolM5.filter((n): n is number => typeof n === "number" && Number.isFinite(n)).slice(-4)
+      : [];
+    const mint = String(row.mint ?? "");
+    if (!mint) continue;
+    rememberScoreContext(mint, {
+      recentVolM5: recent,
+      lifecycleStage: typeof row.stage === "string" ? row.stage : null,
+      locked: row.locked === true || row.locked === "t" || row.locked === "true",
+    });
+  }
+  return scoreCtx.size;
 }

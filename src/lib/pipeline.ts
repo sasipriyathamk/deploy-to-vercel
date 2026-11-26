@@ -83,6 +83,7 @@ import {
 import { hasStoredSocials } from "@/lib/logic/quality";
 import { planSignatureCheckpoint } from "@/lib/logic/queue";
 import { newSignatures } from "@/lib/logic/dedupe";
+import { scoreLifeContext, loadScoreContexts } from "@/lib/lifecycle/sync";
 import { scoreToken, type ScoreBreakdown } from "@/lib/logic/score";
 import { missingMetadata } from "@/lib/logic/metadata";
 import { mergeVenue, venueFromPrograms } from "@/lib/logic/venue";
@@ -170,6 +171,7 @@ function scoreFrom(
   entryAt: Date | null,
   athPrice: number | null,
 ): ScoreBreakdown {
+  const life = scoreLifeContext(token.mint);
   return scoreToken({
     liqUsd: snap.liqUsd,
     volM5: snap.volM5,
@@ -194,6 +196,9 @@ function scoreFrom(
     athPriceUsd: athPrice,
     mcUsd: positive(snap.mcapUsd) ?? token.lastMcapUsd,
     entryMcUsd: token.entryMcapUsd ?? token.firstAlertMcapUsd,
+    recentVolM5: life?.recentVolM5,
+    locked: life?.locked,
+    lifecycleStage: life?.lifecycleStage,
   });
 }
 
@@ -805,6 +810,9 @@ async function runHold(db: AppDb, mint: string): Promise<void> {
     athPriceUsd: token.athPriceUsd,
     mcUsd: token.lastMcapUsd,
     entryMcUsd: token.entryMcapUsd ?? token.firstAlertMcapUsd,
+    recentVolM5: scoreLifeContext(token.mint)?.recentVolM5,
+    locked: scoreLifeContext(token.mint)?.locked,
+    lifecycleStage: scoreLifeContext(token.mint)?.lifecycleStage,
   });
   const published = publishReading({
     established: token.scoreBreakdown != null,
@@ -1058,6 +1066,9 @@ export async function runCron(db: AppDb, route: CronRoute) {
     return { route, heldLease: false, polled: null, queue };
   }
   try {
+    try { await loadScoreContexts(db); } catch (error) {
+      console.warn("[keel] score context", error instanceof Error ? error.message : "load failed");
+    }
     // Prices first, before any queue work can eat the budget: held paper positions every run
     // (one batched DexScreener call), the whole watch list on the gains route. Then mark the
     // paper portfolio from those fresh prices so gain/drawdown/stops/take-profits can fire.
