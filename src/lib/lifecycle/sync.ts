@@ -13,7 +13,7 @@ import {
   type Milestone,
 } from "@/lib/logic/lifecycle";
 
-type MemoryBlob = { milestones?: Milestone[]; cursor?: LifeCursor };
+type MemoryBlob = { milestones?: Milestone[]; cursor?: LifeCursor; ageHours?: number | null; sniperBuySol?: number | null };
 
 function num(v: unknown): number | null {
   return asNumber(v);
@@ -59,6 +59,8 @@ function parseState(row: Record<string, unknown> | null): LifeState | null {
     walletHold: (row.wallet_hold as LifeState["walletHold"]) ?? "unknown",
     flow: (row.flow as LifeState["flow"]) ?? "unknown",
     thesis: typeof row.thesis === "string" ? row.thesis : "",
+    ageHours: num(mem.ageHours) ?? s.ageHours,
+    sniperBuySol: num(mem.sniperBuySol) ?? s.sniperBuySol,
     milestones: Array.isArray(mem.milestones) ? mem.milestones : [],
     cursor: mem.cursor ?? s.cursor,
   };
@@ -119,7 +121,7 @@ async function loadRow(db: AppDb, mint: string): Promise<Record<string, unknown>
 }
 
 async function save(db: AppDb, mint: string, state: LifeState): Promise<void> {
-  const memory = { milestones: state.milestones, cursor: state.cursor };
+  const memory = { milestones: state.milestones, cursor: state.cursor, ageHours: state.ageHours, sniperBuySol: state.sniperBuySol };
   await db.execute(sql`INSERT INTO token_lifecycle (
       mint, archetype, stage, wave_count, dip_recoveries, max_drawdown_survived_pct,
       peak_mc_usd, peak_at, time_to_peak_minutes, drawdown_from_peak_pct, ended_at,

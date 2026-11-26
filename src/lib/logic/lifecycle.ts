@@ -200,7 +200,8 @@ function timeToPeakMinutes(start: Date | null, peakAt: string | null): number | 
 }
 
 export function archetypeLabel(archetype: Archetype, ageHours: number | null): string {
-  if (archetype === "unknown" || ageHours == null) return "Age unknown";
+  if (archetype === "unknown") return "Age unknown";
+  if (ageHours == null) return archetype === "fresh" ? "Fresh" : archetype === "young" ? "Young" : "Revival";
   if (archetype === "fresh") {
     if (ageHours < 1) return `Fresh ${Math.max(1, Math.round(ageHours * 60))}m`;
     return `Fresh ${Math.max(1, Math.round(ageHours))}h`;

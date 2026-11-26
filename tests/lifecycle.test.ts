@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   applyHistory,
   applyObservation,
+  archetypeLabel,
   classifyArchetype,
   emptyLifeState,
   flowTag,
@@ -18,6 +19,13 @@ const obs = (p: Partial<LifeObs> & { now: Date }): LifeObs => ({
 });
 
 describe("lifecycle intelligence", () => {
+  it("keeps a named archetype when age hours are missing", () => {
+    expect(archetypeLabel("unknown", null)).toBe("Age unknown");
+    expect(archetypeLabel("revival", null)).toBe("Revival");
+    expect(archetypeLabel("young", 2 * 24)).toBe("Young 2d");
+    expect(archetypeLabel("revival", 53 * 24)).toBe("Revival 53d");
+  });
+
   it("classifies age without guessing", () => {
     const now = t("2026-11-26T12:00:00Z");
     expect(classifyArchetype(null, now).archetype).toBe("unknown");
