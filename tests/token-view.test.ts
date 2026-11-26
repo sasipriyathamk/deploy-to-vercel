@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_FILTERS, alertStatusOf, drawdownFrom, filterRows, inRange, lockOverviewOf, parseAmount, sortRows, type Filters, type TokenRow } from "@/lib/tokens/view";
+import { DEFAULT_FILTERS, alertStatusOf, drawdownFrom, entryLockMc, filterRows, inLockMcBand, inRange, lockMcBandCounts, lockOverviewOf, parseAmount, sortRows, type Filters, type TokenRow } from "@/lib/tokens/view";
 import { exceedsMaxMcap, mcapBand, MAX_MCAP_USD } from "@/lib/market-bands";
 import { evaluateGates } from "@/lib/tokens/lookup";
 
@@ -107,5 +107,61 @@ describe("conf80 lock overview and alert status", () => {
     expect(alertStatusOf(rows[0] as TokenRow)).toBe("locked");
     expect(alertStatusOf(rows[2] as TokenRow)).toBe("alerted");
     expect(alertStatusOf(row({}))).toBe("watching");
+  });
+});
+
+describe("entry MC band filters and live Conf80 stats", () => {
+  const lockOf = (entry: number, gain: number, peak: number) => ({
+    lockedAt: "2026-11-26T00:00:00Z", entryConfidence: 81, minConfidence: 70, entryPriceUsd: 1,
+    entryMcapUsd: entry, gainPct: gain, peakGainPct: peak, entrySafety: null, entryMomentum: null, entryFlow: null,
+  });
+  const life = (arch: "fresh" | "young" | "revival") => ({
+    archetype: arch, archetypeLabel: arch, lifecycleStage: "active", stageLabel: "Active", timeToPeakMinutes: 30, waveCount: 1,
+  } as TokenRow["lifecycle"]);
+
+  it("uses lock entry MC, falls back to current MC, and treats overlapping under-bands correctly", () => {
+    expect(entryLockMc(row({ lock: lockOf(40_000, 10, 20), entryMcapUsd: 99_000, mcapUsd: 200_000 }))).toBe(40_000);
+    expect(entryLockMc(row({ entryMcapUsd: 70_000, mcapUsd: 200_000 }))).toBe(70_000);
+    expect(entryLockMc(row({ mcapUsd: 90_000 }))).toBe(90_000);
+    expect(inLockMcBand(40_000, "under50")).toBe(true);
+    expect(inLockMcBand(40_000, "under80")).toBe(true);
+    expect(inLockMcBand(40_000, "under200")).toBe(true);
+    expect(inLockMcBand(40_000, "mid200")).toBe(false);
+    expect(inLockMcBand(250_000, "mid200")).toBe(true);
+    expect(inLockMcBand(600_000, "over500")).toBe(true);
+    expect(inLockMcBand(null, "under50")).toBe(false);
+    expect(inLockMcBand(null, "all")).toBe(true);
+  });
+
+  it("updates winrate and 2x by selected entry MC band and stays safe at 0", () => {
+    const rows = [
+      row({ mint: "a", lock: lockOf(30_000, 20, 40), lifecycle: life("fresh") }),
+      row({ mint: "b", lock: lockOf(60_000, -10, 150), lifecycle: life("young") }),
+      row({ mint: "c", lock: lockOf(250_000, 5, 10), lifecycle: life("revival") }),
+      row({ mint: "d" }),
+    ];
+    const counts = lockMcBandCounts(rows);
+    expect(counts.all).toBe(3);
+    expect(counts.under50).toBe(1);
+    expect(counts.under80).toBe(2);
+    expect(counts.under200).toBe(2);
+    expect(counts.mid200).toBe(1);
+    expect(counts.over500).toBe(0);
+
+    const under80 = lockOverviewOf(rows.filter((r) => r.lock && inLockMcBand(entryLockMc(r), "under80")));
+    expect(under80.total).toBe(2);
+    expect(under80.inProfit).toBe(1);
+    expect(under80.inProfitPct).toBe(50);
+    expect(under80.hit2x).toBe(1);
+    expect(under80.hit2xPct).toBe(50);
+
+    const empty = lockOverviewOf(rows.filter((r) => r.lock && inLockMcBand(entryLockMc(r), "over500")));
+    expect(empty.total).toBe(0);
+    expect(empty.inProfitPct).toBe(0);
+    expect(Number.isFinite(empty.inProfitPct)).toBe(true);
+
+    const open: Filters = { ...DEFAULT_FILTERS, only: [], lockMc: "under50" };
+    expect(filterRows(rows, open).map((r) => r.mint)).toEqual(["a"]);
+    expect(filterRows(rows, { ...DEFAULT_FILTERS, lockMc: "mid200" }).map((r) => r.mint)).toEqual(["c"]);
   });
 });

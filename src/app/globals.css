@@ -275,11 +275,16 @@ body { margin: 0; -webkit-font-smoothing: antialiased; }
 .k-ov-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 12px; margin: 12px 0 10px; }
 .k-ov-grid dt { font-size: 0.68rem; color: var(--muted); }
 .k-ov-grid dd { margin: 2px 0 0; font-size: 0.92rem; font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.k-ov-bands { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 2px; }
+.k-ov-band { border: 1px solid var(--line); background: var(--paper); border-radius: 999px; padding: 6px 9px; font-size: 0.72rem; font-weight: 650; cursor: pointer; color: var(--muted); white-space: nowrap; }
+.k-ov-band.on { background: #e1f1e7; border-color: #b9dcc7; color: var(--gain); }
 .k-ov-arch { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 @media (max-width: 900px) {
   .k-overview { padding: 10px 12px 11px; margin-bottom: 10px; }
   .k-overview h2 { font-size: 1.15rem; }
   .k-lookup { margin-bottom: 10px; }
+  .k-ov-bands { gap: 5px; }
+  .k-ov-band { min-height: 36px; padding: 6px 8px; font-size: 0.7rem; }
   .k-ov-grid { grid-template-columns: 1fr 1fr; margin: 8px 0 8px; }
   .k-mcstrip { padding: 8px; gap: 4px; }
   .k-mcstrip b { font-size: 0.78rem; }

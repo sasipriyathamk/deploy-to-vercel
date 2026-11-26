@@ -138,6 +138,33 @@ export function inRange(value: number | null | undefined, range: Range): boolean
 
 export type StatusFilter = "all" | "watching" | "archived" | "other";
 
+export type LockMcBandKey = "all" | "under50" | "under80" | "under200" | "mid200" | "over500";
+
+export const LOCK_MC_BANDS: { key: LockMcBandKey; label: string }[] = [
+  { key: "all", label: "All" },
+  { key: "under50", label: "<$50k" },
+  { key: "under80", label: "<$80k" },
+  { key: "under200", label: "<$200k" },
+  { key: "mid200", label: "$200k–$500k" },
+  { key: "over500", label: "$500k+" },
+];
+
+/** Entry/lock MC, falling back to current MC only when entry/lock is missing. */
+export function entryLockMc(r: Pick<TokenRow, "lock" | "entryMcapUsd" | "mcapUsd">): number | null {
+  const n = r.lock?.entryMcapUsd ?? r.entryMcapUsd ?? r.mcapUsd;
+  return n != null && Number.isFinite(n) ? n : null;
+}
+
+export function inLockMcBand(mc: number | null | undefined, key: LockMcBandKey = "all"): boolean {
+  if (key === "all") return true;
+  if (mc == null || !Number.isFinite(mc)) return false;
+  if (key === "under50") return mc < 50_000;
+  if (key === "under80") return mc < 80_000;
+  if (key === "under200") return mc < 200_000;
+  if (key === "mid200") return mc >= 200_000 && mc < 500_000;
+  return mc >= 500_000;
+}
+
 export type Filters = {
   query: string;
   mc: Range;
@@ -151,6 +178,8 @@ export type Filters = {
   only: LabelKey[];
   /** Row must carry none of these labels. */
   hide: LabelKey[];
+  /** Entry/lock market-cap band for Conf80 overview + list. */
+  lockMc?: LockMcBandKey;
 };
 
 export const DEFAULT_FILTERS: Filters = {
@@ -186,6 +215,7 @@ export function filterRows(rows: TokenRow[], f: Filters): TokenRow[] {
       if (f.only.some((k) => !labels.has(k))) return false;
       if (f.hide.some((k) => labels.has(k))) return false;
     }
+    if (f.lockMc && f.lockMc !== "all" && !inLockMcBand(entryLockMc(r), f.lockMc)) return false;
     return true;
   });
 }
@@ -325,4 +355,17 @@ export function fmtMinutes(n: number | null | undefined): string {
   if (n < 60) return `${Math.round(n)}m`;
   if (n < 1440) return `${(n / 60).toFixed(n >= 600 ? 0 : 1)}h`;
   return `${(n / 1440).toFixed(1)}d`;
+}
+
+
+export function lockMcBandCounts(rows: TokenRow[]): Record<LockMcBandKey, number> {
+  const locked = rows.filter((r) => r.lock);
+  const counts = { all: locked.length, under50: 0, under80: 0, under200: 0, mid200: 0, over500: 0 };
+  for (const r of locked) {
+    const mc = entryLockMc(r);
+    (["under50", "under80", "under200", "mid200", "over500"] as const).forEach((k) => {
+      if (inLockMcBand(mc, k)) counts[k] += 1;
+    });
+  }
+  return counts;
 }

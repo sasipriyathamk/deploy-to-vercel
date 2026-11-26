@@ -9,8 +9,9 @@ import type { TokenTable as TableData } from "@/lib/tokens/table";
 import { AppNav } from "@/components/app-nav";
 import { LifePills, LifeThesis } from "@/components/lifecycle-pills";
 import {
-  BAD_LABELS, BAND_LABELS, DEFAULT_FILTERS, GOOD_LABELS, LABEL_KEYS, LABEL_TEXT, SORT_LABEL, alertStatusOf, filterRows, fmtMinutes, parseAmount, sortRows,
-  type Filters, type LabelKey, type LookupResponse, type SortKey, type StatusFilter, type TokenRow,
+  BAD_LABELS, BAND_LABELS, DEFAULT_FILTERS, GOOD_LABELS, LABEL_KEYS, LABEL_TEXT, LOCK_MC_BANDS, SORT_LABEL,
+  alertStatusOf, entryLockMc, filterRows, fmtMinutes, inLockMcBand, lockMcBandCounts, lockOverviewOf, parseAmount, sortRows,
+  type Filters, type LabelKey, type LockMcBandKey, type LookupResponse, type SortKey, type StatusFilter, type TokenRow,
 } from "@/lib/tokens/view";
 
 type WalletFocus = { mint: string; kind: "sm" | "kol" };
@@ -219,10 +220,11 @@ type FilterState = {
   band: McapBand | null;
   status: StatusFilter;
   sort: { key: SortKey; dir: "asc" | "desc" };
+  lockMc: LockMcBandKey;
 };
 
 function defaultFilterState(): FilterState {
-  return { query: "", conf: { min: "", max: "" }, mc: { min: "", max: "" }, dd: { min: "", max: "" }, labels: { locked: "only" }, band: null, status: "all", sort: { key: "confidence", dir: "desc" } };
+  return { query: "", conf: { min: "", max: "" }, mc: { min: "", max: "" }, dd: { min: "", max: "" }, labels: { locked: "only" }, band: null, status: "all", sort: { key: "confidence", dir: "desc" }, lockMc: "all" };
 }
 
 function readFilterState(): FilterState {
@@ -241,6 +243,8 @@ function readFilterState(): FilterState {
   if (sort && sort in SORT_LABEL) d.sort.key = sort as SortKey;
   const dir = p.get("dir");
   if (dir === "asc" || dir === "desc") d.sort.dir = dir;
+  const mcband = p.get("mcband");
+  if (mcband && LOCK_MC_BANDS.some((b) => b.key === mcband)) d.lockMc = mcband as LockMcBandKey;
   const onlyRaw = p.get("only");
   const hideRaw = p.get("hide");
   const view = p.get("view");
@@ -271,6 +275,7 @@ function writeFilterUrl(s: FilterState) {
   if (s.status !== "all") p.set("status", s.status);
   if (s.sort.key !== "confidence") p.set("sort", s.sort.key);
   if (s.sort.dir !== "desc") p.set("dir", s.sort.dir);
+  if (s.lockMc !== "all") p.set("mcband", s.lockMc);
   const only = (Object.keys(s.labels) as LabelKey[]).filter((k) => s.labels[k] === "only");
   const hide = (Object.keys(s.labels) as LabelKey[]).filter((k) => s.labels[k] === "hide");
   if (only.length) p.set("only", only.join(","));
@@ -292,6 +297,7 @@ function filterKey(f: Filters): string {
     status: f.status,
     only: f.only,
     hide: f.hide,
+    lockMc: f.lockMc ?? "all",
   });
 }
 
@@ -304,6 +310,7 @@ function Content({ d }: { d: TableData }) {
   const [band, setBand] = useState<McapBand | null>(null);
   const [status, setStatus] = useState<StatusFilter>("all");
   const [sort, setSort] = useState<{ key: SortKey; dir: "asc" | "desc" }>({ key: "confidence", dir: "desc" });
+  const [lockMc, setLockMc] = useState<LockMcBandKey>("all");
   const [open, setOpen] = useState(false);
   const [ready, setReady] = useState(false);
 
@@ -317,6 +324,7 @@ function Content({ d }: { d: TableData }) {
     setBand(s.band);
     setStatus(s.status);
     setSort(s.sort);
+    setLockMc(s.lockMc);
     setReady(true);
   }, []);
 
@@ -330,6 +338,7 @@ function Content({ d }: { d: TableData }) {
     status,
     only: (Object.keys(labels) as LabelKey[]).filter((k) => labels[k] === "only"),
     hide: (Object.keys(labels) as LabelKey[]).filter((k) => labels[k] === "hide"),
+    lockMc,
   };
   const key = filterKey(filters);
   const rows = useMemo(() => sortRows(filterRows(d.rows, JSON.parse(key) as Filters), sort.key, sort.dir), [d.rows, key, sort]);
@@ -340,8 +349,8 @@ function Content({ d }: { d: TableData }) {
   const active = key !== filterKey(DEFAULT_FILTERS);
   useEffect(() => {
     if (!ready) return;
-    writeFilterUrl({ query, conf, mc, dd, labels, band, status, sort });
-  }, [ready, query, conf, mc, dd, labels, band, status, sort]);
+    writeFilterUrl({ query, conf, mc, dd, labels, band, status, sort, lockMc });
+  }, [ready, query, conf, mc, dd, labels, band, status, sort, lockMc]);
 
 
   const cycle = (k: LabelKey) => {
@@ -349,14 +358,31 @@ function Content({ d }: { d: TableData }) {
     const order: (undefined | "only" | "hide")[] = good ? [undefined, "only", "hide"] : [undefined, "hide", "only"];
     setLabels((s) => ({ ...s, [k]: order[(order.indexOf(s[k]) + 1) % 3] }));
   };
-  const reset = () => { setQuery(""); setConf({ min: "", max: "" }); setMc({ min: "", max: "" }); setDd({ min: "", max: "" }); setLabels({ locked: "only" }); setBand(null); setStatus("all"); };
+  const reset = () => { setQuery(""); setConf({ min: "", max: "" }); setMc({ min: "", max: "" }); setDd({ min: "", max: "" }); setLabels({ locked: "only" }); setBand(null); setStatus("all"); setLockMc("all"); };
   const clickSort = (k: SortKey) => setSort((s) => (s.key === k ? { key: k, dir: s.dir === "desc" ? "asc" : "desc" } : { key: k, dir: "desc" }));
   const s = d.stats;
   const lockedView = labels.locked === "only";
+  const lockedRows = useMemo(() => d.rows.filter((r) => r.lock), [d.rows]);
+  const mcCounts = useMemo(() => lockMcBandCounts(d.rows), [d.rows]);
+  const ov = useMemo(() => {
+    const inBand = lockMc === "all" ? lockedRows : lockedRows.filter((r) => inLockMcBand(entryLockMc(r), lockMc));
+    return lockOverviewOf(inBand);
+  }, [lockedRows, lockMc]);
+  const allLocked = lockedRows.length;
+  const bandLabel = LOCK_MC_BANDS.find((b) => b.key === lockMc)?.label ?? "All";
 
   return (
     <>
-      <LockOverviewPanel ov={d.lockOverview} tracked={d.rows.length} lockedView={lockedView} onLocked={() => setLabels((cur) => ({ ...cur, locked: "only" }))} />
+      <LockOverviewPanel
+        ov={ov}
+        allLocked={allLocked}
+        lockMc={lockMc}
+        counts={mcCounts}
+        tracked={d.rows.length}
+        lockedView={lockedView}
+        onLocked={() => setLabels((cur) => ({ ...cur, locked: "only" }))}
+        onBand={setLockMc}
+      />
 
       <section className="k-filters">
         <div className="k-seg k-view" role="group" aria-label="Token view">
@@ -408,7 +434,7 @@ function Content({ d }: { d: TableData }) {
           </div>
         </div>
         <div className="k-frow k-meta">
-          <span className="k-dim">Showing {rows.length} of {d.rows.length}{lockedView ? " · Conf80 locked" : " · all tokens"}{confR.min == null && confR.max == null ? "" : ` · conf now ${confR.min ?? "0"}–${confR.max ?? "∞"}`}{status !== "all" ? ` · ${status}` : ""}{band ? ` · ${MCAP_BANDS.find((b) => b.key === band)?.label}` : ""} · max MC $50M</span>
+          <span className="k-dim">Showing {rows.length} of {d.rows.length}{lockedView ? " · Conf80 locked" : " · all tokens"}{lockMc !== "all" ? ` · ${bandLabel}` : ""}{confR.min == null && confR.max == null ? "" : ` · conf now ${confR.min ?? "0"}–${confR.max ?? "∞"}`}{status !== "all" ? ` · ${status}` : ""}{band ? ` · ${MCAP_BANDS.find((b) => b.key === band)?.label}` : ""} · max MC $50M</span>
           <div className="k-frow-r">
             <label className="k-sort k-only-m">
               <select value={sort.key} onChange={(e) => setSort({ key: e.target.value as SortKey, dir: "desc" })} aria-label="Sort by">
@@ -561,23 +587,56 @@ function CardActions({ r }: { r: TokenRow }) {
   );
 }
 
-function LockOverviewPanel({ ov, tracked, lockedView, onLocked }: { ov: import("@/lib/tokens/view").LockOverview; tracked: number; lockedView: boolean; onLocked: () => void }) {
+function pctOrDash(count: number, pct: number, empty: boolean) {
+  if (empty) return "—";
+  return `${count} · ${pct.toFixed(0)}%`;
+}
+
+function LockOverviewPanel({ ov, allLocked, lockMc, counts, tracked, lockedView, onLocked, onBand }: {
+  ov: import("@/lib/tokens/view").LockOverview;
+  allLocked: number;
+  lockMc: LockMcBandKey;
+  counts: Record<LockMcBandKey, number>;
+  tracked: number;
+  lockedView: boolean;
+  onLocked: () => void;
+  onBand: (k: LockMcBandKey) => void;
+}) {
+  const empty = ov.total === 0;
+  const title = lockMc === "all" || ov.total === allLocked ? `${ov.total} locked` : `${ov.total} / ${allLocked} locked`;
   return (
     <section className={`k-overview${lockedView ? " on" : ""}`}>
       <button type="button" className="k-overview-head" onClick={onLocked} aria-pressed={lockedView}>
         <div>
           <span className="k-overview-kicker">Conf80 Locked</span>
-          <h2>{ov.total} locked</h2>
+          <h2>{title}</h2>
         </div>
         <p className="k-overview-stages">
           Active {ov.active} · Survived dip {ov.survivedDip} · Cooling {ov.cooling} · Dead {ov.dead}
         </p>
       </button>
+      <div className="k-ov-bands" role="group" aria-label="Entry market cap band">
+        {LOCK_MC_BANDS.map((b) => {
+          const n = counts[b.key];
+          const label = b.key === "all" ? `${b.label} · ${n}` : `${b.label} · ${n}`;
+          return (
+            <button
+              key={b.key}
+              type="button"
+              className={`k-ov-band${lockMc === b.key ? " on" : ""}`}
+              aria-pressed={lockMc === b.key}
+              onClick={() => onBand(b.key)}
+            >
+              {label}
+            </button>
+          );
+        })}
+      </div>
       <dl className="k-ov-grid">
-        <div><dt>In profit</dt><dd>{ov.inProfit} · {ov.inProfitPct.toFixed(0)}%</dd></div>
-        <div><dt>Hit 2x</dt><dd>{ov.hit2x} · {ov.hit2xPct.toFixed(0)}%</dd></div>
-        <div><dt>Median peak</dt><dd>{signedPct(ov.medianPeakPct)}</dd></div>
-        <div><dt>Median time to peak</dt><dd>{fmtMinutes(ov.medianTimeToPeakMinutes)}</dd></div>
+        <div><dt>Winrate</dt><dd>{pctOrDash(ov.inProfit, ov.inProfitPct, empty)}</dd></div>
+        <div><dt>Hit 2x</dt><dd>{pctOrDash(ov.hit2x, ov.hit2xPct, empty)}</dd></div>
+        <div><dt>Median peak</dt><dd>{empty ? "—" : signedPct(ov.medianPeakPct)}</dd></div>
+        <div><dt>Median time to peak</dt><dd>{empty ? "—" : fmtMinutes(ov.medianTimeToPeakMinutes)}</dd></div>
       </dl>
       <div className="k-ov-arch">
         {ov.archetypes.filter((a) => a.key !== "unknown" || a.locks > 0).map((a) => (
