@@ -4,6 +4,7 @@ import { asRows } from "@/lib/db/rows";
 import { conf80Summary, type Conf80Row, type Conf80Summary } from "@/lib/conf80/book";
 import type { GmgnMetrics } from "@/lib/gmgn/scores";
 import { exceedsMaxMcap, mcapFlags } from "@/lib/market-bands";
+import { loadLifecycleMap } from "@/lib/lifecycle/sync";
 import { drawdownFrom, type LockInfo, type TokenRow } from "@/lib/tokens/view";
 
 export type TokenTable = { rows: TokenRow[]; stats: Omit<Conf80Summary, "rows">; generatedAt: string };
@@ -76,13 +77,15 @@ export function rowFromToken(t: Record<string, unknown>, lock: Conf80Row | null,
     gmgn: g,
     lock: lock ? lockInfo(lock) : null,
     sourceLabel: (t.source_label as string | null) ?? null,
+    lifecycle: null,
   };
 }
 
 export const TOKEN_COLUMNS = `t.mint, t.symbol, t.name, t.image_url, t.status, t.first_seen_at, t.last_price_usd, t.last_mcap_usd,
   t.last_liq_usd, t.last_vol_h1, t.last_vol_m5, t.last_buys_m5, t.pair_count, t.t5_vol_m5, t.first_seen_price_usd,
   t.first_alert_mcap_usd, t.entry_mcap_usd, t.confidence, t.confidence_reasons, t.gain_pct, t.ath_gain_pct, t.ath_mcap_usd,
-  t.promotion_hits, t.source_label, t.gmgn - 'src' - 'at' AS gmgn`;
+  t.promotion_hits, t.source_label, t.last_vol_h24, t.last_buys_h1, t.last_sells_h1, t.last_sells_m5,
+  t.sniper_buy_sol, t.sniper_still_holding, t.ath_at, t.gmgn - 'src' - 'at' AS gmgn`;
 
 /** Confidence reading closest to 1h ago (within 24h), per mint. */
 async function confidenceAgo(db: AppDb, mint?: string): Promise<Map<string, number>> {
@@ -106,6 +109,8 @@ export async function tokenTable(db: AppDb): Promise<TokenTable> {
   const rows = asRows<Record<string, unknown>>(raw).map((t) =>
     rowFromToken(t, locks.get(String(t.mint)) ?? null, ago.get(String(t.mint)) ?? null),
   ).filter((r) => !exceedsMaxMcap(r.mcapUsd, r.entryMcapUsd, r.lock?.entryMcapUsd));
+  const life = await loadLifecycleMap(db, rows.map((r) => r.mint));
+  for (const r of rows) r.lifecycle = life.get(r.mint) ?? null;
   const { rows: _drop, ...stats } = summary;
   void _drop;
   return { rows, stats, generatedAt: new Date().toISOString() };
@@ -119,5 +124,8 @@ export async function tokenFromDb(db: AppDb, mint: string): Promise<{ row: Token
   let lock: Conf80Row | null = null;
   if (lockRows.length) lock = (await conf80Summary(db)).rows.find((r) => r.mint === mint) ?? null;
   const ago = await confidenceAgo(db, mint);
-  return { row: rowFromToken(raw, lock, ago.get(mint) ?? null), raw };
+  const row = rowFromToken(raw, lock, ago.get(mint) ?? null);
+  const life = await loadLifecycleMap(db, [mint]);
+  row.lifecycle = life.get(mint) ?? null;
+  return { row, raw };
 }

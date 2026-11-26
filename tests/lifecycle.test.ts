@@ -1,0 +1,88 @@
+import { describe, expect, it } from "vitest";
+import {
+  applyHistory,
+  applyObservation,
+  classifyArchetype,
+  emptyLifeState,
+  flowTag,
+  volumeWakeupX,
+  walletConviction,
+  type LifeObs,
+} from "@/lib/logic/lifecycle";
+
+const t = (iso: string) => new Date(iso);
+const obs = (p: Partial<LifeObs> & { now: Date }): LifeObs => ({
+  createdAt: null, firstSeenAt: null, lockedAt: null, lockEntryMcap: null, lockEntryConf: null,
+  confidence: null, mcapUsd: null, peakMcapUsd: null, peakAt: null, volH1: null, volH24: null, volM5: null,
+  buysM5: null, sellsM5: null, buysH1: null, sellsH1: null, sniperBuySol: null, sniperStillHolding: null, ...p,
+});
+
+describe("lifecycle intelligence", () => {
+  it("classifies age without guessing", () => {
+    const now = t("2026-11-26T12:00:00Z");
+    expect(classifyArchetype(null, now).archetype).toBe("unknown");
+    expect(classifyArchetype(t("2026-11-26T06:00:00Z"), now).archetype).toBe("fresh");
+    expect(classifyArchetype(t("2026-11-10T12:00:00Z"), now).archetype).toBe("young");
+    expect(classifyArchetype(t("2026-06-01T12:00:00Z"), now)).toMatchObject({ archetype: "revival" });
+  });
+
+  it("flags a 5x volume wake-up only when 24h volume is meaningful", () => {
+    expect(volumeWakeupX(500, 1_200)).toBeCloseTo(10);
+    expect(volumeWakeupX(500, 200)).toBeNull();
+    expect(volumeWakeupX(null, 5_000)).toBeNull();
+  });
+
+  it("labels wallet size and two-sided vs sell-pressure flow", () => {
+    expect(walletConviction(0.1)).toBe("probe");
+    expect(walletConviction(1)).toBe("normal");
+    expect(walletConviction(3.2)).toBe("conviction");
+    expect(flowTag(4, 4, 20, 18)).toBe("two_sided");
+    expect(flowTag(1, 8, 5, 20)).toBe("sell_pressure");
+    expect(flowTag(10, 0, 12, 0)).toBe("one_sided");
+  });
+
+  it("keeps faded locks in memory and records dip then recovery waves", () => {
+    const created = t("2026-06-01T00:00:00Z");
+    const first = t("2026-11-26T08:00:00Z");
+    const lock = t("2026-11-26T09:00:00Z");
+    const s0 = applyObservation(emptyLifeState(), obs({
+      now: lock, createdAt: created, firstSeenAt: first, lockedAt: lock,
+      lockEntryConf: 81, lockEntryMcap: 100_000, confidence: 81, mcapUsd: 100_000, peakMcapUsd: 100_000,
+      sniperBuySol: 3.2, sniperStillHolding: true, buysH1: 20, sellsH1: 18, volH1: 8_000, volH24: 12_000,
+    }));
+    expect(s0.archetype).toBe("revival");
+    expect(s0.lifecycleStage).toBe("active");
+    expect(s0.milestones.map((m) => m.kind)).toEqual(["first_seen", "conf80_lock"]);
+    expect(s0.volWakeup).toBe(true);
+
+    const s1 = applyObservation(s0, obs({
+      now: t("2026-11-26T10:00:00Z"), createdAt: created, firstSeenAt: first, lockedAt: lock,
+      lockEntryConf: 81, lockEntryMcap: 100_000, confidence: 70, mcapUsd: 70_000, peakMcapUsd: 100_000,
+      sniperBuySol: 3.2, sniperStillHolding: true, buysH1: 8, sellsH1: 20, volH1: 2_000, volH24: 12_000,
+    }));
+    expect(s1.milestones.some((m) => m.kind === "dip")).toBe(true);
+    expect(s1.lifecycleStage).toBe("cooling");
+
+    const s2 = applyObservation(s1, obs({
+      now: t("2026-11-26T11:00:00Z"), createdAt: created, firstSeenAt: first, lockedAt: lock,
+      lockEntryConf: 81, lockEntryMcap: 100_000, confidence: 82, mcapUsd: 90_000, peakMcapUsd: 100_000,
+      sniperBuySol: 3.2, sniperStillHolding: true, buysH1: 20, sellsH1: 16, volH1: 4_000, volH24: 12_000,
+    }));
+    expect(s2.dipRecoveries).toBe(1);
+    expect(s2.waveCount).toBe(2);
+    expect(s2.lifecycleStage).toBe("survived_dip");
+    expect(s2.maxDrawdownSurvivedPct).toBeGreaterThanOrEqual(25);
+  });
+
+  it("marks dead after a deep drawdown with dead volume", () => {
+    const created = t("2026-11-26T00:00:00Z");
+    const hist: LifeObs[] = [
+      obs({ now: t("2026-11-26T01:00:00Z"), createdAt: created, firstSeenAt: t("2026-11-26T01:00:00Z"), confidence: 81, mcapUsd: 80_000, peakMcapUsd: 80_000, volH1: 8_000, volH24: 10_000, buysH1: 30, sellsH1: 20 }),
+      obs({ now: t("2026-11-26T06:00:00Z"), createdAt: created, firstSeenAt: t("2026-11-26T01:00:00Z"), confidence: 40, mcapUsd: 15_000, peakMcapUsd: 80_000, volH1: 80, volM5: 10, buysM5: 0, sellsM5: 1, buysH1: 1, sellsH1: 2 }),
+    ];
+    const s = applyHistory(hist);
+    expect(s.drawdownFromPeakPct).toBeGreaterThanOrEqual(75);
+    expect(s.lifecycleStage).toBe("dead");
+    expect(s.endedAt).toBeTruthy();
+  });
+});

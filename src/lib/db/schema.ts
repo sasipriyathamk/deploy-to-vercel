@@ -75,6 +75,7 @@ export const tokens = pgTable(
     lastLiqUsd: doublePrecision("last_liq_usd"),
     lastVolM5: doublePrecision("last_vol_m5"),
     lastVolH1: doublePrecision("last_vol_h1"),
+    lastVolH24: doublePrecision("last_vol_h24"),
     lastBuysM5: integer("last_buys_m5"),
     lastSellsM5: integer("last_sells_m5"),
     lastBuysH1: integer("last_buys_h1"),

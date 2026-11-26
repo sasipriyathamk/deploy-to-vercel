@@ -225,3 +225,27 @@ body { margin: 0; -webkit-font-smoothing: antialiased; }
 .k-tag.k-lab-smart { background: #e1f1e7; color: var(--gain); font-weight: 600; }
 .k-tag.k-lab-kol { background: #f8efd9; color: var(--amber); font-weight: 600; }
 .k-tag.k-lab-bc { background: #e3ebfb; color: #2b5cb8; font-weight: 600; }
+
+.k-sym-link { color: inherit; text-decoration: none; }
+.k-sym-link:hover { color: var(--gain); text-decoration: underline; text-underline-offset: 2px; }
+.k-life { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.k-lpil { font-size: 0.68rem; font-weight: 650; padding: 2px 7px; border-radius: 999px; background: var(--chip); color: var(--muted); white-space: nowrap; }
+.k-lpil.arch-fresh { background: #e1f1e7; color: var(--gain); }
+.k-lpil.arch-young { background: #e3ebfb; color: #2b5cb8; }
+.k-lpil.arch-revival { background: #f8efd9; color: var(--amber); }
+.k-lpil.arch-unknown { background: var(--chip); color: var(--muted); }
+.k-lpil.stage-active { background: #e1f1e7; color: var(--gain); }
+.k-lpil.stage-survived_dip { background: #e3ebfb; color: #2b5cb8; }
+.k-lpil.stage-cooling { background: #f8efd9; color: var(--amber); }
+.k-lpil.stage-dead { background: #fbe3e3; color: var(--loss); }
+.k-lpil.wake { background: #f8efd9; color: var(--amber); }
+.k-thesis { margin: 8px 0 0; font-size: 0.8rem; color: var(--ink); line-height: 1.4; overflow-wrap: anywhere; }
+.k-life-panel { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+.k-life-panel h2 { font-size: 0.95rem; margin: 0 0 8px; }
+.k-life-panel h3 { font-size: 0.78rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; margin: 14px 0 8px; }
+.k-tl { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
+.k-tl li { display: grid; grid-template-columns: 92px 1fr; gap: 8px; font-size: 0.82rem; }
+.k-tl time { color: var(--muted); font-size: 0.74rem; }
+@media (max-width: 900px) {
+  .k-tl li { grid-template-columns: 1fr; gap: 2px; }
+}

@@ -46,6 +46,7 @@ export type TokenRecord = {
   lastLiqUsd: number | null;
   lastVolM5: number | null;
   lastVolH1: number | null;
+  lastVolH24: number | null;
   lastBuysM5: number | null;
   lastSellsM5: number | null;
   lastBuysH1: number | null;
@@ -118,6 +119,7 @@ export function mapToken(row: TokenRow | Record<string, unknown>): TokenRecord {
     lastLiqUsd: asNumber(source.lastLiqUsd ?? source.last_liq_usd),
     lastVolM5: asNumber(source.lastVolM5 ?? source.last_vol_m5),
     lastVolH1: asNumber(source.lastVolH1 ?? source.last_vol_h1),
+    lastVolH24: asNumber(source.lastVolH24 ?? source.last_vol_h24),
     lastBuysM5: asNumber(source.lastBuysM5 ?? source.last_buys_m5),
     lastSellsM5: asNumber(source.lastSellsM5 ?? source.last_sells_m5),
     lastBuysH1: asNumber(source.lastBuysH1 ?? source.last_buys_h1),
@@ -212,6 +214,7 @@ export type TokenPatch = Partial<{
   lastLiqUsd: number | null;
   lastVolM5: number | null;
   lastVolH1: number | null;
+  lastVolH24: number | null;
   lastBuysM5: number | null;
   lastSellsM5: number | null;
   lastBuysH1: number | null;

@@ -7,6 +7,7 @@ import type { WalletLists } from "@/lib/gmgn/wallets";
 import { MCAP_BANDS, type McapBand } from "@/lib/market-bands";
 import type { TokenTable as TableData } from "@/lib/tokens/table";
 import { AppNav } from "@/components/app-nav";
+import { LifePills, LifeThesis } from "@/components/lifecycle-pills";
 import {
   BAD_LABELS, BAND_LABELS, DEFAULT_FILTERS, GOOD_LABELS, LABEL_KEYS, LABEL_TEXT, SORT_LABEL, filterRows, parseAmount, sortRows,
   type Filters, type LabelKey, type LookupResponse, type SortKey, type StatusFilter, type TokenRow,
@@ -495,6 +496,7 @@ function Content({ d }: { d: TableData }) {
                   <div><dt>Holders · Age</dt><dd>{fmtNum(r.holders)} · {r.createdAt ? fmtAge(r.createdAt) : "—"}</dd></div>
                 </dl>
                 {r.lock && <LockLine r={r} />}
+                <LifeThesis life={r.lifecycle} />
                 <Tags r={r} />
               </li>
             ))}
@@ -535,12 +537,13 @@ function TokenCell({ r }: { r: TokenRow }) {
       {r.imageUrl ? <img src={r.imageUrl} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <span className="k-ph" />}
       <div className="k-token-txt">
         <div className="k-sym">
-          <b>{r.symbol ?? shortAddress(r.mint)}</b>
+          <a href={`/tokens/${r.mint}`} className="k-sym-link"><b>{r.symbol ?? shortAddress(r.mint)}</b></a>
           {r.sourceLabel ? <span className="k-pill" title="From wallet-follow survivors">{r.sourceLabel}</span> : null}
           <a href={gmgnUrl(r.mint)} target="_blank" rel="noreferrer" className="k-gmgn" title="Open on GMGN"><img src="/gmgn.svg" alt="GMGN" /></a>
           <button className="k-copy" onClick={copy} aria-label="Copy address">{copied ? <span className="k-dim">✓</span> : <Copy size={12} />}</button>
         </div>
         <div className="k-name">{r.name ?? shortAddress(r.mint)}</div>
+        <LifePills life={r.lifecycle} compact />
       </div>
     </div>
   );

@@ -3,6 +3,7 @@
  * Pure functions only (no DB), so the same rules run in the browser and in tests.
  */
 import type { GmgnMetrics } from "@/lib/gmgn/scores";
+import type { LifePublic } from "@/lib/logic/lifecycle";
 import { mcapBand, type McapBand } from "@/lib/market-bands";
 
 export { LATE_MCAP_USD, CONVICTION_MIN_MCAP_USD, MAX_MCAP_USD, MCAP_BANDS, mcapBand, type McapBand } from "@/lib/market-bands";
@@ -50,6 +51,7 @@ export type TokenRow = {
   lock: LockInfo | null;
   /** "Sandwich" when handed off from the wallet-follow survivors. */
   sourceLabel?: string | null;
+  lifecycle?: LifePublic | null;
 };
 
 export type GateRow = { key: string; label: string; kind: "hard" | "promote" | "signal" | "lock"; pass: boolean | null; detail: string };

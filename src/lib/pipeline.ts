@@ -271,6 +271,7 @@ function marketPatch(
     lastLiqUsd: snap.liqUsd,
     lastVolM5: snap.volM5,
     lastVolH1: snap.volH1,
+    lastVolH24: snap.volH24,
     lastBuysM5: snap.buysM5,
     lastSellsM5: snap.sellsM5,
     lastBuysH1: snap.buysH1,
@@ -1072,8 +1073,17 @@ export async function runCron(db: AppDb, route: CronRoute) {
     const conf80 = route === "poll" || route === "gains" ? await runConf80Step(db) : null;
     // Additive, paper-only signals from data already in the DB. No external calls. Never throws.
     const signals = route === "poll" ? await runSignalsStep(db) : null;
+    let lifecycle: { synced: number } | null = null;
+    if (route === "poll" || route === "gains") {
+      try {
+        const { syncLifecycles } = await import("@/lib/lifecycle/sync");
+        lifecycle = await syncLifecycles(db);
+      } catch (error) {
+        console.warn("[keel] lifecycle", error instanceof Error ? error.message : "sync failed");
+      }
+    }
     const ntfy = await flushNtfyAlerts(db);
-    return { route, heldLease: true, prices, polled, queue, gmgn, conf80, signals: signals ?? marked, ntfy };
+    return { route, heldLease: true, prices, polled, queue, gmgn, conf80, signals: signals ?? marked, lifecycle, ntfy };
   } finally {
     await releaseDrainLease(db, holder);
     await markPipelineRun(db, route, "finish");
