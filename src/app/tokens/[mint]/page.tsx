@@ -5,10 +5,46 @@ import { getDb } from "@/lib/db/index";
 import { compactUsd, fmtAge, fmtTime, shortAddress, signedPct } from "@/lib/format";
 import { loadLifecycle, syncTokenLifecycle } from "@/lib/lifecycle/sync";
 import { sortMilestones } from "@/lib/logic/lifecycle";
+import { CAP_TIER_LABEL, SCORE_FACTORS, type CapTier, type ScoreBreakdown } from "@/lib/logic/score";
 import { tokenFromDb } from "@/lib/tokens/table";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
+
+function signedPts(n: number): string {
+  if (!Number.isFinite(n)) return "—";
+  if (n > 0) return `+${n}`;
+  return String(n);
+}
+
+function parseBreakdown(raw: Record<string, unknown> | null | undefined): ScoreBreakdown | null {
+  const value = raw?.score_breakdown ?? raw?.scoreBreakdown;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  const num = (k: string) => {
+    const n = row[k];
+    return typeof n === "number" && Number.isFinite(n) ? n : 0;
+  };
+  const cap = row.capTier;
+  const capTier: CapTier = cap === "low" || cap === "mid" || cap === "high" ? cap : "mid";
+  const total = typeof row.total === "number" && Number.isFinite(row.total) ? row.total : num("base");
+  return {
+    base: num("base") || 50,
+    liquidity: num("liquidity"),
+    volume: num("volume"),
+    buyPressure: num("buyPressure"),
+    holders: num("holders"),
+    authorities: num("authorities"),
+    rugcheck: num("rugcheck"),
+    age: num("age"),
+    venue: num("venue"),
+    drawdown: num("drawdown"),
+    postEntry: num("postEntry"),
+    capTier,
+    total,
+  };
+}
+
 
 type Params = { mint: string };
 
@@ -44,6 +80,8 @@ export default async function TokenDetail({ params }: { params: Promise<Params> 
   const peak = life?.peakMc ?? null;
   const peakX = lockMc && peak && lockMc > 0 ? peak / lockMc : null;
   const kind = (k: string) => k === "first_seen" ? "First seen" : k === "conf80_lock" ? "Conf80 lock" : k === "new_peak" ? "New peak" : k === "dip" ? "Dip" : k === "recovery" ? "Recovery" : k === "dead" ? "Ended / dead" : k;
+  const breakdown = parseBreakdown(found.raw);
+  const liveScore = typeof found.raw.score === "number" ? found.raw.score : breakdown?.total;
 
   return (
     <div className="k-page">
@@ -78,6 +116,19 @@ export default async function TokenDetail({ params }: { params: Promise<Params> 
           <div><dt>Worst dip survived</dt><dd>{life?.maxDrawdownSurvivedPct != null ? `−${life.maxDrawdownSurvivedPct.toFixed(0)}%` : "—"}</dd></div>
           <div><dt>Peak time</dt><dd>{life?.peakAt ? fmtTime(life.peakAt) : "—"}</dd></div>
         </dl>
+
+        {breakdown ? (
+          <>
+            <h3>Score breakdown</h3>
+            <p className="k-score-sum">{CAP_TIER_LABEL[breakdown.capTier]} · live score {liveScore ?? "—"} <span className="k-dim">(lock entry stays frozen)</span></p>
+            <dl className="k-grid k-score-grid">
+              <div><dt>Base</dt><dd>{signedPts(breakdown.base)}</dd></div>
+              {SCORE_FACTORS.map((f) => (
+                <div key={f.key}><dt>{f.label}</dt><dd>{signedPts(breakdown[f.key])}</dd></div>
+              ))}
+            </dl>
+          </>
+        ) : null}
 
         <h3>Source wallet</h3>
         <dl className="k-grid">

@@ -278,10 +278,11 @@ export function emptyBreakdown(): ScoreBreakdown {
     holders: 0,
     authorities: 0,
     rugcheck: 0,
-    sniperHold: 0,
     age: 0,
     venue: 0,
     drawdown: 0,
+    postEntry: 0,
+    capTier: "mid",
     total: 50,
   };
 }

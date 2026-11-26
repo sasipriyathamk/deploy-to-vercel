@@ -10,8 +10,8 @@ import { AppNav } from "@/components/app-nav";
 import { LifePills, LifeThesis } from "@/components/lifecycle-pills";
 import {
   BAD_LABELS, BAND_LABELS, DEFAULT_FILTERS, GOOD_LABELS, LABEL_KEYS, LABEL_TEXT, LOCK_MC_BANDS, SORT_LABEL,
-  alertStatusOf, entryLockMc, filterRows, fmtMinutes, inLockMcBand, lockMcBandCounts, lockOverviewOf, parseAmount, sortRows,
-  type Filters, type LabelKey, type LockMcBandKey, type LookupResponse, type SortKey, type StatusFilter, type TokenRow,
+  ARCHETYPE_FILTERS, STAGE_FILTERS, alertStatusOf, entryLockMc, filterRows, fmtMinutes, inLockMcBand, lockMcBandCounts, lockOverviewOf, parseAmount, sortRows,
+  type ArchetypeFilter, type Filters, type LabelKey, type LockMcBandKey, type LookupResponse, type SortKey, type StageFilter, type StatusFilter, type TokenRow,
 } from "@/lib/tokens/view";
 
 type WalletFocus = { mint: string; kind: "sm" | "kol" };
@@ -221,10 +221,12 @@ type FilterState = {
   status: StatusFilter;
   sort: { key: SortKey; dir: "asc" | "desc" };
   lockMc: LockMcBandKey;
+  archetype: ArchetypeFilter;
+  stage: StageFilter;
 };
 
 function defaultFilterState(): FilterState {
-  return { query: "", conf: { min: "", max: "" }, mc: { min: "", max: "" }, dd: { min: "", max: "" }, labels: { locked: "only" }, band: null, status: "all", sort: { key: "confidence", dir: "desc" }, lockMc: "all" };
+  return { query: "", conf: { min: "", max: "" }, mc: { min: "", max: "" }, dd: { min: "", max: "" }, labels: { locked: "only" }, band: null, status: "all", sort: { key: "confidence", dir: "desc" }, lockMc: "all", archetype: "all", stage: "all" };
 }
 
 function readFilterState(): FilterState {
@@ -245,6 +247,10 @@ function readFilterState(): FilterState {
   if (dir === "asc" || dir === "desc") d.sort.dir = dir;
   const mcband = p.get("mcband");
   if (mcband && LOCK_MC_BANDS.some((b) => b.key === mcband)) d.lockMc = mcband as LockMcBandKey;
+  const arch = p.get("arch");
+  if (arch && ARCHETYPE_FILTERS.some((a) => a.key === arch)) d.archetype = arch as ArchetypeFilter;
+  const stage = p.get("stage");
+  if (stage && STAGE_FILTERS.some((s) => s.key === stage)) d.stage = stage as StageFilter;
   const onlyRaw = p.get("only");
   const hideRaw = p.get("hide");
   const view = p.get("view");
@@ -276,6 +282,8 @@ function writeFilterUrl(s: FilterState) {
   if (s.sort.key !== "confidence") p.set("sort", s.sort.key);
   if (s.sort.dir !== "desc") p.set("dir", s.sort.dir);
   if (s.lockMc !== "all") p.set("mcband", s.lockMc);
+  if (s.archetype !== "all") p.set("arch", s.archetype);
+  if (s.stage !== "all") p.set("stage", s.stage);
   const only = (Object.keys(s.labels) as LabelKey[]).filter((k) => s.labels[k] === "only");
   const hide = (Object.keys(s.labels) as LabelKey[]).filter((k) => s.labels[k] === "hide");
   if (only.length) p.set("only", only.join(","));
@@ -298,6 +306,8 @@ function filterKey(f: Filters): string {
     only: f.only,
     hide: f.hide,
     lockMc: f.lockMc ?? "all",
+    archetype: f.archetype ?? "all",
+    stage: f.stage ?? "all",
   });
 }
 
@@ -311,6 +321,8 @@ function Content({ d }: { d: TableData }) {
   const [status, setStatus] = useState<StatusFilter>("all");
   const [sort, setSort] = useState<{ key: SortKey; dir: "asc" | "desc" }>({ key: "confidence", dir: "desc" });
   const [lockMc, setLockMc] = useState<LockMcBandKey>("all");
+  const [archetype, setArchetype] = useState<ArchetypeFilter>("all");
+  const [stage, setStage] = useState<StageFilter>("all");
   const [open, setOpen] = useState(false);
   const [ready, setReady] = useState(false);
 
@@ -325,6 +337,8 @@ function Content({ d }: { d: TableData }) {
     setStatus(s.status);
     setSort(s.sort);
     setLockMc(s.lockMc);
+    setArchetype(s.archetype);
+    setStage(s.stage);
     setReady(true);
   }, []);
 
@@ -339,6 +353,8 @@ function Content({ d }: { d: TableData }) {
     only: (Object.keys(labels) as LabelKey[]).filter((k) => labels[k] === "only"),
     hide: (Object.keys(labels) as LabelKey[]).filter((k) => labels[k] === "hide"),
     lockMc,
+    archetype,
+    stage,
   };
   const key = filterKey(filters);
   const rows = useMemo(() => sortRows(filterRows(d.rows, JSON.parse(key) as Filters), sort.key, sort.dir), [d.rows, key, sort]);
@@ -349,8 +365,8 @@ function Content({ d }: { d: TableData }) {
   const active = key !== filterKey(DEFAULT_FILTERS);
   useEffect(() => {
     if (!ready) return;
-    writeFilterUrl({ query, conf, mc, dd, labels, band, status, sort, lockMc });
-  }, [ready, query, conf, mc, dd, labels, band, status, sort, lockMc]);
+    writeFilterUrl({ query, conf, mc, dd, labels, band, status, sort, lockMc, archetype, stage });
+  }, [ready, query, conf, mc, dd, labels, band, status, sort, lockMc, archetype, stage]);
 
 
   const cycle = (k: LabelKey) => {
@@ -358,7 +374,7 @@ function Content({ d }: { d: TableData }) {
     const order: (undefined | "only" | "hide")[] = good ? [undefined, "only", "hide"] : [undefined, "hide", "only"];
     setLabels((s) => ({ ...s, [k]: order[(order.indexOf(s[k]) + 1) % 3] }));
   };
-  const reset = () => { setQuery(""); setConf({ min: "", max: "" }); setMc({ min: "", max: "" }); setDd({ min: "", max: "" }); setLabels({ locked: "only" }); setBand(null); setStatus("all"); setLockMc("all"); };
+  const reset = () => { setQuery(""); setConf({ min: "", max: "" }); setMc({ min: "", max: "" }); setDd({ min: "", max: "" }); setLabels({ locked: "only" }); setBand(null); setStatus("all"); setLockMc("all"); setArchetype("all"); setStage("all"); };
   const clickSort = (k: SortKey) => setSort((s) => (s.key === k ? { key: k, dir: s.dir === "desc" ? "asc" : "desc" } : { key: k, dir: "desc" }));
   const s = d.stats;
   const lockedView = labels.locked === "only";
@@ -425,6 +441,26 @@ function Content({ d }: { d: TableData }) {
               </button>
             ))}
           </div>
+          <div className="k-filt-group">
+            <span className="k-filt-lab">Archetype</span>
+            <div className="k-chips" role="group" aria-label="Archetype">
+              {ARCHETYPE_FILTERS.map((a) => (
+                <button key={a.key} type="button" className={`k-chip ${archetype === a.key ? "only" : ""}`} aria-pressed={archetype === a.key} onClick={() => setArchetype(a.key)}>
+                  {a.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="k-filt-group">
+            <span className="k-filt-lab">Lifecycle stage</span>
+            <div className="k-chips" role="group" aria-label="Lifecycle stage">
+              {STAGE_FILTERS.map((s) => (
+                <button key={s.key} type="button" className={`k-chip ${stage === s.key ? "only" : ""}`} aria-pressed={stage === s.key} onClick={() => setStage(s.key)}>
+                  {s.label}
+                </button>
+              ))}
+            </div>
+          </div>
           <div className="k-chips" role="group" aria-label="Labels">
             {[...GOOD_LABELS, ...BAND_LABELS, ...BAD_LABELS].map((k) => (
               <button key={k} className={`k-chip ${labels[k] ?? ""}`} onClick={() => cycle(k)} title="Click to cycle: only / hide / off">
@@ -434,7 +470,7 @@ function Content({ d }: { d: TableData }) {
           </div>
         </div>
         <div className="k-frow k-meta">
-          <span className="k-dim">Showing {rows.length} of {d.rows.length}{lockedView ? " · Conf80 locked" : " · all tokens"}{lockMc !== "all" ? ` · ${bandLabel}` : ""}{confR.min == null && confR.max == null ? "" : ` · conf now ${confR.min ?? "0"}–${confR.max ?? "∞"}`}{status !== "all" ? ` · ${status}` : ""}{band ? ` · ${MCAP_BANDS.find((b) => b.key === band)?.label}` : ""} · max MC $50M</span>
+          <span className="k-dim">Showing {rows.length} of {d.rows.length}{lockedView ? " · Conf80 locked" : " · all tokens"}{lockMc !== "all" ? ` · ${bandLabel}` : ""}{confR.min == null && confR.max == null ? "" : ` · conf now ${confR.min ?? "0"}–${confR.max ?? "∞"}`}{status !== "all" ? ` · ${status}` : ""}{band ? ` · ${MCAP_BANDS.find((b) => b.key === band)?.label}` : ""}{archetype !== "all" ? ` · ${ARCHETYPE_FILTERS.find((a) => a.key === archetype)?.label}` : ""}{stage !== "all" ? ` · ${STAGE_FILTERS.find((s) => s.key === stage)?.label}` : ""} · max MC $50M</span>
           <div className="k-frow-r">
             <label className="k-sort k-only-m">
               <select value={sort.key} onChange={(e) => setSort({ key: e.target.value as SortKey, dir: "desc" })} aria-label="Sort by">

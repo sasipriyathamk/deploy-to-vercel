@@ -3,7 +3,7 @@
  * Pure functions only (no DB), so the same rules run in the browser and in tests.
  */
 import type { GmgnMetrics } from "@/lib/gmgn/scores";
-import type { LifePublic } from "@/lib/logic/lifecycle";
+import { isBelowDeadMc, type LifePublic } from "@/lib/logic/lifecycle";
 import { mcapBand, type McapBand } from "@/lib/market-bands";
 
 export { LATE_MCAP_USD, CONVICTION_MIN_MCAP_USD, MAX_MCAP_USD, MCAP_BANDS, mcapBand, type McapBand } from "@/lib/market-bands";
@@ -180,7 +180,31 @@ export type Filters = {
   hide: LabelKey[];
   /** Entry/lock market-cap band for Conf80 overview + list. */
   lockMc?: LockMcBandKey;
+  /** Age archetype filter. */
+  archetype?: ArchetypeFilter;
+  /** Lifecycle stage filter. */
+  stage?: StageFilter;
 };
+
+export type ArchetypeFilter = "all" | "fresh" | "young" | "revival" | "unknown";
+export type StageFilter = "all" | "watching" | "active" | "survived_dip" | "cooling" | "dead";
+
+export const ARCHETYPE_FILTERS: { key: ArchetypeFilter; label: string }[] = [
+  { key: "all", label: "All" },
+  { key: "fresh", label: "Fresh" },
+  { key: "young", label: "Young" },
+  { key: "revival", label: "Revival" },
+  { key: "unknown", label: "Unknown" },
+];
+
+export const STAGE_FILTERS: { key: StageFilter; label: string }[] = [
+  { key: "all", label: "All" },
+  { key: "active", label: "Active" },
+  { key: "survived_dip", label: "Survived dip" },
+  { key: "cooling", label: "Cooling" },
+  { key: "dead", label: "Dead" },
+  { key: "watching", label: "Watching" },
+];
 
 export const DEFAULT_FILTERS: Filters = {
   query: "",
@@ -216,6 +240,8 @@ export function filterRows(rows: TokenRow[], f: Filters): TokenRow[] {
       if (f.hide.some((k) => labels.has(k))) return false;
     }
     if (f.lockMc && f.lockMc !== "all" && !inLockMcBand(entryLockMc(r), f.lockMc)) return false;
+    if (f.archetype && f.archetype !== "all" && (r.lifecycle?.archetype ?? "unknown") !== f.archetype) return false;
+    if (f.stage && f.stage !== "all" && (r.lifecycle?.lifecycleStage ?? "watching") !== f.stage) return false;
     return true;
   });
 }
@@ -320,7 +346,9 @@ export function lockOverviewOf(rows: TokenRow[]): LockOverview {
     bucket.locks += 1;
     const peakPct = r.lock?.peakGainPct ?? r.peakGainPct;
     const gain = r.lock?.gainPct ?? r.gainPct;
-    if (gain != null && gain > 0) inProfit += 1;
+    const dead = r.lifecycle?.lifecycleStage === "dead" || isBelowDeadMc(r.mcapUsd);
+    // Honest trader winrate: every locked token stays in the denominator; dead is always a loss.
+    if (!dead && gain != null && gain > 0) inProfit += 1;
     const is2x = peakPct != null && peakPct >= 100;
     if (is2x) {
       hit2x += 1;

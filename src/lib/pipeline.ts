@@ -174,6 +174,7 @@ function scoreFrom(
     liqUsd: snap.liqUsd,
     volM5: snap.volM5,
     volH1: snap.volH1,
+    volH24: snap.volH24,
     buysM5: snap.buysM5,
     sellsM5: snap.sellsM5,
     buysH1: snap.buysH1,
@@ -182,13 +183,17 @@ function scoreFrom(
     mintRevoked: rug?.mintRevoked ?? token.mintRevoked,
     freezeRevoked: rug?.freezeRevoked ?? token.freezeRevoked,
     rugcheckNormalised: rug?.normalised ?? token.rugcheckNormalised,
-    sniperHolding: token.sniperStillHolding,
+    rugRugged: rug?.rugged,
+    lpLockedPct: rug?.lpLockedPct,
+    rugInsider: rug?.insiderNetwork,
     entryAt,
     now,
     venue: mergeVenue(token.venue, token.graduated, snap.dexId).venue,
     graduated: mergeVenue(token.venue, token.graduated, snap.dexId).graduated,
     lastPriceUsd: positive(snap.priceUsd),
     athPriceUsd: athPrice,
+    mcUsd: positive(snap.mcapUsd) ?? token.lastMcapUsd,
+    entryMcUsd: token.entryMcapUsd ?? token.firstAlertMcapUsd,
   });
 }
 
@@ -783,6 +788,7 @@ async function runHold(db: AppDb, mint: string): Promise<void> {
     liqUsd: token.lastLiqUsd,
     volM5: token.lastVolM5,
     volH1: token.lastVolH1,
+    volH24: token.lastVolH24,
     buysM5: token.lastBuysM5,
     sellsM5: token.lastSellsM5,
     buysH1: token.lastBuysH1,
@@ -791,13 +797,14 @@ async function runHold(db: AppDb, mint: string): Promise<void> {
     mintRevoked: token.mintRevoked,
     freezeRevoked: token.freezeRevoked,
     rugcheckNormalised: token.rugcheckNormalised,
-    sniperHolding: holding,
     entryAt: token.entryAt,
     now,
     venue: token.venue,
     graduated: token.graduated,
     lastPriceUsd: token.lastPriceUsd,
     athPriceUsd: token.athPriceUsd,
+    mcUsd: token.lastMcapUsd,
+    entryMcUsd: token.entryMcapUsd ?? token.firstAlertMcapUsd,
   });
   const published = publishReading({
     established: token.scoreBreakdown != null,
@@ -1059,8 +1066,16 @@ export async function runCron(db: AppDb, route: CronRoute) {
     if (route === "recheck") {
       const queue = await runRecheck(db, started);
       queue.heldLease = true;
+      const conf80 = await runConf80Step(db);
+      let lifecycle: { synced: number } | null = null;
+      try {
+        const { syncLifecycles } = await import("@/lib/lifecycle/sync");
+        lifecycle = await syncLifecycles(db);
+      } catch (error) {
+        console.warn("[keel] lifecycle", error instanceof Error ? error.message : "sync failed");
+      }
       const ntfy = await flushNtfyAlerts(db);
-      return { route, heldLease: true, polled: null, prices, signals: marked, queue, ntfy };
+      return { route, heldLease: true, polled: null, prices, signals: marked, queue, conf80, lifecycle, ntfy };
     }
     // Poll is capped at 20s so a backfill can't starve the steps below.
     const polled = route === "poll" ? await pollWallets(db, 2, { deadline: started + 20_000 }) : null;

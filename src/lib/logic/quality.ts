@@ -109,10 +109,10 @@ export function rawBreakdownScore(breakdown: ScoreBreakdown): number {
     breakdown.holders +
     breakdown.authorities +
     breakdown.rugcheck +
-    breakdown.sniperHold +
     breakdown.age +
     breakdown.venue +
-    breakdown.drawdown
+    breakdown.drawdown +
+    (breakdown.postEntry ?? 0)
   );
 }
 

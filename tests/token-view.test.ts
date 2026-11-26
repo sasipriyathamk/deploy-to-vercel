@@ -165,3 +165,50 @@ describe("entry MC band filters and live Conf80 stats", () => {
     expect(filterRows(rows, { ...DEFAULT_FILTERS, lockMc: "mid200" }).map((r) => r.mint)).toEqual(["c"]);
   });
 });
+
+
+describe("honest trader winrate and life filters", () => {
+  const lockOf = (entry: number, gain: number, peak: number) => ({
+    lockedAt: "2026-11-26T00:00:00Z", entryConfidence: 81, minConfidence: 70, entryPriceUsd: 1,
+    entryMcapUsd: entry, gainPct: gain, peakGainPct: peak, entrySafety: null, entryMomentum: null, entryFlow: null,
+  });
+  const life = (stage: string, arch: "fresh" | "young" | "revival" | "unknown" = "fresh", extras: Record<string, unknown> = {}) => ({
+    archetype: arch, archetypeLabel: arch, lifecycleStage: stage, stageLabel: stage, timeToPeakMinutes: 30, waveCount: 1, ...extras,
+  } as TokenRow["lifecycle"]);
+
+  it("counts every locked token including dead/failed ones, and treats dead as a strict loss", () => {
+    const rows = [
+      row({ mint: "win", lock: lockOf(20_000, 40, 120), mcapUsd: 28_000, lifecycle: life("active", "fresh") }),
+      row({ mint: "red", lock: lockOf(20_000, -30, 10), mcapUsd: 14_000, lifecycle: life("cooling", "young") }),
+      row({ mint: "dead-red", lock: lockOf(25_000, -80, 5), mcapUsd: 3_000, lifecycle: life("dead", "revival") }),
+      // Stale green gain after death must not count as a win, and stays in the denominator.
+      row({ mint: "dead-green", lock: lockOf(18_000, 50, 120), mcapUsd: 2_500, lifecycle: life("dead", "fresh") }),
+    ];
+    const ov = lockOverviewOf(rows);
+    expect(ov.total).toBe(4);
+    expect(ov.dead).toBe(2);
+    expect(ov.inProfit).toBe(1);
+    expect(ov.inProfitPct).toBe(25);
+    expect(ov.hit2x).toBe(2); // peak 2x still counts on the same locked set
+    expect(ov.archetypes.find((a) => a.key === "fresh")).toMatchObject({ locks: 2, hit2x: 2 });
+
+    const under50 = lockOverviewOf(rows.filter((r) => r.lock && inLockMcBand(entryLockMc(r), "under50")));
+    expect(under50.total).toBe(4);
+    expect(under50.inProfit).toBe(1);
+  });
+
+  it("filters by archetype and lifecycle stage and composes with Conf80 locked + MC band + search", () => {
+    const rows = [
+      row({ mint: "a", symbol: "YOUNG", lock: lockOf(30_000, 10, 20), lifecycle: life("active", "young") }),
+      row({ mint: "b", symbol: "FRESH", lock: lockOf(40_000, -10, 5), lifecycle: life("cooling", "fresh") }),
+      row({ mint: "c", symbol: "REV", lock: lockOf(250_000, -90, 0), mcapUsd: 2_000, lifecycle: life("dead", "revival") }),
+      row({ mint: "d", symbol: "WATCH", lifecycle: life("watching", "unknown") }),
+    ];
+    const locked: Filters = { ...DEFAULT_FILTERS, only: ["locked"] };
+    expect(filterRows(rows, { ...locked, archetype: "young" }).map((r) => r.mint)).toEqual(["a"]);
+    expect(filterRows(rows, { ...locked, stage: "dead" }).map((r) => r.mint)).toEqual(["c"]);
+    expect(filterRows(rows, { ...locked, lockMc: "under50", archetype: "fresh" }).map((r) => r.mint)).toEqual(["b"]);
+    expect(filterRows(rows, { ...DEFAULT_FILTERS, only: [], query: "rev", stage: "dead" }).map((r) => r.mint)).toEqual(["c"]);
+    expect(filterRows(rows, { ...DEFAULT_FILTERS, only: [], stage: "watching" }).map((r) => r.mint)).toEqual(["d"]);
+  });
+});

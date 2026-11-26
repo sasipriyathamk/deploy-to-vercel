@@ -141,7 +141,7 @@ export async function tokenTable(db: AppDb): Promise<TokenTable> {
 
 /** One tracked token with its raw row (for gates), or null if not in the DB. */
 export async function tokenFromDb(db: AppDb, mint: string): Promise<{ row: TokenRow; raw: Record<string, unknown> } | null> {
-  const raw = asRows<Record<string, unknown>>(await db.execute(sql`SELECT ${sql.raw(TOKEN_COLUMNS)} FROM tokens t WHERE t.mint = ${mint}`))[0];
+  const raw = asRows<Record<string, unknown>>(await db.execute(sql`SELECT ${sql.raw(TOKEN_COLUMNS)}, t.score, t.score_breakdown FROM tokens t WHERE t.mint = ${mint}`))[0];
   if (!raw) return null;
   const lockRows = asRows<{ mint: string }>(await db.execute(sql`SELECT mint FROM conf80_locks WHERE mint = ${mint}`));
   let lock: Conf80Row | null = null;

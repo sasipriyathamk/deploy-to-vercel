@@ -392,7 +392,33 @@ export type RugReport = {
   mintRevoked: boolean | null;
   freezeRevoked: boolean | null;
   topHolderPct: number | null;
+  rugged: boolean | null;
+  lpLockedPct: number | null;
+  insiderNetwork: boolean | null;
 };
+
+function lpLockedFrom(record: Record<string, unknown>): number | null {
+  const direct = num(record.lpLockedPct ?? record.lp_locked_pct ?? record.lpLocked);
+  if (direct != null) return direct <= 1 ? direct * 100 : direct;
+  const meta = (record.tokenMeta ?? record.token_meta ?? record.markets) as unknown;
+  if (meta && typeof meta === "object" && !Array.isArray(meta)) {
+    const row = meta as Record<string, unknown>;
+    const nested = num(row.lpLockedPct ?? row.lp_locked_pct ?? row.lpLocked);
+    if (nested != null) return nested <= 1 ? nested * 100 : nested;
+  }
+  if (Array.isArray(meta)) {
+    const locks: number[] = [];
+    for (const item of meta) {
+      if (!item || typeof item !== "object") continue;
+      const row = item as Record<string, unknown>;
+      const lp = (row.lp ?? row.liquidity) as Record<string, unknown> | undefined;
+      const val = num(row.lpLockedPct ?? row.lp_locked_pct ?? lp?.lpLockedPct ?? lp?.lp_locked_pct);
+      if (val != null) locks.push(val <= 1 ? val * 100 : val);
+    }
+    if (locks.length) return Math.max(...locks);
+  }
+  return null;
+}
 
 export function parseRugReport(body: unknown): RugReport {
   const record = (body ?? {}) as Record<string, unknown>;
@@ -405,12 +431,17 @@ export function parseRugReport(body: unknown): RugReport {
     const pct = num(holders[0]?.pct ?? holders[0]?.percentage);
     top = pct == null ? null : pct <= 1 ? pct * 100 : pct;
   }
-  const known = normalised != null || names.length > 0;
+  const known = normalised != null || names.length > 0 || typeof record.rugged === "boolean";
+  const ruggedFlag = typeof record.rugged === "boolean" ? record.rugged : names.some((name) => name.includes("rug"));
+  const insiders = num(record.graphInsidersDetected ?? record.graph_insiders_detected ?? record.insiderNetworksDetected);
   return {
     normalised,
     mintRevoked: known ? !names.some((name) => name.includes("mint authority") || name.includes("mint enabled")) : null,
     freezeRevoked: known ? !names.some((name) => name.includes("freeze")) : null,
     topHolderPct: top,
+    rugged: known || typeof record.rugged === "boolean" ? ruggedFlag : null,
+    lpLockedPct: lpLockedFrom(record),
+    insiderNetwork: names.some((name) => name.includes("insider")) || (insiders != null && insiders > 0) ? true : known ? false : null,
   };
 }
 

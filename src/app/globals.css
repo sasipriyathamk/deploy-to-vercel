@@ -136,6 +136,8 @@ body { margin: 0; -webkit-font-smoothing: antialiased; }
 .k-range i { color: var(--muted); font-style: normal; }
 .k-range input { width: 100%; min-width: 0; border: 1px solid var(--line); border-radius: 8px; padding: 7px 8px; font-size: 0.85rem; background: var(--paper); color: var(--ink); }
 .k-range.bad input { border-color: var(--loss); }
+.k-filt-group { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 6px; }
+.k-filt-lab { font-size: 0.7rem; font-weight: 650; color: var(--muted); letter-spacing: 0.02em; }
 .k-chips { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
 .k-chip { border: 1px solid var(--line); background: var(--paper); border-radius: 999px; padding: 4px 10px; font-size: 0.74rem; cursor: pointer; color: var(--muted); }
 .k-chip.only { background: #e1f1e7; border-color: #b9dcc7; color: var(--gain); font-weight: 600; }
@@ -294,3 +296,6 @@ body { margin: 0; -webkit-font-smoothing: antialiased; }
   .k-wfilters .k-sort { min-height: 44px; align-items: center; }
   .k-card { padding: 14px; }
 }
+
+.k-score-sum { margin: 0 0 8px; font-size: 0.86rem; font-weight: 650; }
+.k-score-grid dd { font-variant-numeric: tabular-nums; }

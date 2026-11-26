@@ -11,6 +11,7 @@ export const DIP_CONF_PTS = 8;
 export const DIP_MCAP_PCT = 25;
 export const RECOVERY_CONF_PTS = 6;
 export const DEAD_DRAWDOWN_PCT = 75;
+export const DEAD_MC_USD = 5_000;
 export const PROBE_SOL = 0.3;
 export const CONVICTION_SOL = 2;
 
@@ -34,6 +35,7 @@ export type LifeCursor = {
   lastMcap: number | null;
   inDip: boolean;
   dipFloorConf: number | null;
+  dipFloorMcap: number | null;
   dipDrawdownPct: number | null;
 };
 
@@ -58,6 +60,7 @@ export type LifeState = {
   thesis: string;
   milestones: Milestone[];
   cursor: LifeCursor;
+  recentVolM5: number[];
 };
 
 export type LifeObs = {
@@ -81,6 +84,8 @@ export type LifeObs = {
   sellsH1: number | null;
   sniperBuySol: number | null;
   sniperStillHolding: boolean | null;
+  /** Latest tracked-wallet buy (raw_events). Used only to re-awaken a dead token. */
+  latestWalletBuyAt?: Date | null;
 };
 
 const emptyCursor = (): LifeCursor => ({
@@ -88,6 +93,7 @@ const emptyCursor = (): LifeCursor => ({
   lastMcap: null,
   inDip: false,
   dipFloorConf: null,
+  dipFloorMcap: null,
   dipDrawdownPct: null,
 });
 
@@ -113,6 +119,7 @@ export function emptyLifeState(): LifeState {
     thesis: "",
     milestones: [],
     cursor: emptyCursor(),
+    recentVolM5: [],
   };
 }
 
@@ -290,13 +297,41 @@ export function buildThesis(s: LifeState): string {
   return parts.join(" · ");
 }
 
-function decideStage(s: Pick<LifeState, "endedAt" | "dipRecoveries" | "drawdownFromPeakPct" | "lifecycleStage">, locked: boolean, conf: number | null, deadNow: boolean): Stage {
-  if (deadNow) return "dead";
-  if (s.endedAt && (s.drawdownFromPeakPct ?? 0) >= DEAD_DRAWDOWN_PCT - 5 && (conf == null || conf < 80)) return "dead";
+function decideStage(s: Pick<LifeState, "endedAt" | "dipRecoveries" | "drawdownFromPeakPct" | "lifecycleStage">, locked: boolean, conf: number | null, deadNow: boolean, waking = false): Stage {
+  if (deadNow && !waking) return "dead";
+  if (!waking && s.endedAt && (s.drawdownFromPeakPct ?? 0) >= DEAD_DRAWDOWN_PCT - 5 && (conf == null || conf < 80)) return "dead";
   if (s.dipRecoveries > 0 && (s.drawdownFromPeakPct == null || s.drawdownFromPeakPct < 50 || (conf != null && conf >= 80))) return "survived_dip";
   if ((s.drawdownFromPeakPct ?? 0) >= DIP_MCAP_PCT) return "cooling";
   if (locked || (conf != null && conf >= 80)) return "active";
   return "watching";
+}
+
+export function lastDeadAt(ms: Milestone[]): string | null {
+  const dead = sortMilestones(ms).filter((m) => m.kind === "dead");
+  return dead.length ? dead[dead.length - 1]!.at : null;
+}
+
+function recoveredAfterDead(ms: Milestone[], deadAt: string | null): boolean {
+  if (!deadAt) return false;
+  const t = Date.parse(deadAt);
+  if (!Number.isFinite(t)) return false;
+  return ms.some((m) => m.kind === "recovery" && Date.parse(m.at) > t);
+}
+
+function canAddDead(ms: Milestone[]): boolean {
+  const at = lastDeadAt(ms);
+  return !at || recoveredAfterDead(ms, at);
+}
+
+function pushVol(recent: number[], vol: number | null): number[] {
+  if (vol == null || !Number.isFinite(vol) || vol < 0) return recent;
+  const last = recent[recent.length - 1];
+  if (last != null && Math.abs(last - vol) < 1e-9) return recent;
+  return [...recent, vol].slice(-4);
+}
+
+export function isBelowDeadMc(mc: number | null | undefined): boolean {
+  return mc != null && Number.isFinite(mc) && mc < DEAD_MC_USD;
 }
 
 export function applyObservation(prev: LifeState | null, obs: LifeObs): LifeState {
@@ -327,7 +362,8 @@ export function applyObservation(prev: LifeState | null, obs: LifeObs): LifeStat
       note: "First seen by Keel",
     });
   }
-  if (obs.lockedAt && !milestones.some((m) => m.kind === "conf80_lock")) {
+  const lockReached = Boolean(obs.lockedAt && obs.now.getTime() + 1000 >= obs.lockedAt.getTime());
+  if (obs.lockedAt && lockReached && !milestones.some((m) => m.kind === "conf80_lock")) {
     milestones = push(milestones, {
       kind: "conf80_lock",
       at: iso(obs.lockedAt),
@@ -342,7 +378,11 @@ export function applyObservation(prev: LifeState | null, obs: LifeObs): LifeStat
     }
   }
 
-  const observedPeak = [peakMc, obs.peakMcapUsd, obs.mcapUsd].filter((n): n is number => n != null && n > 0);
+  // Never accept a peak that hasn't printed yet at this tick (blocks future-ATH leaks during replay).
+  const printedPeak = obs.peakMcapUsd != null && obs.peakMcapUsd > 0 && (
+    obs.mcapUsd == null || obs.peakMcapUsd <= obs.mcapUsd * 1.01
+  ) ? obs.peakMcapUsd : null;
+  const observedPeak = [peakMc, printedPeak, obs.mcapUsd].filter((n): n is number => n != null && n > 0);
   const nextPeak = observedPeak.length ? Math.max(...observedPeak) : null;
   if (nextPeak != null && (peakMc == null || nextPeak >= peakMc * (1 + NEW_PEAK_PCT / 100))) {
     const rose = peakMc != null && nextPeak > peakMc;
@@ -373,7 +413,7 @@ export function applyObservation(prev: LifeState | null, obs: LifeObs): LifeStat
     (dd != null && dd >= DIP_MCAP_PCT && (cursor.lastMcap == null || (obs.mcapUsd != null && obs.mcapUsd < cursor.lastMcap)))
   );
   if (enteredDip) {
-    cursor = { ...cursor, inDip: true, dipFloorConf: obs.confidence, dipDrawdownPct: dd };
+    cursor = { ...cursor, inDip: true, dipFloorConf: obs.confidence, dipFloorMcap: obs.mcapUsd, dipDrawdownPct: dd };
     milestones = push(milestones, {
       kind: "dip",
       at,
@@ -384,13 +424,38 @@ export function applyObservation(prev: LifeState | null, obs: LifeObs): LifeStat
         dd != null && dd >= DIP_MCAP_PCT ? `MC −${dd.toFixed(0)}% off peak` : null,
       ].filter(Boolean).join(" · ") || "Dip",
     });
-  } else if (cursor.inDip && obs.confidence != null && cursor.dipFloorConf != null && obs.confidence < cursor.dipFloorConf) {
-    cursor = { ...cursor, dipFloorConf: obs.confidence, dipDrawdownPct: dd ?? cursor.dipDrawdownPct };
+  } else if (cursor.inDip) {
+    const lowerConf = obs.confidence != null && cursor.dipFloorConf != null && obs.confidence < cursor.dipFloorConf;
+    const lowerMc = obs.mcapUsd != null && (cursor.dipFloorMcap == null || obs.mcapUsd < cursor.dipFloorMcap);
+    if (lowerConf || lowerMc) {
+      cursor = {
+        ...cursor,
+        dipFloorConf: lowerConf ? obs.confidence : cursor.dipFloorConf,
+        dipFloorMcap: lowerMc ? obs.mcapUsd : cursor.dipFloorMcap,
+        dipDrawdownPct: dd ?? cursor.dipDrawdownPct,
+      };
+    }
   }
+
+  const recentVolM5 = pushVol(base.recentVolM5 ?? [], obs.volM5);
+  const below5k = isBelowDeadMc(obs.mcapUsd);
+  const diedAt = lastDeadAt(milestones) ?? endedAt;
+  const buyAt = obs.latestWalletBuyAt ?? null;
+  const buyAfterDeath = Boolean(diedAt && buyAt && buyAt.getTime() > Date.parse(diedAt));
+  const recoveredMc = obs.mcapUsd != null && Number.isFinite(obs.mcapUsd) && obs.mcapUsd >= DEAD_MC_USD;
+  const waking = Boolean(diedAt && buyAfterDeath && recoveredMc);
 
   const climbed = cursor.inDip && cursor.dipFloorConf != null && obs.confidence != null && obs.confidence - cursor.dipFloorConf >= RECOVERY_CONF_PTS;
   const recrossed = cursor.inDip && obs.confidence != null && obs.confidence >= 80 && (cursor.dipFloorConf == null || cursor.dipFloorConf < 80);
-  if (climbed || recrossed) {
+  // MC-based dips need a real bounce off the floor (or reclaim near the peak), not just a confidence flicker at a lower MC.
+  const mcBasedDip = cursor.dipDrawdownPct != null && cursor.dipDrawdownPct >= DIP_MCAP_PCT;
+  const mcBounced = !mcBasedDip || (
+    obs.mcapUsd != null && (
+      (cursor.dipFloorMcap != null && obs.mcapUsd >= cursor.dipFloorMcap * 1.15) ||
+      (peakMc != null && obs.mcapUsd >= peakMc * 0.85)
+    )
+  );
+  if (waking || ((climbed || recrossed) && mcBounced)) {
     const survived = cursor.dipDrawdownPct;
     dipRecoveries += 1;
     waveCount = Math.max(waveCount, 1) + 1;
@@ -400,20 +465,23 @@ export function applyObservation(prev: LifeState | null, obs: LifeObs): LifeStat
       at,
       confidence: obs.confidence,
       mcapUsd: obs.mcapUsd,
-      note: survived != null ? `Recovered after −${survived.toFixed(0)}% drawdown` : "Confidence recovered",
+      note: waking
+        ? "Re-awakened: tracked wallet bought after MC below $5k"
+        : survived != null ? `Recovered after −${survived.toFixed(0)}% drawdown` : "Confidence recovered",
     });
-    cursor = { ...cursor, inDip: false, dipFloorConf: null, dipDrawdownPct: null };
+    cursor = { ...cursor, inDip: false, dipFloorConf: null, dipFloorMcap: null, dipDrawdownPct: null };
   }
 
-  const deadNow = (dd != null && dd >= DEAD_DRAWDOWN_PCT && lowVolume(obs));
-  if (deadNow && !milestones.some((m) => m.kind === "dead")) {
+  const volumeDead = dd != null && dd >= DEAD_DRAWDOWN_PCT && lowVolume(obs);
+  const deadNow = (below5k || volumeDead) && !waking;
+  if (deadNow && canAddDead(milestones)) {
     endedAt = endedAt ?? at;
     milestones = push(milestones, {
       kind: "dead",
       at,
       confidence: obs.confidence,
       mcapUsd: obs.mcapUsd,
-      note: `>${DEAD_DRAWDOWN_PCT}% off peak with dead volume`,
+      note: below5k ? "MC below $5k" : `>${DEAD_DRAWDOWN_PCT}% off peak with dead volume`,
     });
   }
 
@@ -440,8 +508,9 @@ export function applyObservation(prev: LifeState | null, obs: LifeObs): LifeStat
     thesis: "",
     milestones,
     cursor: { ...cursor, lastConfidence: obs.confidence, lastMcap: obs.mcapUsd },
+    recentVolM5,
   };
-  state.lifecycleStage = decideStage(state, obs.lockedAt != null, obs.confidence, deadNow && state.endedAt != null && !(climbed || recrossed));
+  state.lifecycleStage = decideStage(state, obs.lockedAt != null, obs.confidence, deadNow && state.endedAt != null && !(climbed || recrossed), waking);
   state.thesis = buildThesis(state);
   state.milestones = sortMilestones(state.milestones);
   return state;

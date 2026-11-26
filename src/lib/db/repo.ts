@@ -873,10 +873,10 @@ const BREAKDOWN_SUM = `(
   + COALESCE((score_breakdown->>'holders')::float, 0)
   + COALESCE((score_breakdown->>'authorities')::float, 0)
   + COALESCE((score_breakdown->>'rugcheck')::float, 0)
-  + COALESCE((score_breakdown->>'sniperHold')::float, 0)
   + COALESCE((score_breakdown->>'age')::float, 0)
   + COALESCE((score_breakdown->>'venue')::float, 0)
   + COALESCE((score_breakdown->>'drawdown')::float, 0)
+  + COALESCE((score_breakdown->>'postEntry')::float, 0)
 )`;
 
 export async function dataQualityCounts(db: AppDb) {

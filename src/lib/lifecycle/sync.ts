@@ -1,5 +1,7 @@
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
+import { publishReading } from "@/lib/logic/confidence";
+import { scoreToken } from "@/lib/logic/score";
 import { asDate, asJson, asNumber, asRows } from "@/lib/db/rows";
 import {
   applyHistory,
@@ -14,7 +16,7 @@ import {
   type Milestone,
 } from "@/lib/logic/lifecycle";
 
-type MemoryBlob = { milestones?: Milestone[]; cursor?: LifeCursor; ageHours?: number | null; sniperBuySol?: number | null };
+type MemoryBlob = { milestones?: Milestone[]; cursor?: LifeCursor; ageHours?: number | null; sniperBuySol?: number | null; recentVolM5?: number[] };
 
 function num(v: unknown): number | null {
   return asNumber(v);
@@ -63,7 +65,14 @@ function parseState(row: Record<string, unknown> | null): LifeState | null {
     ageHours: num(mem.ageHours) ?? s.ageHours,
     sniperBuySol: num(mem.sniperBuySol) ?? s.sniperBuySol,
     milestones: Array.isArray(mem.milestones) ? sortMilestones(mem.milestones) : [],
-    cursor: mem.cursor ?? s.cursor,
+    cursor: {
+      ...s.cursor,
+      ...(mem.cursor ?? {}),
+      dipFloorMcap: mem.cursor && "dipFloorMcap" in mem.cursor ? mem.cursor.dipFloorMcap ?? null : s.cursor.dipFloorMcap,
+    },
+    recentVolM5: Array.isArray(mem.recentVolM5)
+      ? mem.recentVolM5.filter((n): n is number => typeof n === "number" && Number.isFinite(n)).slice(-4)
+      : [],
   };
 }
 
@@ -88,6 +97,7 @@ function obsFromRow(row: Record<string, unknown>, now: Date): LifeObs {
     sellsH1: num(row.last_sells_h1),
     sniperBuySol: num(row.sniper_buy_sol),
     sniperStillHolding: asBool(row.sniper_still_holding),
+    latestWalletBuyAt: asDate(row.latest_wallet_buy_at),
   };
 }
 
@@ -101,8 +111,13 @@ async function historyObs(db: AppDb, mint: string, base: LifeObs): Promise<LifeO
   return rows.map((r) => ({
     ...base,
     now: asDate(r.observed_at) ?? base.now,
-    confidence: num(r.confidence) ?? base.confidence,
-    mcapUsd: num(r.mcap_usd) ?? base.mcapUsd,
+    confidence: num(r.confidence),
+    mcapUsd: num(r.mcap_usd),
+    // Running peak only — never leak the token's final/future ATH into earlier ticks.
+    peakMcapUsd: null,
+    peakAt: null,
+    // Wallet-buy re-awaken applies only on the live tick, not during historical replay.
+    latestWalletBuyAt: null,
   }));
 }
 
@@ -111,7 +126,12 @@ async function loadRow(db: AppDb, mint: string): Promise<Record<string, unknown>
       t.mint, t.symbol, t.confidence, t.first_seen_at, t.last_mcap_usd, t.ath_mcap_usd, t.ath_at,
       t.last_vol_h1, t.last_vol_h24, t.last_vol_m5, t.last_buys_m5, t.last_sells_m5,
       t.last_buys_h1, t.last_sells_h1, t.sniper_buy_sol, t.sniper_still_holding, t.gmgn,
+      t.last_liq_usd, t.last_price_usd, t.ath_price_usd, t.entry_at, t.entry_mcap_usd,
+      t.first_alert_mcap_usd, t.venue, t.graduated, t.top_holder_pct, t.mint_revoked,
+      t.freeze_revoked, t.rugcheck_normalised, t.score, t.score_pending, t.score_breakdown,
       c.locked_at, c.entry_mcap_usd AS lock_entry_mcap, c.entry_confidence AS lock_entry_conf,
+      (SELECT MAX(e.block_time) FROM raw_events e
+        WHERE e.mint = t.mint AND e.side = 'buy' AND e.err = false) AS latest_wallet_buy_at,
       (SELECT (x.payload->'snap'->>'volH24')::double precision
          FROM token_checks x WHERE x.mint = t.mint AND x.payload->'snap'->>'volH24' IS NOT NULL
          ORDER BY x.checked_at DESC LIMIT 1) AS snap_vol_h24
@@ -122,7 +142,7 @@ async function loadRow(db: AppDb, mint: string): Promise<Record<string, unknown>
 }
 
 async function save(db: AppDb, mint: string, state: LifeState): Promise<void> {
-  const memory = { milestones: state.milestones, cursor: state.cursor, ageHours: state.ageHours, sniperBuySol: state.sniperBuySol };
+  const memory = { milestones: state.milestones, cursor: state.cursor, ageHours: state.ageHours, sniperBuySol: state.sniperBuySol, recentVolM5: state.recentVolM5 ?? [] };
   await db.execute(sql`INSERT INTO token_lifecycle (
       mint, archetype, stage, wave_count, dip_recoveries, max_drawdown_survived_pct,
       peak_mc_usd, peak_at, time_to_peak_minutes, drawdown_from_peak_pct, ended_at,
@@ -148,15 +168,61 @@ export async function syncTokenLifecycle(db: AppDb, mint: string): Promise<LifeP
   if (!row) return null;
   const now = new Date();
   const current = obsFromRow(row, now);
-  const existing = asRows<Record<string, unknown>>(await db.execute(sql`SELECT * FROM token_lifecycle WHERE mint = ${mint}`))[0] ?? null;
-  let state = parseState(existing);
-  if (!state || state.milestones.length === 0) {
-    const hist = await historyObs(db, mint, current);
-    state = hist.length ? applyHistory(hist) : emptyLifeState();
-  }
+  // Always rebuild from history so dip/recovery milestones cannot keep a future-peak leak.
+  const hist = await historyObs(db, mint, current);
+  let state = hist.length ? applyHistory(hist) : emptyLifeState();
   state = applyObservation(state, current);
   await save(db, mint, state);
+  try { await maybeRescoreFromLifecycle(db, mint, row, state); } catch (error) {
+    console.warn("[keel] lifecycle rescore", mint, error instanceof Error ? error.message : "failed");
+  }
   return toPublic(state);
+}
+
+function asBoolish(v: unknown): boolean {
+  return v === true || v === "t" || v === "true";
+}
+
+/** Refresh the live score from already-stored market fields + lifecycle. Never touches conf80_locks.entry_confidence. */
+async function maybeRescoreFromLifecycle(db: AppDb, mint: string, row: Record<string, unknown>, state: LifeState): Promise<void> {
+  const score = scoreToken({
+    liqUsd: num(row.last_liq_usd),
+    volM5: num(row.last_vol_m5),
+    volH1: num(row.last_vol_h1),
+    volH24: num(row.last_vol_h24) ?? num(row.snap_vol_h24),
+    buysM5: num(row.last_buys_m5),
+    sellsM5: num(row.last_sells_m5),
+    buysH1: num(row.last_buys_h1),
+    sellsH1: num(row.last_sells_h1),
+    topHolderPct: num(row.top_holder_pct),
+    mintRevoked: row.mint_revoked == null ? null : asBoolish(row.mint_revoked),
+    freezeRevoked: row.freeze_revoked == null ? null : asBoolish(row.freeze_revoked),
+    rugcheckNormalised: num(row.rugcheck_normalised),
+    entryAt: asDate(row.entry_at),
+    now: new Date(),
+    venue: typeof row.venue === "string" ? row.venue : null,
+    graduated: asBoolish(row.graduated),
+    lastPriceUsd: num(row.last_price_usd),
+    athPriceUsd: num(row.ath_price_usd),
+    mcUsd: num(row.last_mcap_usd),
+    entryMcUsd: num(row.lock_entry_mcap) ?? num(row.entry_mcap_usd) ?? num(row.first_alert_mcap_usd),
+    recentVolM5: state.recentVolM5,
+    locked: asDate(row.locked_at) != null,
+    lifecycleStage: state.lifecycleStage,
+  });
+  const established = row.score_breakdown != null;
+  const published = publishReading({
+    established,
+    current: num(row.score) ?? score.total,
+    pending: num(row.score_pending),
+    next: score.total,
+  });
+  const breakdown = { ...score, total: published.value };
+  await db.execute(sql`UPDATE tokens SET
+      score = ${published.value},
+      score_pending = ${published.pending},
+      score_breakdown = ${JSON.stringify(breakdown)}::jsonb
+    WHERE mint = ${mint}`);
 }
 
 export async function syncLifecycles(db: AppDb, limit = 200): Promise<{ synced: number }> {
