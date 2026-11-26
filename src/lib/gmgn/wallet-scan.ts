@@ -264,5 +264,8 @@ export async function listWallets(db: AppDb) {
   const lastRaw = await getState(db, "wallet_scan_last");
   let lastScan: unknown = null;
   try { lastScan = lastRaw ? JSON.parse(lastRaw) : null; } catch { /* ignore */ }
-  return { wallets, total: wallets.length, withStats: wallets.filter((w) => w.updatedAt && w.wr30 != null).length, lastScan };
+  const scanAt = lastScan && typeof lastScan === "object" && "at" in (lastScan as object)
+    ? { at: String((lastScan as { at?: unknown }).at ?? "") }
+    : null;
+  return { wallets, total: wallets.length, withStats: wallets.filter((w) => w.updatedAt && w.wr30 != null).length, lastScan: scanAt };
 }

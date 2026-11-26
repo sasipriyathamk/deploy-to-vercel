@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_FILTERS, drawdownFrom, filterRows, inRange, parseAmount, sortRows, type Filters, type TokenRow } from "@/lib/tokens/view";
+import { DEFAULT_FILTERS, alertStatusOf, drawdownFrom, filterRows, inRange, lockOverviewOf, parseAmount, sortRows, type Filters, type TokenRow } from "@/lib/tokens/view";
 import { exceedsMaxMcap, mcapBand, MAX_MCAP_USD } from "@/lib/market-bands";
 import { evaluateGates } from "@/lib/tokens/lookup";
 
@@ -84,5 +84,28 @@ describe("lookup gates", () => {
     const by = Object.fromEntries(g.map((x) => [x.key, x.pass]));
     expect(by).toMatchObject({ junk: true, pair: true, t15: true, liq3k: true, vol: true, buys: false, conf80: true, buys5: false, band: true });
     expect(evaluateGates({ mint: "x", pairCount: 0, liqUsd: null, mcapUsd: null, volH1: null, volM5: null, t5VolM5: null, buysM5: null, priceUsd: null, firstSeenPrice: null, confidence: 80, honeypot: null }).find((x) => x.key === "conf80")!.pass).toBe(false);
+  });
+});
+
+describe("conf80 lock overview and alert status", () => {
+  const lock = { lockedAt: "2026-11-26T00:00:00Z", entryConfidence: 81, minConfidence: 70, entryPriceUsd: 1, entryMcapUsd: 20_000, gainPct: 10, peakGainPct: 120, entrySafety: null, entryMomentum: null, entryFlow: null };
+  it("counts stages, profit, 2x and archetypes for locked tokens only", () => {
+    const rows = [
+      row({ mint: "a", lock, gainPct: 10, peakGainPct: 120, lifecycle: { archetype: "fresh", archetypeLabel: "Fresh", lifecycleStage: "active", stageLabel: "Active", timeToPeakMinutes: 60, waveCount: 1 } as TokenRow["lifecycle"] }),
+      row({ mint: "b", lock: { ...lock, gainPct: -20, peakGainPct: 40 }, gainPct: -20, peakGainPct: 40, lifecycle: { archetype: "revival", archetypeLabel: "Revival 53d", lifecycleStage: "survived_dip", stageLabel: "Survived dip · W2", timeToPeakMinutes: 90, waveCount: 2 } as TokenRow["lifecycle"] }),
+      row({ mint: "c", alertedAt: "2026-11-26T01:00:00Z" }),
+    ];
+    const ov = lockOverviewOf(rows as TokenRow[]);
+    expect(ov.total).toBe(2);
+    expect(ov.active).toBe(1);
+    expect(ov.survivedDip).toBe(1);
+    expect(ov.inProfit).toBe(1);
+    expect(ov.hit2x).toBe(1);
+    expect(ov.archetypes.find((a) => a.key === "fresh")).toMatchObject({ locks: 1, hit2x: 1 });
+    expect(ov.archetypes.find((a) => a.key === "revival")).toMatchObject({ locks: 1, hit2x: 0 });
+    expect(ov.medianTimeToPeakMinutes).toBe(75);
+    expect(alertStatusOf(rows[0] as TokenRow)).toBe("locked");
+    expect(alertStatusOf(rows[2] as TokenRow)).toBe("alerted");
+    expect(alertStatusOf(row({}))).toBe("watching");
   });
 });

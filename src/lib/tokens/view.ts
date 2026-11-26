@@ -52,6 +52,8 @@ export type TokenRow = {
   /** "Sandwich" when handed off from the wallet-follow survivors. */
   sourceLabel?: string | null;
   lifecycle?: LifePublic | null;
+  /** first_alert_at, when a token was first flagged — not a lock. */
+  alertedAt?: string | null;
 };
 
 export type GateRow = { key: string; label: string; kind: "hard" | "promote" | "signal" | "lock"; pass: boolean | null; detail: string };
@@ -232,4 +234,95 @@ export function sortRows(rows: TokenRow[], key: SortKey, dir: "asc" | "desc"): T
     const c = (b.confidence ?? -1) - (a.confidence ?? -1);
     return c !== 0 ? c : a.mint.localeCompare(b.mint);
   });
+}
+
+
+export type AlertStatus = "locked" | "alerted" | "watching";
+
+export function alertStatusOf(r: Pick<TokenRow, "lock" | "alertedAt">): AlertStatus {
+  if (r.lock) return "locked";
+  if (r.alertedAt) return "alerted";
+  return "watching";
+}
+
+export type ArchetypeLockStat = { key: string; label: string; locks: number; hit2x: number };
+
+export type LockOverview = {
+  total: number;
+  active: number;
+  survivedDip: number;
+  cooling: number;
+  dead: number;
+  inProfit: number;
+  inProfitPct: number;
+  hit2x: number;
+  hit2xPct: number;
+  medianPeakPct: number | null;
+  medianTimeToPeakMinutes: number | null;
+  archetypes: ArchetypeLockStat[];
+};
+
+function median(values: number[]): number | null {
+  const a = values.filter((n) => Number.isFinite(n)).sort((x, y) => x - y);
+  if (!a.length) return null;
+  const mid = Math.floor(a.length / 2);
+  return a.length % 2 ? a[mid] : (a[mid - 1] + a[mid]) / 2;
+}
+
+/** Conf80-locked overview from already-loaded rows. Pure, no DB. */
+export function lockOverviewOf(rows: TokenRow[]): LockOverview {
+  const locked = rows.filter((r) => r.lock);
+  const stages = { active: 0, survived_dip: 0, cooling: 0, dead: 0 };
+  const arch: Record<string, { locks: number; hit2x: number }> = {
+    fresh: { locks: 0, hit2x: 0 },
+    young: { locks: 0, hit2x: 0 },
+    revival: { locks: 0, hit2x: 0 },
+    unknown: { locks: 0, hit2x: 0 },
+  };
+  let inProfit = 0, hit2x = 0;
+  const peaks: number[] = [];
+  const times: number[] = [];
+  for (const r of locked) {
+    const stage = r.lifecycle?.lifecycleStage;
+    if (stage && stage in stages) stages[stage as keyof typeof stages] += 1;
+    const key = r.lifecycle?.archetype ?? "unknown";
+    const bucket = arch[key] ?? arch.unknown;
+    bucket.locks += 1;
+    const peakPct = r.lock?.peakGainPct ?? r.peakGainPct;
+    const gain = r.lock?.gainPct ?? r.gainPct;
+    if (gain != null && gain > 0) inProfit += 1;
+    const is2x = peakPct != null && peakPct >= 100;
+    if (is2x) {
+      hit2x += 1;
+      bucket.hit2x += 1;
+    }
+    if (peakPct != null && Number.isFinite(peakPct)) peaks.push(peakPct);
+    const ttp = r.lifecycle?.timeToPeakMinutes;
+    if (ttp != null && Number.isFinite(ttp) && ttp >= 0) times.push(ttp);
+  }
+  const n = locked.length;
+  const labels: Record<string, string> = { fresh: "Fresh", young: "Young", revival: "Revival", unknown: "Age unknown" };
+  return {
+    total: n,
+    active: stages.active,
+    survivedDip: stages.survived_dip,
+    cooling: stages.cooling,
+    dead: stages.dead,
+    inProfit,
+    inProfitPct: n ? (inProfit / n) * 100 : 0,
+    hit2x,
+    hit2xPct: n ? (hit2x / n) * 100 : 0,
+    medianPeakPct: median(peaks),
+    medianTimeToPeakMinutes: median(times),
+    archetypes: (["fresh", "young", "revival", "unknown"] as const)
+      .filter((k) => arch[k].locks > 0 || k !== "unknown")
+      .map((k) => ({ key: k, label: labels[k], locks: arch[k].locks, hit2x: arch[k].hit2x })),
+  };
+}
+
+export function fmtMinutes(n: number | null | undefined): string {
+  if (n == null || !Number.isFinite(n)) return "—";
+  if (n < 60) return `${Math.round(n)}m`;
+  if (n < 1440) return `${(n / 60).toFixed(n >= 600 ? 0 : 1)}h`;
+  return `${(n / 1440).toFixed(1)}d`;
 }

@@ -5,9 +5,10 @@ import { conf80Summary, type Conf80Row, type Conf80Summary } from "@/lib/conf80/
 import type { GmgnMetrics } from "@/lib/gmgn/scores";
 import { exceedsMaxMcap, mcapFlags } from "@/lib/market-bands";
 import { loadLifecycleMap } from "@/lib/lifecycle/sync";
-import { drawdownFrom, type LockInfo, type TokenRow } from "@/lib/tokens/view";
+import { stripMilestones } from "@/lib/logic/lifecycle";
+import { drawdownFrom, lockOverviewOf, type LockInfo, type LockOverview, type TokenRow } from "@/lib/tokens/view";
 
-export type TokenTable = { rows: TokenRow[]; stats: Omit<Conf80Summary, "rows">; generatedAt: string };
+export type TokenTable = { rows: TokenRow[]; stats: Omit<Conf80Summary, "rows">; lockOverview: LockOverview; generatedAt: string };
 
 const num = (v: unknown): number | null => {
   if (v == null) return null;
@@ -37,6 +38,24 @@ export function launchpadFromMint(mint: string): string | null {
   if (mint.endsWith("BAGS")) return "Bags";
   if (mint.endsWith("moon")) return "Moonshot";
   return null;
+}
+
+
+/** Label/filter fields only — drop the rest of the GMGN blob from list payloads. */
+const GMGN_LIST = [
+  "smartDegen", "renowned", "mintRenounced", "freezeRenounced", "honeypot",
+  "rugRatio", "bundlerRate", "devHoldRate", "insiderRate", "top10Rate", "creatorCreated",
+] as const;
+
+export function slimGmgn(g: Partial<GmgnMetrics> | null): Partial<GmgnMetrics> | null {
+  if (!g) return null;
+  const out: Partial<GmgnMetrics> = {};
+  let any = false;
+  for (const k of GMGN_LIST) {
+    const v = g[k];
+    if (v != null) { (out as Record<string, unknown>)[k] = v; any = true; }
+  }
+  return any ? out : null;
 }
 
 /** Map a raw tokens row (+ optional lock and 1h-ago confidence) to the table row. */
@@ -74,10 +93,11 @@ export function rowFromToken(t: Record<string, unknown>, lock: Conf80Row | null,
     late,
     conviction,
     launchpad: (g?.launchpad as string | null | undefined) ?? launchpadFromMint(mint),
-    gmgn: g,
+    gmgn: slimGmgn(g),
     lock: lock ? lockInfo(lock) : null,
     sourceLabel: (t.source_label as string | null) ?? null,
     lifecycle: null,
+    alertedAt: iso(t.first_alert_at),
   };
 }
 
@@ -110,10 +130,13 @@ export async function tokenTable(db: AppDb): Promise<TokenTable> {
     rowFromToken(t, locks.get(String(t.mint)) ?? null, ago.get(String(t.mint)) ?? null),
   ).filter((r) => !exceedsMaxMcap(r.mcapUsd, r.entryMcapUsd, r.lock?.entryMcapUsd));
   const life = await loadLifecycleMap(db, rows.map((r) => r.mint));
-  for (const r of rows) r.lifecycle = life.get(r.mint) ?? null;
+  for (const r of rows) {
+    const full = life.get(r.mint);
+    r.lifecycle = full ? stripMilestones(full) : null;
+  }
   const { rows: _drop, ...stats } = summary;
   void _drop;
-  return { rows, stats, generatedAt: new Date().toISOString() };
+  return { rows, stats, lockOverview: lockOverviewOf(rows), generatedAt: new Date().toISOString() };
 }
 
 /** One tracked token with its raw row (for gates), or null if not in the DB. */

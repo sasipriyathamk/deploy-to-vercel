@@ -78,9 +78,9 @@ export default async function TokenDetail({ params }: { params: Promise<Params> 
           <div><dt>Peak time</dt><dd>{life?.peakAt ? fmtTime(life.peakAt) : "—"}</dd></div>
         </dl>
 
-        <h3>Wallet conviction</h3>
+        <h3>Source wallet</h3>
         <dl className="k-grid">
-          <div><dt>Knee size</dt><dd>{life?.convictionLabel ?? "—"}</dd></div>
+          <div><dt>Knee buy</dt><dd>{life?.convictionLabel && life.convictionLabel !== "Size unknown" ? life.convictionLabel : "—"}</dd></div>
           <div><dt>Hold status</dt><dd>{life?.holdLabel ?? "—"}</dd></div>
         </dl>
 
@@ -91,9 +91,9 @@ export default async function TokenDetail({ params }: { params: Promise<Params> 
         </dl>
 
         <h3>Milestones (IST)</h3>
-        {life && life.milestones.length > 0 ? (
+        {life && (life.milestones?.length ?? 0) > 0 ? (
           <ol className="k-tl">
-            {life.milestones.map((m, i) => (
+            {(life.milestones ?? []).map((m, i) => (
               <li key={`${m.kind}-${m.at}-${i}`}>
                 <time>{fmtTime(m.at)}</time>
                 <div>

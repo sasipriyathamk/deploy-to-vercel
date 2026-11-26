@@ -219,10 +219,10 @@ export function stageLabel(stage: Stage, waveCount: number): string {
   return "Watching";
 }
 
-export function convictionLabel(v: WalletConviction, sol: number | null): string {
-  const size = sol != null && Number.isFinite(sol) ? `${sol < 10 ? sol.toFixed(2) : sol.toFixed(1)} SOL` : null;
-  const kind = v === "probe" ? "Probe" : v === "conviction" ? "Conviction" : v === "normal" ? "Normal" : "Size unknown";
-  return size ? `${kind} ${size}` : kind;
+/** Neutral size label only — no Probe/Normal/Conviction judgement on the source wallet. */
+export function convictionLabel(_v: WalletConviction, sol: number | null): string {
+  if (sol != null && Number.isFinite(sol)) return `${sol < 10 ? sol.toFixed(2) : sol.toFixed(1)} SOL`;
+  return "Size unknown";
 }
 
 export function holdLabel(h: WalletHold): string {
@@ -238,11 +238,30 @@ export function flowLabel(f: FlowTag): string {
   return "Flow unknown";
 }
 
+export function cardThesis(s: Pick<LifeState, "sniperBuySol" | "walletHold" | "flow" | "volWakeup" | "volWakeupX">): string {
+  const parts: string[] = [];
+  if (s.sniperBuySol != null && Number.isFinite(s.sniperBuySol)) {
+    parts.push(`Knee ${s.sniperBuySol < 10 ? s.sniperBuySol.toFixed(2) : s.sniperBuySol.toFixed(1)} SOL`);
+  }
+  if (s.walletHold === "holding") parts.push("Holding");
+  else if (s.walletHold === "sold") parts.push("Sold");
+  if (s.flow === "two_sided") parts.push("Two-sided");
+  else if (s.flow === "one_sided") parts.push("One-sided / thin");
+  else if (s.flow === "sell_pressure") parts.push("Sell pressure");
+  if (s.volWakeup && s.volWakeupX != null) {
+    parts.push(`${s.volWakeupX >= 10 ? Math.round(s.volWakeupX) : s.volWakeupX.toFixed(1)}× vol wake-up`);
+  }
+  return parts.join(" · ");
+}
+
 export function buildThesis(s: LifeState): string {
   const parts = [archetypeLabel(s.archetype, s.ageHours)];
   if (s.volWakeup && s.volWakeupX != null) parts.push(`${s.volWakeupX >= 10 ? Math.round(s.volWakeupX) : s.volWakeupX.toFixed(1)}× vol wake-up`);
-  if (s.walletConviction !== "unknown" || s.sniperBuySol != null) {
-    parts.push(`Knee ${convictionLabel(s.walletConviction, s.sniperBuySol).replace(/^(Probe|Normal|Conviction|Size unknown) /, "")} ${holdLabel(s.walletHold)}`.replace(/\s+/g, " ").trim());
+  if (s.sniperBuySol != null || s.walletHold !== "unknown") {
+    const size = s.sniperBuySol != null && Number.isFinite(s.sniperBuySol)
+      ? `Knee ${s.sniperBuySol < 10 ? s.sniperBuySol.toFixed(2) : s.sniperBuySol.toFixed(1)} SOL`
+      : "Knee";
+    parts.push(`${size} ${holdLabel(s.walletHold)}`.replace(/\s+/g, " ").trim());
   }
   if (s.flow !== "unknown") parts.push(flowLabel(s.flow));
   if (s.lifecycleStage !== "watching") parts.push(stageLabel(s.lifecycleStage, s.waveCount));
@@ -433,7 +452,8 @@ export type LifePublic = {
   flow: FlowTag;
   flowLabel: string;
   thesis: string;
-  milestones: Milestone[];
+  cardThesis: string;
+  milestones?: Milestone[];
 };
 
 export function toPublic(s: LifeState): LifePublic {
@@ -460,7 +480,21 @@ export function toPublic(s: LifeState): LifePublic {
     holdLabel: holdLabel(s.walletHold),
     flow: s.flow,
     flowLabel: flowLabel(s.flow),
-    thesis: s.thesis,
+    thesis: buildThesis(s),
+    cardThesis: cardThesis(s),
     milestones: s.milestones,
   };
+}
+
+/** List payload: same fields, no milestone snapshots. */
+export function toListPublic(s: LifeState): LifePublic {
+  const pub = toPublic(s);
+  delete pub.milestones;
+  return pub;
+}
+
+export function stripMilestones(life: LifePublic): LifePublic {
+  const { milestones: _drop, ...rest } = life;
+  void _drop;
+  return rest;
 }

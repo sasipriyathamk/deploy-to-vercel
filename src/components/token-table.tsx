@@ -9,7 +9,7 @@ import type { TokenTable as TableData } from "@/lib/tokens/table";
 import { AppNav } from "@/components/app-nav";
 import { LifePills, LifeThesis } from "@/components/lifecycle-pills";
 import {
-  BAD_LABELS, BAND_LABELS, DEFAULT_FILTERS, GOOD_LABELS, LABEL_KEYS, LABEL_TEXT, SORT_LABEL, filterRows, parseAmount, sortRows,
+  BAD_LABELS, BAND_LABELS, DEFAULT_FILTERS, GOOD_LABELS, LABEL_KEYS, LABEL_TEXT, SORT_LABEL, alertStatusOf, filterRows, fmtMinutes, parseAmount, sortRows,
   type Filters, type LabelKey, type LookupResponse, type SortKey, type StatusFilter, type TokenRow,
 } from "@/lib/tokens/view";
 
@@ -352,23 +352,11 @@ function Content({ d }: { d: TableData }) {
   const reset = () => { setQuery(""); setConf({ min: "", max: "" }); setMc({ min: "", max: "" }); setDd({ min: "", max: "" }); setLabels({ locked: "only" }); setBand(null); setStatus("all"); };
   const clickSort = (k: SortKey) => setSort((s) => (s.key === k ? { key: k, dir: s.dir === "desc" ? "asc" : "desc" } : { key: k, dir: "desc" }));
   const s = d.stats;
-  const hit2x = s.hits.find((h) => h.label === "2x");
   const lockedView = labels.locked === "only";
 
   return (
     <>
-      <section className="k-stats">
-        <Stat label="Tracked (scored)" value={String(d.rows.length)} />
-        <button type="button" className={`k-stat k-stat-btn${lockedView ? " on" : ""}`} aria-pressed={lockedView} onClick={() => setLabels((cur) => ({ ...cur, locked: "only" }))}>
-          <span>Conf80 locks</span><b>{s.count}</b>
-        </button>
-        <Stat label="Locks in profit" value={`${s.inProfit} · ${s.inProfitPct.toFixed(0)}%`} />
-        {hit2x && <Stat label="Locks hit 2x" value={`${hit2x.count} · ${hit2x.pct.toFixed(0)}%`} />}
-        <Stat label="Lock median now / peak" value={`${signedPct(s.now.median)} / ${signedPct(s.peak.median)}`} />
-        {s.bands.map((b) => (
-          <Stat key={b.label} label={b.label} value={`${b.count} · 2x ${b.hit2x}`} />
-        ))}
-      </section>
+      <LockOverviewPanel ov={d.lockOverview} tracked={d.rows.length} lockedView={lockedView} onLocked={() => setLabels((cur) => ({ ...cur, locked: "only" }))} />
 
       <section className="k-filters">
         <div className="k-seg k-view" role="group" aria-label="Token view">
@@ -479,25 +467,16 @@ function Content({ d }: { d: TableData }) {
           </div>
           <ul className="k-cards">
             {page.map((r) => (
-              <li key={r.mint} className="k-card">
+              <li key={r.mint} className="k-card k-tcard">
                 <div className="k-card-top">
-                  <TokenCell r={r} />
+                  <TokenCell r={r} actions={false} pills={false} />
                   <Conf r={r} big />
                 </div>
-                <dl className="k-grid">
-                  <div><dt>MC now</dt><dd>{compactUsd(r.mcapUsd)}</dd></div>
-                  <div><dt>MC entry</dt><dd>{compactUsd(r.entryMcapUsd)}</dd></div>
-                  <div><dt>Gain</dt><dd className={tone(r.gainPct)}>{signedPct(r.gainPct)}</dd></div>
-                  <div><dt>Peak</dt><dd className={tone(r.peakGainPct)}>{signedPct(r.peakGainPct)}</dd></div>
-                  <div><dt>Drawdown</dt><dd className={r.drawdownPct != null && r.drawdownPct >= 50 ? "neg" : ""}>{fmtDd(r.drawdownPct)}</dd></div>
-                  <div><dt>S · M · F</dt><dd><Scores r={r} /></dd></div>
-                  <div><dt>Price</dt><dd>{compactUsd(r.priceUsd)}</dd></div>
-                  <div><dt>Liquidity</dt><dd>{compactUsd(r.liqUsd)}</dd></div>
-                  <div><dt>Holders · Age</dt><dd>{fmtNum(r.holders)} · {r.createdAt ? fmtAge(r.createdAt) : "—"}</dd></div>
-                </dl>
-                {r.lock && <LockLine r={r} />}
+                <LifePills life={r.lifecycle} compact status={alertStatusOf(r)} />
+                <McStrip r={r} />
                 <LifeThesis life={r.lifecycle} />
-                <Tags r={r} />
+                <CardActions r={r} />
+                <Tags r={r} hideLock />
               </li>
             ))}
           </ul>
@@ -523,11 +502,8 @@ function RangeField({ label, unit, v, set, bad }: { label: string; unit: string;
   );
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
-  return <div className="k-stat"><span>{label}</span><b>{value}</b></div>;
-}
 
-function TokenCell({ r }: { r: TokenRow }) {
+function TokenCell({ r, actions = true, pills = true }: { r: TokenRow; actions?: boolean; pills?: boolean }) {
   const [copied, setCopied] = useState(false);
   const copy = () => {
     void navigator.clipboard?.writeText(r.mint).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1200); });
@@ -539,13 +515,77 @@ function TokenCell({ r }: { r: TokenRow }) {
         <div className="k-sym">
           <a href={`/tokens/${r.mint}`} className="k-sym-link"><b>{r.symbol ?? shortAddress(r.mint)}</b></a>
           {r.sourceLabel ? <span className="k-pill" title="From wallet-follow survivors">{r.sourceLabel}</span> : null}
-          <a href={gmgnUrl(r.mint)} target="_blank" rel="noreferrer" className="k-gmgn" title="Open on GMGN"><img src="/gmgn.svg" alt="GMGN" /></a>
-          <button className="k-copy" onClick={copy} aria-label="Copy address">{copied ? <span className="k-dim">✓</span> : <Copy size={12} />}</button>
+          {actions && <a href={gmgnUrl(r.mint)} target="_blank" rel="noreferrer" className="k-gmgn" title="Open on GMGN"><img src="/gmgn.svg" alt="GMGN" /></a>}
+          {actions && <button className="k-copy" onClick={copy} aria-label="Copy address">{copied ? <span className="k-dim">✓</span> : <Copy size={12} />}</button>}
         </div>
         <div className="k-name">{r.name ?? shortAddress(r.mint)}</div>
-        <LifePills life={r.lifecycle} compact />
+        {pills ? <LifePills life={r.lifecycle} compact status={alertStatusOf(r)} /> : null}
       </div>
     </div>
+  );
+}
+
+function peakMult(entry: number | null, peak: number | null): string {
+  if (entry == null || peak == null || !(entry > 0) || !(peak > 0)) return "";
+  const x = peak / entry;
+  return x >= 10 ? ` ${x.toFixed(1)}x` : ` ${x.toFixed(2)}x`;
+}
+
+function McStrip({ r }: { r: TokenRow }) {
+  const entry = r.lock?.entryMcapUsd ?? r.entryMcapUsd;
+  const peak = r.lifecycle?.peakMc ?? (entry != null && r.lock?.peakGainPct != null ? entry * (1 + r.lock.peakGainPct / 100) : null);
+  const now = r.mcapUsd;
+  const nowPct = r.lock?.gainPct ?? r.gainPct;
+  return (
+    <div className="k-mcstrip">
+      <div><span>Entry</span><b>{compactUsd(entry)}</b></div>
+      <i>→</i>
+      <div><span>Peak</span><b>{compactUsd(peak)}{peakMult(entry, peak)}</b></div>
+      <i>→</i>
+      <div><span>Now</span><b className={tone(nowPct)}>{compactUsd(now)}{nowPct != null ? ` ${signedPct(nowPct)}` : ""}</b></div>
+    </div>
+  );
+}
+
+function CardActions({ r }: { r: TokenRow }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    void navigator.clipboard?.writeText(r.mint).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1200); });
+  };
+  return (
+    <div className="k-card-actions">
+      <button type="button" className="k-btn k-icon" onClick={copy} aria-label="Copy mint">{copied ? "Copied" : <><Copy size={14} /> Copy</>}</button>
+      <a className="k-btn" href={gmgnUrl(r.mint)} target="_blank" rel="noreferrer"><img src="/gmgn.svg" alt="" className="k-gmgn-ico" /> GMGN</a>
+      <a className="k-btn" href={`/tokens/${r.mint}`}>Details</a>
+    </div>
+  );
+}
+
+function LockOverviewPanel({ ov, tracked, lockedView, onLocked }: { ov: import("@/lib/tokens/view").LockOverview; tracked: number; lockedView: boolean; onLocked: () => void }) {
+  return (
+    <section className={`k-overview${lockedView ? " on" : ""}`}>
+      <button type="button" className="k-overview-head" onClick={onLocked} aria-pressed={lockedView}>
+        <div>
+          <span className="k-overview-kicker">Conf80 Locked</span>
+          <h2>{ov.total} locked</h2>
+        </div>
+        <p className="k-overview-stages">
+          Active {ov.active} · Survived dip {ov.survivedDip} · Cooling {ov.cooling} · Dead {ov.dead}
+        </p>
+      </button>
+      <dl className="k-ov-grid">
+        <div><dt>In profit</dt><dd>{ov.inProfit} · {ov.inProfitPct.toFixed(0)}%</dd></div>
+        <div><dt>Hit 2x</dt><dd>{ov.hit2x} · {ov.hit2xPct.toFixed(0)}%</dd></div>
+        <div><dt>Median peak</dt><dd>{signedPct(ov.medianPeakPct)}</dd></div>
+        <div><dt>Median time to peak</dt><dd>{fmtMinutes(ov.medianTimeToPeakMinutes)}</dd></div>
+      </dl>
+      <div className="k-ov-arch">
+        {ov.archetypes.filter((a) => a.key !== "unknown" || a.locks > 0).map((a) => (
+          <span key={a.key} className={`k-lpil arch-${a.key}`}>{a.label} {a.locks} · 2x {a.hit2x}</span>
+        ))}
+        <span className="k-dim">Tracked {tracked}</span>
+      </div>
+    </section>
   );
 }
 
@@ -587,10 +627,10 @@ function LockLine({ r }: { r: TokenRow }) {
   );
 }
 
-function Tags({ r }: { r: TokenRow }) {
+function Tags({ r, hideLock }: { r: TokenRow; hideLock?: boolean }) {
   const openWallets = useContext(WalletFocusCtx);
   const tags = tagsFor(r.gmgn, r.late, r.conviction);
-  if (r.lock) tags.unshift({ label: "Conf80", tone: "good" });
+  if (r.lock && !hideLock) tags.unshift({ label: "Conf80", tone: "good" });
   if (!tags.length) return null;
   return (
     <div className="k-tags">
