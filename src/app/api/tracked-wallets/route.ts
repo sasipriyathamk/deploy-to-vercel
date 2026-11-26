@@ -1,0 +1,35 @@
+import { withDb } from "@/lib/http";
+import { addTrackedWallet, listTrackedWallets, patchTrackedWallet, removeTrackedWallet } from "@/lib/wallets/manage";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+export async function GET() {
+  return withDb((db) => listTrackedWallets(db));
+}
+
+export async function POST(request: Request) {
+  const body = await readJson(request);
+  return withDb((db) => addTrackedWallet(db, body));
+}
+
+export async function PATCH(request: Request) {
+  const body = await readJson(request);
+  return withDb((db) => patchTrackedWallet(db, body));
+}
+
+export async function DELETE(request: Request) {
+  const url = new URL(request.url);
+  const fromQuery = url.searchParams.get("address");
+  const body = fromQuery ? { address: fromQuery } : await readJson(request);
+  return withDb((db) => removeTrackedWallet(db, body.address));
+}
+
+async function readJson(request: Request): Promise<Record<string, unknown>> {
+  try {
+    const body = await request.json();
+    return body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}

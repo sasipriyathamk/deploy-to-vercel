@@ -182,6 +182,7 @@ export function presentWallet(row: Record<string, unknown>) {
     createdAt: asDate(row.created_at)?.toISOString() ?? null,
     lastIngestAt: asDate(row.last_ingest_at)?.toISOString() ?? null,
     lastPolledAt: asDate(row.last_polled_at)?.toISOString() ?? null,
+    parked: Boolean(row.last_signature),
     events1h,
     events24h,
     dailyRate: events1h > 0 ? events1h * 24 : events24h,

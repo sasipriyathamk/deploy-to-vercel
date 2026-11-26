@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, Copy, ExternalLink, RefreshCw } from "lucide-react";
 import { AppNav } from "@/components/app-nav";
+import { TrackedWallets } from "./tracked";
 import type { WalletRow } from "@/lib/gmgn/wallet-scan";
 
 type Period = "7d" | "30d";
@@ -136,9 +137,9 @@ export function WalletBoard() {
       <header className="k-head">
         <div>
           <div className="k-brand"><a href="/">Keel</a> · Wallets</div>
-          <h1>Smart wallet leaderboard</h1>
+          <h1>Wallets</h1>
           <p className="k-sub">
-            Smart money (SM), KOL and blue-chip owner (BC) wallets seen on Keel tokens, with GMGN 7D and 30D stats. Scanned hourly.
+            Track source wallets Keel polls for new buys, and browse smart money (SM), KOL and blue-chip owner (BC) wallets seen on tokens.
             {data && <> {data.total} wallets, {data.withStats} with stats{data.lastScan?.at ? `, last scan ${ago(data.lastScan.at)}` : ""}.</>}
           </p>
         </div>
@@ -149,6 +150,11 @@ export function WalletBoard() {
         </AppNav>
       </header>
       {error && <div className="k-note" role="alert">{error}</div>}
+
+      <TrackedWallets />
+
+      <h2 className="k-track-lead">Smart wallet leaderboard</h2>
+      <p className="k-dim k-track-lead-sub">GMGN 7D and 30D stats for wallets seen on Keel tokens. Scanned hourly.{data && <> {data.total} wallets, {data.withStats} with stats{data.lastScan?.at ? `, last scan ${ago(data.lastScan.at)}` : ""}.</>}</p>
 
       <div className="k-controls k-wfilters">
         <div className="k-seg" role="group" aria-label="Period">

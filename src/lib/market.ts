@@ -579,8 +579,8 @@ async function rpc<T>(db: AppDb, method: string, params: unknown[]): Promise<T> 
   return body.result as T;
 }
 
-export async function getSignatures(db: AppDb, address: string, until: string | null, before?: string | null) {
-  const config: { limit: number; until?: string; before?: string } = { limit: 40 };
+export async function getSignatures(db: AppDb, address: string, until: string | null, before?: string | null, limit = 40) {
+  const config: { limit: number; until?: string; before?: string } = { limit: Math.max(1, Math.min(limit, 1000)) };
   if (until) config.until = until;
   if (before) config.before = before;
   const result = await rpc<{ signature: string; slot?: number; blockTime?: number | null; err?: unknown }[] | null>(

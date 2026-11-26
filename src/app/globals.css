@@ -299,3 +299,24 @@ body { margin: 0; -webkit-font-smoothing: antialiased; }
 
 .k-score-sum { margin: 0 0 8px; font-size: 0.86rem; font-weight: 650; }
 .k-score-grid dd { font-variant-numeric: tabular-nums; }
+
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+.k-track { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin: 0 0 16px; }
+.k-track-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 8px; }
+.k-track-head h2 { margin: 0; font-size: 1rem; }
+.k-track-head p { margin: 4px 0 0; max-width: 46rem; }
+.k-track-form { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 12px; }
+.k-track-addr { flex: 1 1 220px; }
+.k-track-lab { flex: 0 1 160px; }
+.k-track-add { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; }
+.k-wallet-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.k-wallet.off { opacity: 0.72; }
+.k-track-lead { margin: 18px 0 0; font-size: 1rem; }
+.k-track-lead-sub { margin: 4px 0 10px; }
+@media (max-width: 700px) {
+  .k-track-form { flex-direction: column; }
+  .k-track-addr, .k-track-lab { flex: 1 1 auto; width: 100%; }
+  .k-track-add { width: 100%; justify-content: center; }
+  .k-wallet { flex-wrap: wrap; }
+  .k-wallet-actions { width: 100%; justify-content: flex-end; }
+}

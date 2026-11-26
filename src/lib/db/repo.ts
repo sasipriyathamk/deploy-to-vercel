@@ -792,7 +792,7 @@ export async function recentBuys(db: AppDb, limit: number) {
 
 export async function walletRows(db: AppDb) {
   const result = await db.execute(sql`SELECT
-      wallet.address, wallet.label, wallet.enabled, wallet.created_at, wallet.last_ingest_at, wallet.last_polled_at,
+      wallet.address, wallet.label, wallet.enabled, wallet.created_at, wallet.last_ingest_at, wallet.last_polled_at, wallet.last_signature,
       (SELECT count(*)::int FROM raw_events event
         WHERE event.wallet = wallet.address AND event.ingested_at > now() - interval '24 hours') AS events_24h,
       (SELECT count(*)::int FROM raw_events event

@@ -1,0 +1,29 @@
+import { describe, expect, it } from "vitest";
+import { isSolanaAddress, normalizeAddress, normalizeLabel } from "@/lib/wallets/manage";
+import { HttpError } from "@/lib/http";
+
+describe("tracked wallet addresses", () => {
+  it("accepts real Solana base58 32-byte addresses", () => {
+    expect(isSolanaAddress("EErU3oNUb83n6MvXxYMB38JTWPXwsc7XUCGbqWREuRJa")).toBe(true);
+    expect(isSolanaAddress("8sZvekak69SRU6yFNJFhg56VTouYGYebd23BLXEXjdmv")).toBe(true);
+    expect(isSolanaAddress("DZcyYa9aPRFnbkDPn3HYvfpiRH9GBz3EjTB5fLjk8Vge")).toBe(true);
+    expect(isSolanaAddress("  8sZvekak69SRU6yFNJFhg56VTouYGYebd23BLXEXjdmv  ")).toBe(true);
+  });
+
+  it("rejects empty, short, or non-base58 strings", () => {
+    expect(isSolanaAddress("")).toBe(false);
+    expect(isSolanaAddress("abc")).toBe(false);
+    expect(isSolanaAddress("0OIl" + "x".repeat(36))).toBe(false);
+    expect(isSolanaAddress("HmY9bDnXet8Rvx6JembdeQQCC83FizZMQjmA2hjipump")).toBe(true); // 44-char mint is also 32 bytes
+    expect(() => normalizeAddress("")).toThrow(HttpError);
+    expect(() => normalizeAddress("not-an-address")).toThrow(HttpError);
+    expect(normalizeAddress("  8sZvekak69SRU6yFNJFhg56VTouYGYebd23BLXEXjdmv ")).toBe("8sZvekak69SRU6yFNJFhg56VTouYGYebd23BLXEXjdmv");
+  });
+
+  it("trims labels and falls back when blank", () => {
+    expect(normalizeLabel(undefined, "Wallet 3")).toBe("Wallet 3");
+    expect(normalizeLabel("  Knee  ", "Wallet 3")).toBe("Knee");
+    expect(normalizeLabel("", "Wallet 3")).toBe("Wallet 3");
+    expect(normalizeLabel("x".repeat(80), "Wallet 3").length).toBe(64);
+  });
+});
