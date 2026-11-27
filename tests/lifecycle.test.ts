@@ -98,17 +98,16 @@ describe("lifecycle intelligence", () => {
     expect(s.endedAt).toBeTruthy();
   });
 
-  it("never labels Knee buys as Probe, Normal, or Conviction", () => {
+  it("never judges the source wallet in theses or size labels", () => {
     expect(convictionLabel("probe", 0.13)).toBe("0.13 SOL");
     expect(convictionLabel("conviction", 3.2)).toBe("3.20 SOL");
     const s = { ...emptyLifeState(), sniperBuySol: 0.13, walletHold: "holding" as const, walletConviction: "probe" as const, flow: "two_sided" as const, volWakeup: true, volWakeupX: 5, archetype: "revival" as const, ageHours: 53 * 24, lifecycleStage: "survived_dip" as const, waveCount: 2 };
     const card = cardThesis(s);
     const full = buildThesis(s);
-    expect(card).toContain("Knee 0.13 SOL");
-    expect(card).toContain("Holding");
     expect(card).toContain("vol wake-up");
+    expect(card).toContain("Two-sided");
     for (const text of [card, full, convictionLabel("probe", 0.13)]) {
-      expect(text).not.toMatch(/Probe|Normal|Conviction/);
+      expect(text).not.toMatch(/Probe|Normal|Conviction|Knee|Holding|Sold/);
     }
   });
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isSolanaAddress, normalizeAddress, normalizeLabel } from "@/lib/wallets/manage";
+import { isSolanaAddress, normalizeAddress, normalizeLabel, parseWalletInputs } from "@/lib/wallets/manage";
 import { HttpError } from "@/lib/http";
 
 describe("tracked wallet addresses", () => {
@@ -25,5 +25,18 @@ describe("tracked wallet addresses", () => {
     expect(normalizeLabel("  Knee  ", "Wallet 3")).toBe("Knee");
     expect(normalizeLabel("", "Wallet 3")).toBe("Wallet 3");
     expect(normalizeLabel("x".repeat(80), "Wallet 3").length).toBe(64);
+  });
+});
+
+describe("parseWalletInputs", () => {
+  it("splits one-per-line or comma pastes and de-dupes", () => {
+    const text = "DZcyYa9aPRFnbkDPn3HYvfpiRH9GBz3EjTB5fLjk8Vge\n8sZvekak69SRU6yFNJFhg56VTouYGYebd23BLXEXjdmv, DZcyYa9aPRFnbkDPn3HYvfpiRH9GBz3EjTB5fLjk8Vge";
+    expect(parseWalletInputs({ address: text })).toEqual([
+      "DZcyYa9aPRFnbkDPn3HYvfpiRH9GBz3EjTB5fLjk8Vge",
+      "8sZvekak69SRU6yFNJFhg56VTouYGYebd23BLXEXjdmv",
+    ]);
+    expect(parseWalletInputs({ addresses: ["EErU3oNUb83n6MvXxYMB38JTWPXwsc7XUCGbqWREuRJa"] })).toEqual([
+      "EErU3oNUb83n6MvXxYMB38JTWPXwsc7XUCGbqWREuRJa",
+    ]);
   });
 });

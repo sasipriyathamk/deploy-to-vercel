@@ -186,6 +186,10 @@ export function presentWallet(row: Record<string, unknown>) {
     events1h,
     events24h,
     dailyRate: events1h > 0 ? events1h * 24 : events24h,
+    throttleCount: asNumber(row.throttle_count) ?? 0,
+    lastThrottledAt: asDate(row.last_throttled_at)?.toISOString() ?? null,
+    throttled: (asNumber(row.throttle_count) ?? 0) > 0,
+    noisy: (asNumber(row.throttle_count) ?? 0) > 0 || events1h >= 40,
   };
 }
 

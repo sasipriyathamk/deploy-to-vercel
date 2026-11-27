@@ -100,6 +100,8 @@ export function emptySnapshot(source = "none"): MarketSnapshot {
     dexId: null,
     source,
     socials: null,
+    priceChangeH1: null,
+    pairCreatedAt: null,
   };
 }
 
@@ -223,6 +225,8 @@ type DexPair = {
     m5?: { buys?: number; sells?: number };
     h1?: { buys?: number; sells?: number };
   };
+  priceChange?: { m5?: number; h1?: number; h6?: number; h24?: number };
+  pairCreatedAt?: number | string | null;
   info?: {
     imageUrl?: string | null;
     header?: string | null;
@@ -285,7 +289,21 @@ export function snapshotFromPairs(mint: string, pairs: DexPair[]): MarketSnapsho
     dexId: best.dexId ?? null,
     source: "dexscreener",
     socials: socialsFromPairs(related),
+    priceChangeH1: num(best.priceChange?.h1),
+    pairCreatedAt: pairCreatedIso(pool),
   };
+}
+
+function pairCreatedIso(pairs: DexPair[]): string | null {
+  let min: number | null = null;
+  for (const pair of pairs) {
+    const raw = pair.pairCreatedAt;
+    const n = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() ? Date.parse(raw) || Number(raw) : NaN;
+    if (!Number.isFinite(n) || n <= 0) continue;
+    const ms = n < 1e12 ? n * 1000 : n;
+    if (min == null || ms < min) min = ms;
+  }
+  return min == null ? null : new Date(min).toISOString();
 }
 
 function profileUrl(value: unknown, host: "x.com" | "t.me"): string | null {
@@ -392,10 +410,84 @@ export type RugReport = {
   mintRevoked: boolean | null;
   freezeRevoked: boolean | null;
   topHolderPct: number | null;
+  top10Pct: number | null;
+  graphInsiders: number | null;
   rugged: boolean | null;
   lpLockedPct: number | null;
   insiderNetwork: boolean | null;
 };
+
+const LP_HINT = /raydium|orca|meteora|pump\.fun|pumpswap|moonshot|whirlpool|lifinity|phoenix|openbook|amm|vault|authority|\blp\b|pool/i;
+
+function asAddress(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const address = value.trim();
+  return address.length >= 32 ? address : null;
+}
+
+function collectLpAddresses(record: Record<string, unknown>): Set<string> {
+  const out = new Set<string>();
+  const take = (value: unknown) => {
+    if (!value) return;
+    if (typeof value === "string") {
+      const address = asAddress(value);
+      if (address) out.add(address);
+      return;
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) take(item);
+      return;
+    }
+    if (typeof value === "object") {
+      const row = value as Record<string, unknown>;
+      for (const key of ["address", "pubkey", "mintLP", "mintLp", "lpMint", "liquidityA", "liquidityB", "tokenAccount", "owner"]) {
+        const address = asAddress(row[key]);
+        if (address) out.add(address);
+      }
+      take(row.lp);
+      take(row.liquidity);
+      take(row.pool);
+    }
+  };
+  take(record.markets);
+  take(record.marketsData);
+  return out;
+}
+
+function holderPct(row: Record<string, unknown>): number | null {
+  const raw = num(row.pct ?? row.percentage ?? row.percent ?? row.uiPercentage);
+  if (raw == null) return null;
+  return raw <= 1 ? raw * 100 : raw;
+}
+
+function isLpHolder(row: Record<string, unknown>, lp: Set<string>): boolean {
+  const address = asAddress(row.address ?? row.owner ?? row.tokenAccount ?? row.wallet);
+  const owner = asAddress(row.owner);
+  if (address && lp.has(address)) return true;
+  if (owner && lp.has(owner)) return true;
+  const label = `${row.label ?? ""} ${row.name ?? ""} ${row.tag ?? ""} ${row.insiderType ?? ""}`;
+  return LP_HINT.test(label);
+}
+
+/** Top-10 holder share excluding LP / known AMM accounts. */
+export function top10ExclLp(record: Record<string, unknown>): number | null {
+  const holders = record.topHolders ?? record.top_holders;
+  if (!Array.isArray(holders) || holders.length === 0) return null;
+  const lp = collectLpAddresses(record);
+  let sum = 0;
+  let counted = 0;
+  for (const item of holders) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as Record<string, unknown>;
+    if (isLpHolder(row, lp)) continue;
+    const pct = holderPct(row);
+    if (pct == null) continue;
+    sum += pct;
+    counted += 1;
+    if (counted >= 10) break;
+  }
+  return counted > 0 ? Math.round(sum * 100) / 100 : null;
+}
 
 function lpLockedFrom(record: Record<string, unknown>): number | null {
   const direct = num(record.lpLockedPct ?? record.lp_locked_pct ?? record.lpLocked);
@@ -425,20 +517,17 @@ export function parseRugReport(body: unknown): RugReport {
   const normalised = num(record.score_normalised ?? record.scoreNormalised);
   const risks = Array.isArray(record.risks) ? record.risks : [];
   const names = risks.map((risk) => String((risk as { name?: string }).name ?? "").toLowerCase());
-  const holders = (record.topHolders ?? record.top_holders) as { pct?: number; percentage?: number }[] | undefined;
-  let top: number | null = null;
-  if (Array.isArray(holders) && holders.length > 0) {
-    const pct = num(holders[0]?.pct ?? holders[0]?.percentage);
-    top = pct == null ? null : pct <= 1 ? pct * 100 : pct;
-  }
-  const known = normalised != null || names.length > 0 || typeof record.rugged === "boolean";
+  const top10 = top10ExclLp(record);
+  const known = normalised != null || names.length > 0 || typeof record.rugged === "boolean" || top10 != null;
   const ruggedFlag = typeof record.rugged === "boolean" ? record.rugged : names.some((name) => name.includes("rug"));
   const insiders = num(record.graphInsidersDetected ?? record.graph_insiders_detected ?? record.insiderNetworksDetected);
   return {
     normalised,
     mintRevoked: known ? !names.some((name) => name.includes("mint authority") || name.includes("mint enabled")) : null,
     freezeRevoked: known ? !names.some((name) => name.includes("freeze")) : null,
-    topHolderPct: top,
+    topHolderPct: top10,
+    top10Pct: top10,
+    graphInsiders: insiders,
     rugged: known || typeof record.rugged === "boolean" ? ruggedFlag : null,
     lpLockedPct: lpLockedFrom(record),
     insiderNetwork: names.some((name) => name.includes("insider")) || (insiders != null && insiders > 0) ? true : known ? false : null,
@@ -446,13 +535,20 @@ export function parseRugReport(body: unknown): RugReport {
 }
 
 export async function loadRug(db: AppDb, mint: string): Promise<RugReport | null> {
-  const hit = await cached<RugReport>(db, `rug:${mint}`, 2 * 60 * 60_000);
-  if (hit) return hit;
-  const response = await providerFetch(db, "rugcheck", `https://api.rugcheck.xyz/v1/tokens/${mint}/report/summary`);
-  if (response.status === 404) return null;
-  if (!response.ok) throw new Error(`RugCheck HTTP ${response.status}`);
-  const report = parseRugReport(await response.json());
-  await storeCache(db, `rug:${mint}`, report);
+  const hit = await cached<RugReport>(db, `rug:v2:${mint}`, 30 * 60_000);
+  if (hit && (hit.topHolderPct != null || hit.normalised != null)) return hit;
+  let body: unknown = null;
+  const full = await providerFetch(db, "rugcheck", `https://api.rugcheck.xyz/v1/tokens/${mint}/report`);
+  if (full.status === 404) return null;
+  if (full.ok) body = await full.json();
+  else {
+    const summary = await providerFetch(db, "rugcheck", `https://api.rugcheck.xyz/v1/tokens/${mint}/report/summary`);
+    if (summary.status === 404) return null;
+    if (!summary.ok) throw new Error(`RugCheck HTTP ${summary.status}`);
+    body = await summary.json();
+  }
+  const report = parseRugReport(body);
+  await storeCache(db, `rug:v2:${mint}`, report);
   return report;
 }
 
@@ -494,6 +590,8 @@ export async function loadGecko(db: AppDb, mint: string): Promise<MarketSnapshot
     source: "geckoterminal",
     observedAt: new Date().toISOString(),
     socials: geckoSocials(attributes),
+    priceChangeH1: null,
+    pairCreatedAt: null,
   };
   await storeCache(db, `gecko:${mint}`, snap);
   return snap;

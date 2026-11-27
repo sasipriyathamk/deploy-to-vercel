@@ -13,6 +13,9 @@ export type TrackedWallet = {
   events1h: number;
   events24h: number;
   parked: boolean;
+  throttleCount?: number;
+  throttled?: boolean;
+  noisy?: boolean;
 };
 
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
@@ -26,6 +29,7 @@ const ago = (iso: string | null) => {
 export function TrackedWallets() {
   const [wallets, setWallets] = useState<TrackedWallet[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [address, setAddress] = useState("");
@@ -51,6 +55,7 @@ export function TrackedWallets() {
   const run = async (key: string, fn: () => Promise<void>) => {
     setBusy(key);
     setError(null);
+    setNote(null);
     try {
       await fn();
     } catch (e) {
@@ -68,8 +73,12 @@ export function TrackedWallets() {
     });
     const body = await res.json();
     if (!res.ok) throw new Error(body.error ?? "Couldn’t add this wallet.");
+    const added = Number(body.added ?? (body.wallet ? 1 : 0));
+    const skipped = Array.isArray(body.errors) ? body.errors.length : 0;
     setAddress("");
     setLabel("");
+    if (skipped) setNote(`Added ${added}. ${skipped} skipped${body.errors?.[0]?.error ? ` (${body.errors[0].error})` : ""}.`);
+    else if (added > 1) setNote(`Added ${added} wallets, parked at the current tip.`);
     await load();
   });
 
@@ -103,27 +112,28 @@ export function TrackedWallets() {
       <div className="k-track-head">
         <div>
           <h2 id="tracked-wallets-heading">Tracked wallets</h2>
-          <p className="k-dim">Keel polls these wallets for new buys only. Adding a wallet parks it at the current chain tip — no historical backfill.</p>
+          <p className="k-dim">Keel polls these wallets for new buys only. Paste one address, or several (one per line). Each add parks at the current chain tip — no historical backfill.</p>
         </div>
         <span className="k-dim">{loading && wallets.length === 0 ? "Loading…" : `${wallets.filter((w) => w.enabled).length}/${wallets.length} on`}</span>
       </div>
 
       {error && <div className="k-note" role="alert">{error}</div>}
+      {note && !error && <div className="k-note">{note}</div>}
 
       <form
         className="k-track-form"
         onSubmit={(e) => { e.preventDefault(); void add(); }}
       >
         <label className="k-search k-track-addr">
-          <span className="sr-only">Wallet address</span>
-          <input
+          <span className="sr-only">Wallet addresses</span>
+          <textarea
             value={address}
             onChange={(e) => setAddress(e.target.value)}
-            placeholder="Solana wallet address"
+            placeholder="Solana wallet address (one per line)"
             autoComplete="off"
             spellCheck={false}
-            aria-label="Solana wallet address"
-            inputMode="text"
+            aria-label="Solana wallet addresses"
+            rows={address.includes("\n") || address.length > 50 ? 4 : 2}
           />
         </label>
         <label className="k-search k-track-lab">
@@ -131,7 +141,7 @@ export function TrackedWallets() {
           <input
             value={label}
             onChange={(e) => setLabel(e.target.value)}
-            placeholder="Label (optional)"
+            placeholder="Label (optional, single add)"
             aria-label="Wallet label"
           />
         </label>
@@ -144,7 +154,7 @@ export function TrackedWallets() {
         {wallets.map((w) => (
           <li key={w.address} className={`k-wallet${w.enabled ? "" : " off"}`}>
             <div className="k-wallet-id">
-              <b>{w.label || short(w.address)}</b>
+              <b>{w.label || short(w.address)}{(w.noisy || w.throttled) ? <span className="k-noisy" title="High-frequency wallet — Keel samples the tip and skips historical backfill">Noisy</span> : null}</b>
               <div className="k-links">
                 <span className="k-mono">{short(w.address)}</span>
                 <button type="button" className="k-copy" onClick={() => copy(w.address)} aria-label="Copy address">
@@ -154,6 +164,7 @@ export function TrackedWallets() {
               <div className="k-dim">
                 {w.enabled ? "On" : "Off"} · {w.parked ? "From tip" : "No tip yet"} · polled {ago(w.lastPolledAt)}
                 {w.events24h ? ` · ${w.events24h} events/24h` : ""}
+                {w.throttleCount ? ` · throttled ${w.throttleCount}×` : ""}
               </div>
             </div>
             <div className="k-wallet-actions">

@@ -92,6 +92,9 @@ export default async function TokenDetail({ params }: { params: Promise<Params> 
           <p className="k-sub">{r.name ?? shortAddress(r.mint)} · {r.createdAt ? fmtAge(r.createdAt) : "age unknown"} · conf {r.confidence ?? "—"}</p>
         </div>
         <AppNav current="tokens">
+          <a className="k-btn" href={`https://dexscreener.com/solana/${r.mint}`} target="_blank" rel="noreferrer">DexScreener</a>
+          <a className="k-btn" href={`https://rugcheck.xyz/tokens/${r.mint}`} target="_blank" rel="noreferrer">RugCheck</a>
+          <a className="k-btn" href="https://luminos.capital" target="_blank" rel="noreferrer">Luminos</a>
           <a className="k-btn" href={`https://gmgn.ai/sol/token/${r.mint}`} target="_blank" rel="noreferrer">GMGN</a>
         </AppNav>
       </header>
@@ -130,10 +133,10 @@ export default async function TokenDetail({ params }: { params: Promise<Params> 
           </>
         ) : null}
 
-        <h3>Source wallet</h3>
+        <h3>Discovered via</h3>
         <dl className="k-grid">
-          <div><dt>Knee buy</dt><dd>{life?.convictionLabel && life.convictionLabel !== "Size unknown" ? life.convictionLabel : "—"}</dd></div>
-          <div><dt>Hold status</dt><dd>{life?.holdLabel ?? "—"}</dd></div>
+          <div><dt>Wallet</dt><dd>{r.sourceLabel || (typeof found.raw.sniper_wallet === "string" ? shortAddress(found.raw.sniper_wallet) : "—")}</dd></div>
+          <div><dt>Address</dt><dd className="k-mono">{typeof found.raw.sniper_wallet === "string" ? found.raw.sniper_wallet : "—"}</dd></div>
         </dl>
 
         <h3>Two-sided flow</h3>

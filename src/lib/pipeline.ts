@@ -22,6 +22,8 @@ import {
   insertTokenIfNew,
   markPipelineRun,
   markWalletPolled,
+  countPendingParseRpc,
+  dropStaleParseRpc,
   pendingCountsByType,
   pruneStorage,
   releaseDrainLease,
@@ -81,7 +83,7 @@ import {
   type RpcTransaction,
 } from "@/lib/logic/parse";
 import { hasStoredSocials } from "@/lib/logic/quality";
-import { planSignatureCheckpoint } from "@/lib/logic/queue";
+import { PARSE_RPC_CEILING, POLL_WALLET_BUDGET_MS, SIGS_PER_WALLET, STALE_PARSE_RPC_MINUTES, WALLET_POLL_LIMIT, parseRpcRoom, planWalletPoll, shouldStartWallet } from "@/lib/logic/poll-guard";
 import { newSignatures } from "@/lib/logic/dedupe";
 import { scoreLifeContext, loadScoreContexts } from "@/lib/lifecycle/sync";
 import { scoreToken, type ScoreBreakdown } from "@/lib/logic/score";
@@ -99,7 +101,6 @@ import {
   loadMarket,
   loadRug,
   redactSecrets,
-  tokenBalance,
   type RugReport,
   RateLimitError,
 } from "@/lib/market";
@@ -302,6 +303,10 @@ function marketPatch(
     mintRevoked: rug?.mintRevoked ?? token.mintRevoked,
     freezeRevoked: rug?.freezeRevoked ?? token.freezeRevoked,
     rugcheckNormalised: rug?.normalised ?? token.rugcheckNormalised,
+    top10Pct: rug?.top10Pct ?? token.top10Pct,
+    rugInsiders: rug?.graphInsiders ?? token.rugInsiders,
+    lastPriceChangeH1: snap.priceChangeH1 ?? token.lastPriceChangeH1,
+    pairCreatedAt: snap.pairCreatedAt ? new Date(snap.pairCreatedAt) : token.pairCreatedAt,
     socials: hasStoredSocials(token.socials) ? undefined : hasStoredSocials(snap.socials) ? snap.socials : undefined,
     firstAlertAt: freshAlert?.firstAlertAt,
     firstAlertPriceUsd: freshAlert?.firstAlertPriceUsd,
@@ -550,6 +555,7 @@ async function runT0(db: AppDb, mint: string, retried: boolean): Promise<void> {
   const token = await getToken(db, mint);
   if (!token || token.status === "rejected_junk" || token.status === "archived") return;
   const snap = await loadMarket(db, mint, true);
+  const rug = await safeRug(db, mint);
   const now = new Date();
   const decision = decideT0({ pairCount: snap.pairCount, retried, firstSeenAt: token.firstSeenAt, now });
   if (decision.action === "retry") {
@@ -573,7 +579,7 @@ async function runT0(db: AppDb, mint: string, retried: boolean): Promise<void> {
           { at: now, priceUsd: snap.priceUsd, mcapUsd: snap.mcapUsd },
         )
       : null;
-  const patch = marketPatch(token, snap, null, now, {
+  const patch = marketPatch(token, snap, rug, now, {
     keepPerformance: skipPerformance(token, alert),
     alert,
   });
@@ -777,57 +783,12 @@ async function runT60(db: AppDb, mint: string): Promise<void> {
   });
 }
 
-async function maybeHold(db: AppDb, token: TokenRecord, now: Date): Promise<void> {
-  if (!token.sniperWallet) return;
-  if (token.holdCheckedAt && now.getTime() - token.holdCheckedAt.getTime() < 6 * HOUR) return;
-  await enqueueJob(db, "hold_check", { mint: token.mint }, now);
+async function maybeHold(_db: AppDb, _token: TokenRecord, _now: Date): Promise<void> {
+  // Wallet holds are discovery-only now. Do not schedule hold_check RPC jobs.
 }
 
-async function runHold(db: AppDb, mint: string): Promise<void> {
-  const token = await getToken(db, mint);
-  if (!token?.sniperWallet || token.status === "rejected_junk") return;
-  const balance = await tokenBalance(db, token.sniperWallet, mint);
-  const now = new Date();
-  const holding = balance > 0;
-  const score = scoreToken({
-    liqUsd: token.lastLiqUsd,
-    volM5: token.lastVolM5,
-    volH1: token.lastVolH1,
-    volH24: token.lastVolH24,
-    buysM5: token.lastBuysM5,
-    sellsM5: token.lastSellsM5,
-    buysH1: token.lastBuysH1,
-    sellsH1: token.lastSellsH1,
-    topHolderPct: token.topHolderPct,
-    mintRevoked: token.mintRevoked,
-    freezeRevoked: token.freezeRevoked,
-    rugcheckNormalised: token.rugcheckNormalised,
-    entryAt: token.entryAt,
-    now,
-    venue: token.venue,
-    graduated: token.graduated,
-    lastPriceUsd: token.lastPriceUsd,
-    athPriceUsd: token.athPriceUsd,
-    mcUsd: token.lastMcapUsd,
-    entryMcUsd: token.entryMcapUsd ?? token.firstAlertMcapUsd,
-    recentVolM5: scoreLifeContext(token.mint)?.recentVolM5,
-    locked: scoreLifeContext(token.mint)?.locked,
-    lifecycleStage: scoreLifeContext(token.mint)?.lifecycleStage,
-  });
-  const published = publishReading({
-    established: token.scoreBreakdown != null,
-    current: token.score,
-    pending: token.scorePending,
-    next: score.total,
-  });
-  await updateToken(db, mint, {
-    sniperStillHolding: holding,
-    holdCheckedAt: now,
-    score: published.value,
-    scorePending: published.pending,
-    scoreBreakdown:
-      token.scoreBreakdown == null || published.pending == null ? { ...score, total: published.value } : token.scoreBreakdown,
-  });
+async function runHold(_db: AppDb, _mint: string): Promise<void> {
+  // Leftover hold_check jobs drain as no-ops so they cannot fail the queue or spend Helius credits.
 }
 
 async function dispatch(db: AppDb, job: ClaimedJob): Promise<void> {
@@ -1089,7 +1050,7 @@ export async function runCron(db: AppDb, route: CronRoute) {
       return { route, heldLease: true, polled: null, prices, signals: marked, queue, conf80, lifecycle, ntfy };
     }
     // Poll is capped at 20s so a backfill can't starve the steps below.
-    const polled = route === "poll" ? await pollWallets(db, 2, { deadline: started + 20_000 }) : null;
+    const polled = route === "poll" ? await pollWallets(db, WALLET_POLL_LIMIT, { deadline: started + POLL_WALLET_BUDGET_MS }) : null;
     // Additive, shadow-only GMGN fields + sub-scores. No-op without GMGN_API_KEY. Never throws.
     // Runs before the queue drain: a full queue used to eat the whole budget so GMGN never ran.
     const gmgn = route === "poll" ? await runGmgnStep(db, Math.max(started + 36_000, Date.now() + 14_000)) : null;
@@ -1417,8 +1378,7 @@ export async function reviveToken(db: AppDb, mint: string): Promise<TokenRecord 
   return getToken(db, mint);
 }
 
-const SIGNATURE_PAGE = 40;
-const MAX_SIGNATURE_PAGES = 8;
+const SIGNATURE_PAGE = SIGS_PER_WALLET;
 
 type SignatureRow = { signature: string; slot?: number; blockTime?: number | null; err?: unknown };
 
@@ -1426,33 +1386,28 @@ async function walkSignatures(
   db: AppDb,
   address: string,
   until: string | null,
-  before: string | null,
   deadline?: number,
-): Promise<{ rows: SignatureRow[]; exhausted: boolean; newest: string | null; oldest: string | null; blocked: boolean }> {
-  const rows: SignatureRow[] = [];
-  let cursor = before;
-  let newest: string | null = null;
-  let oldest: string | null = null;
-  for (let page = 0; page < MAX_SIGNATURE_PAGES; page += 1) {
-    if (deadline != null && Date.now() + 4_000 > deadline) return { rows, exhausted: false, newest, oldest, blocked: false };
-    let batch: SignatureRow[];
-    try {
-      batch = await getSignatures(db, address, until, cursor);
-    } catch (error) {
-      if (error instanceof RateLimitError) return { rows, exhausted: false, newest, oldest, blocked: true };
-      throw error;
-    }
-    if (batch.length === 0) return { rows, exhausted: true, newest, oldest, blocked: false };
-    if (!newest) newest = batch[0]?.signature ?? null;
-    rows.push(...batch);
-    oldest = batch[batch.length - 1]?.signature ?? oldest;
-    cursor = oldest;
-    if (batch.length < SIGNATURE_PAGE) return { rows, exhausted: true, newest, oldest, blocked: false };
+): Promise<{ rows: SignatureRow[]; exhausted: boolean; newest: string | null; blocked: boolean }> {
+  if (deadline != null && Date.now() + 2_000 > deadline) {
+    return { rows: [], exhausted: false, newest: null, blocked: false };
   }
-  return { rows, exhausted: false, newest, oldest, blocked: false };
+  let batch: SignatureRow[];
+  try {
+    batch = await getSignatures(db, address, until, null, SIGS_PER_WALLET);
+  } catch (error) {
+    if (error instanceof RateLimitError) return { rows: [], exhausted: false, newest: null, blocked: true };
+    throw error;
+  }
+  const newest = batch[0]?.signature ?? null;
+  return { rows: batch, exhausted: batch.length < SIGS_PER_WALLET, newest, blocked: false };
 }
 
-async function storePolledSignatures(db: AppDb, wallet: string, rows: SignatureRow[]): Promise<{ signatures: number; queued: number }> {
+async function storePolledSignatures(
+  db: AppDb,
+  wallet: string,
+  rows: SignatureRow[],
+  room: number,
+): Promise<{ signatures: number; queued: number }> {
   let signatures = 0;
   let queued = 0;
   const fresh = newSignatures([], rows.map((row) => row.signature));
@@ -1477,7 +1432,7 @@ async function storePolledSignatures(db: AppDb, wallet: string, rows: SignatureR
     });
     if (!inserted) continue;
     signatures += 1;
-    if (!err) {
+    if (!err && queued < room) {
       await enqueueJob(db, "parse_rpc", { signature: row.signature }, new Date());
       queued += 1;
     }
@@ -1487,54 +1442,54 @@ async function storePolledSignatures(db: AppDb, wallet: string, rows: SignatureR
 
 export async function pollWallets(
   db: AppDb,
-  walletLimit = 4,
+  walletLimit = WALLET_POLL_LIMIT,
   options?: { deadline?: number },
-): Promise<{ wallets: number; signatures: number; queued: number }> {
+): Promise<{ wallets: number; signatures: number; queued: number; throttled: number; skipped: number; blocked: boolean }> {
+  const deadline = options?.deadline ?? Date.now() + POLL_WALLET_BUDGET_MS;
+  await dropStaleParseRpc(db, STALE_PARSE_RPC_MINUTES);
   const rows = await enabledWallets(db, walletLimit);
   let signatures = 0;
   let queued = 0;
+  let throttled = 0;
+  let skipped = 0;
+  let pending = await countPendingParseRpc(db);
+  let blocked = false;
   for (const wallet of rows) {
+    if (blocked) { skipped += 1; continue; }
+    if (!shouldStartWallet(Date.now(), deadline)) { skipped += 1; continue; }
+    const room = parseRpcRoom(pending, PARSE_RPC_CEILING);
+    if (room <= 0) { skipped += 1; continue; }
     try {
       const until = wallet.last_signature;
-      let resume = wallet.resume_before;
-      if (resume) {
-        const gap = await walkSignatures(db, wallet.address, until, resume, options?.deadline);
-        const stored = await storePolledSignatures(db, wallet.address, gap.rows);
-        signatures += stored.signatures;
-        queued += stored.queued;
-        if (!gap.exhausted) {
-          const checkpoint = planSignatureCheckpoint({
-            previousCursor: until,
-            newest: null,
-            oldest: gap.oldest ?? resume,
-            exhausted: false,
-          });
-          await markWalletPolled(db, wallet.address, checkpoint.lastSignature === until ? null : checkpoint.lastSignature, checkpoint.resumeBefore);
-          if (gap.blocked) break;
-          continue;
-        }
-        resume = null;
+      const tip = await walkSignatures(db, wallet.address, until, deadline);
+      if (tip.blocked) {
         await markWalletPolled(db, wallet.address, null, null);
-        if (gap.blocked) break;
+        blocked = true;
+        skipped += 1;
+        break;
       }
-      const tip = await walkSignatures(db, wallet.address, until, null, options?.deadline);
-      const stored = await storePolledSignatures(db, wallet.address, tip.rows);
+      const stored = await storePolledSignatures(db, wallet.address, tip.rows, room);
       signatures += stored.signatures;
       queued += stored.queued;
-      const checkpoint = planSignatureCheckpoint({
+      pending += stored.queued;
+      const checkpoint = planWalletPoll({
         previousCursor: until,
         newest: tip.newest,
-        oldest: tip.oldest,
+        fetched: tip.rows.length,
         exhausted: tip.exhausted,
       });
-      const advance = tip.exhausted ? checkpoint.lastSignature : null;
-      await markWalletPolled(db, wallet.address, advance, checkpoint.resumeBefore);
-      if (tip.blocked) break;
+      // leftover resume_before from an old backfill is always cleared (fast-forward, never resume history)
+      const burst = checkpoint.throttled || Boolean(wallet.resume_before);
+      await markWalletPolled(db, wallet.address, checkpoint.lastSignature, null, burst);
+      if (burst) throttled += 1;
     } catch (error) {
-      await markWalletPolled(db, wallet.address, null, wallet.resume_before);
-      if (error instanceof RateLimitError) break;
+      await markWalletPolled(db, wallet.address, null, null);
+      if (error instanceof RateLimitError) {
+        blocked = true;
+        break;
+      }
       console.warn(`[keel] poll failed for ${wallet.address}`, redactSecrets(error instanceof Error ? error.message : "poll failed"));
     }
   }
-  return { wallets: rows.length, signatures, queued };
+  return { wallets: rows.length, signatures, queued, throttled, skipped, blocked };
 }

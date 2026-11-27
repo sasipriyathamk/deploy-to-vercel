@@ -269,11 +269,6 @@ export function flowLabel(f: FlowTag): string {
 
 export function cardThesis(s: Pick<LifeState, "sniperBuySol" | "walletHold" | "flow" | "volWakeup" | "volWakeupX">): string {
   const parts: string[] = [];
-  if (s.sniperBuySol != null && Number.isFinite(s.sniperBuySol)) {
-    parts.push(`Knee ${s.sniperBuySol < 10 ? s.sniperBuySol.toFixed(2) : s.sniperBuySol.toFixed(1)} SOL`);
-  }
-  if (s.walletHold === "holding") parts.push("Holding");
-  else if (s.walletHold === "sold") parts.push("Sold");
   if (s.flow === "two_sided") parts.push("Two-sided");
   else if (s.flow === "one_sided") parts.push("One-sided / thin");
   else if (s.flow === "sell_pressure") parts.push("Sell pressure");
@@ -286,12 +281,6 @@ export function cardThesis(s: Pick<LifeState, "sniperBuySol" | "walletHold" | "f
 export function buildThesis(s: LifeState): string {
   const parts = [archetypeLabel(s.archetype, s.ageHours)];
   if (s.volWakeup && s.volWakeupX != null) parts.push(`${s.volWakeupX >= 10 ? Math.round(s.volWakeupX) : s.volWakeupX.toFixed(1)}× vol wake-up`);
-  if (s.sniperBuySol != null || s.walletHold !== "unknown") {
-    const size = s.sniperBuySol != null && Number.isFinite(s.sniperBuySol)
-      ? `Knee ${s.sniperBuySol < 10 ? s.sniperBuySol.toFixed(2) : s.sniperBuySol.toFixed(1)} SOL`
-      : "Knee";
-    parts.push(`${size} ${holdLabel(s.walletHold)}`.replace(/\s+/g, " ").trim());
-  }
   if (s.flow !== "unknown") parts.push(flowLabel(s.flow));
   if (s.lifecycleStage !== "watching") parts.push(stageLabel(s.lifecycleStage, s.waveCount));
   return parts.join(" · ");

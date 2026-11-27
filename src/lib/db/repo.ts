@@ -86,6 +86,10 @@ export type TokenRecord = {
   scorePending: number | null;
   socials: TokenSocials | null;
   promotionHits: string | null;
+  lastPriceChangeH1: number | null;
+  pairCreatedAt: Date | null;
+  rugInsiders: number | null;
+  top10Pct: number | null;
 };
 
 type TokenRow = typeof tokens.$inferSelect;
@@ -160,6 +164,10 @@ export function mapToken(row: TokenRow | Record<string, unknown>): TokenRecord {
     socials: parseSocials(source.socials),
     promotionHits:
       ((source.promotionHits as string | null) ?? (source.promotion_hits as string | null) ?? null) || null,
+    lastPriceChangeH1: asNumber(source.lastPriceChangeH1 ?? source.last_price_change_h1),
+    pairCreatedAt: asDate(source.pairCreatedAt ?? source.pair_created_at),
+    rugInsiders: asNumber(source.rugInsiders ?? source.rug_insiders),
+    top10Pct: asNumber(source.top10Pct ?? source.top10_pct),
   };
 }
 
@@ -254,6 +262,10 @@ export type TokenPatch = Partial<{
   scorePending: number | null;
   socials: TokenSocials | null;
   promotionHits: string | null;
+  lastPriceChangeH1: number | null;
+  pairCreatedAt: Date | null;
+  rugInsiders: number | null;
+  top10Pct: number | null;
 }>;
 
 export async function updateToken(db: AppDb, mint: string, patch: TokenPatch): Promise<void> {
@@ -504,7 +516,18 @@ export async function markWalletPolled(
   address: string,
   signature: string | null,
   resumeBefore: string | null = null,
+  throttled = false,
 ): Promise<void> {
+  if (throttled) {
+    await db.execute(sql`UPDATE wallets SET
+      last_polled_at = now(),
+      resume_before = ${resumeBefore},
+      last_signature = COALESCE(${signature}, last_signature),
+      throttle_count = COALESCE(throttle_count, 0) + 1,
+      last_throttled_at = now()
+      WHERE address = ${address}`);
+    return;
+  }
   await db
     .update(wallets)
     .set({
@@ -513,6 +536,21 @@ export async function markWalletPolled(
       ...(signature ? { lastSignature: signature } : {}),
     })
     .where(eq(wallets.address, address));
+}
+
+export async function countPendingParseRpc(db: AppDb): Promise<number> {
+  const result = await db.execute(sql`SELECT count(*)::int AS n FROM pipeline_jobs
+    WHERE type = 'parse_rpc' AND status = 'pending'`);
+  return asNumber(asRows<{ n: unknown }>(result)[0]?.n) ?? 0;
+}
+
+export async function dropStaleParseRpc(db: AppDb, olderThanMinutes = 30): Promise<number> {
+  const result = await db.execute(sql`UPDATE pipeline_jobs
+    SET status = 'failed', last_error = 'stale_parse_rpc', locked_at = NULL
+    WHERE type = 'parse_rpc' AND status = 'pending'
+      AND created_at < now() - (${olderThanMinutes} * interval '1 minute')
+    RETURNING id`);
+  return asRows(result).length;
 }
 
 export async function countProviderCalls(db: AppDb, provider: string, since: Date): Promise<number> {
@@ -793,6 +831,7 @@ export async function recentBuys(db: AppDb, limit: number) {
 export async function walletRows(db: AppDb) {
   const result = await db.execute(sql`SELECT
       wallet.address, wallet.label, wallet.enabled, wallet.created_at, wallet.last_ingest_at, wallet.last_polled_at, wallet.last_signature,
+      wallet.throttle_count, wallet.last_throttled_at,
       (SELECT count(*)::int FROM raw_events event
         WHERE event.wallet = wallet.address AND event.ingested_at > now() - interval '24 hours') AS events_24h,
       (SELECT count(*)::int FROM raw_events event

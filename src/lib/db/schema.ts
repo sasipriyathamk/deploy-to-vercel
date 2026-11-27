@@ -23,6 +23,8 @@ export const wallets = pgTable("wallets", {
   resumeBefore: text("resume_before"),
   lastPolledAt: timestamp("last_polled_at", { withTimezone: true, mode: "date" }),
   lastIngestAt: timestamp("last_ingest_at", { withTimezone: true, mode: "date" }),
+  throttleCount: integer("throttle_count").notNull().default(0),
+  lastThrottledAt: timestamp("last_throttled_at", { withTimezone: true, mode: "date" }),
 });
 
 export const rawEvents = pgTable(
@@ -115,6 +117,10 @@ export const tokens = pgTable(
     scorePending: integer("score_pending"),
     socials: jsonb("socials").$type<TokenSocials | null>(),
     promotionHits: text("promotion_hits"),
+    lastPriceChangeH1: doublePrecision("last_price_change_h1"),
+    pairCreatedAt: timestamp("pair_created_at", { withTimezone: true, mode: "date" }),
+    rugInsiders: integer("rug_insiders"),
+    top10Pct: doublePrecision("top10_pct"),
   },
   (table) => [
     index("tokens_status_score").on(table.status, table.score),

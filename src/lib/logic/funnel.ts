@@ -22,6 +22,8 @@ export type MarketSnapshot = {
   /** Actual provider retrieval time; cache reads preserve it. */
   observedAt?: string;
   socials?: TokenSocials | null;
+  priceChangeH1?: number | null;
+  pairCreatedAt?: string | null;
 };
 
 export type FunnelFlags = Record<string, string | number | boolean | null>;

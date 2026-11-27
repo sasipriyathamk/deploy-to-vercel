@@ -61,6 +61,29 @@ export function normalizeLabel(value: unknown, fallback: string): string {
   return label || fallback;
 }
 
+/** Split a paste of one or many addresses (newlines, commas, or spaces). */
+export function parseWalletInputs(input: { address?: unknown; addresses?: unknown }): string[] {
+  const chunks: string[] = [];
+  const take = (value: unknown) => {
+    if (typeof value === "string") chunks.push(value);
+    else if (Array.isArray(value)) value.forEach(take);
+  };
+  take(input.addresses);
+  take(input.address);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const chunk of chunks) {
+    for (const part of chunk.split(/[\s,;]+/)) {
+      const address = part.trim();
+      if (!address || seen.has(address)) continue;
+      seen.add(address);
+      out.push(address);
+    }
+  }
+  return out;
+}
+
+
 export async function listTrackedWallets(db: AppDb) {
   const rows = (await walletRows(db)).map(presentWallet);
   return { wallets: rows, total: rows.length, enabled: rows.filter((w) => w.enabled).length };
@@ -127,4 +150,32 @@ export async function removeTrackedWallet(db: AppDb, addressRaw: unknown) {
   );
   if (!result.length) throw new HttpError(404, "Wallet not found.");
   return { removed: address };
+}
+
+export async function addTrackedWallets(db: AppDb, input: { address?: unknown; addresses?: unknown; label?: unknown }) {
+  const raw = parseWalletInputs(input);
+  if (!raw.length) throw new HttpError(400, "Enter a Solana wallet address.");
+  const added: ReturnType<typeof presentWallet>[] = [];
+  const errors: { address: string; error: string }[] = [];
+  for (const item of raw) {
+    try {
+      const result = await addTrackedWallet(db, { address: item, label: raw.length === 1 ? input.label : undefined });
+      if (result.wallet) added.push(result.wallet as ReturnType<typeof presentWallet>);
+    } catch (error) {
+      const message = error instanceof HttpError ? error.message : "Couldn’t add this wallet.";
+      errors.push({ address: item, error: message });
+    }
+  }
+  if (!added.length) {
+    const first = errors[0]?.error ?? "Couldn’t add this wallet.";
+    const status = first.includes("Already tracking") ? 409 : first.includes("park") ? 502 : 400;
+    throw new HttpError(status, errors.length === 1 ? first : `${errors.length} wallets couldn’t be added. ${first}`);
+  }
+  return {
+    wallet: added[0] ?? null,
+    wallets: added,
+    added: added.length,
+    errors,
+    parked: added.filter((wallet) => wallet.parked).length,
+  };
 }

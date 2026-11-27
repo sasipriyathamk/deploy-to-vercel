@@ -3,6 +3,7 @@ import type { AppDb } from "@/lib/db/index";
 import { asRows } from "@/lib/db/rows";
 import type { GmgnMetrics } from "@/lib/gmgn/scores";
 import { MAX_MCAP_USD, MCAP_BANDS, exceedsMaxMcap, mcapFlags } from "@/lib/market-bands";
+import { CONF80_LOCK_VETO_SQL } from "@/lib/logic/lock-vetoes";
 
 function num(value: unknown): number | null {
   if (value == null) return null;
@@ -81,6 +82,7 @@ export async function syncConf80(db: AppDb): Promise<{ locked: number; updated: 
         FROM tokens t
         WHERE t.confidence > 80
           AND (t.last_mcap_usd IS NULL OR t.last_mcap_usd <= ${MAX_MCAP_USD})
+          AND ${CONF80_LOCK_VETO_SQL}
           AND NOT EXISTS (SELECT 1 FROM conf80_locks c WHERE c.mint = t.mint)
         RETURNING mint
       )
