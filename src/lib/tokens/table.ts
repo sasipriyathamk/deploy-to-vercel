@@ -6,6 +6,8 @@ import type { GmgnMetrics } from "@/lib/gmgn/scores";
 import { exceedsMaxMcap, mcapFlags } from "@/lib/market-bands";
 import { loadLifecycleMap } from "@/lib/lifecycle/sync";
 import { stripMilestones } from "@/lib/logic/lifecycle";
+import { aPlusInputFromSources } from "@/lib/alerts/a-plus";
+import { evaluateAPlusCatalyst } from "@/lib/logic/a-plus-catalyst";
 import { drawdownFrom, lockOverviewOf, type LockInfo, type LockOverview, type TokenRow } from "@/lib/tokens/view";
 
 export type TokenTable = { rows: TokenRow[]; stats: Omit<Conf80Summary, "rows">; lockOverview: LockOverview; generatedAt: string };
@@ -98,6 +100,7 @@ export function rowFromToken(t: Record<string, unknown>, lock: Conf80Row | null,
     sourceLabel: (t.source_label as string | null) ?? null,
     lifecycle: null,
     alertedAt: iso(t.first_alert_at),
+    aPlus: evaluateAPlusCatalyst(aPlusInputFromSources(t)),
   };
 }
 
@@ -105,7 +108,8 @@ export const TOKEN_COLUMNS = `t.mint, t.symbol, t.name, t.image_url, t.status, t
   t.last_liq_usd, t.last_vol_h1, t.last_vol_m5, t.last_buys_m5, t.pair_count, t.t5_vol_m5, t.first_seen_price_usd,
   t.first_alert_mcap_usd, t.entry_mcap_usd, t.confidence, t.confidence_reasons, t.gain_pct, t.ath_gain_pct, t.ath_mcap_usd,
   t.promotion_hits, t.source_label, t.last_vol_h24, t.last_buys_h1, t.last_sells_h1, t.last_sells_m5,
-  t.sniper_buy_sol, t.sniper_still_holding, t.sniper_wallet, t.ath_at, t.gmgn - 'src' - 'at' AS gmgn`;
+  t.sniper_buy_sol, t.sniper_still_holding, t.sniper_wallet, t.ath_at,
+  t.pair_created_at, t.last_price_change_h1, t.top10_pct, t.gmgn - 'src' - 'at' AS gmgn`;
 
 /** Confidence reading closest to 1h ago (within 24h), per mint. */
 async function confidenceAgo(db: AppDb, mint?: string): Promise<Map<string, number>> {

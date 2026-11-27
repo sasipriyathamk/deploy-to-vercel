@@ -285,3 +285,25 @@ export const keelNotifications = pgTable(
   },
   (table) => [index("keel_notifications_kind_idx").on(table.kind, table.notifiedAt)],
 );
+
+/** Latest A+ Catalyst evaluation per mint. Alert idempotency lives in keel_notifications. */
+export const aPlusEvals = pgTable(
+  "a_plus_evals",
+  {
+    mint: text("mint").primaryKey(),
+    qualified: boolean("qualified").notNull(),
+    path: text("path"),
+    failReasons: jsonb("fail_reasons").$type<string[]>().notNull().default([]),
+    metrics: jsonb("metrics").$type<Record<string, number | null>>().notNull().default({}),
+    evaluatedAt: timestamp("evaluated_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
+    firstQualifiedAt: timestamp("first_qualified_at", { withTimezone: true, mode: "date" }),
+    lastQualifiedAt: timestamp("last_qualified_at", { withTimezone: true, mode: "date" }),
+    alertStatus: text("alert_status").notNull().default("none"),
+  },
+  (table) => [index("a_plus_evals_qualified_idx").on(table.qualified, table.evaluatedAt)],
+);
+
+export const aPlusState = pgTable("a_plus_state", {
+  id: integer("id").primaryKey(),
+  backfilledAt: timestamp("backfilled_at", { withTimezone: true, mode: "date" }),
+});

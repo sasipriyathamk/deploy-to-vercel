@@ -57,7 +57,7 @@ export async function deliverPendingAlerts(
     const alert = await claimDelivery(db);
     if (!alert) break;
     attempted++;
-    const outcome = await sendTelegram(
+    const outcome = await sendTelegramMessage(
       alertMessage(alert),
       options?.fetcher ?? fetch,
     );
@@ -99,9 +99,9 @@ function configured() {
     !!process.env.TELEGRAM_CHAT_ID?.trim()
   );
 }
-async function sendTelegram(
+export async function sendTelegramMessage(
   message: string,
-  fetcher: typeof fetch,
+  fetcher: typeof fetch = fetch,
 ): Promise<DeliveryOutcome> {
   let response: Response,
     body: {
@@ -188,7 +188,7 @@ export async function deliverPendingMilestones(
     const milestone = await claimMilestone(db);
     if (!milestone) break;
     attempted++;
-    const outcome = await sendTelegram(
+    const outcome = await sendTelegramMessage(
       milestoneMessage(milestone),
       options?.fetcher ?? fetch,
     );

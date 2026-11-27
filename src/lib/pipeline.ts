@@ -1,5 +1,6 @@
 import { flushAlerts } from "@/lib/alerts/telegram";
 import { flushNtfyAlerts } from "@/lib/alerts/ntfy";
+import { runAPlusStep } from "@/lib/alerts/a-plus";
 import { runShadowVerdictBatch } from "@/lib/ai/run";
 import type { AppDb } from "@/lib/db/index";
 import {
@@ -1111,7 +1112,8 @@ export async function runCron(db: AppDb, route: CronRoute) {
         console.warn("[keel] lifecycle", error instanceof Error ? error.message : "sync failed");
       }
       const ntfy = await flushNtfyAlerts(db);
-      return { route, heldLease: true, polled: null, prices, signals: marked, queue, conf80, lifecycle, ntfy };
+      const aplus = await runAPlusStep(db);
+      return { route, heldLease: true, polled: null, prices, signals: marked, queue, conf80, lifecycle, ntfy, aplus };
     }
     // Poll is capped at 20s so a backfill can't starve the steps below.
     const polled = route === "poll" ? await pollWallets(db, WALLET_POLL_LIMIT, { deadline: started + POLL_WALLET_BUDGET_MS }) : null;
@@ -1134,7 +1136,8 @@ export async function runCron(db: AppDb, route: CronRoute) {
       }
     }
     const ntfy = await flushNtfyAlerts(db);
-    return { route, heldLease: true, prices, polled, queue, gmgn, conf80, signals: signals ?? marked, lifecycle, ntfy };
+    const aplus = await runAPlusStep(db);
+    return { route, heldLease: true, prices, polled, queue, gmgn, conf80, signals: signals ?? marked, lifecycle, ntfy, aplus };
   } finally {
     await releaseDrainLease(db, holder);
     await markPipelineRun(db, route, "finish");

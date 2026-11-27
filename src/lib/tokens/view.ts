@@ -2,6 +2,7 @@
  * Client-safe row shape + filter/sort logic for the main token table and the lookup card.
  * Pure functions only (no DB), so the same rules run in the browser and in tests.
  */
+import type { APlusEvaluation } from "@/lib/logic/a-plus-catalyst";
 import type { GmgnMetrics } from "@/lib/gmgn/scores";
 import { isBelowDeadMc, type LifePublic } from "@/lib/logic/lifecycle";
 import { mcapBand, type McapBand } from "@/lib/market-bands";
@@ -54,6 +55,8 @@ export type TokenRow = {
   lifecycle?: LifePublic | null;
   /** first_alert_at, when a token was first flagged — not a lock. */
   alertedAt?: string | null;
+  /** Latest A+ Catalyst evaluation from current market data. */
+  aPlus?: APlusEvaluation | null;
 };
 
 export type GateRow = { key: string; label: string; kind: "hard" | "promote" | "signal" | "lock"; pass: boolean | null; detail: string };
@@ -184,6 +187,8 @@ export type Filters = {
   archetype?: ArchetypeFilter;
   /** Lifecycle stage filter. */
   stage?: StageFilter;
+  /** Show only tokens that currently qualify as A+ Catalyst. */
+  aPlusOnly?: boolean;
 };
 
 export type ArchetypeFilter = "all" | "fresh" | "young" | "revival" | "unknown";
@@ -215,6 +220,7 @@ export const DEFAULT_FILTERS: Filters = {
   status: "all",
   only: ["locked"],
   hide: [],
+  aPlusOnly: false,
 };
 
 export function rowBand(r: TokenRow): McapBand | null {
@@ -242,6 +248,7 @@ export function filterRows(rows: TokenRow[], f: Filters): TokenRow[] {
     if (f.lockMc && f.lockMc !== "all" && !inLockMcBand(entryLockMc(r), f.lockMc)) return false;
     if (f.archetype && f.archetype !== "all" && (r.lifecycle?.archetype ?? "unknown") !== f.archetype) return false;
     if (f.stage && f.stage !== "all" && (r.lifecycle?.lifecycleStage ?? "watching") !== f.stage) return false;
+    if (f.aPlusOnly && !r.aPlus?.qualified) return false;
     return true;
   });
 }

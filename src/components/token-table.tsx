@@ -223,10 +223,11 @@ type FilterState = {
   lockMc: LockMcBandKey;
   archetype: ArchetypeFilter;
   stage: StageFilter;
+  aPlusOnly: boolean;
 };
 
 function defaultFilterState(): FilterState {
-  return { query: "", conf: { min: "", max: "" }, mc: { min: "", max: "" }, dd: { min: "", max: "" }, labels: { locked: "only" }, band: null, status: "all", sort: { key: "confidence", dir: "desc" }, lockMc: "all", archetype: "all", stage: "all" };
+  return { query: "", conf: { min: "", max: "" }, mc: { min: "", max: "" }, dd: { min: "", max: "" }, labels: { locked: "only" }, band: null, status: "all", sort: { key: "confidence", dir: "desc" }, lockMc: "all", archetype: "all", stage: "all", aPlusOnly: false };
 }
 
 function readFilterState(): FilterState {
@@ -251,6 +252,7 @@ function readFilterState(): FilterState {
   if (arch && ARCHETYPE_FILTERS.some((a) => a.key === arch)) d.archetype = arch as ArchetypeFilter;
   const stage = p.get("stage");
   if (stage && STAGE_FILTERS.some((s) => s.key === stage)) d.stage = stage as StageFilter;
+  d.aPlusOnly = p.get("aplus") === "1";
   const onlyRaw = p.get("only");
   const hideRaw = p.get("hide");
   const view = p.get("view");
@@ -284,6 +286,7 @@ function writeFilterUrl(s: FilterState) {
   if (s.lockMc !== "all") p.set("mcband", s.lockMc);
   if (s.archetype !== "all") p.set("arch", s.archetype);
   if (s.stage !== "all") p.set("stage", s.stage);
+  if (s.aPlusOnly) p.set("aplus", "1");
   const only = (Object.keys(s.labels) as LabelKey[]).filter((k) => s.labels[k] === "only");
   const hide = (Object.keys(s.labels) as LabelKey[]).filter((k) => s.labels[k] === "hide");
   if (only.length) p.set("only", only.join(","));
@@ -308,6 +311,7 @@ function filterKey(f: Filters): string {
     lockMc: f.lockMc ?? "all",
     archetype: f.archetype ?? "all",
     stage: f.stage ?? "all",
+    aPlusOnly: f.aPlusOnly === true,
   });
 }
 
@@ -323,6 +327,7 @@ function Content({ d }: { d: TableData }) {
   const [lockMc, setLockMc] = useState<LockMcBandKey>("all");
   const [archetype, setArchetype] = useState<ArchetypeFilter>("all");
   const [stage, setStage] = useState<StageFilter>("all");
+  const [aPlusOnly, setAPlusOnly] = useState(false);
   const [open, setOpen] = useState(false);
   const [ready, setReady] = useState(false);
 
@@ -339,6 +344,7 @@ function Content({ d }: { d: TableData }) {
     setLockMc(s.lockMc);
     setArchetype(s.archetype);
     setStage(s.stage);
+    setAPlusOnly(s.aPlusOnly);
     setReady(true);
   }, []);
 
@@ -355,6 +361,7 @@ function Content({ d }: { d: TableData }) {
     lockMc,
     archetype,
     stage,
+    aPlusOnly,
   };
   const key = filterKey(filters);
   const rows = useMemo(() => sortRows(filterRows(d.rows, JSON.parse(key) as Filters), sort.key, sort.dir), [d.rows, key, sort]);
@@ -365,8 +372,8 @@ function Content({ d }: { d: TableData }) {
   const active = key !== filterKey(DEFAULT_FILTERS);
   useEffect(() => {
     if (!ready) return;
-    writeFilterUrl({ query, conf, mc, dd, labels, band, status, sort, lockMc, archetype, stage });
-  }, [ready, query, conf, mc, dd, labels, band, status, sort, lockMc, archetype, stage]);
+    writeFilterUrl({ query, conf, mc, dd, labels, band, status, sort, lockMc, archetype, stage, aPlusOnly });
+  }, [ready, query, conf, mc, dd, labels, band, status, sort, lockMc, archetype, stage, aPlusOnly]);
 
 
   const cycle = (k: LabelKey) => {
@@ -374,7 +381,7 @@ function Content({ d }: { d: TableData }) {
     const order: (undefined | "only" | "hide")[] = good ? [undefined, "only", "hide"] : [undefined, "hide", "only"];
     setLabels((s) => ({ ...s, [k]: order[(order.indexOf(s[k]) + 1) % 3] }));
   };
-  const reset = () => { setQuery(""); setConf({ min: "", max: "" }); setMc({ min: "", max: "" }); setDd({ min: "", max: "" }); setLabels({ locked: "only" }); setBand(null); setStatus("all"); setLockMc("all"); setArchetype("all"); setStage("all"); };
+  const reset = () => { setQuery(""); setConf({ min: "", max: "" }); setMc({ min: "", max: "" }); setDd({ min: "", max: "" }); setLabels({ locked: "only" }); setBand(null); setStatus("all"); setLockMc("all"); setArchetype("all"); setStage("all"); setAPlusOnly(false); };
   const clickSort = (k: SortKey) => setSort((s) => (s.key === k ? { key: k, dir: s.dir === "desc" ? "asc" : "desc" } : { key: k, dir: "desc" }));
   const s = d.stats;
   const lockedView = labels.locked === "only";
@@ -382,7 +389,11 @@ function Content({ d }: { d: TableData }) {
   const mcCounts = useMemo(() => lockMcBandCounts(d.rows), [d.rows]);
   const ov = useMemo(() => {
     const inBand = lockMc === "all" ? lockedRows : lockedRows.filter((r) => inLockMcBand(entryLockMc(r), lockMc));
-    return lockOverviewOf(inBand);
+    return lockOverviewOf(aPlusOnly ? inBand.filter((r) => r.aPlus?.qualified) : inBand);
+  }, [lockedRows, lockMc, aPlusOnly]);
+  const aPlusCount = useMemo(() => {
+    const inBand = lockMc === "all" ? lockedRows : lockedRows.filter((r) => inLockMcBand(entryLockMc(r), lockMc));
+    return inBand.filter((r) => r.aPlus?.qualified).length;
   }, [lockedRows, lockMc]);
   const allLocked = lockedRows.length;
   const bandLabel = LOCK_MC_BANDS.find((b) => b.key === lockMc)?.label ?? "All";
@@ -394,10 +405,16 @@ function Content({ d }: { d: TableData }) {
         allLocked={allLocked}
         lockMc={lockMc}
         counts={mcCounts}
+        aPlusOnly={aPlusOnly}
+        aPlusCount={aPlusCount}
         tracked={d.rows.length}
         lockedView={lockedView}
         onLocked={() => setLabels((cur) => ({ ...cur, locked: "only" }))}
         onBand={setLockMc}
+        onAPlus={(on) => {
+          setAPlusOnly(on);
+          if (on) setLabels((cur) => ({ ...cur, locked: "only" }));
+        }}
       />
 
       <section className="k-filters">
@@ -470,7 +487,7 @@ function Content({ d }: { d: TableData }) {
           </div>
         </div>
         <div className="k-frow k-meta">
-          <span className="k-dim">Showing {rows.length} of {d.rows.length}{lockedView ? " · Conf80 locked" : " · all tokens"}{lockMc !== "all" ? ` · ${bandLabel}` : ""}{confR.min == null && confR.max == null ? "" : ` · conf now ${confR.min ?? "0"}–${confR.max ?? "∞"}`}{status !== "all" ? ` · ${status}` : ""}{band ? ` · ${MCAP_BANDS.find((b) => b.key === band)?.label}` : ""}{archetype !== "all" ? ` · ${ARCHETYPE_FILTERS.find((a) => a.key === archetype)?.label}` : ""}{stage !== "all" ? ` · ${STAGE_FILTERS.find((s) => s.key === stage)?.label}` : ""} · max MC $50M</span>
+          <span className="k-dim">Showing {rows.length} of {d.rows.length}{lockedView ? " · Conf80 locked" : " · all tokens"}{aPlusOnly ? " · A+ Only" : ""}{lockMc !== "all" ? ` · ${bandLabel}` : ""}{confR.min == null && confR.max == null ? "" : ` · conf now ${confR.min ?? "0"}–${confR.max ?? "∞"}`}{status !== "all" ? ` · ${status}` : ""}{band ? ` · ${MCAP_BANDS.find((b) => b.key === band)?.label}` : ""}{archetype !== "all" ? ` · ${ARCHETYPE_FILTERS.find((a) => a.key === archetype)?.label}` : ""}{stage !== "all" ? ` · ${STAGE_FILTERS.find((s) => s.key === stage)?.label}` : ""} · max MC $50M</span>
           <div className="k-frow-r">
             <label className="k-sort k-only-m">
               <select value={sort.key} onChange={(e) => setSort({ key: e.target.value as SortKey, dir: "desc" })} aria-label="Sort by">
@@ -576,6 +593,7 @@ function TokenCell({ r, actions = true, pills = true }: { r: TokenRow; actions?:
       <div className="k-token-txt">
         <div className="k-sym">
           <a href={`/tokens/${r.mint}`} className="k-sym-link"><b>{r.symbol ?? shortAddress(r.mint)}</b></a>
+          {r.aPlus?.qualified ? <span className="k-pill aplus" title="A+ Catalyst">A+</span> : null}
           {r.sourceLabel ? <span className="k-pill" title="From wallet-follow survivors">{r.sourceLabel}</span> : null}
           {actions && <a href={gmgnUrl(r.mint)} target="_blank" rel="noreferrer" className="k-gmgn" title="Open on GMGN"><img src="/gmgn.svg" alt="GMGN" /></a>}
           {actions && <button className="k-copy" onClick={copy} aria-label="Copy address">{copied ? <span className="k-dim">✓</span> : <Copy size={12} />}</button>}
@@ -628,15 +646,18 @@ function pctOrDash(count: number, pct: number, empty: boolean) {
   return `${count} · ${pct.toFixed(0)}%`;
 }
 
-function LockOverviewPanel({ ov, allLocked, lockMc, counts, tracked, lockedView, onLocked, onBand }: {
+function LockOverviewPanel({ ov, allLocked, lockMc, counts, aPlusOnly, aPlusCount, tracked, lockedView, onLocked, onBand, onAPlus }: {
   ov: import("@/lib/tokens/view").LockOverview;
   allLocked: number;
   lockMc: LockMcBandKey;
   counts: Record<LockMcBandKey, number>;
+  aPlusOnly: boolean;
+  aPlusCount: number;
   tracked: number;
   lockedView: boolean;
   onLocked: () => void;
   onBand: (k: LockMcBandKey) => void;
+  onAPlus: (on: boolean) => void;
 }) {
   const empty = ov.total === 0;
   const title = lockMc === "all" || ov.total === allLocked ? `${ov.total} locked` : `${ov.total} / ${allLocked} locked`;
@@ -667,6 +688,14 @@ function LockOverviewPanel({ ov, allLocked, lockMc, counts, tracked, lockedView,
             </button>
           );
         })}
+        <button
+          type="button"
+          className={`k-ov-band aplus${aPlusOnly ? " on" : ""}`}
+          aria-pressed={aPlusOnly}
+          onClick={() => onAPlus(!aPlusOnly)}
+        >
+          A+ Only · {aPlusCount}
+        </button>
       </div>
       <dl className="k-ov-grid">
         <div><dt>Winrate</dt><dd>{pctOrDash(ov.inProfit, ov.inProfitPct, empty)}</dd></div>
@@ -726,6 +755,7 @@ function Tags({ r, hideLock }: { r: TokenRow; hideLock?: boolean }) {
   const openWallets = useContext(WalletFocusCtx);
   const tags = tagsFor(r.gmgn, r.late, r.conviction);
   if (r.lock && !hideLock) tags.unshift({ label: "Conf80", tone: "good" });
+  if (r.aPlus?.qualified) tags.unshift({ label: "A+ Catalyst", tone: "good" });
   if (!tags.length) return null;
   return (
     <div className="k-tags">
@@ -736,7 +766,7 @@ function Tags({ r, hideLock }: { r: TokenRow; hideLock?: boolean }) {
             {t.label}
           </button>
         ) : (
-          <span key={t.label} className={`k-tag ${t.tone}`}>{t.label}</span>
+          <span key={t.label} className={`k-tag ${t.tone}${t.label === "A+ Catalyst" ? " aplus" : ""}`}>{t.label}</span>
         );
       })}
     </div>

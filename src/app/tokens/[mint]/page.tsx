@@ -6,6 +6,7 @@ import { compactUsd, fmtAge, fmtTime, shortAddress, signedPct } from "@/lib/form
 import { loadLifecycle, syncTokenLifecycle } from "@/lib/lifecycle/sync";
 import { sortMilestones } from "@/lib/logic/lifecycle";
 import { CAP_TIER_LABEL, SCORE_FACTORS, type CapTier, type ScoreBreakdown } from "@/lib/logic/score";
+import { A_PLUS_PATH_LABEL, A_PLUS_REASON_LABEL } from "@/lib/logic/a-plus-catalyst";
 import { tokenFromDb } from "@/lib/tokens/table";
 
 export const dynamic = "force-dynamic";
@@ -130,6 +131,37 @@ export default async function TokenDetail({ params }: { params: Promise<Params> 
                 <div key={f.key}><dt>{f.label}</dt><dd>{signedPts(breakdown[f.key])}</dd></div>
               ))}
             </dl>
+          </>
+        ) : null}
+
+        {r.aPlus ? (
+          <>
+            <h3>A+ Catalyst</h3>
+            <p className="k-score-sum">
+              {r.aPlus.qualified ? (
+                <><span className="k-pill aplus">A+</span> Qualified · {r.aPlus.path ? A_PLUS_PATH_LABEL[r.aPlus.path] : "—"}</>
+              ) : (
+                <>Not qualified{r.aPlus.path ? ` · ${A_PLUS_PATH_LABEL[r.aPlus.path]} trigger only` : ""}</>
+              )}
+            </p>
+            <dl className="k-grid">
+              <div><dt>Liq/MC</dt><dd>{r.aPlus.metrics.liqMcPct == null ? "—" : `${r.aPlus.metrics.liqMcPct.toFixed(1)}%`}</dd></div>
+              <div><dt>1h Vol/MC</dt><dd>{r.aPlus.metrics.volMc == null ? "—" : r.aPlus.metrics.volMc.toFixed(2)}</dd></div>
+              <div><dt>Buy pressure</dt><dd>{r.aPlus.metrics.buyPressurePct == null ? "—" : `${r.aPlus.metrics.buyPressurePct.toFixed(0)}%`}</dd></div>
+              <div><dt>Safety</dt><dd>{r.aPlus.metrics.safety ?? "—"}</dd></div>
+              <div><dt>Top-10</dt><dd>{r.aPlus.metrics.top10Pct == null ? "—" : `${r.aPlus.metrics.top10Pct.toFixed(1)}%`}</dd></div>
+              <div><dt>Pair age</dt><dd>{r.aPlus.metrics.pairAgeHours == null ? "—" : `${r.aPlus.metrics.pairAgeHours.toFixed(1)}h`}</dd></div>
+              <div><dt>1h change</dt><dd>{signedPct(r.aPlus.metrics.priceChange1hPct)}</dd></div>
+            </dl>
+            {r.aPlus.failReasons.length > 0 ? (
+              <ul className="k-aplus-reasons">
+                {r.aPlus.failReasons.map((reason) => (
+                  <li key={reason}>{A_PLUS_REASON_LABEL[reason] ?? reason}</li>
+                ))}
+              </ul>
+            ) : (
+              <p className="k-dim">All floor and catalyst checks passed.</p>
+            )}
           </>
         ) : null}
 
