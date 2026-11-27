@@ -69,8 +69,15 @@ describe("poll backlog drain", () => {
     process.env.HELIUS_API_KEY = previousKey || "test";
     resetProviderGatesForTests();
     fetches = 0;
-    globalThis.fetch = async () => {
+    globalThis.fetch = async (_input, init) => {
       fetches += 1;
+      const body = String(init?.body ?? "");
+      if (!body.includes("jsonrpc")) {
+        return new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
       return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: sellTransaction() }), {
         status: 200,
         headers: { "content-type": "application/json" },
@@ -116,11 +123,13 @@ describe("poll backlog drain", () => {
       const started = Date.now();
       const result = await processQueue(db, 4, 20_000);
       const elapsed = Date.now() - started;
-      expect(result.done).toBe(20);
+      expect(result.done).toBe(21);
       expect(result.failed).toBe(0);
-      expect(result.claimed).toBe(20);
-      expect(result.pending).toBe(0);
-      expect(fetches).toBe(20);
+      expect(result.claimed).toBe(21);
+      expect(result.pending).toBe(1);
+      expect(result.byType.enrich_t0?.done).toBe(1);
+      expect(result.byType.parse_rpc?.done).toBe(20);
+      expect(fetches).toBeGreaterThanOrEqual(20);
       expect(elapsed).toBeGreaterThanOrEqual(1_000);
       expect(elapsed).toBeLessThan(20_000);
     } finally {
@@ -192,7 +201,14 @@ describe("poll backlog drain", () => {
     const { client, db } = await openDb();
     try {
       let calls = 0;
-      globalThis.fetch = async () => {
+      globalThis.fetch = async (_input, init) => {
+        const body = String(init?.body ?? "");
+        if (!body.includes("jsonrpc")) {
+          return new Response(JSON.stringify([]), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
         calls += 1;
         if (calls > 1) await new Promise((resolve) => setTimeout(resolve, 1_500));
         return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: sellTransaction() }), {
@@ -271,6 +287,8 @@ describe("poll backlog drain", () => {
       expect(await backfillOrphanMints(db, 10)).toBe(1);
       const created = asRows<{ mint: string }>(await db.execute(sql`SELECT mint FROM tokens`));
       expect(created.map((row) => row.mint)).toContain(mint);
+      const jobs = asRows<{ type: string }>(await db.execute(sql`SELECT type FROM pipeline_jobs WHERE status = 'pending'`));
+      expect(jobs.map((row) => row.type)).toContain("enrich_t0");
       expect(await backfillOrphanMints(db, 10)).toBe(0);
     } finally {
       await client.close();

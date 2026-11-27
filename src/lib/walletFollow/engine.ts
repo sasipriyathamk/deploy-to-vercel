@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
 import { asNumber, asRows } from "@/lib/db/rows";
-import { countProviderCalls, enqueueJob, insertTokenIfNew, recordProviderCall } from "@/lib/db/repo";
+import { countProviderCalls, enqueueJob, enqueueMintJobIfAbsent, getToken, insertTokenIfNew, recordProviderCall } from "@/lib/db/repo";
 import { getDexSnapshots, getJupiterPrices, loadRug, mintAuthorities, redactSecrets, type RugReport } from "@/lib/market";
 import { getState, gmgnGet, HOURLY_CAP } from "@/lib/gmgn/step";
 import { metricsFromInfo, snapshot, type GmgnSnapshot } from "@/lib/gmgn/scores";
@@ -548,7 +548,13 @@ async function handoffToKeel(db: AppDb, run: WfRun): Promise<void> {
       sniperBuySol: num(r.first_buy_sol),
       sniperWallet: String(r.wallet),
     });
-    if (created) await enqueueJob(db, "enrich_t0", { mint }, new Date());
+    if (created) await enqueueMintJobIfAbsent(db, "enrich_t0", mint);
+    else {
+      const existing = await getToken(db, mint);
+      if (existing?.status === "seen" && existing.lastCheckedAt == null) {
+        await enqueueMintJobIfAbsent(db, "enrich_t0", mint);
+      }
+    }
     await db.execute(sql`UPDATE tokens SET source_label = ${S.handoffLabel} WHERE mint = ${mint} AND source_label IS NULL`);
     await db.execute(sql`UPDATE wallet_follow_tokens SET keel_handoff = ${created ? "inserted" : "labelled"}, keel_handoff_at = now()
       WHERE wallet = ${r.wallet as string} AND mint = ${mint}`);

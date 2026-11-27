@@ -165,7 +165,7 @@ describe("versioned balance deltas", () => {
       expect(event?.mint).toBe(meme);
       expect(event?.solDelta).toBeCloseTo(0.4);
       expect(event?.venue.venue).toBe(venue);
-      expect(event && shouldDiscoverToken(event, new Set([wallet]))).toBe(false);
+      expect(event && shouldDiscoverToken(event, new Set([wallet]))).toBe(true);
     }
   });
 

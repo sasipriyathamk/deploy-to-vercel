@@ -18,6 +18,7 @@ import { planDiscovery, isQuoteMint } from "@/lib/logic/junk";
 import { blankToNull, httpsUrl } from "@/lib/logic/metadata";
 import { parseSocials, type TokenSocials } from "@/lib/logic/quality";
 import { JOB_PRIORITY_SQL } from "@/lib/logic/queue";
+import { TRADE_RECHECK_DEDUPE_MS } from "@/lib/logic/trade-touch";
 import { venueFromPrograms } from "@/lib/logic/venue";
 
 export type TokenRecord = {
@@ -428,6 +429,64 @@ export async function enqueueJob(
   await db.insert(pipelineJobs).values({ type, payload, runAfter, status: "pending", attempts: 0 }).onConflictDoNothing();
 }
 
+export async function hasOpenMintJob(db: AppDb, type: string, mint: string): Promise<boolean> {
+  const result = await db.execute(sql`SELECT 1 FROM pipeline_jobs
+    WHERE type = ${type}
+      AND payload->>'mint' = ${mint}
+      AND status IN ('pending', 'running')
+    LIMIT 1`);
+  return asRows(result).length > 0;
+}
+
+export async function latestMintJobCreatedAt(db: AppDb, type: string, mint: string): Promise<Date | null> {
+  const result = await db.execute(sql`SELECT max(created_at) AS at FROM pipeline_jobs
+    WHERE type = ${type} AND payload->>'mint' = ${mint}`);
+  return asDate(asRows<{ at: string | Date | null }>(result)[0]?.at);
+}
+
+/** Enqueue a mint job unless one of the same type is already pending or running. */
+export async function enqueueMintJobIfAbsent(
+  db: AppDb,
+  type: string,
+  mint: string,
+  runAfter = new Date(),
+): Promise<boolean> {
+  if (await hasOpenMintJob(db, type, mint)) return false;
+  await enqueueJob(db, type, { mint }, runAfter);
+  return true;
+}
+
+/** Prompt recheck after a wallet trade, collapsed to one job per mint per 90s. */
+export async function enqueueTradeRecheck(db: AppDb, mint: string, now = new Date()): Promise<boolean> {
+  if (await hasOpenMintJob(db, "recheck_trade", mint)) return false;
+  const latest = await latestMintJobCreatedAt(db, "recheck_trade", mint);
+  if (latest && now.getTime() - latest.getTime() < TRADE_RECHECK_DEDUPE_MS) return false;
+  await enqueueJob(db, "recheck_trade", { mint }, now);
+  return true;
+}
+
+/** Safety net: un-enriched `seen` tokens with no in-flight enrich_t0 job. */
+export async function rescueStuckSeenTokens(db: AppDb, limit = 40): Promise<number> {
+  const result = await db.execute(sql`SELECT t.mint FROM tokens t
+    WHERE t.status = 'seen'
+      AND t.last_checked_at IS NULL
+      AND NOT EXISTS (
+        SELECT 1 FROM pipeline_jobs j
+        WHERE j.type = 'enrich_t0'
+          AND j.payload->>'mint' = t.mint
+          AND j.status IN ('pending', 'running')
+      )
+    ORDER BY t.first_seen_at ASC NULLS FIRST, t.mint ASC
+    LIMIT ${limit}`);
+  let queued = 0;
+  for (const row of asRows<{ mint: string }>(result)) {
+    if (!row.mint) continue;
+    await enqueueJob(db, "enrich_t0", { mint: row.mint }, new Date());
+    queued += 1;
+  }
+  return queued;
+}
+
 export type ClaimedJob = {
   id: number;
   type: string;
@@ -695,7 +754,7 @@ export async function backfillOrphanMints(db: AppDb, limit = 40): Promise<number
     });
     if (!inserted) continue;
     created += 1;
-    if (plan.action === "track" && isBuy) await enqueueJob(db, "enrich_t0", { mint: row.mint }, new Date());
+    if (plan.action === "track") await enqueueMintJobIfAbsent(db, "enrich_t0", row.mint);
   }
   return created;
 }

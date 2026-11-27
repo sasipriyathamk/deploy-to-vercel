@@ -223,7 +223,7 @@ export function normalizeHelius(tx: HeliusLike, watched: ReadonlySet<string>): N
 }
 
 export function shouldDiscoverToken(event: Pick<NormalizedEvent, "err" | "side" | "mint" | "wallet">, watched: ReadonlySet<string>): boolean {
-  return !event.err && event.side === "buy" && Boolean(event.mint) && watched.has(event.wallet);
+  return !event.err && (event.side === "buy" || event.side === "sell") && Boolean(event.mint) && watched.has(event.wallet);
 }
 
 export function coerceWebhookBody(body: unknown): HeliusLike[] {

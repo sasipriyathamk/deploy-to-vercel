@@ -10,6 +10,8 @@ import {
   deferJob,
   enabledWallets,
   enqueueJob,
+  enqueueMintJobIfAbsent,
+  enqueueTradeRecheck,
   failJob,
   finishJob,
   gainRefreshMints,
@@ -29,6 +31,7 @@ import {
   releaseDrainLease,
   releaseJob,
   requeueVersionedParseFailures,
+  rescueStuckSeenTokens,
   reviveCandidates,
   copyFirstAlertToEntry,
   sweepStaleJobs,
@@ -69,6 +72,7 @@ import {
   type MarketSnapshot,
 } from "@/lib/logic/funnel";
 import { planDiscovery } from "@/lib/logic/junk";
+import { tradeFollowup } from "@/lib/logic/trade-touch";
 import { runConf80Step } from "@/lib/conf80/book";
 import { runSignalsStep } from "@/lib/signals/engine";
 import { runGmgnStep } from "@/lib/gmgn/step";
@@ -396,7 +400,8 @@ async function discover(db: AppDb, event: NormalizedEvent, watched: Set<string>)
   const plan = planDiscovery(event.mint);
   if (plan.action === "ignore") return;
   const seenAt = event.blockTime ?? new Date();
-  const spent = event.solDelta != null && event.solDelta < 0 ? Math.abs(event.solDelta) : null;
+  const isBuy = event.side === "buy";
+  const spent = isBuy && event.solDelta != null && event.solDelta < 0 ? Math.abs(event.solDelta) : null;
   if (plan.action === "reject") {
     const created = await insertTokenIfNew(db, {
       mint: event.mint,
@@ -404,8 +409,8 @@ async function discover(db: AppDb, event: NormalizedEvent, watched: Set<string>)
       archiveReason: plan.reason,
       score: 0,
       firstSeenAt: seenAt,
-      sniperBuyTx: event.signature,
-      sniperBuyAt: seenAt,
+      sniperBuyTx: isBuy ? event.signature : null,
+      sniperBuyAt: isBuy ? seenAt : null,
       sniperBuySol: spent,
       sniperWallet: event.wallet,
       decimals: event.decimals,
@@ -423,20 +428,34 @@ async function discover(db: AppDb, event: NormalizedEvent, watched: Set<string>)
     }
     return;
   }
-  const created = await insertTokenIfNew(db, {
+  await insertTokenIfNew(db, {
     mint: event.mint,
     status: "seen",
     score: 50,
     firstSeenAt: seenAt,
-    sniperBuyTx: event.signature,
-    sniperBuyAt: seenAt,
+    sniperBuyTx: isBuy ? event.signature : null,
+    sniperBuyAt: isBuy ? seenAt : null,
     sniperBuySol: spent,
     sniperWallet: event.wallet,
     decimals: event.decimals,
     venue: event.venue.venue,
     graduated: event.venue.graduated,
   });
-  if (created) await enqueueJob(db, "enrich_t0", { mint: event.mint }, new Date());
+  await queueTradeFollowup(db, event.mint);
+}
+
+/** Enqueue enrich_t0 or a deduped trade recheck from a wallet buy/sell. Does not use wallet size or holds. */
+export async function queueTradeFollowup(db: AppDb, mint: string): Promise<"enrich_t0" | "recheck_trade" | null> {
+  const job = tradeFollowup(await getToken(db, mint));
+  if (job === "enrich_t0") {
+    await enqueueMintJobIfAbsent(db, "enrich_t0", mint);
+    return job;
+  }
+  if (job === "recheck_trade") {
+    await enqueueTradeRecheck(db, mint);
+    return job;
+  }
+  return null;
 }
 
 export async function ingestHelius(db: AppDb, body: unknown): Promise<{ received: number; stored: number; queued: number }> {
@@ -460,7 +479,7 @@ export async function ingestHelius(db: AppDb, body: unknown): Promise<{ received
 
 async function runParse(db: AppDb, signature: string): Promise<void> {
   const row = await getRawEvent(db, signature);
-  if (!row || row.err || row.side !== "buy" || !row.mint) return;
+  if (!row || row.err || (row.side !== "buy" && row.side !== "sell") || !row.mint) return;
   const watched = await watchedAddressSet(db);
   const event: NormalizedEvent = {
     signature: row.signature,
@@ -471,7 +490,7 @@ async function runParse(db: AppDb, signature: string): Promise<void> {
     source: null,
     wallet: row.wallet,
     mint: row.mint,
-    side: "buy",
+    side: row.side === "sell" ? "sell" : "buy",
     solDelta: row.solDelta,
     tokenDelta: row.tokenDelta,
     decimals: null,
@@ -533,7 +552,7 @@ async function runParseRpc(db: AppDb, signature: string): Promise<void> {
   const row = await getRawEvent(db, signature);
   if (!row) return;
   if (row.mint && row.side !== "unknown" && !row.err) {
-    if (row.side === "buy") await runParse(db, signature);
+    if (row.side === "buy" || row.side === "sell") await runParse(db, signature);
     return;
   }
   const tx = await readChainTransaction(db, signature);
@@ -791,6 +810,47 @@ async function runHold(_db: AppDb, _mint: string): Promise<void> {
   // Leftover hold_check jobs drain as no-ops so they cannot fail the queue or spend Helius credits.
 }
 
+async function runTradeRecheck(db: AppDb, mint: string): Promise<void> {
+  const token = await getToken(db, mint);
+  if (!token || token.status === "rejected_junk") return;
+  if (token.status === "seen") {
+    await runT0(db, mint, false);
+    return;
+  }
+  const snap = await loadMarket(db, mint, true);
+  const now = new Date();
+  if (token.status === "archived") {
+    if (!shouldRevive(snap.volH1, snap.liqUsd)) {
+      await updateToken(db, mint, {
+        lastCheckedAt: now,
+        lastPriceUsd: snap.priceUsd,
+        lastMcapUsd: snap.mcapUsd,
+        lastLiqUsd: snap.liqUsd,
+        lastVolH1: snap.volH1,
+        lastVolM5: snap.volM5,
+        ...missingMetadata(token, snap),
+      });
+      return;
+    }
+    await updateToken(db, mint, {
+      status: "watching",
+      reviveCount: token.reviveCount + 1,
+      revivedAt: now,
+    });
+    if (!token.entryAt) await copyFirstAlertToEntry(db, mint);
+    await applyRefresh(db, mint, snap, "trade_recheck");
+    await insertCheck(db, {
+      mint,
+      stage: "revive",
+      passed: true,
+      flags: { volH1: snap.volH1, liqUsd: snap.liqUsd, entryReset: false, trigger: "wallet_trade" },
+      payload: snap,
+    });
+    return;
+  }
+  await applyRefresh(db, mint, snap, "trade_recheck");
+}
+
 async function dispatch(db: AppDb, job: ClaimedJob): Promise<void> {
   const mint = typeof job.payload.mint === "string" ? job.payload.mint : "";
   const signature = typeof job.payload.signature === "string" ? job.payload.signature : "";
@@ -813,6 +873,9 @@ async function dispatch(db: AppDb, job: ClaimedJob): Promise<void> {
       return;
     case "recheck_t60":
       await runT60(db, mint);
+      return;
+    case "recheck_trade":
+      await runTradeRecheck(db, mint);
       return;
     case "hold_check":
       await runHold(db, mint);
@@ -966,6 +1029,7 @@ export async function processQueue(db: AppDb, limit = 12, budgetMs = 8_000): Pro
   await sweepStaleJobs(db);
   await requeueVersionedParseFailures(db);
   await backfillOrphanMints(db, 40);
+  await rescueStuckSeenTokens(db, 40);
   while (Date.now() + CLAIM_HEADROOM_MS < deadline) {
     const jobs = await claimJobs(db, limit);
     if (jobs.length === 0) break;
