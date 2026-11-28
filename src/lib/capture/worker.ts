@@ -252,6 +252,9 @@ async function onceResult(db: AppDb, mint: string): Promise<SourceResult> {
       fetchedAt: r.captured_at ? new Date(String(r.captured_at)).toISOString() : undefined,
     };
   }
+  if (r.status !== "final" && typeof r.reason === "string" && r.reason.startsWith("budget:")) {
+    return { source: "helius_once", status: "error", reason: r.reason };
+  }
   const why = r.status === "final" ? `gave up after ${r.attempts} tries: ${r.reason ?? "error"}` : r.reason ? `queued, last try: ${r.reason}` : "queued (runs once per token)";
   return { source: "helius_once", status: "error", reason: why };
 }

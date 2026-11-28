@@ -10,11 +10,33 @@ import { providerFetch, RateLimitError, redactSecrets } from "@/lib/market";
 import { rpcUrl } from "@/lib/budgets";
 import type { Parsed } from "@/lib/capture/fields";
 
-export const ONCE_MAX_SIG_PAGES = 12;
-export const ONCE_FIRST_TXS = 40;
-export const ONCE_MAX_HOLDER_PAGES = 4;
-export const ONCE_MAX_FUNDING_WALLETS = 8;
-export const ONCE_DAILY_TOKENS = Math.max(0, Number(process.env.CAPTURE_HELIUS_TOKENS_PER_DAY ?? 150) || 150);
+const envInt = (name: string, dflt: number): number => {
+  const n = Number(process.env[name]);
+  return Number.isFinite(n) && n >= 0 && process.env[name]?.trim() ? Math.floor(n) : dflt;
+};
+
+export const ONCE_MAX_SIG_PAGES = 8;
+export const ONCE_FIRST_TXS = 30;
+export const ONCE_MAX_HOLDER_PAGES = 3;
+export const ONCE_MAX_FUNDING_WALLETS = 6;
+export const ONCE_DAILY_TOKENS = envInt("CAPTURE_HELIUS_TOKENS_PER_DAY", 60);
+/**
+ * Conservative Helius credit estimate per call (DAS / archival-style calls priced at 10, plain RPC at 1,
+ * enhanced-transactions API at 100). Over-counting is deliberate: the guard trips early, never late.
+ */
+export const HELIUS_CREDIT_COST: Record<string, number> = { getTokenSupply: 1, getSignaturesForAddress: 10, getTransaction: 10, getTokenAccounts: 10 };
+export const HELIUS_ENHANCED_CREDITS = 100;
+/** Hard cap per token (trace stops gracefully and records "cap" reasons). */
+export const ONCE_MAX_CREDITS_PER_TOKEN = envInt("CAPTURE_HELIUS_CREDITS_PER_TOKEN", 450);
+/** Hard cap per capture tick (one cron kick). */
+export const ONCE_MAX_CREDITS_PER_TICK = envInt("CAPTURE_HELIUS_CREDITS_PER_TICK", 1_000);
+/** Capture's own daily Helius budget (estimated credits, rolling 24h). */
+export const ONCE_DAILY_CREDITS = envInt("CAPTURE_HELIUS_CREDITS_PER_DAY", 8_000);
+/**
+ * Whole-key guard: Keel's normal polling + capture, estimated over the rolling 24h from provider_calls.
+ * Default ≈ 1M credits/month ÷ 31 (free plan). Capture stops first so the pipeline keeps the remainder.
+ */
+export const KEY_DAILY_CREDIT_GUARD = envInt("KEEL_HELIUS_DAILY_CREDIT_GUARD", 32_000);
 const LAUNCH_WINDOW_SLOTS = 2;
 
 type Rec = Record<string, unknown>;
@@ -23,15 +45,37 @@ const rec = (v: unknown): Rec => (v && typeof v === "object" && !Array.isArray(v
 class OnceError extends Error {}
 
 let calls = 0;
+let credits = 0;
+let creditCap = Number.POSITIVE_INFINITY;
+
+export class OnceBudgetError extends Error {}
+
+function costOf(body: unknown): number {
+  const list = Array.isArray(body) ? body : [body];
+  return list.reduce<number>((a, b) => a + (HELIUS_CREDIT_COST[String(rec(b).method ?? "")] ?? 1), 0);
+}
+
+/** True when the per-token credit cap still has room for `n` more credits. */
+function canSpend(n: number): boolean {
+  return credits + n <= creditCap;
+}
 
 async function rpcRaw(db: AppDb, body: unknown, timeoutMs = 12_000): Promise<unknown> {
+  const cost = costOf(body);
+  if (!canSpend(cost)) throw new OnceBudgetError(`per-token Helius credit cap (${creditCap})`);
   calls += 1;
+  credits += cost;
   const res = await providerFetch(db, "rpc", rpcUrl(), {
     method: "POST",
     timeoutMs,
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
+  if (res.status === 429 || res.status === 402 || res.status === 403) {
+    // Plan / credit limit or throttling: pause all capture Helius work, never hammer an exhausted key.
+    await pauseHelius(db, res.status === 429 ? 15 : 360, `HTTP ${res.status}`);
+    throw new OnceBudgetError(`budget: Helius HTTP ${res.status} (capture paused)`);
+  }
   if (!res.ok) throw new OnceError(`RPC HTTP ${res.status}`);
   return res.json();
 }
@@ -155,10 +199,12 @@ export function summarizeFunding(rows: FundingRow[], deployer: string | null): P
 }
 
 export type OnceInput = { mint: string; poolAddresses: string[]; deployerHint: string | null };
-export type OnceOutput = { parsed: Parsed; raw: unknown; calls: number; partialReason: string | null };
+export type OnceOutput = { parsed: Parsed; raw: unknown; calls: number; credits: number; partialReason: string | null };
 
-export async function runOnceTrace(db: AppDb, input: OnceInput, deadline: number): Promise<OnceOutput> {
+export async function runOnceTrace(db: AppDb, input: OnceInput, deadline: number, maxCredits = ONCE_MAX_CREDITS_PER_TOKEN): Promise<OnceOutput> {
   calls = 0;
+  credits = 0;
+  creditCap = Math.max(1, maxCredits);
   const { mint } = input;
   const poolSet = new Set(input.poolAddresses.filter(Boolean));
   const parsed: Parsed = {};
@@ -174,7 +220,9 @@ export async function runOnceTrace(db: AppDb, input: OnceInput, deadline: number
   let all: Sig[] = [];
   let prev: Sig[] = [];
   let reachedStart = false;
-  for (let page = 0; page < ONCE_MAX_SIG_PAGES && timeLeft() > 8_000; page += 1) {
+  // Reserve room for the oldest-tx batch, one holder page and a small funding trace.
+  const reserve = ONCE_FIRST_TXS * 10 + 10 + 40;
+  for (let page = 0; page < ONCE_MAX_SIG_PAGES && timeLeft() > 8_000 && canSpend(10 + reserve); page += 1) {
     const rows = await rpc<Sig[]>(db, "getSignaturesForAddress", [mint, { limit: 1000, ...(before ? { before } : {}) }]);
     const list = Array.isArray(rows) ? rows : [];
     // Oldest signatures sit at the end of the last page; keep the page before it too.
@@ -189,13 +237,14 @@ export async function runOnceTrace(db: AppDb, input: OnceInput, deadline: number
   let launch: LaunchAnalysis | null = null;
   let compact: CompactTx[] = [];
   if (!reachedStart) {
-    notes.push(`launch: history deeper than ${ONCE_MAX_SIG_PAGES}k txs or out of time`);
+    notes.push(`launch: history deeper than the capped walk (${ONCE_MAX_SIG_PAGES}k txs / credit cap) or out of time`);
     for (const k of ["launch_slot", "launch_window_supply_pct", "launch_bundle_wallets", "launch_bundle_held_pct", "early_buyers", "early_buyers_retained", "early_buyers_held_pct"]) {
       parsed[`${k}__why`] = `history deeper than ${ONCE_MAX_SIG_PAGES * 1000} txs when traced (cap)`;
     }
   } else {
     const oldest = all.filter((s) => s.err == null).slice(-ONCE_FIRST_TXS).map((s) => s.signature);
-    const txs = await batchTransactions(db, oldest);
+    const txs = canSpend(oldest.length * 10) ? await batchTransactions(db, oldest) : new Map<string, Rec>();
+    if (!txs.size && oldest.length) notes.push("launch txs skipped (per-token credit cap)");
     compact = oldest.filter((s) => txs.has(s)).map((s) => compactTx(s, txs.get(s)!, mint));
     launch = analyzeLaunch(compact, supplyRaw, poolSet);
   }
@@ -203,7 +252,7 @@ export async function runOnceTrace(db: AppDb, input: OnceInput, deadline: number
   // 2) Holders now (DAS), for retention + top holders to trace.
   const holders = new Map<string, number>();
   let holdersComplete = false;
-  for (let page = 1; page <= ONCE_MAX_HOLDER_PAGES && timeLeft() > 6_000; page += 1) {
+  for (let page = 1; page <= ONCE_MAX_HOLDER_PAGES && timeLeft() > 6_000 && canSpend(10); page += 1) {
     const res = rec(await rpc<Rec>(db, "getTokenAccounts", { mint, limit: 1000, page }));
     const accounts = Array.isArray(res.token_accounts) ? (res.token_accounts as Rec[]) : [];
     for (const a of accounts) {
@@ -254,6 +303,10 @@ export async function runOnceTrace(db: AppDb, input: OnceInput, deadline: number
       funding.push({ wallet: w, funder: null, note: "out of time" });
       continue;
     }
+    if (!canSpend(20)) {
+      funding.push({ wallet: w, funder: null, note: "per-token Helius credit cap" });
+      continue;
+    }
     const sigs = await rpc<{ signature: string }[]>(db, "getSignaturesForAddress", [w, { limit: 1000 }]);
     const list = Array.isArray(sigs) ? sigs : [];
     if (list.length >= 1000) funding.push({ wallet: w, funder: null, note: "busy wallet (1000+ txs, not traced)" });
@@ -281,7 +334,36 @@ export async function runOnceTrace(db: AppDb, input: OnceInput, deadline: number
     topHoldersNow: [...holders.entries()].sort((a, b) => b[1] - a[1]).slice(0, 20),
     funding,
   };
-  return { parsed, raw, calls, partialReason: notes.length ? notes.join("; ") : null };
+  return { parsed, raw, calls, credits, partialReason: notes.length ? notes.join("; ") : null };
+}
+
+async function pauseHelius(db: AppDb, minutes: number, why: string): Promise<void> {
+  await db.execute(sql`INSERT INTO capture_state (k, v, updated_at) VALUES ('helius_paused_until', ${why}, now() + (${minutes} * interval '1 minute'))
+    ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v, updated_at = GREATEST(capture_state.updated_at, EXCLUDED.updated_at)`);
+}
+
+export type HeliusBudget = { ok: boolean; reason: string | null; captureCredits: number; keyCredits: number; tokens: number };
+
+/** Rolling-24h Helius budget check: capture's own credits, the whole key's estimate, token count and any pause. */
+export async function heliusBudget(db: AppDb): Promise<HeliusBudget> {
+  const r = asRows<{ cap_credits: unknown; tokens: unknown; enhanced: unknown; rpc: unknown; paused: unknown; pause_why: unknown }>(await db.execute(sql`
+    SELECT
+      (SELECT COALESCE(sum(credits), 0)::int FROM capture_once WHERE COALESCE(captured_at, created_at) >= now() - interval '24 hours' AND credits > 0) AS cap_credits,
+      (SELECT count(*)::int FROM capture_once WHERE captured_at >= now() - interval '24 hours' OR (status IN ('error','final') AND created_at >= now() - interval '24 hours' AND credits > 0)) AS tokens,
+      (SELECT count(*)::int FROM provider_calls WHERE provider = 'helius' AND created_at >= now() - interval '24 hours') AS enhanced,
+      (SELECT count(*)::int FROM provider_calls WHERE provider = 'rpc' AND created_at >= now() - interval '24 hours') AS rpc,
+      (SELECT updated_at > now() FROM capture_state WHERE k = 'helius_paused_until') AS paused,
+      (SELECT v FROM capture_state WHERE k = 'helius_paused_until') AS pause_why`))[0];
+  const captureCredits = Number(r?.cap_credits ?? 0) || 0;
+  const tokens = Number(r?.tokens ?? 0) || 0;
+  // provider_calls already includes capture's rpc requests (counted at 1); add capture's estimate on top (over-count on purpose).
+  const keyCredits = (Number(r?.enhanced ?? 0) || 0) * HELIUS_ENHANCED_CREDITS + (Number(r?.rpc ?? 0) || 0) + captureCredits;
+  let reason: string | null = null;
+  if (r?.paused === true) reason = `budget: Helius paused after ${String(r.pause_why ?? "limit")}`;
+  else if (tokens >= ONCE_DAILY_TOKENS) reason = `budget: daily Helius trace cap (${tokens}/${ONCE_DAILY_TOKENS} tokens)`;
+  else if (captureCredits + ONCE_MAX_CREDITS_PER_TOKEN > ONCE_DAILY_CREDITS) reason = `budget: capture Helius credits (${captureCredits}/${ONCE_DAILY_CREDITS} per 24h)`;
+  else if (keyCredits + ONCE_MAX_CREDITS_PER_TOKEN > KEY_DAILY_CREDIT_GUARD) reason = `budget: key-wide Helius guard (~${keyCredits}/${KEY_DAILY_CREDIT_GUARD} credits per 24h)`;
+  return { ok: reason == null, reason, captureCredits, keyCredits, tokens };
 }
 
 /** Claim and run once-traces. Lock tokens first. Daily token cap protects the Helius plan. */
@@ -290,9 +372,15 @@ export type OnceStep = { ran: number; done: number; errors: number; mints: strin
 export async function runOnceStep(db: AppDb, deadline: number, limit = 3, onlyMint?: string): Promise<OnceStep> {
   const out: OnceStep = { ran: 0, done: 0, errors: 0, mints: [] };
   if (!process.env.HELIUS_API_KEY?.trim() && !/helius/i.test(rpcUrl())) return { ...out, note: "no Helius key" };
-  const today = asRows<{ n: unknown }>(await db.execute(sql`SELECT count(*)::int AS n FROM capture_once WHERE captured_at >= now() - interval '24 hours' OR (status IN ('error','final') AND created_at >= now() - interval '24 hours' AND attempts > 0)`));
-  const used = Number(today[0]?.n ?? 0) || 0;
-  if (used >= ONCE_DAILY_TOKENS) return { ...out, note: `daily Helius trace cap (${used}/${ONCE_DAILY_TOKENS})` };
+  const budget = await heliusBudget(db);
+  if (!budget.ok) {
+    // Record why waiting traces are not running; they stay queued and resume when budget frees up.
+    await db.execute(sql`UPDATE capture_once SET reason = ${budget.reason} WHERE status IN ('pending', 'error') AND (reason IS NULL OR reason LIKE 'budget:%')`);
+    return { ...out, note: budget.reason ?? "budget" };
+  }
+  const used = budget.tokens;
+  const tickCap = Math.min(ONCE_MAX_CREDITS_PER_TICK, ONCE_DAILY_CREDITS - budget.captureCredits, KEY_DAILY_CREDIT_GUARD - budget.keyCredits);
+  let tickSpent = 0;
   const claimed = asRows<{ mint: string; attempts: number }>(await db.execute(sql`
     UPDATE capture_once o SET status = 'running', lease_until = now() + interval '150 seconds', attempts = o.attempts + 1
     WHERE o.mint IN (
@@ -307,7 +395,7 @@ export async function runOnceStep(db: AppDb, deadline: number, limit = 3, onlyMi
     )
     RETURNING o.mint, o.attempts`));
   for (const row of claimed) {
-    if (deadline - Date.now() < 15_000) {
+    if (deadline - Date.now() < 15_000 || tickSpent + 50 > tickCap) {
       await db.execute(sql`UPDATE capture_once SET status = 'pending', lease_until = NULL, attempts = GREATEST(0, attempts - 1) WHERE mint = ${row.mint}`);
       continue;
     }
@@ -325,16 +413,19 @@ export async function runOnceStep(db: AppDb, deadline: number, limit = 3, onlyMi
       dev = dev ?? (typeof h.dev === "string" ? h.dev : typeof h.creator === "string" ? h.creator : null);
     }
     try {
-      const res = await runOnceTrace(db, { mint: row.mint, poolAddresses: pools, deployerHint: dev }, Math.min(deadline - 3_000, Date.now() + 45_000));
-      await db.execute(sql`UPDATE capture_once SET status = 'done', lease_until = NULL, captured_at = now(), calls = calls + ${res.calls},
+      const res = await runOnceTrace(db, { mint: row.mint, poolAddresses: pools, deployerHint: dev }, Math.min(deadline - 3_000, Date.now() + 45_000), Math.min(ONCE_MAX_CREDITS_PER_TOKEN, tickCap - tickSpent));
+      tickSpent += res.credits;
+      await db.execute(sql`UPDATE capture_once SET status = 'done', lease_until = NULL, captured_at = now(), calls = calls + ${res.calls}, credits = credits + ${res.credits},
         reason = ${res.partialReason}, parsed = ${JSON.stringify(res.parsed)}::jsonb, raw = ${JSON.stringify(res.raw)}::jsonb WHERE mint = ${row.mint}`);
       out.done += 1;
     } catch (error) {
-      const rate = error instanceof RateLimitError;
-      const reason = rate ? `Helius ${error.reason} limit` : redactSecrets(error instanceof Error ? error.message : "trace failed").slice(0, 200);
+      tickSpent += credits;
+      const budgetStop = error instanceof OnceBudgetError && error.message.startsWith("budget:");
+      const rate = error instanceof RateLimitError || budgetStop;
+      const reason = error instanceof RateLimitError ? `Helius ${error.reason} limit` : redactSecrets(error instanceof Error ? error.message : "trace failed").slice(0, 200);
       const final = !rate && row.attempts >= 3;
-      const delayMin = rate ? 2 : [5, 20, 60][Math.min(2, row.attempts - 1)]!;
-      await db.execute(sql`UPDATE capture_once SET status = ${final ? "final" : "error"}, lease_until = NULL, calls = calls + ${calls},
+      const delayMin = budgetStop ? 30 : rate ? 2 : [5, 20, 60][Math.min(2, row.attempts - 1)]!;
+      await db.execute(sql`UPDATE capture_once SET status = ${final ? "final" : "error"}, lease_until = NULL, calls = calls + ${calls}, credits = credits + ${credits},
         attempts = CASE WHEN ${rate} THEN GREATEST(0, attempts - 1) ELSE attempts END,
         reason = ${reason}, next_attempt_at = now() + (${delayMin} * interval '1 minute') WHERE mint = ${row.mint}`);
       out.errors += 1;
