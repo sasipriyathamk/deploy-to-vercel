@@ -1,6 +1,16 @@
 /** Caps so 20–30 tracked wallets cannot flood Helius or the parse_rpc queue. */
 
 export const SIGS_PER_WALLET = 25;
+/**
+ * Page size once a wallet has a cursor. getSignaturesForAddress costs the same at 25 or 100,
+ * and with `until` it only returns sigs newer than the cursor, so a busy wallet's burst
+ * (>25 txs between polls) is no longer fast-forwarded past. First poll (no cursor) stays at 25.
+ */
+export const SIGS_PER_WALLET_CURSOR = 100;
+
+export function signaturePageSize(cursor: string | null): number {
+  return cursor ? SIGS_PER_WALLET_CURSOR : SIGS_PER_WALLET;
+}
 export const PARSE_RPC_CEILING = 150;
 export const STALE_PARSE_RPC_MINUTES = 30;
 export const POLL_WALLET_BUDGET_MS = 20_000;

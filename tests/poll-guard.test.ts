@@ -43,3 +43,12 @@ describe("poll budgets", () => {
     expect(parseRpcRoom(400)).toBe(0);
   });
 });
+
+import { SIGS_PER_WALLET_CURSOR, signaturePageSize } from "@/lib/logic/poll-guard";
+describe("signaturePageSize", () => {
+  it("uses a small first page and a larger page once a cursor exists", () => {
+    expect(signaturePageSize(null)).toBe(SIGS_PER_WALLET);
+    expect(signaturePageSize("sig")).toBe(SIGS_PER_WALLET_CURSOR);
+    expect(SIGS_PER_WALLET_CURSOR).toBeGreaterThan(SIGS_PER_WALLET);
+  });
+});

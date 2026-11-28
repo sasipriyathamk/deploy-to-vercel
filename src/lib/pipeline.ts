@@ -87,7 +87,7 @@ import {
   type RpcTransaction,
 } from "@/lib/logic/parse";
 import { hasStoredSocials } from "@/lib/logic/quality";
-import { PARSE_RPC_CEILING, POLL_WALLET_BUDGET_MS, SIGS_PER_WALLET, STALE_PARSE_RPC_MINUTES, WALLET_POLL_LIMIT, parseRpcRoom, planWalletPoll, shouldStartWallet } from "@/lib/logic/poll-guard";
+import { PARSE_RPC_CEILING, POLL_WALLET_BUDGET_MS, SIGS_PER_WALLET, STALE_PARSE_RPC_MINUTES, WALLET_POLL_LIMIT, parseRpcRoom, signaturePageSize, planWalletPoll, shouldStartWallet } from "@/lib/logic/poll-guard";
 import { newSignatures } from "@/lib/logic/dedupe";
 import { scoreLifeContext, loadScoreContexts } from "@/lib/lifecycle/sync";
 import { scoreToken, type ScoreBreakdown } from "@/lib/logic/score";
@@ -1456,13 +1456,13 @@ async function walkSignatures(
   }
   let batch: SignatureRow[];
   try {
-    batch = await getSignatures(db, address, until, null, SIGS_PER_WALLET);
+    batch = await getSignatures(db, address, until, null, signaturePageSize(until));
   } catch (error) {
     if (error instanceof RateLimitError) return { rows: [], exhausted: false, newest: null, blocked: true };
     throw error;
   }
   const newest = batch[0]?.signature ?? null;
-  return { rows: batch, exhausted: batch.length < SIGS_PER_WALLET, newest, blocked: false };
+  return { rows: batch, exhausted: batch.length < signaturePageSize(until), newest, blocked: false };
 }
 
 async function storePolledSignatures(
@@ -1539,6 +1539,7 @@ export async function pollWallets(
         previousCursor: until,
         newest: tip.newest,
         fetched: tip.rows.length,
+        cap: signaturePageSize(until),
         exhausted: tip.exhausted,
       });
       // leftover resume_before from an old backfill is always cleared (fast-forward, never resume history)
