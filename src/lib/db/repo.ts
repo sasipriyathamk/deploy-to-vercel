@@ -1050,7 +1050,9 @@ export async function ingestBanner(db: AppDb) {
       count(*)::int AS calls,
       count(*) FILTER (WHERE status IS NOT NULL AND status >= 400)::int AS errors,
       count(*) FILTER (WHERE status = 429)::int AS limited,
-      max(created_at) FILTER (WHERE status = 429) AS last_429
+      max(created_at) FILTER (WHERE status = 429) AS last_429,
+      max(created_at) FILTER (WHERE status IS NOT NULL AND status >= 400) AS last_error,
+      max(created_at) FILTER (WHERE status IS NOT NULL AND status < 400) AS last_ok
     FROM provider_calls
     WHERE provider IN ('helius', 'rpc', 'wf_helius')
       AND created_at >= now() - interval '30 minutes'`),
@@ -1062,7 +1064,7 @@ export async function ingestBanner(db: AppDb) {
     db.execute(sql`SELECT max(ingested_at) AS at FROM raw_events`),
     db.execute(sql`SELECT max(first_seen_at) AS at FROM tokens`),
   ]);
-  const h = asRows<{ calls: unknown; errors: unknown; limited: unknown; last_429: string | Date | null }>(helius)[0];
+  const h = asRows<{ calls: unknown; errors: unknown; limited: unknown; last_429: string | Date | null; last_error: string | Date | null; last_ok: string | Date | null }>(helius)[0];
   const j = asRows<{ pending: unknown; overdue: unknown }>(jobs)[0];
   const calls30m = asNumber(h?.calls) ?? 0;
   const errors30m = asNumber(h?.errors) ?? 0;
@@ -1073,16 +1075,26 @@ export async function ingestBanner(db: AppDb) {
   const lastParsedBuyAt = asDate(asRows<{ at: string | Date | null }>(buy)[0]?.at);
   const lastNewTokenAt = asDate(asRows<{ at: string | Date | null }>(token)[0]?.at);
   const stalePoll = !lastWalletPollAt || Date.now() - lastWalletPollAt.getTime() > 25 * 60_000;
+  // A 429 / error is only "current" if it is recent AND no successful Helius call has happened since.
+  // (Old behaviour flagged any 429 in the last 30 min, so the banner stayed red long after recovery,
+  // e.g. after the Helius key was swapped.)
+  const last429 = asDate(h?.last_429);
+  const lastError = asDate(h?.last_error);
+  const lastOk = asDate(h?.last_ok);
+  const CURRENT_MS = 10 * 60_000;
+  const stillFailing = (at: Date | null) => Boolean(at && Date.now() - at.getTime() <= CURRENT_MS && (!lastOk || lastOk.getTime() < at.getTime()));
   const status =
-    rateLimited30m > 0 ? "rate_limited" as const
-    : errors30m > 0 || parseRpcOverdue > 0 || stalePoll ? "degraded" as const
+    stillFailing(last429) ? "rate_limited" as const
+    : stillFailing(lastError) || parseRpcOverdue > 0 || stalePoll ? "degraded" as const
     : "ok" as const;
   return {
     status,
     calls30m,
     errors30m,
     rateLimited30m,
-    last429At: asDate(h?.last_429)?.toISOString() ?? null,
+    last429At: last429?.toISOString() ?? null,
+    lastOkAt: lastOk?.toISOString() ?? null,
+    stalePoll,
     parseRpcPending,
     parseRpcOverdue,
     lastWalletPollAt: lastWalletPollAt?.toISOString() ?? null,

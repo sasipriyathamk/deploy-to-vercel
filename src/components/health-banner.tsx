@@ -7,6 +7,8 @@ type Ingest = {
   errors30m: number;
   rateLimited30m: number;
   last429At: string | null;
+  lastOkAt?: string | null;
+  stalePoll?: boolean;
   parseRpcPending: number;
   parseRpcOverdue: number;
   lastWalletPollAt: string | null;
@@ -64,7 +66,14 @@ export function HealthBanner() {
       <b>Helius {LABEL[status]}</b>
       {ingest ? (
         <span className="k-health-meta">
-          {ingest.rateLimited30m > 0 ? `${ingest.rateLimited30m} 429s in 30m` : ingest.errors30m > 0 ? `${ingest.errors30m} errors / ${ingest.calls30m} calls in 30m` : `${ingest.calls30m} calls in 30m`}
+          {status === "rate_limited"
+            ? `429 ${agoIst(ingest.last429At)}, no successful call since`
+            : ingest.rateLimited30m > 0
+              ? `${ingest.calls30m} calls in 30m · recovered (last 429 ${agoIst(ingest.last429At)})`
+              : ingest.errors30m > 0
+                ? `${ingest.errors30m} errors / ${ingest.calls30m} calls in 30m`
+                : `${ingest.calls30m} calls in 30m`}
+          {status === "degraded" && ingest.stalePoll ? " · wallet poll stale" : ""}
           {ingest.parseRpcOverdue > 0 ? ` · parse backlog ${ingest.parseRpcOverdue}` : ingest.parseRpcPending > 0 ? ` · parse queued ${ingest.parseRpcPending}` : ""}
           {" · "}poll {agoIst(ingest.lastWalletPollAt)}
           {" · "}buy {agoIst(ingest.lastParsedBuyAt)}
