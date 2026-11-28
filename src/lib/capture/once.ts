@@ -15,21 +15,22 @@ const envInt = (name: string, dflt: number): number => {
   return Number.isFinite(n) && n >= 0 && process.env[name]?.trim() ? Math.floor(n) : dflt;
 };
 
-export const ONCE_MAX_SIG_PAGES = 8;
+export const ONCE_MAX_SIG_PAGES = 25;
 export const ONCE_FIRST_TXS = 30;
 export const ONCE_MAX_HOLDER_PAGES = 3;
 export const ONCE_MAX_FUNDING_WALLETS = 6;
-export const ONCE_DAILY_TOKENS = envInt("CAPTURE_HELIUS_TOKENS_PER_DAY", 60);
+export const ONCE_DAILY_TOKENS = envInt("CAPTURE_HELIUS_TOKENS_PER_DAY", 100);
 /**
- * Conservative Helius credit estimate per call (DAS / archival-style calls priced at 10, plain RPC at 1,
- * enhanced-transactions API at 100). Over-counting is deliberate: the guard trips early, never late.
+ * Helius credit cost per call (helius.dev/docs/billing/credits, checked 2026-11-28): standard and
+ * historical RPC (getSignaturesForAddress, getTransaction, getTokenSupply) = 1, DAS = 10,
+ * Enhanced Transactions = 100. A JSON-RPC batch is billed per inner call.
  */
-export const HELIUS_CREDIT_COST: Record<string, number> = { getTokenSupply: 1, getSignaturesForAddress: 10, getTransaction: 10, getTokenAccounts: 10 };
+export const HELIUS_CREDIT_COST: Record<string, number> = { getTokenSupply: 1, getSignaturesForAddress: 1, getTransaction: 1, getTokenAccounts: 10 };
 export const HELIUS_ENHANCED_CREDITS = 100;
 /** Hard cap per token (trace stops gracefully and records "cap" reasons). */
-export const ONCE_MAX_CREDITS_PER_TOKEN = envInt("CAPTURE_HELIUS_CREDITS_PER_TOKEN", 450);
+export const ONCE_MAX_CREDITS_PER_TOKEN = envInt("CAPTURE_HELIUS_CREDITS_PER_TOKEN", 150);
 /** Hard cap per capture tick (one cron kick). */
-export const ONCE_MAX_CREDITS_PER_TICK = envInt("CAPTURE_HELIUS_CREDITS_PER_TICK", 1_000);
+export const ONCE_MAX_CREDITS_PER_TICK = envInt("CAPTURE_HELIUS_CREDITS_PER_TICK", 450);
 /** Capture's own daily Helius budget (estimated credits, rolling 24h). */
 export const ONCE_DAILY_CREDITS = envInt("CAPTURE_HELIUS_CREDITS_PER_DAY", 8_000);
 /**
@@ -221,8 +222,8 @@ export async function runOnceTrace(db: AppDb, input: OnceInput, deadline: number
   let prev: Sig[] = [];
   let reachedStart = false;
   // Reserve room for the oldest-tx batch, one holder page and a small funding trace.
-  const reserve = ONCE_FIRST_TXS * 10 + 10 + 40;
-  for (let page = 0; page < ONCE_MAX_SIG_PAGES && timeLeft() > 8_000 && canSpend(10 + reserve); page += 1) {
+  const reserve = ONCE_FIRST_TXS + 10 + 2 * ONCE_MAX_FUNDING_WALLETS;
+  for (let page = 0; page < ONCE_MAX_SIG_PAGES && timeLeft() > 8_000 && canSpend(1 + reserve); page += 1) {
     const rows = await rpc<Sig[]>(db, "getSignaturesForAddress", [mint, { limit: 1000, ...(before ? { before } : {}) }]);
     const list = Array.isArray(rows) ? rows : [];
     // Oldest signatures sit at the end of the last page; keep the page before it too.
@@ -243,7 +244,7 @@ export async function runOnceTrace(db: AppDb, input: OnceInput, deadline: number
     }
   } else {
     const oldest = all.filter((s) => s.err == null).slice(-ONCE_FIRST_TXS).map((s) => s.signature);
-    const txs = canSpend(oldest.length * 10) ? await batchTransactions(db, oldest) : new Map<string, Rec>();
+    const txs = canSpend(oldest.length) ? await batchTransactions(db, oldest) : new Map<string, Rec>();
     if (!txs.size && oldest.length) notes.push("launch txs skipped (per-token credit cap)");
     compact = oldest.filter((s) => txs.has(s)).map((s) => compactTx(s, txs.get(s)!, mint));
     launch = analyzeLaunch(compact, supplyRaw, poolSet);
@@ -303,7 +304,7 @@ export async function runOnceTrace(db: AppDb, input: OnceInput, deadline: number
       funding.push({ wallet: w, funder: null, note: "out of time" });
       continue;
     }
-    if (!canSpend(20)) {
+    if (!canSpend(2)) {
       funding.push({ wallet: w, funder: null, note: "per-token Helius credit cap" });
       continue;
     }
@@ -398,7 +399,7 @@ export async function runOnceStep(db: AppDb, deadline: number, limit = 3, onlyMi
     )
     RETURNING o.mint, o.attempts`));
   for (const row of claimed) {
-    if (deadline - Date.now() < 15_000 || tickSpent + 50 > tickCap) {
+    if (deadline - Date.now() < 15_000 || tickSpent + 40 > tickCap) {
       await db.execute(sql`UPDATE capture_once SET status = 'pending', lease_until = NULL, attempts = GREATEST(0, attempts - 1) WHERE mint = ${row.mint}`);
       continue;
     }
