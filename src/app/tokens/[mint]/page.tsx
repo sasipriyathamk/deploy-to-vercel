@@ -94,6 +94,7 @@ export default async function TokenDetail({ params }: { params: Promise<Params> 
           <div className="k-brand"><a href="/">Keel</a></div>
           <h1>{r.symbol ?? shortAddress(r.mint)}</h1>
           <p className="k-sub">{r.name ?? shortAddress(r.mint)} · {r.createdAt ? fmtAge(r.createdAt) : "age unknown"} · conf {r.confidence ?? "—"}</p>
+          {capture.lock ? <p className="k-sub k-decision-line">Locked: {capture.lock.summary}</p> : null}
         </div>
         <AppNav current="tokens">
           <a className="k-btn" href={`https://dexscreener.com/solana/${r.mint}`} target="_blank" rel="noreferrer">DexScreener</a>

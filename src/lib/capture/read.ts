@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
 import { asRows } from "@/lib/db/rows";
 import { FIELDS, type MergedField, type SourceId } from "@/lib/capture/fields";
+import { buildLockDecision, type LockDecision } from "@/lib/capture/decision";
 
 export type CaptureSourceRow = {
   source: SourceId;
@@ -39,7 +40,19 @@ export type CaptureSnapshotView = {
 
 export type CaptureOnceView = { status: string; attempts: number; reason: string | null; calls: number; capturedAt: string | null } | null;
 
-export type CaptureView = { snapshots: CaptureSnapshotView[]; once: CaptureOnceView; available: boolean };
+export type APlusDecision = {
+  qualifiedNow: boolean;
+  firstQualifiedAt: string | null;
+  lastQualifiedAt: string | null;
+  path: string | null;
+  metricsAtQualify: Record<string, unknown> | null;
+  metricsAtQualifyRecorded: boolean;
+  failReasonsNow: string[];
+  metricsNow: Record<string, unknown> | null;
+  evaluatedAt: string | null;
+} | null;
+
+export type CaptureView = { snapshots: CaptureSnapshotView[]; once: CaptureOnceView; available: boolean; lock: LockDecision | null; aPlus: APlusDecision };
 
 const iso = (v: unknown) => (v == null ? null : new Date(String(v)).toISOString());
 const json = <T,>(v: unknown): T | null => (v == null ? null : typeof v === "string" ? (JSON.parse(v) as T) : (v as T));
@@ -49,7 +62,7 @@ const groupsOf = (v: unknown): number[] =>
 export async function loadCaptureView(db: AppDb, mint: string): Promise<CaptureView> {
   try {
     const snaps = asRows<Record<string, unknown>>(await db.execute(sql`SELECT id, kind, trigger_reason, created_at, due_at, started_at, completed_at, status, attempts,
-        groups, landed, missing, errors, na, total, disagreements, keel_state, fields
+        groups, landed, missing, errors, na, total, disagreements, keel_state, fields, decision
       FROM capture_snapshots WHERE mint = ${mint} ORDER BY created_at ASC, id ASC LIMIT 60`));
     const ids = snaps.map((s) => Number(s.id));
     const sources = ids.length
@@ -73,8 +86,29 @@ export async function loadCaptureView(db: AppDb, mint: string): Promise<CaptureV
       bySnap.set(id, list);
     }
     const once = asRows<Record<string, unknown>>(await db.execute(sql`SELECT status, attempts, reason, calls, captured_at FROM capture_once WHERE mint = ${mint}`))[0];
+    const lockRow = asRows<Record<string, unknown>>(await db.execute(sql`SELECT locked_at FROM conf80_locks WHERE mint = ${mint}`))[0];
+    const lockSnap = snaps.find((s) => s.kind === "lock");
+    let lock: LockDecision | null = lockSnap ? json<LockDecision>(lockSnap.decision) : null;
+    if (!lock && lockSnap?.keel_state) lock = buildLockDecision(json(lockSnap.keel_state), iso(lockRow?.locked_at));
+    const ap = asRows<Record<string, unknown>>(await db.execute(sql`SELECT qualified, path, fail_reasons, metrics, evaluated_at, first_qualified_at, last_qualified_at,
+        qualified_path, qualified_metrics FROM a_plus_evals WHERE mint = ${mint}`))[0];
+    const aPlus: APlusDecision = ap
+      ? {
+          qualifiedNow: ap.qualified === true || ap.qualified === "t",
+          firstQualifiedAt: iso(ap.first_qualified_at),
+          lastQualifiedAt: iso(ap.last_qualified_at),
+          path: ((ap.qualified_path ?? ap.path) as string | null) ?? null,
+          metricsAtQualify: json<Record<string, unknown>>(ap.qualified_metrics),
+          metricsAtQualifyRecorded: ap.qualified_metrics != null,
+          failReasonsNow: json<string[]>(ap.fail_reasons) ?? [],
+          metricsNow: json<Record<string, unknown>>(ap.metrics),
+          evaluatedAt: iso(ap.evaluated_at),
+        }
+      : null;
     return {
       available: true,
+      lock,
+      aPlus,
       once: once
         ? { status: String(once.status), attempts: Number(once.attempts) || 0, reason: (once.reason as string | null) ?? null, calls: Number(once.calls) || 0, capturedAt: iso(once.captured_at) }
         : null,
@@ -101,7 +135,7 @@ export async function loadCaptureView(db: AppDb, mint: string): Promise<CaptureV
       })),
     };
   } catch {
-    return { available: false, snapshots: [], once: null };
+    return { available: false, snapshots: [], once: null, lock: null, aPlus: null };
   }
 }
 

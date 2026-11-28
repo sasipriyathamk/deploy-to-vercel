@@ -132,11 +132,12 @@ async function upsertEval(
   await db.execute(sql`
     INSERT INTO a_plus_evals (
       mint, qualified, path, fail_reasons, metrics, evaluated_at,
-      first_qualified_at, last_qualified_at
+      first_qualified_at, last_qualified_at, qualified_path, qualified_metrics
     )
     VALUES (
       ${mint}, ${ev.qualified}, ${ev.path}, ${JSON.stringify(ev.failReasons)}::jsonb,
-      ${JSON.stringify(ev.metrics)}::jsonb, ${at}, ${first}, ${first}
+      ${JSON.stringify(ev.metrics)}::jsonb, ${at}, ${first}, ${first},
+      ${ev.qualified ? ev.path : null}, ${ev.qualified ? JSON.stringify(ev.metrics) : null}::jsonb
     )
     ON CONFLICT (mint) DO UPDATE SET
       qualified = EXCLUDED.qualified,
@@ -145,6 +146,8 @@ async function upsertEval(
       metrics = EXCLUDED.metrics,
       evaluated_at = EXCLUDED.evaluated_at,
       first_qualified_at = COALESCE(a_plus_evals.first_qualified_at, EXCLUDED.first_qualified_at),
+      qualified_path = CASE WHEN a_plus_evals.first_qualified_at IS NULL AND EXCLUDED.qualified THEN EXCLUDED.path ELSE a_plus_evals.qualified_path END,
+      qualified_metrics = CASE WHEN a_plus_evals.first_qualified_at IS NULL AND EXCLUDED.qualified THEN EXCLUDED.metrics ELSE a_plus_evals.qualified_metrics END,
       last_qualified_at = CASE
         WHEN EXCLUDED.qualified THEN EXCLUDED.evaluated_at
         ELSE a_plus_evals.last_qualified_at

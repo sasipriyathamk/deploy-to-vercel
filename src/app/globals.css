@@ -365,3 +365,9 @@ body { margin: 0; -webkit-font-smoothing: antialiased; }
 .k-cap-delta { font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; }
 .k-cap-sub > summary { cursor: pointer; font-size: 0.74rem; color: var(--muted); margin: 6px 0; }
 .k-cov-page table { margin-bottom: 14px; }
+
+.k-cap-decision { margin: 6px 0 10px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
+.k-cap-decision h4 { margin: 4px 0; font-size: 0.8rem; }
+.k-cap-ok { color: var(--good, #2e9e5b); }
+.k-cap-bad { color: var(--bad, #d14b4b); }
+.k-decision-line { font-size: 0.74rem; margin: 2px 0 6px; }

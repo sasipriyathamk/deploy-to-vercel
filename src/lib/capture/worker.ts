@@ -28,6 +28,7 @@ import {
   readGmgnCache,
 } from "@/lib/capture/sources";
 import { runOnceStep } from "@/lib/capture/once";
+import { stampLockDecisions } from "@/lib/capture/decision";
 
 const FULL_KINDS = new Set(["discovery", "lock", "manual"]);
 export const FOLLOWUPS: { kind: "f15" | "f60" | "f360"; minutes: number }[] = [
@@ -55,7 +56,8 @@ export const KEEL_STATE_SQL = `jsonb_build_object(
   'top10_pct', t.top10_pct, 'top_holder_pct', t.top_holder_pct, 'rug_score', t.rugcheck_normalised,
   'rug_insiders', t.rug_insiders, 'mint_revoked', t.mint_revoked, 'freeze_revoked', t.freeze_revoked,
   'pair_created_at', t.pair_created_at, 'venue', t.venue, 'graduated', t.graduated,
-  'checked_at', t.last_checked_at, 'gmgn_at', t.gmgn_at,
+  'checked_at', t.last_checked_at, 'gmgn_at', t.gmgn_at, 'first_seen_at', t.first_seen_at,
+  'score_breakdown', t.score_breakdown, 'confidence_reasons', t.confidence_reasons, 'alert_path', t.alert_path,
   'gmgn', CASE WHEN t.gmgn IS NULL THEN NULL ELSE t.gmgn - 'src' END)`;
 
 // ---------------- scheduling ----------------
@@ -145,6 +147,7 @@ export async function queueLockSnapshots(db: AppDb, mints: string[]): Promise<vo
     ON CONFLICT DO NOTHING`));
   await db.execute(sql.raw(`INSERT INTO capture_once (mint)
     SELECT jsonb_array_elements_text('${list.replace(/'/g, "''")}'::jsonb) ON CONFLICT DO NOTHING`));
+  await stampLockDecisions(db);
 }
 
 export type ManualQueue = { id: number | null; note: string };
@@ -432,6 +435,7 @@ export async function runCaptureStep(db: AppDb, deadline: number): Promise<Captu
     if (!(await tryLease(db, holder, Math.ceil((deadline - Date.now()) / 1000) + 20))) return { ...out, note: "another capture run holds the lease" };
     try {
       out.scheduled = await ensureSnapshots(db);
+      await stampLockDecisions(db);
       while (deadline - Date.now() > 20_000) {
         const batch = await claim(db, 10);
         if (!batch.length) break;

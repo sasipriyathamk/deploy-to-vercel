@@ -3,6 +3,72 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { FIELDS, GROUP_LABEL, SOURCE_LABEL, type FieldDef, type FieldValue, type GroupId, type MergedField, type SourceId } from "@/lib/capture/fields";
 import type { CaptureSnapshotView, CaptureView } from "@/lib/capture/read";
+import { A_PLUS_RULES } from "@/lib/capture/decision-rules";
+
+const A_PLUS_FAIL: Record<string, string> = {
+  liq_mc_lt_20_or_missing: "liquidity/MC < 20% or missing",
+  safety_lt_70_or_missing: "safety < 70 or missing",
+  top10_gt_40_or_invalid: "top-10 > 40% or invalid",
+  pair_age_unknown: "pair age unknown",
+  pair_age_lt_1h: "pair younger than 1h",
+  path_a_no_vol_or_buy_pressure: "no vol/MC ≥ 0.10 and no buy pressure ≥ 60%",
+  blowoff_1h_gt_100: "1h change > 100%",
+  stale_low_vol_mc: "old pair with vol/MC < 0.15",
+};
+
+function metricText(key: string, v: unknown): string {
+  if (typeof v !== "number" || !Number.isFinite(v)) return "—";
+  if (key === "volMc") return v.toFixed(3);
+  if (key === "pairAgeHours") return `${v.toFixed(1)}h`;
+  if (key === "safety") return String(Math.round(v));
+  return `${v.toFixed(1)}%`;
+}
+
+function DecisionBlock({ view }: { view: CaptureView }) {
+  const lock = view.lock;
+  const ap = view.aPlus;
+  if (!lock && !(ap && ap.firstQualifiedAt)) return null;
+  return (
+    <div className="k-cap-decision">
+      {lock ? (
+        <>
+          <h4>Why it locked (Conf80) · {clock(lock.locked_at)}</h4>
+          <p className="k-dim">{lock.summary}. Values frozen {clock(lock.frozen_at)}.</p>
+          <table className="k-cap-table">
+            <thead><tr><th>Check</th><th>Value at lock</th><th>Rule</th><th>Result</th></tr></thead>
+            <tbody>
+              {lock.checks.map((c) => (
+                <tr key={c.key}>
+                  <td>{c.label}</td><td>{c.value}</td><td className="k-dim">{c.threshold}</td>
+                  <td className={c.pass ? "k-cap-ok" : "k-cap-bad"}>{c.pass ? "pass" : "blocked"}{c.note ? <span className="k-dim"> · {c.note}</span> : null}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {lock.score_breakdown ? (
+            <p className="k-dim">Score parts: {Object.entries(lock.score_breakdown).filter(([, v]) => v !== 0 && v !== "" && v != null).map(([k, v]) => `${k} ${String(v)}`).join(" · ")}</p>
+          ) : null}
+          {lock.confidence_reasons.length ? <p className="k-dim">Confidence reasons: {lock.confidence_reasons.join(" · ")}</p> : null}
+          {lock.gmgn ? <p className="k-dim">GMGN at lock: safety {lock.gmgn.safety ?? "—"} · momentum {lock.gmgn.momentum ?? "—"} · flow {lock.gmgn.flow ?? "—"}</p> : null}
+        </>
+      ) : null}
+      {ap && ap.firstQualifiedAt ? (
+        <>
+          <h4>A+ since {clock(ap.firstQualifiedAt)} · {ap.path ?? "—"}{ap.qualifiedNow ? "" : " · no longer qualifies"}</h4>
+          <table className="k-cap-table">
+            <thead><tr><th>Factor</th><th>{ap.metricsAtQualifyRecorded ? "At A+ time" : "Latest (A+ snapshot not recorded)"}</th><th>Rule</th></tr></thead>
+            <tbody>
+              {A_PLUS_RULES.map((r) => (
+                <tr key={r.key}><td>{r.label}</td><td>{metricText(r.key, (ap.metricsAtQualify ?? ap.metricsNow ?? {})[r.key])}</td><td className="k-dim">{r.rule}</td></tr>
+              ))}
+            </tbody>
+          </table>
+          {!ap.qualifiedNow && ap.failReasonsNow.length ? <p className="k-dim">Fails now: {ap.failReasonsNow.map((f) => A_PLUS_FAIL[f] ?? f).join(" · ")}</p> : null}
+        </>
+      ) : null}
+    </div>
+  );
+}
 
 const IST = "Asia/Calcutta";
 const KIND_LABEL: Record<string, string> = {
@@ -253,6 +319,7 @@ export function DataCapture({ mint, view }: { mint: string; view: CaptureView })
         </span>
       </summary>
       <div className="k-cap-body">
+        <DecisionBlock view={view} />
         <div className="k-cap-actions">
           <button className="k-btn" type="button" onClick={refresh} disabled={busy}>{busy ? "Refreshing…" : "Refresh now"}</button>
           {msg ? <span className="k-dim">{msg}</span> : null}
