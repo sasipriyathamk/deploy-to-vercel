@@ -371,3 +371,8 @@ body { margin: 0; -webkit-font-smoothing: antialiased; }
 .k-cap-ok { color: var(--good, #2e9e5b); }
 .k-cap-bad { color: var(--bad, #d14b4b); }
 .k-decision-line { font-size: 0.74rem; margin: 2px 0 6px; }
+
+.k-cap-change { margin: 6px 0; padding: 6px 8px; border-left: 3px solid var(--accent, #6b8afd); background: rgba(107,138,253,0.06); font-size: 0.78rem; }
+.k-cap-change ul { margin: 4px 0 0 16px; padding: 0; }
+.k-cap-help { display: block; color: var(--muted); font-size: 0.64rem; font-weight: 400; line-height: 1.25; }
+.k-cap-decision p { font-size: 0.76rem; margin: 4px 0; }

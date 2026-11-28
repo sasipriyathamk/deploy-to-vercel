@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { FIELDS, GROUP_LABEL, SOURCE_LABEL, type FieldDef, type FieldValue, type GroupId, type MergedField, type SourceId } from "@/lib/capture/fields";
 import type { CaptureSnapshotView, CaptureView } from "@/lib/capture/read";
 import { A_PLUS_RULES } from "@/lib/capture/decision-rules";
+import { FIELD_HELP, aPlusSentence, lockSentence, summarizeChange } from "@/lib/capture/explain";
 
 const A_PLUS_FAIL: Record<string, string> = {
   liq_mc_lt_20_or_missing: "liquidity/MC < 20% or missing",
@@ -24,6 +25,17 @@ function metricText(key: string, v: unknown): string {
   return `${v.toFixed(1)}%`;
 }
 
+function ChangeSummary({ a, b }: { a: CaptureSnapshotView; b: CaptureSnapshotView }) {
+  const [older, newer] = Date.parse(a.createdAt) <= Date.parse(b.createdAt) ? [a, b] : [b, a];
+  const sum = summarizeChange(older.fields, newer.fields);
+  return (
+    <div className="k-cap-change">
+      <p><b>What changed</b> ({KIND_LABEL[older.kind] ?? older.kind} {clock(older.createdAt)} → {KIND_LABEL[newer.kind] ?? newer.kind} {clock(newer.createdAt)}): {sum.headline}</p>
+      {sum.lines.length > 3 ? <ul>{sum.lines.slice(3).map((l) => <li key={l}>{l}</li>)}</ul> : null}
+    </div>
+  );
+}
+
 function DecisionBlock({ view }: { view: CaptureView }) {
   const lock = view.lock;
   const ap = view.aPlus;
@@ -33,6 +45,7 @@ function DecisionBlock({ view }: { view: CaptureView }) {
       {lock ? (
         <>
           <h4>Why it locked (Conf80) · {clock(lock.locked_at)}</h4>
+          <p>{lockSentence(lock)}</p>
           <p className="k-dim">{lock.summary}. Values frozen {clock(lock.frozen_at)}.</p>
           <table className="k-cap-table">
             <thead><tr><th>Check</th><th>Value at lock</th><th>Rule</th><th>Result</th></tr></thead>
@@ -55,6 +68,7 @@ function DecisionBlock({ view }: { view: CaptureView }) {
       {ap && ap.firstQualifiedAt ? (
         <>
           <h4>A+ since {clock(ap.firstQualifiedAt)} · {ap.path ?? "—"}{ap.qualifiedNow ? "" : " · no longer qualifies"}</h4>
+          <p>{aPlusSentence(ap.path, ap.metricsAtQualify ?? ap.metricsNow)}</p>
           <table className="k-cap-table">
             <thead><tr><th>Factor</th><th>{ap.metricsAtQualifyRecorded ? "At A+ time" : "Latest (A+ snapshot not recorded)"}</th><th>Rule</th></tr></thead>
             <tbody>
@@ -226,7 +240,7 @@ function GroupTable({ group, a, b }: { group: GroupId; a: CaptureSnapshotView; b
               const note = shown?.st === "landed" ? altText(def, shown) : shown?.r ?? "";
               return (
                 <tr key={def.key}>
-                  <td>{def.label}</td>
+                  <td title={FIELD_HELP[def.key]}>{def.label}{FIELD_HELP[def.key] ? <span className="k-cap-help"> {FIELD_HELP[def.key]}</span> : null}</td>
                   <td className="k-cap-val">{fa ? fmtValue(def, fa.v) : <span className="k-dim">not in snapshot</span>}</td>
                   {b ? <td className="k-cap-val">{fb ? fmtValue(def, fb.v) : <span className="k-dim">not in snapshot</span>}</td> : null}
                   {b ? <td className="k-cap-delta">{fa && fb ? delta(def, fa.v, fb.v) : ""}</td> : null}
@@ -357,6 +371,7 @@ export function DataCapture({ mint, view }: { mint: string; view: CaptureView })
               {KIND_LABEL[a.kind] ?? a.kind} · {clock(a.createdAt)}
               {b ? <> vs {KIND_LABEL[b.kind] ?? b.kind} · {clock(b.createdAt)}</> : null}
             </h3>
+            {b ? <ChangeSummary a={a} b={b} /> : null}
             <Coverage s={b ?? a} />
             <details className="k-cap-sub">
               <summary>Sources for this snapshot ({(b ?? a).sources.length})</summary>
