@@ -185,6 +185,9 @@ export function parseJupToken(row: unknown): Parsed {
   const hasAudit = Object.keys(audit).length > 0;
   const s24 = rec(r.stats24h);
   const s1h = rec(r.stats1h);
+  const s5m = rec(r.stats5m);
+  const winVol = (w: Rec) => (Object.keys(w).length ? round((num(w.buyVolume) ?? 0) + (num(w.sellVolume) ?? 0), 2) : null);
+  const winN = (w: Rec, k: string) => (Object.keys(w).length ? num(w[k]) ?? 0 : null);
   const buyVol = num(s24.buyVolume);
   const sellVol = num(s24.sellVolume);
   const orgBuy = num(s24.buyOrganicVolume);
@@ -199,8 +202,15 @@ export function parseJupToken(row: unknown): Parsed {
     price_usd: num(r.usdPrice),
     mcap_usd: num(r.mcap) ?? num(r.fdv),
     liq_usd: num(r.liquidity),
+    chg_m5: Object.keys(s5m).length ? num(s5m.priceChange) ?? 0 : null,
     chg_h1: num(s1h.priceChange),
     chg_h24: num(s24.priceChange),
+    vol_m5: winVol(s5m),
+    vol_h1: winVol(s1h),
+    buys_m5: winN(s5m, "numBuys"),
+    sells_m5: winN(s5m, "numSells"),
+    buys_h1: winN(s1h, "numBuys"),
+    sells_h1: winN(s1h, "numSells"),
     pair_created_at: iso(rec(r.firstPool).createdAt),
     pool_address: str(r.graduatedPool),
     token_program: program ? (program.startsWith("Tokenz") ? "Token-2022" : program.startsWith("Tokenkeg") ? "SPL Token" : program) : null,
@@ -426,6 +436,9 @@ export function parseGmgnInfo(info: unknown): Parsed {
     fresh_wallet_pct: rateToPct(stat.fresh_wallet_rate),
     bot_degen_pct: rateToPct(stat.bot_degen_rate ?? stat.top_bot_degen_percentage),
     dex_paid: dev.dexscr_update_link != null ? num(dev.dexscr_update_link) === 1 : null,
+    website: str(rec(r.link).website),
+    twitter: (() => { const u = str(rec(r.link).twitter_username); return u ? (u.startsWith("http") ? u : `https://x.com/${u}`) : null; })(),
+    telegram: str(rec(r.link).telegram),
   });
 }
 

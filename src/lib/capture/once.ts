@@ -189,8 +189,8 @@ export function summarizeFunding(rows: FundingRow[], deployer: string | null): P
   const shared = [...groups.values()].filter((n) => n >= 2);
   const deployerRow = deployer ? rows.find((r) => r.wallet === deployer) : undefined;
   return {
-    deployer_funder: deployerRow ? deployerRow.funder ?? deployerRow.note ?? null : null,
-    deployer_funder__why: deployer ? (deployerRow ? undefined : "deployer not traced") : "deployer unknown",
+    deployer_funder: deployerRow?.funder ?? null,
+    deployer_funder__why: deployer ? (deployerRow ? (deployerRow.funder ? undefined : deployerRow.note ?? "funder not found") : "deployer not traced") : "deployer unknown",
     traced_wallets: traced.length,
     shared_funder_groups: shared.length,
     largest_shared_funder: shared.length ? Math.max(...shared) : 0,
