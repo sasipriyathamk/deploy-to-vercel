@@ -57,7 +57,11 @@ export type TokenRow = {
   alertedAt?: string | null;
   /** Latest A+ Catalyst evaluation from current market data. */
   aPlus?: APlusEvaluation | null;
+  /** Conf80 "ready, waiting for $11K": passes every other lock check; locks once MC >= $11K. */
+  ready?: Conf80Ready | null;
 };
+
+export type Conf80Ready = { readyAt: string; reason: string; mcapUsd: number | null; passing: boolean };
 
 export type GateRow = { key: string; label: string; kind: "hard" | "promote" | "signal" | "lock"; pass: boolean | null; detail: string };
 

@@ -270,8 +270,38 @@ export type TokenPatch = Partial<{
 }>;
 
 export async function updateToken(db: AppDb, mint: string, patch: TokenPatch): Promise<void> {
+  patch = await keepConf80Waiting(db, mint, patch);
   if (Object.keys(patch).length === 0) return;
   await db.update(tokens).set(patch).where(eq(tokens.mint, mint));
+}
+
+/** "Ready, waiting for $11K" tokens are never aged out while they pass every other Conf80 check. */
+async function keepConf80Waiting(db: AppDb, mint: string, patch: TokenPatch): Promise<TokenPatch> {
+  if (patch.status !== "archived" || patch.archiveReason === "manual" || !(await isConf80Waiting(db, mint))) return patch;
+  const { status: _s, archiveReason: _r, archivedAt: _a, ...rest } = patch;
+  void _s; void _r; void _a;
+  return rest;
+}
+
+/** Passing every Conf80 check except the $11K minimum, not yet locked. */
+export async function isConf80Waiting(db: AppDb, mint: string): Promise<boolean> {
+  try {
+    const rows = asRows<{ n: unknown }>(await db.execute(sql`SELECT 1 AS n FROM conf80_ready WHERE mint = ${mint} AND locked_at IS NULL AND passing LIMIT 1`));
+    return rows.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+/** Ready-and-waiting Conf80 tokens (any status), highest MC first: refreshed every tick. */
+export async function conf80ReadyMints(db: AppDb, limit = 60): Promise<string[]> {
+  try {
+    const rows = asRows<{ mint: string }>(await db.execute(sql`SELECT mint FROM conf80_ready
+      WHERE locked_at IS NULL AND passing ORDER BY last_mcap_usd DESC NULLS LAST LIMIT ${limit}`));
+    return rows.map((r) => r.mint);
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -339,6 +369,7 @@ export async function insertCheck(
 
 /** Commit the current reading and its immutable evidence together. */
 export async function persistMarketCheck(db: AppDb, mint: string, patch: TokenPatch, row: Parameters<typeof insertCheck>[1]): Promise<void> {
+  patch = await keepConf80Waiting(db, mint, patch);
   await db.transaction(async tx => {
     await tx.update(tokens).set(patch).where(eq(tokens.mint,mint));
     const [check] = await tx.insert(tokenChecks).values({mint:row.mint,stage:row.stage,passed:row.passed,flags:row.flags,payload:row.payload,checkedAt:row.checkedAt ?? new Date()}).returning();
@@ -919,11 +950,13 @@ export async function watchingFreshness(db: AppDb) {
   };
 }
 
-/** Stalest watching tokens first (gain refresh order). */
+/** Conf80-ready tokens first, then stalest watching tokens (gain refresh order). */
 export async function gainRefreshMints(db: AppDb, limit: number): Promise<string[]> {
+  // Conf80 "ready, waiting for $11K" tokens first (any status), then the stalest watching tokens.
   const result = await db.execute(sql`SELECT t.mint FROM tokens t
-    WHERE t.status = 'watching'
-    ORDER BY t.last_checked_at ASC NULLS FIRST, t.score DESC, t.mint ASC
+    LEFT JOIN conf80_ready r ON r.mint = t.mint AND r.locked_at IS NULL AND r.passing
+    WHERE t.status = 'watching' OR r.mint IS NOT NULL
+    ORDER BY (r.mint IS NOT NULL) DESC, t.last_checked_at ASC NULLS FIRST, t.score DESC, t.mint ASC
     LIMIT ${limit}`);
   return asRows<{ mint: string }>(result).map((row) => row.mint);
 }

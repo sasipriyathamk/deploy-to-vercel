@@ -86,10 +86,10 @@ export async function loadCaptureView(db: AppDb, mint: string): Promise<CaptureV
       bySnap.set(id, list);
     }
     const once = asRows<Record<string, unknown>>(await db.execute(sql`SELECT status, attempts, reason, calls, captured_at FROM capture_once WHERE mint = ${mint}`))[0];
-    const lockRow = asRows<Record<string, unknown>>(await db.execute(sql`SELECT locked_at FROM conf80_locks WHERE mint = ${mint}`))[0];
+    const lockRow = asRows<Record<string, unknown>>(await db.execute(sql`SELECT c.locked_at, c.entry_mcap_usd, c.mcap_source, c.ready_at, c.mcap_crossed_at, r.ready_mcap_usd FROM conf80_locks c LEFT JOIN conf80_ready r ON r.mint = c.mint WHERE c.mint = ${mint}`))[0];
     const lockSnap = snaps.find((s) => s.kind === "lock");
     let lock: LockDecision | null = lockSnap ? json<LockDecision>(lockSnap.decision) : null;
-    if (!lock && lockSnap?.keel_state) lock = buildLockDecision(json(lockSnap.keel_state), iso(lockRow?.locked_at));
+    if (!lock && lockSnap?.keel_state) lock = buildLockDecision(json(lockSnap.keel_state), iso(lockRow?.locked_at), lockRow ?? null);
     const ap = asRows<Record<string, unknown>>(await db.execute(sql`SELECT qualified, path, fail_reasons, metrics, evaluated_at, first_qualified_at, last_qualified_at,
         qualified_path, qualified_metrics FROM a_plus_evals WHERE mint = ${mint}`))[0];
     const aPlus: APlusDecision = ap

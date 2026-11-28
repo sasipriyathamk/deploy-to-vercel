@@ -152,13 +152,28 @@ export function summarizeChange(a: Fields, b: Fields): { headline: string; lines
 }
 
 /** Plain sentence for why the Conf80 lock fired and what it means. */
-export function lockSentence(d: { confidence: number | null; checks: { key: string; value: string; pass: boolean }[] }): string {
+const ist = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit" }) + " IST" : "—");
+
+export function lockSentence(d: {
+  confidence: number | null;
+  checks: { key: string; value: string; pass: boolean }[];
+  min_mcap?: { entry_mcap_usd: number | null; ready_at: string | null; crossed_at: string | null; ready_mcap_usd: number | null; waited_min: number | null } | null;
+}): string {
   const v = (k: string) => d.checks.find((c) => c.key === k)?.value ?? "—";
   const missing = d.checks.filter((c) => c.key !== "confidence" && c.value.includes("—")).length;
   return `Keel locked this token because its confidence reached ${d.confidence ?? "—"} (needs above 80) and none of the safety vetoes fired: ` +
     `1h move ${v("late_red_top")}, RugCheck score ${v("severe_rug")}, insiders ${v("insiders")}, top-10 holders ${v("top10")}. ` +
     `A lock freezes the entry price and market cap so later gains or losses are measured from this moment; it is a tracking call, not a guarantee.` +
-    (missing ? ` ${missing} check${missing === 1 ? " had" : "s had"} no data at lock time — Keel lets missing data pass rather than block.` : "");
+    (missing ? ` ${missing} check${missing === 1 ? " had" : "s had"} no data at lock time — Keel lets missing data pass rather than block.` : "") +
+    minMcapSentence(d.min_mcap, d.checks.find((c) => c.key === "min_mcap")?.value ?? "—");
+}
+
+function minMcapSentence(m: { ready_at: string | null; crossed_at: string | null; ready_mcap_usd: number | null; waited_min: number | null } | null | undefined, value: string): string {
+  if (!m) return "";
+  if (!m.ready_at) return ` Market cap at lock was ${value}, above the $11k minimum entry.`;
+  const usd = (n: number | null) => (n == null ? "unknown" : n >= 1e3 ? `$${(n / 1e3).toFixed(1)}k` : `$${Math.round(n)}`);
+  return ` It passed every other check at ${ist(m.ready_at)} while market cap was ${usd(m.ready_mcap_usd)}, below the $11k minimum, so it waited (not blocked) ` +
+    `for ${m.waited_min ?? "—"} min and locked at ${ist(m.crossed_at)} once market cap reached ${value} with the other checks still passing.`;
 }
 
 /** Plain sentence for why a token became A+. */

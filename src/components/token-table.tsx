@@ -396,6 +396,7 @@ function Content({ d }: { d: TableData }) {
     return inBand.filter((r) => r.aPlus?.qualified).length;
   }, [lockedRows, lockMc]);
   const allLocked = lockedRows.length;
+  const readyRows = useMemo(() => d.rows.filter((r) => !r.lock && r.ready?.passing).sort((a, b) => (b.ready?.mcapUsd ?? 0) - (a.ready?.mcapUsd ?? 0)), [d.rows]);
   const bandLabel = LOCK_MC_BANDS.find((b) => b.key === lockMc)?.label ?? "All";
 
   return (
@@ -426,6 +427,15 @@ function Content({ d }: { d: TableData }) {
             All tokens ({d.rows.length})
           </button>
         </div>
+        {readyRows.length ? (
+          <p className="k-sub k-ready-strip">
+            Ready, waiting for $11K ({readyRows.length}):{" "}
+            {readyRows.map((r, n) => (
+              <span key={r.mint}>{n ? " · " : ""}<a className="k-link" href={`/tokens/${r.mint}`}>{r.symbol ?? r.mint.slice(0, 4)}</a> {r.ready?.mcapUsd != null ? compactUsd(r.ready.mcapUsd) : "MC ?"}</span>
+            ))}
+            <span className="k-dim"> · rechecked every tick, locks at $11K if the other checks still pass</span>
+          </p>
+        ) : null}
         <div className="k-frow">
           <label className="k-search">
             <Search size={14} />
@@ -755,6 +765,7 @@ function Tags({ r, hideLock }: { r: TokenRow; hideLock?: boolean }) {
   const openWallets = useContext(WalletFocusCtx);
   const tags = tagsFor(r.gmgn, r.late, r.conviction);
   if (r.lock && !hideLock) tags.unshift({ label: "Conf80", tone: "good" });
+  if (!r.lock && r.ready?.passing) tags.unshift({ label: "Ready, waiting for $11K", tone: "warn" });
   if (r.aPlus?.qualified) tags.unshift({ label: "A+ Catalyst", tone: "good" });
   if (!tags.length) return null;
   return (

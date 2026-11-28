@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
 import { asRows } from "@/lib/db/rows";
 import type { GmgnMetrics } from "@/lib/gmgn/scores";
-import { MAX_MCAP_USD, MCAP_BANDS, exceedsMaxMcap, mcapFlags } from "@/lib/market-bands";
+import { CONF80_MCAP_FRESH_MIN, CONF80_MIN_MCAP_USD, MAX_MCAP_USD, MCAP_BANDS, exceedsMaxMcap, mcapFlags } from "@/lib/market-bands";
 import { CONF80_LOCK_VETO_SQL } from "@/lib/logic/lock-vetoes";
 
 function num(value: unknown): number | null {
@@ -61,34 +61,86 @@ export async function runConf80Step(db: AppDb): Promise<{ locked: number; update
   }
 }
 
-export async function syncConf80(db: AppDb): Promise<{ locked: number; updated: number }> {
+/** Token MC is fresh when the token was refreshed within CONF80_MCAP_FRESH_MIN. */
+const TOKEN_MCAP_FRESH_SQL = `(t.last_mcap_usd > 0 AND t.last_checked_at > now() - interval '${CONF80_MCAP_FRESH_MIN} minutes')`;
+/**
+ * MC used for the Conf80 $11K minimum: the token's own MC (what the lock freezes) when fresh,
+ * else the newest capture snapshot MC from the same window. NULL = unknown/stale → wait, never lock.
+ */
+export const CONF80_EFF_MCAP_SQL = `(CASE WHEN ${TOKEN_MCAP_FRESH_SQL} THEN t.last_mcap_usd ELSE (
+  SELECT (s.fields->'mcap_usd'->>'v')::float8 FROM capture_snapshots s
+  WHERE s.mint = t.mint AND s.completed_at > now() - interval '${CONF80_MCAP_FRESH_MIN} minutes'
+    AND jsonb_typeof(s.fields->'mcap_usd'->'v') = 'number' AND (s.fields->'mcap_usd'->>'v')::float8 > 0
+  ORDER BY s.completed_at DESC LIMIT 1) END)`;
+/** Every Conf80 condition except the $11K minimum. Unchanged from before the minimum existed. */
+const CONF80_BASE_SQL = `t.confidence > 80
+          AND (t.last_mcap_usd IS NULL OR t.last_mcap_usd <= ${MAX_MCAP_USD})
+          AND ${CONF80_LOCK_VETO_SQL}
+          AND NOT EXISTS (SELECT 1 FROM conf80_locks c WHERE c.mint = t.mint)`;
+
+export async function syncConf80(db: AppDb): Promise<{ locked: number; updated: number; ready?: number }> {
   const inserted = asRows<{ mint: string }>(
     await db.execute(sql.raw(`
-      WITH ins AS (
+      WITH cand AS (
+        SELECT t.mint, ${CONF80_EFF_MCAP_SQL} AS eff_mcap, ${TOKEN_MCAP_FRESH_SQL} AS token_fresh
+        FROM tokens t
+        WHERE ${CONF80_BASE_SQL}
+      ),
+      ins AS (
         INSERT INTO conf80_locks (
           mint, symbol, locked_at, entry_confidence, entry_price_usd, entry_mcap_usd, entry_liq_usd,
           cur_confidence, cur_price_usd, cur_mcap_usd, gain_pct,
           peak_price_usd, peak_mcap_usd, peak_gain_pct, peak_at, min_confidence, last_updated_at,
-          entry_safety, entry_momentum, entry_flow, entry_gmgn_at
+          entry_safety, entry_momentum, entry_flow, entry_gmgn_at,
+          ready_at, mcap_crossed_at, mcap_source
         )
         SELECT
-          t.mint, t.symbol, now(), t.confidence, t.last_price_usd, t.last_mcap_usd, t.last_liq_usd,
-          t.confidence, t.last_price_usd, t.last_mcap_usd, 0,
-          t.last_price_usd, t.last_mcap_usd, 0, now(), t.confidence, now(),
+          t.mint, t.symbol, now(), t.confidence, t.last_price_usd, cand.eff_mcap, t.last_liq_usd,
+          t.confidence, t.last_price_usd, COALESCE(t.last_mcap_usd, cand.eff_mcap), 0,
+          t.last_price_usd, COALESCE(t.last_mcap_usd, cand.eff_mcap), 0, now(), t.confidence, now(),
           CASE WHEN ${FRESH_SQL} THEN (t.gmgn->>'safety')::int END,
           CASE WHEN ${FRESH_SQL} THEN (t.gmgn->>'momentum')::int END,
           CASE WHEN ${FRESH_SQL} THEN (t.gmgn->>'flow')::int END,
-          CASE WHEN ${FRESH_SQL} THEN to_timestamp((t.gmgn->>'at')::bigint / 1000.0) END
-        FROM tokens t
-        WHERE t.confidence > 80
-          AND (t.last_mcap_usd IS NULL OR t.last_mcap_usd <= ${MAX_MCAP_USD})
-          AND ${CONF80_LOCK_VETO_SQL}
-          AND NOT EXISTS (SELECT 1 FROM conf80_locks c WHERE c.mint = t.mint)
+          CASE WHEN ${FRESH_SQL} THEN to_timestamp((t.gmgn->>'at')::bigint / 1000.0) END,
+          r.ready_at, CASE WHEN r.mint IS NOT NULL THEN now() END,
+          CASE WHEN cand.token_fresh THEN 'token' ELSE 'capture_snapshot' END
+        FROM cand
+        JOIN tokens t ON t.mint = cand.mint
+        LEFT JOIN conf80_ready r ON r.mint = cand.mint AND r.locked_at IS NULL
+        WHERE cand.eff_mcap >= ${CONF80_MIN_MCAP_USD}
         RETURNING mint
       )
       SELECT mint FROM ins
     `)),
   );
+  const lockedMints = inserted.map((r) => r.mint);
+  if (lockedMints.length) {
+    await db.execute(sql`UPDATE conf80_ready SET locked_at = now(), passing = false, last_eval_at = now()
+      WHERE locked_at IS NULL AND mint IN (SELECT jsonb_array_elements_text(${JSON.stringify(lockedMints)}::jsonb))`);
+  }
+  // Ready, waiting for $11K: passes every other check but MC is below the minimum or unknown/stale.
+  // ready_at is set once and never reset; there is no expiry. passing only mirrors this tick.
+  const ready = asRows<{ mint: string }>(
+    await db.execute(sql.raw(`
+      INSERT INTO conf80_ready (mint, symbol, ready_at, ready_confidence, ready_mcap_usd, reason, last_mcap_usd, last_eval_at, passing)
+      SELECT t.mint, t.symbol, now(), t.confidence, e.m,
+        CASE WHEN e.m IS NULL THEN 'mcap_unknown' ELSE 'below_min' END, e.m, now(), true
+      FROM tokens t CROSS JOIN LATERAL (SELECT ${CONF80_EFF_MCAP_SQL} AS m) e
+      WHERE ${CONF80_BASE_SQL}
+        AND (e.m IS NULL OR e.m < ${CONF80_MIN_MCAP_USD})
+      ON CONFLICT (mint) DO UPDATE SET
+        symbol = COALESCE(EXCLUDED.symbol, conf80_ready.symbol),
+        reason = EXCLUDED.reason,
+        last_mcap_usd = EXCLUDED.last_mcap_usd,
+        last_eval_at = now(),
+        passing = true
+      WHERE conf80_ready.locked_at IS NULL
+      RETURNING mint
+    `)),
+  );
+  await db.execute(sql`UPDATE conf80_ready SET passing = false, last_eval_at = now()
+    WHERE locked_at IS NULL AND passing
+      AND mint NOT IN (SELECT jsonb_array_elements_text(${JSON.stringify(ready.map((r) => r.mint))}::jsonb))`);
   // Data capture (record-only): freeze what Keel knew at the lock and queue a full multi-source pull.
   if (inserted.length) {
     try {
@@ -139,7 +191,7 @@ export async function syncConf80(db: AppDb): Promise<{ locked: number; updated: 
       SELECT COUNT(*)::int AS n FROM upd
     `)),
   );
-  return { locked: inserted.length, updated: num(updated[0]?.n) ?? 0 };
+  return { locked: inserted.length, updated: num(updated[0]?.n) ?? 0, ready: ready.length };
 }
 
 export type Conf80Row = {

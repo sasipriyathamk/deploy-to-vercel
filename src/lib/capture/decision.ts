@@ -15,7 +15,7 @@ import {
   SEVERE_RUG_SCORE,
   TOP10_VETO_PCT,
 } from "@/lib/logic/lock-vetoes";
-import { MAX_MCAP_USD } from "@/lib/market-bands";
+import { CONF80_MIN_MCAP_USD, MAX_MCAP_USD } from "@/lib/market-bands";
 
 export const LOCK_CONFIDENCE_MIN = 80;
 
@@ -38,12 +38,17 @@ export type LockDecision = {
   confidence_reasons: string[];
   gmgn: { safety: number | null; momentum: number | null; flow: number | null } | null;
   frozen_at: string | null;
+  /** $11K minimum entry MC (locks made after the rule). ready_at = first tick it passed everything else. */
+  min_mcap?: { entry_mcap_usd: number | null; source: string | null; ready_at: string | null; crossed_at: string | null; ready_mcap_usd: number | null; waited_min: number | null } | null;
 };
+
+/** conf80_locks columns that describe the $11K minimum; absent (mcap_source NULL) for locks made before the rule. */
+export type LockMeta = { entry_mcap_usd?: unknown; mcap_source?: unknown; ready_at?: unknown; mcap_crossed_at?: unknown; ready_mcap_usd?: unknown };
 
 const usd = (n: number | null) => (n == null ? "—" : n >= 1e6 ? `$${(n / 1e6).toFixed(2)}M` : n >= 1e3 ? `$${(n / 1e3).toFixed(1)}k` : `$${n.toFixed(0)}`);
 const pct = (n: number | null) => (n == null ? "—" : `${Math.round(n * 10) / 10}%`);
 
-export function buildLockDecision(keelState: unknown, lockedAt: string | null): LockDecision {
+export function buildLockDecision(keelState: unknown, lockedAt: string | null, meta?: LockMeta | null): LockDecision {
   const k = rec(keelState);
   const conf = num(k.confidence);
   const mcap = num(k.mcap_usd);
@@ -72,9 +77,25 @@ export function buildLockDecision(keelState: unknown, lockedAt: string | null): 
     { key: "top10", label: "Veto: top-10 holders", value: pct(top10), threshold: `blocks if ≥ ${TOP10_VETO_PCT}%`, pass: !(top10 != null && top10 >= TOP10_VETO_PCT) },
   ];
   for (const c of checks) if (c.value.includes("—") && c.pass && c.key !== "confidence") c.note = "missing data never vetoes (fail open)";
+  const iso = (v: unknown) => (v == null || v === "" ? null : new Date(v instanceof Date ? v : String(v)).toISOString());
+  let minMcap: LockDecision["min_mcap"] = null;
+  if (meta && meta.mcap_source != null) {
+    const entry = num(meta.entry_mcap_usd) ?? mcap;
+    const readyAt = iso(meta.ready_at);
+    const crossedAt = iso(meta.mcap_crossed_at);
+    const waited = readyAt && crossedAt ? Math.max(0, Math.round((Date.parse(crossedAt) - Date.parse(readyAt)) / 60_000)) : null;
+    minMcap = { entry_mcap_usd: entry, source: String(meta.mcap_source), ready_at: readyAt, crossed_at: crossedAt, ready_mcap_usd: num(meta.ready_mcap_usd), waited_min: waited };
+    checks.splice(2, 0, {
+      key: "min_mcap", label: "Minimum entry MC", value: usd(entry), threshold: `≥ ${usd(CONF80_MIN_MCAP_USD)} (below = waits, never blocks)`,
+      pass: entry != null && entry >= CONF80_MIN_MCAP_USD,
+      note: readyAt ? `ready ${readyAt.slice(11, 16)} UTC at ${usd(num(meta.ready_mcap_usd))}, waited ${waited ?? "—"}m for $11k` : undefined,
+    });
+  }
+  const gates = minMcap ? 3 : 2;
   const g = rec(k.gmgn);
-  const clear = checks.slice(2).filter((c) => c.pass).length;
-  const summary = `Confidence ${conf ?? "—"} > ${LOCK_CONFIDENCE_MIN} · MC ${usd(mcap)} ≤ ${usd(MAX_MCAP_USD)} · ${clear}/${checks.length - 2} vetoes clear`;
+  const clear = checks.slice(gates).filter((c) => c.pass).length;
+  const mcText = minMcap ? `MC ${usd(minMcap.entry_mcap_usd)} (≥ ${usd(CONF80_MIN_MCAP_USD)}, ≤ ${usd(MAX_MCAP_USD)})` : `MC ${usd(mcap)} ≤ ${usd(MAX_MCAP_USD)}`;
+  const summary = `Confidence ${conf ?? "—"} > ${LOCK_CONFIDENCE_MIN} · ${mcText} · ${clear}/${checks.length - gates} vetoes clear`;
   return {
     kind: "conf80_lock",
     locked_at: lockedAt,
@@ -86,18 +107,20 @@ export function buildLockDecision(keelState: unknown, lockedAt: string | null): 
     confidence_reasons: Array.isArray(k.confidence_reasons) ? (k.confidence_reasons as unknown[]).map(String) : [],
     gmgn: Object.keys(g).length ? { safety: num(g.safety), momentum: num(g.momentum), flow: num(g.flow) } : null,
     frozen_at: k.at ? String(k.at) : null,
+    min_mcap: minMcap,
   };
 }
 
 /** Stamp decision records on lock snapshots that don't have one yet (cheap; runs each capture tick). */
 export async function stampLockDecisions(db: AppDb): Promise<number> {
-  const rows = asRows<{ id: unknown; keel_state: unknown; locked_at: unknown }>(await db.execute(sql`
-    SELECT s.id, s.keel_state, c.locked_at FROM capture_snapshots s LEFT JOIN conf80_locks c ON c.mint = s.mint
+  const rows = asRows<{ id: unknown; keel_state: unknown; locked_at: unknown; entry_mcap_usd: unknown; mcap_source: unknown; ready_at: unknown; mcap_crossed_at: unknown; ready_mcap_usd: unknown }>(await db.execute(sql`
+    SELECT s.id, s.keel_state, c.locked_at, c.entry_mcap_usd, c.mcap_source, c.ready_at, c.mcap_crossed_at, r.ready_mcap_usd
+    FROM capture_snapshots s LEFT JOIN conf80_locks c ON c.mint = s.mint LEFT JOIN conf80_ready r ON r.mint = s.mint
     WHERE s.kind = 'lock' AND s.decision IS NULL AND s.keel_state IS NOT NULL ORDER BY s.id DESC LIMIT 50`));
   for (const r of rows) {
     const ks = typeof r.keel_state === "string" ? JSON.parse(r.keel_state) : r.keel_state;
     const lockedAt = r.locked_at ? new Date(String(r.locked_at)).toISOString() : null;
-    await db.execute(sql`UPDATE capture_snapshots SET decision = ${JSON.stringify(buildLockDecision(ks, lockedAt))}::jsonb WHERE id = ${Number(r.id)}`);
+    await db.execute(sql`UPDATE capture_snapshots SET decision = ${JSON.stringify(buildLockDecision(ks, lockedAt, r))}::jsonb WHERE id = ${Number(r.id)}`);
   }
   return rows.length;
 }

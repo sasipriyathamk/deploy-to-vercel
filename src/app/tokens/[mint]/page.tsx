@@ -95,6 +95,14 @@ export default async function TokenDetail({ params }: { params: Promise<Params> 
           <h1>{r.symbol ?? shortAddress(r.mint)}</h1>
           <p className="k-sub">{r.name ?? shortAddress(r.mint)} · {r.createdAt ? fmtAge(r.createdAt) : "age unknown"} · conf {r.confidence ?? "—"}</p>
           {capture.lock ? <p className="k-sub k-decision-line">Locked: {capture.lock.summary}</p> : null}
+          {!r.lock && r.ready ? (
+            <p className="k-sub k-decision-line">
+              {r.ready.passing ? <span className="k-tag warn">Ready, waiting for $11K</span> : <span className="k-tag">Was ready for Conf80</span>}{" "}
+              {r.ready.passing
+                ? `Passes every Conf80 check except the $11K minimum entry (MC ${r.ready.mcapUsd == null ? "unknown" : `$${(r.ready.mcapUsd / 1000).toFixed(1)}k`}). Ready since ${new Date(r.ready.readyAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit" })} IST; rechecked every tick and locks as soon as MC reaches $11K with the other checks still passing.`
+                : `First ready ${new Date(r.ready.readyAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit" })} IST; another Conf80 check is not passing right now. It goes back to waiting (same ready time) as soon as they pass again.`}
+            </p>
+          ) : null}
         </div>
         <AppNav current="tokens">
           <a className="k-btn" href={`https://dexscreener.com/solana/${r.mint}`} target="_blank" rel="noreferrer">DexScreener</a>

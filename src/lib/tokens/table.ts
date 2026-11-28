@@ -8,7 +8,7 @@ import { loadLifecycleMap } from "@/lib/lifecycle/sync";
 import { stripMilestones } from "@/lib/logic/lifecycle";
 import { aPlusInputFromSources } from "@/lib/alerts/a-plus";
 import { evaluateAPlusCatalyst } from "@/lib/logic/a-plus-catalyst";
-import { drawdownFrom, lockOverviewOf, type LockInfo, type LockOverview, type TokenRow } from "@/lib/tokens/view";
+import { drawdownFrom, lockOverviewOf, type LockInfo, type LockOverview, type TokenRow, type Conf80Ready } from "@/lib/tokens/view";
 
 export type TokenTable = { rows: TokenRow[]; stats: Omit<Conf80Summary, "rows">; lockOverview: LockOverview; generatedAt: string };
 
@@ -121,6 +121,19 @@ async function confidenceAgo(db: AppDb, mint?: string): Promise<Map<string, numb
   return new Map(rows.map((r) => [r.mint, num(r.confidence)!]));
 }
 
+/** Unlocked conf80_ready rows (ready_at kept from the first time every other check passed). */
+async function readyMap(db: AppDb, mint?: string): Promise<Map<string, Conf80Ready>> {
+  try {
+    const rows = asRows<Record<string, unknown>>(await db.execute(sql`SELECT mint, ready_at, reason, last_mcap_usd, passing FROM conf80_ready
+      WHERE locked_at IS NULL ${mint ? sql`AND mint = ${mint}` : sql``}`));
+    return new Map(rows.map((r) => [String(r.mint), {
+      readyAt: iso(r.ready_at) ?? new Date().toISOString(), reason: String(r.reason), mcapUsd: num(r.last_mcap_usd), passing: r.passing === true || r.passing === "t",
+    }]));
+  } catch {
+    return new Map();
+  }
+}
+
 /** Every scored token (plus any conf80 lock), read-only apart from the existing conf80 sync. */
 export async function tokenTable(db: AppDb): Promise<TokenTable> {
   const summary = await conf80Summary(db);
@@ -133,10 +146,11 @@ export async function tokenTable(db: AppDb): Promise<TokenTable> {
   const rows = asRows<Record<string, unknown>>(raw).map((t) =>
     rowFromToken(t, locks.get(String(t.mint)) ?? null, ago.get(String(t.mint)) ?? null),
   ).filter((r) => !exceedsMaxMcap(r.mcapUsd, r.entryMcapUsd, r.lock?.entryMcapUsd));
-  const life = await loadLifecycleMap(db, rows.map((r) => r.mint));
+  const [life, ready] = await Promise.all([loadLifecycleMap(db, rows.map((r) => r.mint)), readyMap(db)]);
   for (const r of rows) {
     const full = life.get(r.mint);
     r.lifecycle = full ? stripMilestones(full) : null;
+    r.ready = r.lock ? null : ready.get(r.mint) ?? null;
   }
   const { rows: _drop, ...stats } = summary;
   void _drop;
@@ -154,5 +168,6 @@ export async function tokenFromDb(db: AppDb, mint: string): Promise<{ row: Token
   const row = rowFromToken(raw, lock, ago.get(mint) ?? null);
   const life = await loadLifecycleMap(db, [mint]);
   row.lifecycle = life.get(mint) ?? null;
+  row.ready = row.lock ? null : (await readyMap(db, mint)).get(mint) ?? null;
   return { row, raw };
 }

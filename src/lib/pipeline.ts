@@ -16,6 +16,7 @@ import {
   failJob,
   finishJob,
   gainRefreshMints,
+  conf80ReadyMints,
   getRawEvent,
   getToken,
   insertCheck,
@@ -1094,7 +1095,7 @@ export async function runCron(db: AppDb, route: CronRoute) {
     try { await loadScoreContexts(db); } catch (error) {
       console.warn("[keel] score context", error instanceof Error ? error.message : "load failed");
     }
-    // Prices first on the gains route (whole watch list), before queue work can eat the budget.
+    // Prices first, before queue work can eat the budget: Conf80-ready tokens every run, the whole watch list on gains.
     const prices = await refreshPricesFirst(db, route, started);
     if (route === "recheck") {
       const queue = await runRecheck(db, started);
@@ -1138,12 +1139,20 @@ export async function runCron(db: AppDb, route: CronRoute) {
   }
 }
 
-async function refreshPricesFirst(db: AppDb, route: CronRoute, started: number): Promise<{ updated: number } | null> {
-  if (route !== "gains") return null;
+async function refreshPricesFirst(db: AppDb, route: CronRoute, started: number): Promise<{ updated: number; ready?: number } | null> {
+  if (route === "archive") return null;
   try {
-    // Whole watch list, ~10 batched Dex calls; leaves the rest of the run for the queue.
-    const r = await refreshGains(db, { limit: 450, deadline: started + 32_000, reserveMs: 4_000 });
-    return { updated: r.updated };
+    if (route === "gains") {
+      // Whole watch list (Conf80-ready first), ~10 batched Dex calls; leaves the rest of the run for the queue.
+      const r = await refreshGains(db, { limit: 450, deadline: started + 32_000, reserveMs: 4_000 });
+      return { updated: r.updated };
+    }
+    // Poll/recheck: Conf80 "ready, waiting for $11K" tokens every tick (one batched Dex call per 30),
+    // so the lock fires on the first tick their MC crosses the minimum.
+    const mints = await conf80ReadyMints(db);
+    if (!mints.length) return { updated: 0, ready: 0 };
+    const r = await refreshGains(db, { mints, deadline: Date.now() + 12_000, reserveMs: 4_000 });
+    return { updated: r.updated, ready: mints.length };
   } catch (error) {
     console.warn(`[keel] price refresh failed ${error instanceof Error ? error.message.slice(0, 120) : "error"}`);
     return { updated: 0 };

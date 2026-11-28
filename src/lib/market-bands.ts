@@ -6,6 +6,14 @@ export const LATE_MCAP_USD = 200_000;
 export const CONVICTION_MIN_MCAP_USD = 500_000;
 /** Tokens whose known MC is above this are ignored everywhere. */
 export const MAX_MCAP_USD = 50_000_000;
+/**
+ * Conf80 minimum entry market cap. NOT a veto: a token that passes every other Conf80 check
+ * below this goes to "ready, waiting for $11K" (conf80_ready), is price-refreshed every tick,
+ * and locks the first tick its fresh MC is >= this while the other checks still pass.
+ */
+export const CONF80_MIN_MCAP_USD = 11_000;
+/** A market cap older than this is treated as unknown for the Conf80 minimum (token waits, never locks on it). */
+export const CONF80_MCAP_FRESH_MIN = 30;
 
 export type McapBand = "early" | "late" | "conviction";
 
