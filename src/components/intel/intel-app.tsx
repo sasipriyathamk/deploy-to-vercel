@@ -1,0 +1,291 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ago, dexUrl, gmgnUrl, istStamp, istTime, mc, pct, plainPct, solscanTokenUrl, solscanTxUrl } from "@/lib/intel/format";
+import { gainPct, intelStats, peakGainPct, type IntelStatBlock } from "@/lib/intel/stats";
+import type { IntelCard, IntelDetail, IntelLiveResponse } from "@/lib/intel/types";
+
+type Sort = "new" | "gain" | "peak";
+const POLL_MS = 20_000;
+
+function tone(v: number | null): string {
+  return v == null ? "" : v > 0 ? " up" : v < 0 ? " dn" : "";
+}
+
+function Icon({ kind }: { kind: "gmgn" | "dex" | "scan" }) {
+  // Monochrome glyphs. GMGN: candles; Dex: bars; Solscan: magnifier.
+  if (kind === "gmgn") return (<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M7 4v3M7 17v3M17 7v3M17 14v4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /><rect x="5" y="7" width="4" height="10" rx="1.2" fill="currentColor" /><rect x="15" y="10" width="4" height="4" rx="1.2" fill="currentColor" /></svg>);
+  if (kind === "dex") return (<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 19V11M10 19V6M15 19V13M20 19V9" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" /></svg>);
+  return (<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="11" cy="11" r="6" fill="none" stroke="currentColor" strokeWidth="2.2" /><path d="M16 16l4 4" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" /></svg>);
+}
+
+function Links({ mint }: { mint: string }) {
+  const stop = (e: React.SyntheticEvent) => e.stopPropagation();
+  return (
+    <span className="ki-links" onClick={stop}>
+      <a className="ki-ic ki-ic-gmgn" href={gmgnUrl(mint)} target="_blank" rel="noopener noreferrer" aria-label="Open on GMGN" title="GMGN"><Icon kind="gmgn" /></a>
+      <a className="ki-ic" href={dexUrl(mint)} target="_blank" rel="noopener noreferrer" aria-label="Open on DexScreener" title="DexScreener"><Icon kind="dex" /></a>
+      <a className="ki-ic" href={solscanTokenUrl(mint)} target="_blank" rel="noopener noreferrer" aria-label="Open on Solscan" title="Solscan"><Icon kind="scan" /></a>
+    </span>
+  );
+}
+
+function Logo({ src, sym }: { src: string | null; sym: string }) {
+  const [bad, setBad] = useState(false);
+  if (!src || bad) return <span className="ki-logo ki-logo-fallback" aria-hidden="true">{sym.slice(0, 2).toUpperCase()}</span>;
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img className="ki-logo" src={src} alt="" width={44} height={44} loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setBad(true)} />;
+}
+
+function Card({ c, now, onOpen }: { c: IntelCard; now: number; onOpen: (m: string) => void }) {
+  const g = gainPct(c.e, c.c, c.d);
+  const p = peakGainPct(c.e, c.pk, c.c);
+  const peakMc = c.e != null ? Math.max(c.e, c.pk ?? 0, c.c ?? 0) : c.pk;
+  return (
+    <article className={`ki-card${c.d ? " ki-dead" : ""}`} role="button" tabIndex={0} onClick={() => onOpen(c.m)}
+      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(c.m); } }} aria-label={`${c.s}, Keel Intel ${c.n1}`}>
+      <div className="ki-top">
+        <Logo src={c.img} sym={c.s} />
+        <div className="ki-id">
+          <div className="ki-sym">{c.s}</div>
+          <div className="ki-name">{c.n ?? c.m.slice(0, 8)}</div>
+        </div>
+        <div className="ki-badge" title={c.n1 > c.n0 ? `Entered at ${c.n0} wallets, now ${c.n1}` : `${c.n1} tracked wallets bought`}>
+          <b>{c.n1}</b>
+          <i>Keel Intel</i>
+        </div>
+      </div>
+      <div className="ki-when">
+        <span>{istStamp(c.at)}</span><span className="ki-dot" />
+        <span>{ago(c.at, now)} ago</span>
+        {c.n1 > c.n0 ? <><span className="ki-dot" /><span className="ki-grow">entered at {c.n0}</span></> : null}
+      </div>
+      <div className="ki-nums">
+        <div><label>Entry MC</label><b>{mc(c.e)}</b><small>at alert</small></div>
+        <div><label>Now</label><b className={tone(g)}>{mc(c.c)}</b><small className={tone(g)}>{c.d ? "dead" : pct(g)}</small></div>
+        <div><label>Peak</label><b>{mc(peakMc)}</b><small className={tone(p)}>{pct(p)}</small></div>
+      </div>
+      <div className="ki-foot">
+        <span className="ki-chips">
+          <span className="ki-chip" title="Conf score frozen at entry">Conf {c.cf != null ? Math.round(c.cf) : "—"}</span>
+          {c.lk ? <span className="ki-chip ki-chip-lock">Lock</span> : null}
+          {c.d ? <span className="ki-chip ki-chip-dead">Dead</span> : null}
+          {c.ap ? <span className="ki-chip ki-chip-ap" title="Entry numbers reconstructed from the nearest stored sample">≈ approx</span> : null}
+        </span>
+        <Links mint={c.m} />
+      </div>
+    </article>
+  );
+}
+
+function StatsTable({ s }: { s: { all: IntelStatBlock; h24: IntelStatBlock; today: IntelStatBlock } }) {
+  const cols: [string, IntelStatBlock][] = [["All", s.all], ["24h", s.h24], ["Today", s.today]];
+  const row = (label: string, f: (b: IntelStatBlock) => { v: string; t?: number | null }) => (
+    <tr key={label}><th scope="row">{label}</th>{cols.map(([k, b]) => { const x = f(b); return <td key={k} className={tone(x.t ?? null).trim()}>{x.v}</td>; })}</tr>
+  );
+  return (
+    <table className="ki-table">
+      <thead><tr><th /> {cols.map(([k]) => <th key={k} scope="col">{k}</th>)}</tr></thead>
+      <tbody>
+        {row("Tokens", (b) => ({ v: String(b.total) }))}
+        {row("Win rate", (b) => ({ v: b.winRate == null ? "—" : `${plainPct(b.winRate)} · ${b.wins}/${b.scored}` }))}
+        {row("Avg gain", (b) => ({ v: pct(b.avgGain), t: b.avgGain }))}
+        {row("Median gain", (b) => ({ v: pct(b.medGain), t: b.medGain }))}
+        {row("Avg peak", (b) => ({ v: pct(b.avgPeak), t: b.avgPeak }))}
+        {row("Median peak", (b) => ({ v: pct(b.medPeak), t: b.medPeak }))}
+        {row("Hit 2×", (b) => ({ v: `${b.hit2x}` }))}
+        {row("Dead", (b) => ({ v: `${b.dead}` }))}
+      </tbody>
+    </table>
+  );
+}
+
+function Sheet({ card, mint, now, onClose }: { card: IntelCard | undefined; mint: string; now: number; onClose: () => void }) {
+  const [d, setD] = useState<IntelDetail | null>(null);
+  const [err, setErr] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    fetch(`/api/intel/${mint}`, { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+      .then((x: IntelDetail) => { if (alive) setD(x); })
+      .catch(() => { if (alive) setErr(true); });
+    return () => { alive = false; };
+  }, [mint]);
+  const s = d?.snapshot;
+  const g = card ? gainPct(card.e, card.c, card.d) : null;
+  const cell = (label: string, v: string) => <div key={label}><label>{label}</label><b>{v}</b></div>;
+  const n = (v: number | null | undefined) => (v == null ? "—" : String(Math.round(v)));
+  return (
+    <div className="ki-sheet-wrap" role="dialog" aria-modal="true" aria-label={`${card?.s ?? "Token"} detail`}>
+      <div className="ki-scrim" onClick={onClose} />
+      <div className="ki-sheet">
+        <div className="ki-grab" aria-hidden="true" />
+        <header className="ki-sh-head">
+          <Logo src={card?.img ?? null} sym={card?.s ?? "?"} />
+          <div className="ki-id"><div className="ki-sym">{card?.s ?? mint.slice(0, 6)}</div><div className="ki-name">{card?.n ?? mint}</div></div>
+          <button className="ki-x" onClick={onClose} aria-label="Close">×</button>
+        </header>
+        {card ? (
+          <div className="ki-nums ki-nums-sheet">
+            <div><label>Entry MC</label><b>{mc(card.e)}</b></div>
+            <div><label>Now</label><b className={tone(g)}>{mc(card.c)}</b><small className={tone(g)}>{card.d ? "dead" : pct(g)}</small></div>
+            <div><label>Peak</label><b>{mc(card.e != null ? Math.max(card.e, card.pk ?? 0, card.c ?? 0) : card.pk)}</b><small className={tone(peakGainPct(card.e, card.pk, card.c))}>{pct(peakGainPct(card.e, card.pk, card.c))}</small></div>
+          </div>
+        ) : null}
+        <div className="ki-sh-links"><Links mint={mint} /><span className="ki-mint">{mint.slice(0, 6)}…{mint.slice(-4)}</span></div>
+        {err ? <p className="ki-empty">Couldn’t load this token. Close and try again.</p> : !d ? <div className="ki-skel" aria-busy="true" /> : (
+          <>
+            <section>
+              <h3>Frozen at entry <span className="ki-sub-t">{istStamp(Date.parse(d.entryAt))} IST · {d.entryCount} wallets</span></h3>
+              {d.approx ? <p className="ki-note">≈ Approximate. {d.approxNote ?? "Reconstructed from the nearest stored sample."}</p> : <p className="ki-note ki-note-ok">Captured live when it became Keel Intel. Never overwritten.</p>}
+              <div className="ki-grid">
+                {cell("Conf", n(s?.conf))}{cell("Safety", n(s?.safety))}{cell("Momentum", n(s?.momentum))}{cell("Flow", n(s?.flow))}
+                {cell("MC", mc(s?.mcap))}{cell("Liquidity", mc(s?.liq))}{cell("1h buys / sells", `${n(s?.buys1h)} / ${n(s?.sells1h)}`)}{cell("1h volume", mc(s?.vol1h))}
+                {cell("1h change", s?.chg1h == null ? "—" : pct(s.chg1h))}{cell("Smart", n(s?.smart))}{cell("KOL", n(s?.kol))}{cell("Holders", n(s?.holders))}
+              </div>
+            </section>
+            <section>
+              <h3>Timeline</h3>
+              <ol className="ki-tl">
+                {d.events.length === 0 ? <li><b>×{d.entryCount}</b><span>{istTime(Date.parse(d.entryAt))}</span><em>{mc(d.entryMcap)}</em></li> : d.events.map((e) => (
+                  <li key={e.count}><b>×{e.count}</b><span>{istStamp(Date.parse(e.at))}</span><em>{e.approx ? "≈ " : ""}{mc(e.mcap)}{e.label ? ` · ${e.label}` : ""}</em></li>
+                ))}
+              </ol>
+            </section>
+            <section>
+              <h3>Wallets <span className="ki-sub-t">first real buy</span></h3>
+              <ul className="ki-wl">
+                {d.wallets.map((w) => (
+                  <li key={w.address}>
+                    <div><b>{w.label}</b><small>{w.at ? istStamp(Date.parse(w.at)) : "—"}{w.sol != null ? ` · ${w.sol < 0.01 ? w.sol.toFixed(4) : w.sol.toFixed(2)} SOL` : ""}</small></div>
+                    {w.sig ? <a href={solscanTxUrl(w.sig)} target="_blank" rel="noopener noreferrer">tx ↗</a> : null}
+                  </li>
+                ))}
+              </ul>
+              <p className="ki-hint">Rename wallets on the <a href="/wallets">Wallets</a> page.</p>
+            </section>
+            <section>
+              <h3>Live</h3>
+              <div className="ki-grid">
+                {cell("Current MC", mc(d.live.mcap))}{cell("Liquidity", mc(d.live.liq))}
+                {cell("Peak MC", mc(d.live.peakMcap))}{cell("Peak at", d.live.peakAt ? istStamp(Date.parse(d.live.peakAt)) : "—")}
+                {cell("Updated", d.live.at ? `${ago(Date.parse(d.live.at), now)} ago` : "—")}{cell("Conf80 lock", d.lock ? `${istStamp(Date.parse(d.lock.at))}${d.lock.relock ? " (re-lock)" : ""}` : "None")}
+              </div>
+            </section>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function IntelApp({ cards, now: serverNow, open }: { cards: IntelCard[]; now: number; open: string | null }) {
+  const [live, setLive] = useState<Map<string, IntelLiveResponse["rows"][number]>>(new Map());
+  const [now, setNow] = useState(serverNow);
+  const [updated, setUpdated] = useState<number>(serverNow);
+  const [failed, setFailed] = useState(false);
+  const [sort, setSort] = useState<Sort>("new");
+  const [min, setMin] = useState(2);
+  const [sel, setSel] = useState<string | null>(open);
+  const busy = useRef(false);
+
+  useEffect(() => {
+    let alive = true;
+    const load = async () => {
+      if (busy.current || document.visibilityState !== "visible") return;
+      busy.current = true;
+      try {
+        const res = await fetch("/api/intel", { cache: "no-store" });
+        if (!res.ok) throw new Error(String(res.status));
+        const body = (await res.json()) as IntelLiveResponse;
+        if (!alive) return;
+        setLive(new Map(body.rows.map((r) => [r.m, r])));
+        setUpdated(body.now);
+        setFailed(false);
+      } catch { if (alive) setFailed(true); } finally { busy.current = false; }
+    };
+    const first = setTimeout(() => void load(), 1_500);
+    const poll = setInterval(() => void load(), POLL_MS);
+    const tick = setInterval(() => setNow(Date.now()), 5_000);
+    const vis = () => { if (document.visibilityState === "visible") { setNow(Date.now()); void load(); } };
+    document.addEventListener("visibilitychange", vis);
+    return () => { alive = false; clearTimeout(first); clearInterval(poll); clearInterval(tick); document.removeEventListener("visibilitychange", vis); };
+  }, []);
+
+  const merged = useMemo<IntelCard[]>(() => cards.map((c) => {
+    const l = live.get(c.m);
+    // Live fields only. Entry, score, flags never move.
+    return l ? { ...c, c: l.c, pk: Math.max(c.pk ?? 0, l.pk ?? 0) || null, pt: l.pt ?? c.pt, lq: l.lq, ob: l.ob, n1: l.n1, d: l.d } : c;
+  }), [cards, live]);
+
+  const stats = useMemo(() => intelStats(merged, now), [merged, now]);
+  const shown = useMemo(() => {
+    const list = merged.filter((c) => c.n1 >= min);
+    const key = (c: IntelCard) => sort === "gain" ? gainPct(c.e, c.c, c.d) : sort === "peak" ? peakGainPct(c.e, c.pk, c.c) : c.at;
+    return [...list].sort((a, b) => (key(b) ?? -Infinity) - (key(a) ?? -Infinity));
+  }, [merged, sort, min]);
+
+  const openSheet = useCallback((m: string) => { setSel(m); history.replaceState(null, "", `/intel?m=${m}`); }, []);
+  const closeSheet = useCallback(() => { setSel(null); history.replaceState(null, "", "/intel"); }, []);
+  useEffect(() => {
+    if (!sel) return;
+    document.documentElement.classList.add("ki-lock");
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") closeSheet(); };
+    window.addEventListener("keydown", esc);
+    return () => { document.documentElement.classList.remove("ki-lock"); window.removeEventListener("keydown", esc); };
+  }, [sel, closeSheet]);
+
+  const a = stats.all;
+  const secs = Math.max(0, Math.round((now - updated) / 1000));
+  return (
+    <div className="ki-root">
+      <div className="ki-wrap">
+        <header className="ki-head">
+          <div>
+            <h1>Keel Intel</h1>
+            <p>Tokens bought by 2+ tracked wallets. Entry is frozen at alert.</p>
+          </div>
+          <nav className="ki-nav" aria-label="Main"><Link href="/">Tokens</Link><a href="/locks">Locks</a><a href="/wallets">Wallets</a></nav>
+        </header>
+
+        <section className="ki-stats" aria-label="Stats">
+          <div className="ki-hero">
+            <div className="ki-hero-main">
+              <label>Win rate</label>
+              <b className={a.winRate == null ? "" : a.winRate >= 50 ? " up" : " dn"}>{a.winRate == null ? "—" : plainPct(a.winRate)}</b>
+              <small>{a.wins} of {a.scored} above entry · dead counts as a loss</small>
+              <div className="ki-bar" aria-hidden="true"><i style={{ width: `${a.winRate ?? 0}%` }} /></div>
+            </div>
+            <div><label>Tokens</label><b>{a.total}</b></div>
+            <div><label>Hit 2×</label><b>{a.hit2x}</b></div>
+            <div><label>Median gain</label><b className={tone(a.medGain)}>{pct(a.medGain)}</b></div>
+            <div><label>Median peak</label><b className={tone(a.medPeak)}>{pct(a.medPeak)}</b></div>
+          </div>
+          <StatsTable s={stats} />
+        </section>
+
+        <div className="ki-controls">
+          <div className="ki-seg" role="group" aria-label="Sort">
+            {(["new", "gain", "peak"] as const).map((k) => (
+              <button key={k} className={sort === k ? "on" : ""} aria-pressed={sort === k} onClick={() => setSort(k)}>{k === "new" ? "Newest" : k === "gain" ? "Gain" : "Peak"}</button>
+            ))}
+          </div>
+          <div className="ki-seg" role="group" aria-label="Minimum wallets">
+            {[2, 3, 4].map((k) => (
+              <button key={k} className={min === k ? "on" : ""} aria-pressed={min === k} onClick={() => setMin(k)}>{k}+</button>
+            ))}
+          </div>
+        </div>
+        <div className="ki-live"><i className={failed ? "bad" : ""} />{failed ? "Live update failed, retrying" : `Live · updated ${secs}s ago`} · IST</div>
+
+        {shown.length === 0 ? (
+          <p className="ki-empty">{merged.length === 0 ? "No Keel Intel yet. A token appears here when 2 tracked wallets have really bought it." : `No token with ${min}+ wallets yet.`}</p>
+        ) : (
+          <div className="ki-list">{shown.map((c) => <Card key={c.m} c={c} now={now} onOpen={openSheet} />)}</div>
+        )}
+      </div>
+      {sel ? <Sheet key={sel} card={merged.find((c) => c.m === sel)} mint={sel} now={now} onClose={closeSheet} /> : null}
+    </div>
+  );
+}

@@ -1,0 +1,316 @@
+/**
+ * Keel Intel capture. Three jobs, none of which ever sends anything:
+ *  1. Freeze an entry snapshot the first time a token is Multi Intel (intel_entries). The row is never updated:
+ *     it is insert-only (ON CONFLICT DO NOTHING) and tests fail if any source file issues an UPDATE on it.
+ *  2. Record each later wallet-count increase as an event (x3 at time T with the MC then).
+ *  3. Keep live fields moving (price, current MC, monotonic peak since entry). Entry and score never change.
+ */
+import { sql } from "drizzle-orm";
+import type { AppDb } from "@/lib/db/index";
+import { asDate, asJson, asNumber, asRows } from "@/lib/db/rows";
+import { getDexSnapshots } from "@/lib/market";
+import { fetchPoolOhlcv, peakSince } from "@/lib/live/ohlcv";
+import { supplyOf } from "@/lib/live/step";
+import type { IntelSnapshot } from "./types";
+
+const MIN = 60_000;
+/** A stored sample this close to the entry moment counts as exact; anything further is flagged approximate. */
+export const EXACT_LAG_MS = 5 * MIN;
+/** Samples further than this from the moment are ignored (current values are used instead and flagged). */
+export const MAX_LAG_MS = 30 * MIN;
+/** A capture later than this after the entry moment is a backfill, not a live freeze. */
+export const LIVE_CAPTURE_MS = 20 * MIN;
+
+type WalletRef = { address: string; label: string; at: string | null };
+
+function walletsOf(raw: unknown): WalletRef[] {
+  const v = asJson<unknown>(raw);
+  if (!Array.isArray(v)) return [];
+  return v.map((w) => {
+    const o = (w ?? {}) as Record<string, unknown>;
+    const at = asDate(o.firstBuyAt);
+    return { address: String(o.address ?? ""), label: String(o.label ?? "wallet"), at: at ? at.toISOString() : null };
+  });
+}
+
+type Sample = Omit<IntelSnapshot, "wallets">;
+const EMPTY: Sample = {
+  conf: null, safety: null, momentum: null, flow: null, mcap: null, price: null, liq: null, buys1h: null, sells1h: null,
+  vol1h: null, chg1h: null, smart: null, kol: null, holders: null, src: "current", sampledAt: null, lagSec: null,
+};
+
+/**
+ * Best stored data around a moment: the GMGN score history row (score, sub-scores, smart/KOL) and the nearest
+ * check snapshot (DexScreener MC, liquidity, 1h flow). Whichever is closer wins MC/price; the other fills gaps.
+ * Falls back to the token's current values, flagged src = "current".
+ */
+export async function sampleAround(db: AppDb, mint: string, atMs: number): Promise<Sample> {
+  const lo = new Date(atMs - MAX_LAG_MS);
+  const hi = new Date(atMs + MAX_LAG_MS);
+  const at = new Date(atMs);
+  const hist = asRows<Record<string, unknown>>(await db.execute(sql`
+    SELECT observed_at, confidence, safety, momentum, flow, price_usd, mcap_usd, liq_usd, holder_count, smart_degen_count,
+      renowned_count, change_1h, metrics
+    FROM token_score_history WHERE mint = ${mint} AND observed_at BETWEEN ${lo} AND ${hi}
+    ORDER BY abs(extract(epoch FROM (observed_at - ${at}))) LIMIT 1`))[0];
+  const check = asRows<Record<string, unknown>>(await db.execute(sql`
+    SELECT checked_at, payload->'snap' AS snap, payload->'score'->>'total' AS total
+    FROM token_checks WHERE mint = ${mint} AND checked_at BETWEEN ${lo} AND ${hi} AND payload->'snap'->>'mcapUsd' IS NOT NULL
+    ORDER BY abs(extract(epoch FROM (checked_at - ${at}))) LIMIT 1`))[0];
+  const hAt = asDate(hist?.observed_at)?.getTime() ?? null;
+  const cAt = asDate(check?.checked_at)?.getTime() ?? null;
+  const snap = (asJson<Record<string, unknown>>(check?.snap) ?? {}) as Record<string, unknown>;
+  const m = (asJson<Record<string, unknown>>(hist?.metrics) ?? {}) as Record<string, unknown>;
+  if (hist || check) {
+    const histCloser = hAt != null && (cAt == null || Math.abs(hAt - atMs) <= Math.abs(cAt - atMs));
+    const primaryAt = histCloser ? hAt : cAt;
+    const pick = <T,>(a: T | null, b: T | null): T | null => (histCloser ? a ?? b : b ?? a);
+    const hMcap = asNumber(hist?.mcap_usd);
+    const cMcap = asNumber(snap.mcapUsd);
+    const hPrice = asNumber(hist?.price_usd);
+    const cPrice = asNumber(snap.priceUsd);
+    return {
+      conf: asNumber(hist?.confidence),
+      safety: asNumber(hist?.safety),
+      momentum: asNumber(hist?.momentum),
+      flow: asNumber(hist?.flow),
+      mcap: pick(hMcap, cMcap),
+      price: pick(hPrice, cPrice),
+      liq: pick(asNumber(hist?.liq_usd), asNumber(snap.liqUsd)),
+      buys1h: asNumber(m.buys1h) ?? asNumber(snap.buysH1),
+      sells1h: asNumber(m.sells1h) ?? asNumber(snap.sellsH1),
+      vol1h: asNumber(m.volume1h) ?? asNumber(snap.volH1),
+      chg1h: asNumber(hist?.change_1h) ?? asNumber(snap.priceChangeH1),
+      smart: asNumber(hist?.smart_degen_count),
+      kol: asNumber(hist?.renowned_count),
+      holders: asNumber(hist?.holder_count),
+      src: histCloser ? "score_history" : "checks",
+      sampledAt: primaryAt != null ? new Date(primaryAt).toISOString() : null,
+      lagSec: primaryAt != null ? Math.round((primaryAt - atMs) / 1000) : null,
+    };
+  }
+  const cur = asRows<Record<string, unknown>>(await db.execute(sql`
+    SELECT confidence, last_price_usd, last_mcap_usd, last_liq_usd, last_buys_h1, last_sells_h1, last_vol_h1, last_price_change_h1,
+      total_holders, gmgn, price_at FROM tokens WHERE mint = ${mint}`))[0];
+  if (!cur) return { ...EMPTY };
+  const g = (asJson<Record<string, unknown>>(cur.gmgn) ?? {}) as Record<string, unknown>;
+  return {
+    conf: asNumber(cur.confidence),
+    safety: asNumber(g.safety),
+    momentum: asNumber(g.momentum),
+    flow: asNumber(g.flow),
+    mcap: asNumber(cur.last_mcap_usd),
+    price: asNumber(cur.last_price_usd),
+    liq: asNumber(cur.last_liq_usd),
+    buys1h: asNumber(cur.last_buys_h1),
+    sells1h: asNumber(cur.last_sells_h1),
+    vol1h: asNumber(cur.last_vol_h1),
+    chg1h: asNumber(g.change1h) ?? asNumber(cur.last_price_change_h1),
+    smart: asNumber(g.smartDegen),
+    kol: asNumber(g.renowned),
+    holders: asNumber(cur.total_holders),
+    src: "current",
+    sampledAt: asDate(cur.price_at)?.toISOString() ?? null,
+    lagSec: null,
+  };
+}
+
+export function approxNote(src: IntelSnapshot["src"], lagSec: number | null, source: "live" | "backfill"): string | null {
+  const parts: string[] = [];
+  if (src === "current") parts.push("no stored sample near entry; used the token's values at capture time");
+  else if (lagSec != null && Math.abs(lagSec) > EXACT_LAG_MS / 1000) {
+    const m = Math.round(Math.abs(lagSec) / 60);
+    parts.push(`nearest stored sample was ${m} min ${lagSec < 0 ? "before" : "after"} entry`);
+  } else if (source === "backfill") {
+    const s = Math.abs(lagSec ?? 0);
+    parts.push(`reconstructed from the stored sample ${s < 90 ? `${s}s` : `${Math.round(s / 60)} min`} ${(lagSec ?? 0) < 0 ? "before" : "after"} entry`);
+  }
+  if (source === "backfill" && !parts.some((p) => p.startsWith("reconstructed"))) parts.push("backfilled after the fact");
+  return parts.length ? parts.join("; ") : null;
+}
+
+/**
+ * Insert an entry snapshot for every Multi Intel token that has none. The first run after deploy backfills the
+ * existing ones (source = backfill, flagged approximate); afterwards it freezes each token within one tick.
+ */
+export async function captureIntelEntries(db: AppDb, nowMs = Date.now()): Promise<{ entries: number; events: number }> {
+  const out = { entries: 0, events: 0 };
+  const missing = asRows<Record<string, unknown>>(await db.execute(sql`
+    SELECT m.mint, m.wallets, m.reached_at FROM multi_intel m
+    WHERE m.wallet_count >= 2 AND NOT EXISTS (SELECT 1 FROM intel_entries e WHERE e.mint = m.mint)
+    ORDER BY m.reached_at LIMIT 60`));
+  for (const row of missing) {
+    const mint = String(row.mint);
+    const entryAt = asDate(row.reached_at);
+    if (!entryAt) continue;
+    const wallets = walletsOf(row.wallets);
+    const sample = await sampleAround(db, mint, entryAt.getTime());
+    const source: "live" | "backfill" = nowMs - entryAt.getTime() <= LIVE_CAPTURE_MS ? "live" : "backfill";
+    const approx = source === "backfill" || sample.src === "current" || sample.lagSec == null || Math.abs(sample.lagSec) * 1000 > EXACT_LAG_MS;
+    const snapshot: IntelSnapshot = { ...sample, wallets: wallets.slice(0, 2) };
+    const res = asRows<{ mint: string }>(await db.execute(sql`
+      INSERT INTO intel_entries (mint, entry_at, entry_count, entry_mcap_usd, entry_price_usd, snapshot, source, approx, approx_note)
+      VALUES (${mint}, ${entryAt}, 2, ${sample.mcap}, ${sample.price}, ${JSON.stringify(snapshot)}::jsonb, ${source}, ${approx},
+        ${approx ? approxNote(sample.src, sample.lagSec, source) : null})
+      ON CONFLICT (mint) DO NOTHING RETURNING mint`));
+    out.entries += res.length;
+  }
+  // Events: counts above the highest one recorded, each at the time that wallet first bought.
+  const grown = asRows<Record<string, unknown>>(await db.execute(sql`
+    SELECT m.mint, m.wallets, m.wallet_count,
+      COALESCE((SELECT max(v.count) FROM intel_events v WHERE v.mint = m.mint), 1) AS recorded
+    FROM multi_intel m JOIN intel_entries e ON e.mint = m.mint
+    WHERE m.wallet_count >= 2 AND m.wallet_count > COALESCE((SELECT max(v.count) FROM intel_events v WHERE v.mint = m.mint), 1)
+    LIMIT 100`));
+  for (const row of grown) {
+    const mint = String(row.mint);
+    const wallets = walletsOf(row.wallets);
+    const recorded = asNumber(row.recorded) ?? 1;
+    const count = Math.min(asNumber(row.wallet_count) ?? 0, wallets.length);
+    for (let k = recorded + 1; k <= count; k += 1) {
+      const w = wallets[k - 1]!;
+      const at = w.at ? new Date(w.at) : new Date(nowMs);
+      const sample = await sampleAround(db, mint, at.getTime());
+      const late = nowMs - at.getTime() > LIVE_CAPTURE_MS;
+      const approx = late || sample.src === "current" || sample.lagSec == null || Math.abs(sample.lagSec) * 1000 > EXACT_LAG_MS;
+      const res = asRows<{ mint: string }>(await db.execute(sql`
+        INSERT INTO intel_events (mint, count, at, mcap_usd, approx, wallet, label)
+        VALUES (${mint}, ${k}, ${at}, ${sample.mcap}, ${approx}, ${w.address}, ${w.label})
+        ON CONFLICT (mint, count) DO NOTHING RETURNING mint`));
+      out.events += res.length;
+    }
+  }
+  return out;
+}
+
+/** Fake Multi Intel (re-read as transfers) leaves no Keel Intel trace either. */
+export async function removeIntelFor(db: AppDb, mints: string[]): Promise<number> {
+  if (mints.length === 0) return 0;
+  const list = sql.join(mints.map((m) => sql`${m}`), sql`, `);
+  await db.execute(sql`DELETE FROM intel_events WHERE mint IN (${list})`);
+  await db.execute(sql`DELETE FROM intel_live WHERE mint IN (${list})`);
+  const res = asRows<{ mint: string }>(await db.execute(sql`DELETE FROM intel_entries WHERE mint IN (${list}) RETURNING mint`));
+  return res.length;
+}
+
+// ---- live fields ----
+
+export type IntelLiveOptions = {
+  /** Candle reads this call (GeckoTerminal is gated at 10/min, shared with the live step). 0 = prices only. */
+  maxOhlcv?: number;
+  deadline?: number;
+  nowMs?: number;
+};
+
+type Tracked = { mint: string; entryAt: number; entryMcap: number | null; nextCandleAt: number | null; candleAt: number | null; pool: string | null; price: number | null; mcap: number | null; peak: number | null };
+
+async function trackedMints(db: AppDb): Promise<Tracked[]> {
+  const rows = asRows<Record<string, unknown>>(await db.execute(sql`
+    SELECT e.mint, e.entry_at, e.entry_mcap_usd, l.next_candle_at, l.candle_at, l.price_usd, l.mcap_usd, l.peak_mcap_usd,
+      COALESCE(l.pool_address, p.pool_address, e.snapshot->>'poolAddress') AS pool
+    FROM multi_intel m
+    JOIN intel_entries e ON e.mint = m.mint
+    LEFT JOIN intel_live l ON l.mint = e.mint
+    LEFT JOIN price_tracker p ON p.mint = e.mint
+    WHERE m.wallet_count >= 2
+    ORDER BY e.entry_at DESC`));
+  return rows.map((r) => ({
+    mint: String(r.mint),
+    entryAt: asDate(r.entry_at)!.getTime(),
+    entryMcap: asNumber(r.entry_mcap_usd),
+    nextCandleAt: asDate(r.next_candle_at)?.getTime() ?? null,
+    candleAt: asDate(r.candle_at)?.getTime() ?? null,
+    pool: (r.pool as string | null) ?? null,
+    price: asNumber(r.price_usd),
+    mcap: asNumber(r.mcap_usd),
+    peak: asNumber(r.peak_mcap_usd),
+  }));
+}
+
+export async function refreshIntelLive(db: AppDb, opts: IntelLiveOptions = {}): Promise<{ priced: number; candles: number; rateLimited: boolean }> {
+  const now = opts.nowMs ?? Date.now();
+  const deadline = opts.deadline ?? now + 25_000;
+  const out = { priced: 0, candles: 0, rateLimited: false };
+  const tracked = await trackedMints(db);
+  if (tracked.length === 0) return out;
+  const byMint = new Map(tracked.map((t) => [t.mint, t]));
+
+  // Prices: DexScreener, 30 per call.
+  for (let i = 0; i < tracked.length && Date.now() < deadline; i += 30) {
+    const chunk = tracked.slice(i, i + 30).map((t) => t.mint);
+    let snaps: Awaited<ReturnType<typeof getDexSnapshots>>;
+    try {
+      snaps = await getDexSnapshots(db, chunk, { freshAfter: new Date(now - 20_000) });
+    } catch {
+      out.rateLimited = true;
+      break;
+    }
+    for (const [mint, s] of snaps) {
+      const t = byMint.get(mint);
+      const price = s.priceUsd ?? null;
+      if (!t || price == null || !(price > 0)) continue;
+      const mcap = s.mcapUsd ?? (supplyOf(mint, null, price) != null ? price * supplyOf(mint, null, price)! : null);
+      const at = s.observedAt ? new Date(s.observedAt) : new Date(now);
+      const afterEntry = at.getTime() >= t.entryAt;
+      await db.execute(sql`
+        INSERT INTO intel_live (mint, price_usd, mcap_usd, liq_usd, price_at, peak_mcap_usd, peak_price_usd, peak_at, pool_address, updated_at)
+        VALUES (${mint}, ${price}, ${mcap}, ${s.liqUsd ?? null}, ${at},
+          ${afterEntry ? mcap : null}, ${afterEntry ? price : null}, ${afterEntry && mcap != null ? at : null}, ${s.poolAddress ?? null}, now())
+        ON CONFLICT (mint) DO UPDATE SET
+          price_usd = EXCLUDED.price_usd, mcap_usd = EXCLUDED.mcap_usd, liq_usd = EXCLUDED.liq_usd, price_at = EXCLUDED.price_at,
+          pool_address = COALESCE(EXCLUDED.pool_address, intel_live.pool_address),
+          peak_mcap_usd = CASE WHEN EXCLUDED.peak_mcap_usd IS NOT NULL AND EXCLUDED.peak_mcap_usd > COALESCE(intel_live.peak_mcap_usd, 0) THEN EXCLUDED.peak_mcap_usd ELSE intel_live.peak_mcap_usd END,
+          peak_price_usd = CASE WHEN EXCLUDED.peak_mcap_usd IS NOT NULL AND EXCLUDED.peak_mcap_usd > COALESCE(intel_live.peak_mcap_usd, 0) THEN EXCLUDED.peak_price_usd ELSE intel_live.peak_price_usd END,
+          peak_at = CASE WHEN EXCLUDED.peak_mcap_usd IS NOT NULL AND EXCLUDED.peak_mcap_usd > COALESCE(intel_live.peak_mcap_usd, 0) THEN EXCLUDED.peak_at ELSE intel_live.peak_at END,
+          updated_at = now()`);
+      t.price = price;
+      t.mcap = mcap;
+      if (s.poolAddress && !t.pool) t.pool = s.poolAddress;
+      out.priced += 1;
+    }
+  }
+
+  // Candle highs since entry: catches the spikes between our price samples. Newest tokens refresh more often.
+  const budget = opts.maxOhlcv ?? 0;
+  if (budget > 0) {
+    const due = tracked
+      .filter((t) => !t.nextCandleAt || t.nextCandleAt <= now)
+      .sort((a, b) => (a.candleAt ?? 0) - (b.candleAt ?? 0));
+    for (const t of due) {
+      if (out.candles >= budget || Date.now() > deadline - 6_000 || out.rateLimited) break;
+      const ageH = (now - t.entryAt) / 3_600_000;
+      const waitMs = (ageH < 6 ? 4 : ageH < 48 ? 20 : 60) * MIN;
+      if (!t.pool) {
+        await db.execute(sql`INSERT INTO intel_live (mint, next_candle_at) VALUES (${t.mint}, ${new Date(now + 30 * MIN)})
+          ON CONFLICT (mint) DO UPDATE SET next_candle_at = EXCLUDED.next_candle_at`);
+        continue;
+      }
+      try {
+        const res = await fetchPoolOhlcv(db, t.pool, t.mint, t.entryAt, now);
+        out.candles += 1;
+        if ("missing" in res) {
+          await db.execute(sql`UPDATE intel_live SET next_candle_at = ${new Date(now + 30 * MIN)} WHERE mint = ${t.mint}`);
+          continue;
+        }
+        const best = peakSince(res.candles, t.entryAt, res.request.bucketMs, { strictAfter: true });
+        const supply = supplyOf(t.mint, t.mcap, t.price);
+        const peakMcap = best && supply ? best.high * supply : null;
+        await db.execute(sql`
+          INSERT INTO intel_live (mint, peak_mcap_usd, peak_price_usd, peak_at, pool_address, candle_at, next_candle_at)
+          VALUES (${t.mint}, ${peakMcap}, ${best?.high ?? null}, ${best ? new Date(best.at) : null}, ${t.pool}, ${new Date(now)}, ${new Date(now + waitMs)})
+          ON CONFLICT (mint) DO UPDATE SET
+            peak_mcap_usd = CASE WHEN EXCLUDED.peak_mcap_usd IS NOT NULL AND EXCLUDED.peak_mcap_usd > COALESCE(intel_live.peak_mcap_usd, 0) THEN EXCLUDED.peak_mcap_usd ELSE intel_live.peak_mcap_usd END,
+            peak_price_usd = CASE WHEN EXCLUDED.peak_mcap_usd IS NOT NULL AND EXCLUDED.peak_mcap_usd > COALESCE(intel_live.peak_mcap_usd, 0) THEN EXCLUDED.peak_price_usd ELSE intel_live.peak_price_usd END,
+            peak_at = CASE WHEN EXCLUDED.peak_mcap_usd IS NOT NULL AND EXCLUDED.peak_mcap_usd > COALESCE(intel_live.peak_mcap_usd, 0) THEN EXCLUDED.peak_at ELSE intel_live.peak_at END,
+            candle_at = EXCLUDED.candle_at, next_candle_at = EXCLUDED.next_candle_at,
+            pool_address = COALESCE(intel_live.pool_address, EXCLUDED.pool_address), updated_at = now()`);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "";
+        if (/429|rate/i.test(msg)) out.rateLimited = true;
+        await db.execute(sql`INSERT INTO intel_live (mint, next_candle_at) VALUES (${t.mint}, ${new Date(now + 2 * MIN)})
+          ON CONFLICT (mint) DO UPDATE SET next_candle_at = EXCLUDED.next_candle_at`);
+      }
+    }
+  }
+  return out;
+}

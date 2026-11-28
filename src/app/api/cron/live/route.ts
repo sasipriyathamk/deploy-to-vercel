@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { cronAuthorized, runCronMaybeInBackground, unauthorized } from "@/lib/http";
 import { runLiveStep } from "@/lib/live/step";
+import { refreshIntelLive } from "@/lib/intel/capture";
 import type { AppDb } from "@/lib/db/index";
 import { asRows } from "@/lib/db/rows";
 
@@ -27,7 +28,10 @@ export async function GET(request: Request) {
   return runCronMaybeInBackground(request, async (db) => {
     if (!(await tryLiveLease(db))) return { skipped: "another live run is active" };
     try {
-      return await runLiveStep(db, { maxOhlcv: 12, deadline: Date.now() + 45_000 });
+      // Keel Intel first: prices + a few candle reads for the peak since entry (never throws into the live step).
+      const intel = await refreshIntelLive(db, { maxOhlcv: 5, deadline: Date.now() + 15_000 }).catch(() => null);
+      const live = await runLiveStep(db, { maxOhlcv: 12, deadline: Date.now() + 45_000 });
+      return { ...live, intel };
     } finally {
       await db.execute(sql`UPDATE pipeline_runs SET finished_at = now() WHERE route = 'live'`);
     }

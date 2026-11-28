@@ -1,0 +1,64 @@
+/** Keel Intel shared types. Short, serialisable shapes: they cross the server → client boundary. */
+
+/** One card. Everything is a number or short string so the page payload stays small. */
+export type IntelCard = {
+  m: string;
+  s: string;
+  n: string | null;
+  img: string | null;
+  /** entry time, epoch ms (the moment the token first became Multi Intel) */ at: number;
+  /** wallets when it entered (frozen) */ n0: number;
+  /** wallets now */ n1: number;
+  /** entry market cap, frozen */ e: number | null;
+  /** current market cap */ c: number | null;
+  /** peak market cap since entry */ pk: number | null;
+  /** peak time, epoch ms */ pt: number | null;
+  /** liquidity now */ lq: number | null;
+  /** frozen Conf score at entry */ cf: number | null;
+  /** price observed at, epoch ms */ ob: number | null;
+  /** dead: no price, or the pool is drained */ d: boolean;
+  /** entry numbers reconstructed from the nearest stored sample */ ap: boolean;
+  /** has a Conf80 lock */ lk: boolean;
+};
+
+export type IntelLiveRow = { m: string; c: number | null; pk: number | null; pt: number | null; lq: number | null; ob: number | null; n1: number; d: boolean };
+export type IntelLiveResponse = { now: number; rows: IntelLiveRow[] };
+
+export type IntelWalletBuy = { address: string; label: string; at: string | null; sol: number | null; sig: string | null };
+export type IntelEventRow = { count: number; at: string; mcap: number | null; approx: boolean; label: string | null };
+
+export type IntelSnapshot = {
+  conf: number | null;
+  safety: number | null;
+  momentum: number | null;
+  flow: number | null;
+  mcap: number | null;
+  price: number | null;
+  liq: number | null;
+  buys1h: number | null;
+  sells1h: number | null;
+  vol1h: number | null;
+  chg1h: number | null;
+  smart: number | null;
+  kol: number | null;
+  holders: number | null;
+  /** where the numbers came from */ src: "score_history" | "checks" | "current";
+  /** when that sample was taken (ISO) */ sampledAt: string | null;
+  /** seconds between the sample and entry_at (signed: negative = sample was earlier) */ lagSec: number | null;
+  /** the wallets that made it Multi Intel, first two */ wallets: { address: string; label: string; at: string | null }[];
+};
+
+export type IntelDetail = {
+  m: string;
+  entryAt: string;
+  entryCount: number;
+  entryMcap: number | null;
+  source: "live" | "backfill";
+  approx: boolean;
+  approxNote: string | null;
+  snapshot: IntelSnapshot;
+  events: IntelEventRow[];
+  wallets: IntelWalletBuy[];
+  lock: { at: string; entryMcap: number | null; relock: boolean } | null;
+  live: { mcap: number | null; liq: number | null; at: string | null; peakMcap: number | null; peakAt: string | null };
+};

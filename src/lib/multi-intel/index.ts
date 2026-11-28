@@ -23,6 +23,7 @@ import {
   settleSend,
   type NtfyFacts,
 } from "@/lib/alerts/ntfy";
+import { captureIntelEntries, removeIntelFor } from "@/lib/intel/capture";
 
 export const MULTI_INTEL_MIN_WALLETS = 2;
 /** A token stays out of the archive sweep this long after the latest tracked-wallet buy. */
@@ -172,6 +173,7 @@ export async function removeFakeMultiIntel(db: AppDb, reason: string): Promise<{
     )
     DELETE FROM multi_intel m USING gone g WHERE m.mint = g.mint
     RETURNING m.mint`));
+  await removeIntelFor(db, removed.map((r) => r.mint));
   return { alertRowsVoided: voided.length, rowsRemoved: removed.length, removed: removed.map((r) => r.mint) };
 }
 
@@ -327,6 +329,12 @@ export async function flushMultiIntelAlerts(
 export async function runMultiIntelStep(db: AppDb): Promise<{ touched: number; sent: number } | null> {
   try {
     const { touched } = await refreshMultiIntel(db);
+    // Freeze the entry snapshot before any alert goes out. A failure here never blocks the alert.
+    try {
+      await captureIntelEntries(db);
+    } catch (error) {
+      console.warn("[keel] intel capture", error instanceof Error ? error.message.slice(0, 120) : "error");
+    }
     const { sent } = await flushMultiIntelAlerts(db);
     return { touched, sent };
   } catch (error) {
