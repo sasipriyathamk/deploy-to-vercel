@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
 import { asRows } from "@/lib/db/rows";
+import { parseWallets } from "@/lib/multi-intel";
 
 /**
  * One row per Conf80 lock, from data Keel already stores (no provider calls):
@@ -40,6 +41,9 @@ export type LockTableRow = {
   crossedAt: string | null;
   /** When the price was last observed (ISO). */
   priceAt: string | null;
+  /** Multi Intel: distinct tracked wallets that bought (null = fewer than 2), their labels. */
+  multiWallets: number | null;
+  multiLabels: string[];
 };
 
 const num = (v: unknown): number | null => {
@@ -59,11 +63,13 @@ export async function loadLockTable(db: AppDb): Promise<LockTableRow[]> {
       s.keel_state->>'top10_pct' AS top10, s.keel_state->>'rug_insiders' AS insiders, s.keel_state->>'rug_score' AS rug,
       s.keel_state->>'chg_h1' AS chg_h1,
       a.first_qualified_at,
-      (SELECT count(*) FROM smart_wallets w WHERE c.mint = ANY(w.seen_mints)) AS keel_smart
+      (SELECT count(*) FROM smart_wallets w WHERE c.mint = ANY(w.seen_mints)) AS keel_smart,
+      mi.wallet_count AS multi_n, mi.wallets AS multi_wallets
     FROM conf80_locks c
     LEFT JOIN tokens t ON t.mint = c.mint
     LEFT JOIN LATERAL (SELECT fields, keel_state FROM capture_snapshots x WHERE x.mint = c.mint AND x.kind = 'lock' ORDER BY x.id LIMIT 1) s ON true
     LEFT JOIN a_plus_evals a ON a.mint = c.mint
+    LEFT JOIN multi_intel mi ON mi.mint = c.mint AND mi.wallet_count >= 2
     ORDER BY c.locked_at DESC`));
   return rows.map((r) => {
     const snap = num(r.sm_snap) ?? num(r.sm_frozen);
@@ -95,6 +101,8 @@ export async function loadLockTable(db: AppDb): Promise<LockTableRow[]> {
       readyAt: iso(r.ready_at),
       crossedAt: iso(r.mcap_crossed_at),
       priceAt: iso(r.price_at),
+      multiWallets: num(r.multi_n),
+      multiLabels: parseWallets(r.multi_wallets).map((w) => w.label),
     };
   });
 }

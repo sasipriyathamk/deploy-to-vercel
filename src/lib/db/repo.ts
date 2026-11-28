@@ -18,6 +18,7 @@ import { planDiscovery, isQuoteMint } from "@/lib/logic/junk";
 import { blankToNull, httpsUrl } from "@/lib/logic/metadata";
 import { parseSocials, type TokenSocials } from "@/lib/logic/quality";
 import { JOB_PRIORITY_SQL } from "@/lib/logic/queue";
+import { isMultiIntelActive } from "@/lib/multi-intel";
 import { TRADE_RECHECK_DEDUPE_MS } from "@/lib/logic/trade-touch";
 import { venueFromPrograms } from "@/lib/logic/venue";
 
@@ -277,7 +278,8 @@ export async function updateToken(db: AppDb, mint: string, patch: TokenPatch): P
 
 /** "Ready, waiting for $11K" tokens are never aged out while they pass every other Conf80 check. */
 async function keepConf80Waiting(db: AppDb, mint: string, patch: TokenPatch): Promise<TokenPatch> {
-  if (patch.status !== "archived" || patch.archiveReason === "manual" || !(await isConf80Waiting(db, mint))) return patch;
+  if (patch.status !== "archived" || patch.archiveReason === "manual") return patch;
+  if (!(await isConf80Waiting(db, mint)) && !(await isMultiIntelActive(db, mint))) return patch;
   const { status: _s, archiveReason: _r, archivedAt: _a, ...rest } = patch;
   void _s; void _r; void _a;
   return rest;
@@ -529,7 +531,8 @@ export async function claimJobs(db: AppDb, limit: number): Promise<ClaimedJob[]>
   const result = await db.execute(sql`WITH cte AS (
     SELECT id FROM pipeline_jobs
     WHERE status = 'pending' AND run_after <= now()
-    ORDER BY ${sql.raw(JOB_PRIORITY_SQL)}, run_after, id
+    ORDER BY (EXISTS (SELECT 1 FROM multi_intel mi WHERE mi.mint = pipeline_jobs.payload->>'mint' AND mi.wallet_count >= 2)) DESC,
+      ${sql.raw(JOB_PRIORITY_SQL)}, run_after, id
     LIMIT ${limit}
     FOR UPDATE SKIP LOCKED
   )
@@ -953,10 +956,12 @@ export async function watchingFreshness(db: AppDb) {
 /** Conf80-ready tokens first, then stalest watching tokens (gain refresh order). */
 export async function gainRefreshMints(db: AppDb, limit: number): Promise<string[]> {
   // Conf80 "ready, waiting for $11K" tokens first (any status), then the stalest watching tokens.
+  // Multi Intel (2+ tracked wallets bought) first, then Conf80-ready, then the stalest watching tokens.
   const result = await db.execute(sql`SELECT t.mint FROM tokens t
     LEFT JOIN conf80_ready r ON r.mint = t.mint AND r.locked_at IS NULL AND r.passing
-    WHERE t.status = 'watching' OR r.mint IS NOT NULL
-    ORDER BY (r.mint IS NOT NULL) DESC, t.last_checked_at ASC NULLS FIRST, t.score DESC, t.mint ASC
+    LEFT JOIN multi_intel m ON m.mint = t.mint AND m.wallet_count >= 2
+    WHERE t.status = 'watching' OR r.mint IS NOT NULL OR (m.mint IS NOT NULL AND t.status = 'candidate')
+    ORDER BY (m.mint IS NOT NULL) DESC, (r.mint IS NOT NULL) DESC, t.last_checked_at ASC NULLS FIRST, t.score DESC, t.mint ASC
     LIMIT ${limit}`);
   return asRows<{ mint: string }>(result).map((row) => row.mint);
 }

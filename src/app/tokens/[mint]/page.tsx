@@ -106,6 +106,13 @@ export default async function TokenDetail({ params }: { params: Promise<Params> 
                 : `First ready ${new Date(r.ready.readyAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit" })} IST; another Conf80 check is not passing right now. It goes back to waiting (same ready time) as soon as they pass again.`}
             </p>
           ) : null}
+          {r.multi ? (
+            <p className="k-sub k-decision-line">
+              <span className="k-tag good multi">Multi Intel ×{r.multi.wallets}</span>{" "}
+              {r.multi.wallets} of your tracked wallets bought this token: {r.multi.detail.map((w) => `${w.label}${w.firstBuyAt ? ` (${new Date(w.firstBuyAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit" })})` : ""}`).join(", ")} IST.
+              {" "}It became Multi Intel at {new Date(r.multi.reachedAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit" })} IST. Sells are ignored, and it is a priority label only: it does not change the Conf80 or A+ checks.
+            </p>
+          ) : null}
         </div>
         <AppNav current="tokens">
           <a className="k-btn" href={`https://dexscreener.com/solana/${r.mint}`} target="_blank" rel="noreferrer">DexScreener</a>

@@ -31,7 +31,8 @@ import {
 import type { HeliusLike } from "@/lib/logic/parse";
 import { emptySocials, hasStoredSocials, type TokenSocials } from "@/lib/logic/quality";
 import { blankToNull, httpsUrl } from "@/lib/logic/metadata";
-import { asNumber } from "@/lib/db/rows";
+import { asNumber, asRows } from "@/lib/db/rows";
+import { sql } from "drizzle-orm";
 
 export type RateLimitReason = "budget" | "pace" | "http";
 
@@ -555,15 +556,39 @@ export function parseRugReport(body: unknown): RugReport {
   };
 }
 
+/** RugCheck's full-report endpoint hangs in bursts. Past this many timeouts in the window, skip it for a while. */
+export const RUGCHECK_BREAKER_TIMEOUTS = 6;
+export const RUGCHECK_BREAKER_WINDOW_S = 90;
+const RUGCHECK_FULL_TIMEOUT_MS = 6_000;
+const RUGCHECK_SUMMARY_TIMEOUT_MS = 5_000;
+
+async function rugcheckTripped(db: AppDb): Promise<boolean> {
+  try {
+    const rows = asRows<{ n: unknown }>(await db.execute(sql`SELECT count(*) AS n FROM provider_calls
+      WHERE provider = 'rugcheck' AND status = 0 AND created_at > now() - make_interval(secs => ${RUGCHECK_BREAKER_WINDOW_S})`));
+    return (asNumber(rows[0]?.n) ?? 0) >= RUGCHECK_BREAKER_TIMEOUTS;
+  } catch {
+    return false;
+  }
+}
+
 export async function loadRug(db: AppDb, mint: string): Promise<RugReport | null> {
   const hit = await cached<RugReport>(db, `rug:v3:${mint}`, 30 * 60_000);
   if (hit && (hit.topHolderPct != null || hit.normalised != null)) return hit;
+  // During an upstream hang, every timeout burns seconds of the shared queue budget: skip, the next recheck retries.
+  if (await rugcheckTripped(db)) return null;
   let body: unknown = null;
-  const full = await providerFetch(db, "rugcheck", `https://api.rugcheck.xyz/v1/tokens/${mint}/report`);
-  if (full.status === 404) return null;
-  if (full.ok) body = await full.json();
+  let full: Response | null = null;
+  try {
+    full = await providerFetch(db, "rugcheck", `https://api.rugcheck.xyz/v1/tokens/${mint}/report`, { timeoutMs: RUGCHECK_FULL_TIMEOUT_MS });
+  } catch (error) {
+    if (error instanceof RateLimitError) throw error;
+    full = null; // timeout / network error: fall back to the lighter summary endpoint
+  }
+  if (full?.status === 404) return null;
+  if (full?.ok) body = await full.json();
   else {
-    const summary = await providerFetch(db, "rugcheck", `https://api.rugcheck.xyz/v1/tokens/${mint}/report/summary`);
+    const summary = await providerFetch(db, "rugcheck", `https://api.rugcheck.xyz/v1/tokens/${mint}/report/summary`, { timeoutMs: RUGCHECK_SUMMARY_TIMEOUT_MS });
     if (summary.status === 404) return null;
     if (!summary.ok) throw new Error(`RugCheck HTTP ${summary.status}`);
     body = await summary.json();

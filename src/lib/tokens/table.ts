@@ -8,6 +8,7 @@ import { loadLifecycleMap } from "@/lib/lifecycle/sync";
 import { stripMilestones } from "@/lib/logic/lifecycle";
 import { aPlusInputFromSources } from "@/lib/alerts/a-plus";
 import { evaluateAPlusCatalyst } from "@/lib/logic/a-plus-catalyst";
+import { loadMultiMap } from "@/lib/multi-intel";
 import { drawdownFrom, lockOverviewOf, type LockInfo, type LockOverview, type TokenRow, type Conf80Ready } from "@/lib/tokens/view";
 
 export type TokenTable = { rows: TokenRow[]; stats: Omit<Conf80Summary, "rows">; lockOverview: LockOverview; generatedAt: string };
@@ -148,8 +149,9 @@ export async function tokenTable(db: AppDb): Promise<TokenTable> {
   const rows = asRows<Record<string, unknown>>(raw).map((t) =>
     rowFromToken(t, locks.get(String(t.mint)) ?? null, ago.get(String(t.mint)) ?? null),
   ).filter((r) => !exceedsMaxMcap(r.mcapUsd, r.entryMcapUsd, r.lock?.entryMcapUsd));
-  const [life, ready] = await Promise.all([loadLifecycleMap(db, rows.map((r) => r.mint)), readyMap(db)]);
+  const [life, ready, multi] = await Promise.all([loadLifecycleMap(db, rows.map((r) => r.mint)), readyMap(db), loadMultiMap(db)]);
   for (const r of rows) {
+    r.multi = multi.get(r.mint) ?? null;
     const full = life.get(r.mint);
     r.lifecycle = full ? stripMilestones(full) : null;
     r.ready = r.lock ? null : ready.get(r.mint) ?? null;
@@ -171,5 +173,6 @@ export async function tokenFromDb(db: AppDb, mint: string): Promise<{ row: Token
   const life = await loadLifecycleMap(db, [mint]);
   row.lifecycle = life.get(mint) ?? null;
   row.ready = row.lock ? null : (await readyMap(db, mint)).get(mint) ?? null;
+  row.multi = (await loadMultiMap(db, mint)).get(mint) ?? null;
   return { row, raw };
 }

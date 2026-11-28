@@ -62,6 +62,16 @@ export type TokenRow = {
   aPlus?: APlusEvaluation | null;
   /** Conf80 "ready, waiting for $11K": passes every other lock check; locks once MC >= $11K. */
   ready?: Conf80Ready | null;
+  /** Multi Intel: 2+ distinct tracked wallets bought this token (sells ignored). Label + priority only, not a gate. */
+  multi?: MultiIntelView | null;
+};
+
+export type MultiIntelView = {
+  wallets: number;
+  labels: string[];
+  detail: { label: string; firstBuyAt: string | null }[];
+  reachedAt: string;
+  lastBuyAt: string | null;
 };
 
 export type Conf80Ready = { readyAt: string; reason: string; mcapUsd: number | null; passing: boolean };
@@ -196,6 +206,8 @@ export type Filters = {
   stage?: StageFilter;
   /** Show only tokens that currently qualify as A+ Catalyst. */
   aPlusOnly?: boolean;
+  /** Multi Intel only: minimum distinct tracked wallets (2, 3, 4). null/undefined = off. */
+  multiMin?: number | null;
 };
 
 export type ArchetypeFilter = "all" | "fresh" | "young" | "revival" | "unknown";
@@ -256,19 +268,20 @@ export function filterRows(rows: TokenRow[], f: Filters): TokenRow[] {
     if (f.archetype && f.archetype !== "all" && (r.lifecycle?.archetype ?? "unknown") !== f.archetype) return false;
     if (f.stage && f.stage !== "all" && (r.lifecycle?.lifecycleStage ?? "watching") !== f.stage) return false;
     if (f.aPlusOnly && !r.aPlus?.qualified) return false;
+    if (f.multiMin != null && (r.multi?.wallets ?? 0) < f.multiMin) return false;
     return true;
   });
 }
 
 export type SortKey =
   | "confidence" | "confDelta" | "mcap" | "entryMcap" | "price" | "liq" | "holders" | "age"
-  | "safety" | "momentum" | "flow" | "gain" | "peak" | "drawdown" | "lockGain" | "lockPeak" | "lockedAt";
+  | "safety" | "momentum" | "flow" | "gain" | "peak" | "drawdown" | "lockGain" | "lockPeak" | "lockedAt" | "multi";
 
 export const SORT_LABEL: Record<SortKey, string> = {
   confidence: "Confidence", confDelta: "Conf change", mcap: "MC now", entryMcap: "MC at entry", price: "Price",
   liq: "Liquidity", holders: "Holders", age: "Age (newest)", safety: "Safety", momentum: "Momentum", flow: "Flow",
   gain: "Gain now", peak: "Peak gain", drawdown: "Drawdown", lockGain: "Gain since lock", lockPeak: "Peak since lock",
-  lockedAt: "Lock time",
+  lockedAt: "Lock time", multi: "Multi Intel wallets",
 };
 
 const ts = (v: string | null | undefined) => (v ? Date.parse(v) : null);
@@ -290,6 +303,7 @@ const GET: Record<SortKey, (r: TokenRow) => number | null> = {
   lockGain: (r) => r.lock?.gainPct ?? null,
   lockPeak: (r) => r.lock?.peakGainPct ?? null,
   lockedAt: (r) => ts(r.lock?.lockedAt),
+  multi: (r) => r.multi?.wallets ?? null,
 };
 
 /** Nulls always sort last; ties fall back to confidence desc then mint for a stable order. */

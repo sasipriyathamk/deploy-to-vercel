@@ -209,6 +209,8 @@ const COLS: { key: SortKey | null; label: string; title?: string }[] = [
 ];
 
 
+const MULTI_MINS = [2, 3, 4];
+
 const STATUS_OPTS: { key: StatusFilter; label: string }[] = [
   { key: "all", label: "All status" },
   { key: "watching", label: "Watching" },
@@ -229,10 +231,12 @@ type FilterState = {
   archetype: ArchetypeFilter;
   stage: StageFilter;
   aPlusOnly: boolean;
+  /** Multi Intel only, min distinct tracked wallets (null = off). */
+  multiMin: number | null;
 };
 
 function defaultFilterState(): FilterState {
-  return { query: "", conf: { min: "", max: "" }, mc: { min: "", max: "" }, dd: { min: "", max: "" }, labels: { locked: "only" }, band: null, status: "all", sort: { key: "confidence", dir: "desc" }, lockMc: "all", archetype: "all", stage: "all", aPlusOnly: false };
+  return { query: "", conf: { min: "", max: "" }, mc: { min: "", max: "" }, dd: { min: "", max: "" }, labels: { locked: "only" }, band: null, status: "all", sort: { key: "confidence", dir: "desc" }, lockMc: "all", archetype: "all", stage: "all", aPlusOnly: false, multiMin: null };
 }
 
 function readFilterState(): FilterState {
@@ -258,6 +262,8 @@ function readFilterState(): FilterState {
   const stage = p.get("stage");
   if (stage && STAGE_FILTERS.some((s) => s.key === stage)) d.stage = stage as StageFilter;
   d.aPlusOnly = p.get("aplus") === "1";
+  const multi = Number(p.get("multi"));
+  if (MULTI_MINS.includes(multi)) d.multiMin = multi;
   const onlyRaw = p.get("only");
   const hideRaw = p.get("hide");
   const view = p.get("view");
@@ -292,6 +298,7 @@ function writeFilterUrl(s: FilterState) {
   if (s.archetype !== "all") p.set("arch", s.archetype);
   if (s.stage !== "all") p.set("stage", s.stage);
   if (s.aPlusOnly) p.set("aplus", "1");
+  if (s.multiMin != null) p.set("multi", String(s.multiMin));
   const only = (Object.keys(s.labels) as LabelKey[]).filter((k) => s.labels[k] === "only");
   const hide = (Object.keys(s.labels) as LabelKey[]).filter((k) => s.labels[k] === "hide");
   if (only.length) p.set("only", only.join(","));
@@ -317,6 +324,7 @@ function filterKey(f: Filters): string {
     archetype: f.archetype ?? "all",
     stage: f.stage ?? "all",
     aPlusOnly: f.aPlusOnly === true,
+    multiMin: f.multiMin ?? null,
   });
 }
 
@@ -333,6 +341,7 @@ function Content({ d }: { d: TableData }) {
   const [archetype, setArchetype] = useState<ArchetypeFilter>("all");
   const [stage, setStage] = useState<StageFilter>("all");
   const [aPlusOnly, setAPlusOnly] = useState(false);
+  const [multiMin, setMultiMin] = useState<number | null>(null);
   const [open, setOpen] = useState(false);
   const [ready, setReady] = useState(false);
 
@@ -350,6 +359,7 @@ function Content({ d }: { d: TableData }) {
     setArchetype(s.archetype);
     setStage(s.stage);
     setAPlusOnly(s.aPlusOnly);
+    setMultiMin(s.multiMin);
     setReady(true);
   }, []);
 
@@ -367,6 +377,7 @@ function Content({ d }: { d: TableData }) {
     archetype,
     stage,
     aPlusOnly,
+    multiMin,
   };
   const key = filterKey(filters);
   const rows = useMemo(() => sortRows(filterRows(d.rows, JSON.parse(key) as Filters), sort.key, sort.dir), [d.rows, key, sort]);
@@ -377,8 +388,8 @@ function Content({ d }: { d: TableData }) {
   const active = key !== filterKey(DEFAULT_FILTERS);
   useEffect(() => {
     if (!ready) return;
-    writeFilterUrl({ query, conf, mc, dd, labels, band, status, sort, lockMc, archetype, stage, aPlusOnly });
-  }, [ready, query, conf, mc, dd, labels, band, status, sort, lockMc, archetype, stage, aPlusOnly]);
+    writeFilterUrl({ query, conf, mc, dd, labels, band, status, sort, lockMc, archetype, stage, aPlusOnly, multiMin });
+  }, [ready, query, conf, mc, dd, labels, band, status, sort, lockMc, archetype, stage, aPlusOnly, multiMin]);
 
 
   const cycle = (k: LabelKey) => {
@@ -386,7 +397,12 @@ function Content({ d }: { d: TableData }) {
     const order: (undefined | "only" | "hide")[] = good ? [undefined, "only", "hide"] : [undefined, "hide", "only"];
     setLabels((s) => ({ ...s, [k]: order[(order.indexOf(s[k]) + 1) % 3] }));
   };
-  const reset = () => { setQuery(""); setConf({ min: "", max: "" }); setMc({ min: "", max: "" }); setDd({ min: "", max: "" }); setLabels({ locked: "only" }); setBand(null); setStatus("all"); setLockMc("all"); setArchetype("all"); setStage("all"); setAPlusOnly(false); };
+  const reset = () => { setQuery(""); setConf({ min: "", max: "" }); setMc({ min: "", max: "" }); setDd({ min: "", max: "" }); setLabels({ locked: "only" }); setBand(null); setStatus("all"); setLockMc("all"); setArchetype("all"); setStage("all"); setAPlusOnly(false); setMultiMin(null); };
+  // Multi Intel tokens are often not locked: turning the filter on switches to the all-tokens view (the view buttons still override).
+  const pickMulti = (n: number | null) => {
+    setMultiMin(n);
+    if (n != null) setLabels((cur) => { const next = { ...cur }; delete next.locked; return next; });
+  };
   const clickSort = (k: SortKey) => setSort((s) => (s.key === k ? { key: k, dir: s.dir === "desc" ? "asc" : "desc" } : { key: k, dir: "desc" }));
   const s = d.stats;
   const lockedView = labels.locked === "only";
@@ -401,6 +417,7 @@ function Content({ d }: { d: TableData }) {
     return inBand.filter((r) => r.aPlus?.qualified).length;
   }, [lockedRows, lockMc]);
   const allLocked = lockedRows.length;
+  const multiRows = useMemo(() => d.rows.filter((r) => r.multi).sort((a, b) => (b.multi?.wallets ?? 0) - (a.multi?.wallets ?? 0) || Date.parse(b.multi?.lastBuyAt ?? "") - Date.parse(a.multi?.lastBuyAt ?? "")), [d.rows]);
   const readyRows = useMemo(() => d.rows.filter((r) => !r.lock && r.ready?.passing).sort((a, b) => (b.ready?.mcapUsd ?? 0) - (a.ready?.mcapUsd ?? 0)), [d.rows]);
   const bandLabel = LOCK_MC_BANDS.find((b) => b.key === lockMc)?.label ?? "All";
 
@@ -432,6 +449,26 @@ function Content({ d }: { d: TableData }) {
             All tokens ({d.rows.length})
           </button>
         </div>
+        <div className="k-frow k-multi-row" role="group" aria-label="Multi Intel filter">
+          <button type="button" className={`k-chip k-multi ${multiMin != null ? "only" : ""}`} aria-pressed={multiMin != null} onClick={() => pickMulti(multiMin != null ? null : 2)}
+            title="Tokens that 2+ of your tracked wallets bought (sells ignored)">
+            🧠 Multi Intel only ({multiRows.length})
+          </button>
+          {MULTI_MINS.map((n) => (
+            <button key={n} type="button" className={`k-chip ${multiMin === n ? "only" : ""}`} aria-pressed={multiMin === n} onClick={() => pickMulti(multiMin === n ? null : n)} title={`${n} or more distinct tracked wallets bought`}>
+              {n}+ wallets
+            </button>
+          ))}
+        </div>
+        {multiRows.length ? (
+          <p className="k-sub k-multi-strip">
+            <b>Multi Intel</b> ({multiRows.length}):{" "}
+            {multiRows.slice(0, 12).map((r, n) => (
+              <span key={r.mint}>{n ? " · " : ""}<a className="k-link" href={`/tokens/${r.mint}`} title={r.multi?.labels.join(", ")}>{r.symbol ?? r.mint.slice(0, 4)}</a> ×{r.multi?.wallets}</span>
+            ))}
+            {multiRows.length > 12 ? <span className="k-dim"> · +{multiRows.length - 12} more</span> : null}
+          </p>
+        ) : null}
         {readyRows.length ? (
           <p className="k-sub k-ready-strip">
             Ready, waiting for $11K ({readyRows.length}):{" "}
@@ -502,7 +539,7 @@ function Content({ d }: { d: TableData }) {
           </div>
         </div>
         <div className="k-frow k-meta">
-          <span className="k-dim">Showing {rows.length} of {d.rows.length}{lockedView ? " · Conf80 locked" : " · all tokens"}{aPlusOnly ? " · A+ Only" : ""}{lockMc !== "all" ? ` · ${bandLabel}` : ""}{confR.min == null && confR.max == null ? "" : ` · conf now ${confR.min ?? "0"}–${confR.max ?? "∞"}`}{status !== "all" ? ` · ${status}` : ""}{band ? ` · ${MCAP_BANDS.find((b) => b.key === band)?.label}` : ""}{archetype !== "all" ? ` · ${ARCHETYPE_FILTERS.find((a) => a.key === archetype)?.label}` : ""}{stage !== "all" ? ` · ${STAGE_FILTERS.find((s) => s.key === stage)?.label}` : ""} · max MC $50M</span>
+          <span className="k-dim">Showing {rows.length} of {d.rows.length}{lockedView ? " · Conf80 locked" : " · all tokens"}{aPlusOnly ? " · A+ Only" : ""}{multiMin != null ? ` · Multi Intel ${multiMin}+ wallets` : ""}{lockMc !== "all" ? ` · ${bandLabel}` : ""}{confR.min == null && confR.max == null ? "" : ` · conf now ${confR.min ?? "0"}–${confR.max ?? "∞"}`}{status !== "all" ? ` · ${status}` : ""}{band ? ` · ${MCAP_BANDS.find((b) => b.key === band)?.label}` : ""}{archetype !== "all" ? ` · ${ARCHETYPE_FILTERS.find((a) => a.key === archetype)?.label}` : ""}{stage !== "all" ? ` · ${STAGE_FILTERS.find((s) => s.key === stage)?.label}` : ""} · max MC $50M</span>
           <div className="k-frow-r">
             <label className="k-sort k-only-m">
               <select value={sort.key} onChange={(e) => setSort({ key: e.target.value as SortKey, dir: "desc" })} aria-label="Sort by">
@@ -772,6 +809,7 @@ function Tags({ r, hideLock }: { r: TokenRow; hideLock?: boolean }) {
   if (r.lock && !hideLock) tags.unshift({ label: "Conf80", tone: "good" });
   if (!r.lock && r.ready?.passing) tags.unshift({ label: "Ready, waiting for $11K", tone: "warn" });
   if (r.aPlus?.qualified) tags.unshift({ label: "A+ Catalyst", tone: "good" });
+  if (r.multi) tags.unshift({ label: `Multi Intel ×${r.multi.wallets}`, tone: "good" });
   if (!tags.length) return null;
   return (
     <div className="k-tags">
@@ -782,7 +820,7 @@ function Tags({ r, hideLock }: { r: TokenRow; hideLock?: boolean }) {
             {t.label}
           </button>
         ) : (
-          <span key={t.label} className={`k-tag ${t.tone}${t.label === "A+ Catalyst" ? " aplus" : ""}`}>{t.label}</span>
+          <span key={t.label} className={`k-tag ${t.tone}${t.label === "A+ Catalyst" ? " aplus" : ""}${t.label.startsWith("Multi Intel") ? " multi" : ""}`} title={t.label.startsWith("Multi Intel") ? `Bought by ${r.multi?.labels.join(", ")}` : undefined}>{t.label}</span>
         );
       })}
     </div>

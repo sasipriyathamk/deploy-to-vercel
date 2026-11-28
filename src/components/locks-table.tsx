@@ -40,6 +40,7 @@ const COLS: Col[] = [
   { key: "drawdown", label: "Drawdown", title: "Current MC below the peak MC", render: (r) => (r.drawdown == null ? "—" : r.drawdown < 0.05 ? "at peak" : <span className="neg">−{r.drawdown.toFixed(0)}%</span>) },
   { key: "smart", label: "Smart money", title: "GMGN smart-degen holders at lock (* = current value, not captured at lock)", render: (r) => (r.smart == null ? "—" : <b>{r.smart}{r.smSource === "now" ? "*" : ""}</b>) },
   { key: "keelSmart", label: "Keel SW", title: "Keel smart_wallets list entries that have seen this token", render: (r) => r.keelSmart },
+  { key: "multiWallets", label: "Multi Intel", title: "Distinct tracked wallets that bought this token (sells ignored). Hover for names.", render: (r) => (r.multiWallets ? <span className="k-tag good multi" title={r.multiLabels.join(", ")}>Multi Intel ×{r.multiWallets}</span> : "—") },
   { key: "aPlusAt", label: "A+", render: (r) => (r.aPlus ? <span className="k-tag aplus" title={ist(r.aPlusAt)}>A+ {ist(r.aPlusAt)}</span> : "no") },
   { key: "lockConfidence", label: "Conf at lock", render: (r) => r.lockConfidence ?? "—" },
   { key: "top10", label: "Top-10", render: (r) => pct(r.top10, false) },
@@ -94,6 +95,9 @@ export function LocksLive({ rows }: { rows: LockTableRow[] }) {
       drawdown: drawdownFrom(curMcap, peakMcap),
     };
   }), [rows, live.rows]);
+  const [multiMin, setMultiMin] = useState<number | null>(null);
+  const shown = useMemo(() => (multiMin == null ? merged : merged.filter((r) => (r.multiWallets ?? 0) >= multiMin)), [merged, multiMin]);
+  const multiCount = useMemo(() => merged.filter((r) => (r.multiWallets ?? 0) >= 2).length, [merged]);
   const newest = merged.reduce((m, r) => Math.max(m, r.priceAt ? new Date(r.priceAt).getTime() : 0), 0) || null;
   return (
     <>
@@ -104,7 +108,19 @@ export function LocksLive({ rows }: { rows: LockTableRow[] }) {
         <Buckets title="Smart money" stats={bucketStats(merged, SM_BUCKETS_ASKED)} />
         <Buckets title="Smart money (wider)" stats={bucketStats(merged, SM_BUCKETS_WIDE)} />
       </section>
-      <LocksTable rows={merged} now={live.now} />
+      <div className="k-frow k-multi-row" role="group" aria-label="Multi Intel filter">
+        <button type="button" className={`k-chip k-multi ${multiMin != null ? "only" : ""}`} aria-pressed={multiMin != null} onClick={() => setMultiMin(multiMin != null ? null : 2)}
+          title="Locks that 2+ of your tracked wallets bought (sells ignored)">
+          🧠 Multi Intel only ({multiCount})
+        </button>
+        {[2, 3, 4].map((n) => (
+          <button key={n} type="button" className={`k-chip ${multiMin === n ? "only" : ""}`} aria-pressed={multiMin === n} onClick={() => setMultiMin(multiMin === n ? null : n)}>
+            {n}+ wallets
+          </button>
+        ))}
+        {multiMin != null ? <span className="k-dim">Showing {shown.length} of {merged.length} locks</span> : null}
+      </div>
+      <LocksTable rows={shown} now={live.now} />
     </>
   );
 }
@@ -118,7 +134,7 @@ function LocksTable({ rows, now }: { rows: Row[]; now: number }) {
     return c * sort.dir;
   }), [rows, sort]);
   const click = (key: Key) => setSort((s) => (s.key === key ? { key, dir: (s.dir === 1 ? -1 : 1) as 1 | -1 } : { key, dir: -1 }));
-  if (!rows.length) return <div className="k-empty">No Conf80 locks yet.</div>;
+  if (!rows.length) return <div className="k-empty">No Conf80 locks match.</div>;
   return (
     <div className="k-locks-wrap">
       <table className="k-cap-table k-locks-table">

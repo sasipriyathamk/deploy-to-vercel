@@ -385,3 +385,7 @@ body { margin: 0; -webkit-font-smoothing: antialiased; }
 .k-copy { background: none; border: 0; padding: 0; cursor: pointer; font: inherit; }
 .k-ready-strip { margin: 6px 0; }
 .k-locks-wrap { overflow-x: auto; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+.k-tag.multi { background: #e3ebfb; color: #1f4fb0; font-weight: 700; }
+.k-multi-row { gap: 6px; flex-wrap: wrap; margin: 6px 0; }
+.k-chip.k-multi { font-weight: 600; }
+.k-multi-strip { margin: 6px 0; }

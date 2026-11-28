@@ -1,6 +1,7 @@
 import { runLiveStep, type LiveRun } from "@/lib/live/step";
 import { flushAlerts } from "@/lib/alerts/telegram";
 import { flushNtfyAlerts } from "@/lib/alerts/ntfy";
+import { multiIntelMints, runMultiIntelStep } from "@/lib/multi-intel";
 import { runAPlusStep } from "@/lib/alerts/a-plus";
 import { runShadowVerdictBatch } from "@/lib/ai/run";
 import type { AppDb } from "@/lib/db/index";
@@ -1101,6 +1102,7 @@ export async function runCron(db: AppDb, route: CronRoute) {
     if (route === "recheck") {
       const queue = await runRecheck(db, started);
       queue.heldLease = true;
+      const multi = await runMultiIntelStep(db);
       const live = await liveStep(db, started);
       const conf80 = await runConf80Step(db);
       let lifecycle: { synced: number } | null = null;
@@ -1112,7 +1114,7 @@ export async function runCron(db: AppDb, route: CronRoute) {
       }
       const ntfy = await flushNtfyAlerts(db);
       const aplus = await runAPlusStep(db);
-      return { route, heldLease: true, polled: null, prices, live, queue, conf80, lifecycle, ntfy, aplus };
+      return { route, heldLease: true, polled: null, prices, multi, live, queue, conf80, lifecycle, ntfy, aplus };
     }
     // Poll is capped at 20s so a backfill can't starve the steps below.
     const polled = route === "poll" ? await pollWallets(db, WALLET_POLL_LIMIT, { deadline: started + POLL_WALLET_BUDGET_MS }) : null;
@@ -1121,6 +1123,8 @@ export async function runCron(db: AppDb, route: CronRoute) {
     const gmgn = route === "poll" ? await runGmgnStep(db, Math.max(started + 36_000, Date.now() + 14_000)) : null;
     const queue = await drainQueue(db, started);
     queue.heldLease = true;
+    // Multi Intel: buys were just parsed by the queue drain, so recount and alert now (one SQL + at most a few pushes).
+    const multi = route === "poll" || route === "gains" ? await runMultiIntelStep(db) : null;
     // Live prices + OHLCV peaks for locked/watching tokens (free APIs only, never throws).
     const live = await liveStep(db, started);
     // Additive: lock/refresh Conf 80+ stats from tokens already in the DB. Never throws.
@@ -1136,7 +1140,7 @@ export async function runCron(db: AppDb, route: CronRoute) {
     }
     const ntfy = await flushNtfyAlerts(db);
     const aplus = await runAPlusStep(db);
-    return { route, heldLease: true, prices, live, polled, queue, gmgn, conf80, lifecycle, ntfy, aplus };
+    return { route, heldLease: true, prices, multi, live, polled, queue, gmgn, conf80, lifecycle, ntfy, aplus };
   } finally {
     await releaseDrainLease(db, holder);
     await markPipelineRun(db, route, "finish");
@@ -1165,7 +1169,9 @@ async function refreshPricesFirst(db: AppDb, route: CronRoute, started: number):
     }
     // Poll/recheck: Conf80 "ready, waiting for $11K" tokens every tick (one batched Dex call per 30),
     // so the lock fires on the first tick their MC crosses the minimum.
-    const mints = await conf80ReadyMints(db);
+    // Multi Intel tokens (2+ tracked wallets bought) ride the same priority refresh, first.
+    const multi = await multiIntelMints(db, 30);
+    const mints = [...new Set([...multi, ...(await conf80ReadyMints(db))])].slice(0, 60);
     if (!mints.length) return { updated: 0, ready: 0 };
     const r = await refreshGains(db, { mints, deadline: Date.now() + 12_000, reserveMs: 4_000 });
     return { updated: r.updated, ready: mints.length };
