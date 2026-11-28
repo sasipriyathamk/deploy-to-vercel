@@ -277,6 +277,13 @@ function readFilterState(): FilterState {
   for (const k of (hideRaw ?? "").split(",")) {
     if ((LABEL_KEYS as readonly string[]).includes(k)) d.labels[k as LabelKey] = "hide";
   }
+  // A saved Multi Intel URL should actually show those tokens (same as tapping the chip).
+  if (d.multiMin != null) {
+    delete d.labels.locked;
+    d.lockMc = "all";
+    d.band = null;
+    d.aPlusOnly = false;
+  }
   return d;
 }
 
