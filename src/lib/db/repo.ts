@@ -988,6 +988,8 @@ export async function reviveCandidates(db: AppDb, limit: number): Promise<string
   const result = await db.execute(sql`SELECT mint FROM tokens
     WHERE status = 'archived'
       AND (archived_at IS NULL OR archived_at > now() - interval '14 days')
+      AND (archive_reason IS DISTINCT FROM 'transfer_only'
+        OR EXISTS (SELECT 1 FROM raw_events r WHERE r.mint = tokens.mint AND r.side = 'buy' AND NOT COALESCE(r.err, false)))
     ORDER BY last_checked_at ASC NULLS FIRST
     LIMIT ${limit}`);
   return asRows<{ mint: string }>(result).map((row) => row.mint);

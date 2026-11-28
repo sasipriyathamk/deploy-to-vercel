@@ -4,6 +4,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { reviveCandidates } from "@/lib/db/repo";
 import { applyMigrations } from "@/lib/db/migrate";
 import * as schema from "@/lib/db/schema";
 import { asRows } from "@/lib/db/rows";
@@ -338,5 +339,15 @@ describe("migration 0032 cleanup", () => {
     expect(await st(real)).toMatchObject({ status: "watching", td: false });
     expect(await st(mi)).toMatchObject({ status: "watching", td: true });
     expect(asRows<{ n: number }>(await db.execute(sql`SELECT count(*)::int AS n FROM tokens`))[0]!.n).toBe(4);
+  });
+  it("market volume does not revive a transfer-only archive; a real buy makes it eligible again", async () => {
+    const X = "X".repeat(40) + "pump";
+    await db.execute(sql`INSERT INTO tokens (mint, symbol, status, score, archive_reason, archived_at, transfer_discovered) VALUES (${X}, 'XXX', 'archived', 50, 'transfer_only', now(), true)`);
+    expect(await reviveCandidates(db, 50)).not.toContain(X);
+    await db.execute(sql`INSERT INTO raw_events (signature, wallet, mint, side, err, block_time, ingested_at, programs) VALUES ('sx1', 'WW', ${X}, 'buy', false, now(), now(), '{}'::text[])`);
+    expect(await reviveCandidates(db, 50)).toContain(X);
+    const normal = "Y".repeat(40) + "pump";
+    await db.execute(sql`INSERT INTO tokens (mint, symbol, status, score, archive_reason, archived_at) VALUES (${normal}, 'YYY', 'archived', 50, 'stale', now())`);
+    expect(await reviveCandidates(db, 50)).toContain(normal);
   });
 });
