@@ -9,6 +9,8 @@ import { CAP_TIER_LABEL, SCORE_FACTORS, type CapTier, type ScoreBreakdown } from
 import { A_PLUS_PATH_LABEL, A_PLUS_REASON_LABEL } from "@/lib/logic/a-plus-catalyst";
 import { tokenFromDb } from "@/lib/tokens/table";
 import { DataCapture } from "@/components/data-capture";
+import { LiveStrip } from "@/components/live-strip";
+import { readLive } from "@/lib/live/read";
 import { loadCaptureView } from "@/lib/capture/read";
 
 export const dynamic = "force-dynamic";
@@ -80,10 +82,11 @@ export default async function TokenDetail({ params }: { params: Promise<Params> 
   }
   const r = found.row;
   const lockMc = r.lock?.entryMcapUsd ?? null;
-  const peak = life?.peakMc ?? null;
+  const peak = Math.max(life?.peakMc ?? 0, r.peakMcapUsd ?? 0) || null;
   const peakX = lockMc && peak && lockMc > 0 ? peak / lockMc : null;
   const kind = (k: string) => k === "first_seen" ? "First seen" : k === "conf80_lock" ? "Conf80 lock" : k === "new_peak" ? "New peak" : k === "dip" ? "Dip" : k === "recovery" ? "Recovery" : k === "dead" ? "Ended / dead" : k;
   const capture = await loadCaptureView(db, mint);
+  const liveInitial = (await readLive(db, "token", mint))[0] ?? null;
   const breakdown = parseBreakdown(found.raw);
   const liveScore = typeof found.raw.score === "number" ? found.raw.score : breakdown?.total;
 
@@ -111,6 +114,8 @@ export default async function TokenDetail({ params }: { params: Promise<Params> 
           <a className="k-btn" href={`https://gmgn.ai/sol/token/${r.mint}`} target="_blank" rel="noreferrer">GMGN</a>
         </AppNav>
       </header>
+
+      <LiveStrip mint={r.mint} initial={liveInitial} />
 
       <section className="k-life-panel">
         <div className="k-token" style={{ marginBottom: 8 }}>

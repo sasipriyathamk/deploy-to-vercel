@@ -1,4 +1,6 @@
 "use client";
+import { overlayRows, agoShort } from "@/lib/live/overlay";
+import { useLive } from "@/components/use-live";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, Copy, ExternalLink, RefreshCw, Search, X } from "lucide-react";
 import { compactUsd, fmtAge, fmtTime, shortAddress, signedPct } from "@/lib/format";
@@ -51,13 +53,16 @@ export function TokenTable() {
     }, REFRESH_MS);
     return () => clearInterval(id);
   }, [load]);
+  const live = useLive("board", 30_000);
+  const shown = useMemo(() => (data ? { ...data, rows: overlayRows(data.rows, live.rows) } : null), [data, live.rows]);
+  const newestPrice = shown ? shown.rows.reduce((m, r) => Math.max(m, r.priceAt ?? 0), 0) || null : null;
   return (
     <div className="k-page">
       <header className="k-head">
         <div>
           <div className="k-brand">Keel</div>
           <h1>Tracked tokens</h1>
-          <p className="k-sub">Conf80 locks the first time confidence goes above 80. Read-only, no trades.</p>
+          <p className="k-sub">Conf80 locks the first time confidence goes above 80. Read-only, no trades. Prices live · newest {agoShort(newestPrice, live.now)}.</p>
         </div>
         <AppNav current="tokens">
         <button className="k-btn" disabled={loading} onClick={() => void load()} aria-label="Refresh">
@@ -69,7 +74,7 @@ export function TokenTable() {
       <WalletHost>
         <Lookup />
         {error && <div className="k-note" role="alert">Couldn’t load tokens.{data ? " Showing the last data received." : ""}</div>}
-        {data ? <Content d={data} /> : <div className="k-empty">{error ? "Data unavailable" : "Loading…"}</div>}
+        {shown ? <Content d={shown} /> : <div className="k-empty">{error ? "Data unavailable" : "Loading…"}</div>}
       </WalletHost>
     </div>
   );
@@ -623,7 +628,7 @@ function peakMult(entry: number | null, peak: number | null): string {
 
 function McStrip({ r }: { r: TokenRow }) {
   const entry = r.lock?.entryMcapUsd ?? r.entryMcapUsd;
-  const peak = r.lifecycle?.peakMc ?? (entry != null && r.lock?.peakGainPct != null ? entry * (1 + r.lock.peakGainPct / 100) : null);
+  const peak = (Math.max(r.lifecycle?.peakMc ?? 0, r.peakMcapUsd ?? 0) || null) ?? (entry != null && r.lock?.peakGainPct != null ? entry * (1 + r.lock.peakGainPct / 100) : null);
   const now = r.mcapUsd;
   const nowPct = r.lock?.gainPct ?? r.gainPct;
   return (

@@ -92,6 +92,8 @@ export function rowFromToken(t: Record<string, unknown>, lock: Conf80Row | null,
     gainPct: num(t.gain_pct),
     peakGainPct: num(t.ath_gain_pct),
     drawdownPct: drawdownFrom(mcap, peakMcap),
+    peakMcapUsd: peakMcap,
+    priceAt: t.price_at || t.last_checked_at ? Math.max(t.price_at ? new Date(t.price_at as string).getTime() : 0, t.last_checked_at ? new Date(t.last_checked_at as string).getTime() : 0) : null,
     late,
     conviction,
     launchpad: (g?.launchpad as string | null | undefined) ?? launchpadFromMint(mint),
@@ -108,7 +110,7 @@ export const TOKEN_COLUMNS = `t.mint, t.symbol, t.name, t.image_url, t.status, t
   t.last_liq_usd, t.last_vol_h1, t.last_vol_m5, t.last_buys_m5, t.pair_count, t.t5_vol_m5, t.first_seen_price_usd,
   t.first_alert_mcap_usd, t.entry_mcap_usd, t.confidence, t.confidence_reasons, t.gain_pct, t.ath_gain_pct, t.ath_mcap_usd,
   t.promotion_hits, t.source_label, t.last_vol_h24, t.last_buys_h1, t.last_sells_h1, t.last_sells_m5,
-  t.sniper_buy_sol, t.sniper_still_holding, t.sniper_wallet, t.ath_at,
+  t.sniper_buy_sol, t.sniper_still_holding, t.sniper_wallet, t.ath_at, t.price_at, t.last_checked_at,
   t.pair_created_at, t.last_price_change_h1, t.top10_pct, t.gmgn - 'src' - 'at' AS gmgn`;
 
 /** Confidence reading closest to 1h ago (within 24h), per mint. */

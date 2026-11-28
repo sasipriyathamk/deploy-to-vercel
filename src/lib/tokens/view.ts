@@ -45,6 +45,9 @@ export type TokenRow = {
   peakGainPct: number | null;
   /** Percent below peak MC, 0 = at peak. Always >= 0. */
   drawdownPct: number | null;
+  /** Peak MC since entry (OHLCV high based), and when the price was last observed (epoch ms). */
+  peakMcapUsd?: number | null;
+  priceAt?: number | null;
   late: boolean;
   conviction: boolean;
   launchpad: string | null;

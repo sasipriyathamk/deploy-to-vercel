@@ -18,7 +18,7 @@ function median(values: number[]): number | null {
   return sorted.length % 2 === 1 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
 }
 
-const GAIN_SQL = `CASE
+export const GAIN_SQL = `CASE
   WHEN c.entry_price_usd IS NOT NULL AND c.entry_price_usd > 0 AND t.last_price_usd IS NOT NULL
     THEN (t.last_price_usd / c.entry_price_usd - 1) * 100
   WHEN c.entry_mcap_usd IS NOT NULL AND c.entry_mcap_usd > 0 AND t.last_mcap_usd IS NOT NULL
@@ -26,7 +26,7 @@ const GAIN_SQL = `CASE
   ELSE c.gain_pct
 END`;
 
-const PEAK_GAIN_SQL = `CASE
+export const PEAK_GAIN_SQL = `CASE
   WHEN c.entry_price_usd IS NOT NULL AND c.entry_price_usd > 0 AND COALESCE(
     CASE WHEN t.last_price_usd IS NOT NULL AND (c.peak_price_usd IS NULL OR t.last_price_usd > c.peak_price_usd) THEN t.last_price_usd ELSE c.peak_price_usd END,
     t.last_price_usd
@@ -192,6 +192,46 @@ export async function syncConf80(db: AppDb): Promise<{ locked: number; updated: 
     `)),
   );
   return { locked: inserted.length, updated: num(updated[0]?.n) ?? 0, ready: ready.length };
+}
+
+const MINT_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+
+/**
+ * Re-derive the current price/MC/gain and the peak gain for specific locks from tokens (no provider calls).
+ * The peak price/MC only ever rise (also when OHLCV raised them first). Same expressions as syncConf80.
+ */
+export async function refreshLockStats(db: AppDb, mints: string[]): Promise<number> {
+  const safe = [...new Set(mints)].filter((m) => MINT_RE.test(m));
+  if (!safe.length) return 0;
+  const list = safe.map((m) => `'${m}'`).join(",");
+  const rows = asRows<{ n: unknown }>(await db.execute(sql.raw(`
+    WITH upd AS (
+      UPDATE conf80_locks c SET
+        cur_price_usd = COALESCE(t.last_price_usd, c.cur_price_usd),
+        cur_mcap_usd = COALESCE(t.last_mcap_usd, c.cur_mcap_usd),
+        gain_pct = ${GAIN_SQL},
+        peak_price_usd = CASE
+          WHEN t.last_price_usd IS NOT NULL AND (c.peak_price_usd IS NULL OR t.last_price_usd > c.peak_price_usd) THEN t.last_price_usd
+          ELSE c.peak_price_usd
+        END,
+        peak_mcap_usd = CASE
+          WHEN t.last_mcap_usd IS NOT NULL AND (c.peak_mcap_usd IS NULL OR t.last_mcap_usd > c.peak_mcap_usd) THEN t.last_mcap_usd
+          ELSE c.peak_mcap_usd
+        END,
+        peak_gain_pct = ${PEAK_GAIN_SQL},
+        peak_at = CASE
+          WHEN (t.last_price_usd IS NOT NULL AND (c.peak_price_usd IS NULL OR t.last_price_usd > c.peak_price_usd))
+            OR (t.last_mcap_usd IS NOT NULL AND (c.peak_mcap_usd IS NULL OR t.last_mcap_usd > c.peak_mcap_usd))
+          THEN now()
+          ELSE c.peak_at
+        END,
+        last_updated_at = now()
+      FROM tokens t
+      WHERE t.mint = c.mint AND c.mint IN (${list})
+      RETURNING c.mint
+    )
+    SELECT COUNT(*)::int AS n FROM upd`)));
+  return num(rows[0]?.n) ?? 0;
 }
 
 export type Conf80Row = {

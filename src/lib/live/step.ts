@@ -1,0 +1,354 @@
+import { sql } from "drizzle-orm";
+import type { AppDb } from "@/lib/db/index";
+import { asRows } from "@/lib/db/rows";
+import { refreshLockStats } from "@/lib/conf80/book";
+import { positive, resolveGain, updateAth } from "@/lib/logic/gains";
+import { RateLimitError, getDexSnapshots } from "@/lib/market";
+import { fetchPoolOhlcv, peakSince } from "@/lib/live/ohlcv";
+
+/**
+ * Live prices and OHLCV-based peaks. Free APIs only: DexScreener (batched, price) and GeckoTerminal
+ * (candle highs). No Helius, no gates, no scoring: it only moves price/MC/gain/peak fields.
+ *
+ * Universe: Conf80 locks from the last 72h plus watching tokens alerted in the last 24h.
+ * Peak = max candle high since the anchor (lock time for lock peaks, entry/first-alert time for token ATH).
+ * Peaks only ever rise (GREATEST / `>` guards in every write).
+ */
+
+export type LiveOptions = {
+  /** Only these mints (e.g. the page being viewed). Default: the whole universe. */
+  mints?: string[];
+  /** Max GeckoTerminal calls this run (free tier ~30/min; the shared gate allows 20/min). */
+  maxOhlcv?: number;
+  deadline?: number;
+  /** Skip the candle phase (cheap path used inside page requests). */
+  priceOnly?: boolean;
+  /** Ignore the per-token re-check interval (backfill). */
+  force?: boolean;
+  now?: Date;
+};
+
+export type LiveRun = {
+  targets: number;
+  priced: number;
+  ohlcvCalls: number;
+  peaksRaised: number;
+  noPool: number;
+  rateLimited: boolean;
+  errors: number;
+};
+
+type Target = {
+  mint: string;
+  anchorAt: Date;
+  entryAnchorAt: Date;
+  lockedAt: Date | null;
+  anchorPrice: number | null;
+  anchorMcap: number | null;
+  gainPct: number | null;
+  gainBasis: string | null;
+  athPrice: number | null;
+  athMcap: number | null;
+  athAt: Date | null;
+  pool: string | null;
+  status: string | null;
+  lastCandleAt: Date | null;
+  high: number | null;
+  highAt: Date | null;
+  lockHigh: number | null;
+  lockHighAt: Date | null;
+  checkedAt: Date | null;
+  nextTryAt: Date | null;
+  lastPrice: number | null;
+  lastMcap: number | null;
+};
+
+const asDate = (v: unknown): Date | null => (v ? new Date(v as string) : null);
+const asNum = (v: unknown): number | null => {
+  if (v == null || v === "") return null;
+  const n = typeof v === "number" ? v : Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+export const LIVE_LOCK_WINDOW_H = 72;
+export const LIVE_WATCH_WINDOW_H = 24;
+
+export async function loadLiveTargets(db: AppDb, mints?: string[]): Promise<Target[]> {
+  const filter = mints?.length ? sql`AND t.mint IN (SELECT jsonb_array_elements_text(${JSON.stringify(mints)}::jsonb))` : sql``;
+  const rows = asRows<Record<string, unknown>>(await db.execute(sql`
+    SELECT t.mint, t.entry_at, t.first_alert_at, t.entry_price_usd, t.entry_mcap_usd, t.first_alert_price_usd, t.first_alert_mcap_usd,
+      t.gain_pct, t.gain_basis, t.ath_price_usd, t.ath_mcap_usd, t.ath_at, t.last_price_usd, t.last_mcap_usd,
+      c.locked_at,
+      p.pool_address, p.status, p.last_candle_at, p.high_usd, p.high_at, p.lock_high_usd, p.lock_high_at, p.ohlcv_checked_at, p.next_try_at
+    FROM tokens t
+    LEFT JOIN conf80_locks c ON c.mint = t.mint
+    LEFT JOIN price_tracker p ON p.mint = t.mint
+    WHERE ((c.mint IS NOT NULL AND c.locked_at > now() - make_interval(hours => ${LIVE_LOCK_WINDOW_H}))
+        OR (t.status = 'watching' AND COALESCE(t.entry_at, t.first_alert_at) > now() - make_interval(hours => ${LIVE_WATCH_WINDOW_H})))
+      ${filter}`));
+  const out: Target[] = [];
+  for (const r of rows) {
+    const entryAt = asDate(r.entry_at);
+    const alertAt = asDate(r.first_alert_at);
+    const entryAnchorAt = entryAt ?? alertAt;
+    const lockedAt = asDate(r.locked_at);
+    const anchorAt = lockedAt && entryAnchorAt ? (lockedAt < entryAnchorAt ? lockedAt : entryAnchorAt) : (lockedAt ?? entryAnchorAt);
+    if (!anchorAt || !entryAnchorAt && !lockedAt) continue;
+    out.push({
+      mint: String(r.mint),
+      anchorAt,
+      entryAnchorAt: entryAnchorAt ?? lockedAt!,
+      lockedAt,
+      anchorPrice: entryAt ? asNum(r.entry_price_usd) : asNum(r.first_alert_price_usd),
+      anchorMcap: entryAt ? asNum(r.entry_mcap_usd) : asNum(r.first_alert_mcap_usd),
+      gainPct: asNum(r.gain_pct),
+      gainBasis: (r.gain_basis as string | null) ?? null,
+      athPrice: asNum(r.ath_price_usd),
+      athMcap: asNum(r.ath_mcap_usd),
+      athAt: asDate(r.ath_at),
+      pool: (r.pool_address as string | null) ?? null,
+      status: (r.status as string | null) ?? null,
+      lastCandleAt: asDate(r.last_candle_at),
+      high: asNum(r.high_usd),
+      highAt: asDate(r.high_at),
+      lockHigh: asNum(r.lock_high_usd),
+      lockHighAt: asDate(r.lock_high_at),
+      checkedAt: asDate(r.ohlcv_checked_at),
+      nextTryAt: asDate(r.next_try_at),
+      lastPrice: asNum(r.last_price_usd),
+      lastMcap: asNum(r.last_mcap_usd),
+    });
+  }
+  return out;
+}
+
+/** Target re-check interval for candles: fresh locks matter most, then older locks, then plain watchers. */
+export function ohlcvIntervalMs(t: Pick<Target, "lockedAt">, now: number): number {
+  if (t.lockedAt) {
+    const ageH = (now - t.lockedAt.getTime()) / 3_600_000;
+    return ageH < 6 ? 4 * 60_000 : 15 * 60_000;
+  }
+  return 45 * 60_000;
+}
+
+/** Most overdue first; never-checked locks lead. */
+export function orderForOhlcv(targets: Target[], now: number, force = false): Target[] {
+  const due = targets.filter((t) => force || (!t.nextTryAt || t.nextTryAt.getTime() <= now));
+  const score = (t: Target) => {
+    if (!t.checkedAt) return (t.lockedAt ? 2e9 : 1e9);
+    return (now - t.checkedAt.getTime()) / ohlcvIntervalMs(t, now);
+  };
+  return due
+    .filter((t) => force || !t.checkedAt || now - t.checkedAt.getTime() >= ohlcvIntervalMs(t, now) * 0.8)
+    .sort((a, b) => score(b) - score(a));
+}
+
+/** Pump.fun supply is a fixed 1B tokens; otherwise derive supply from the token's own MC / price. */
+export function supplyOf(mint: string, mcap: number | null, price: number | null): number | null {
+  if (mint.endsWith("pump")) return 1_000_000_000;
+  if (positive(mcap) != null && positive(price) != null) return mcap! / price!;
+  return null;
+}
+
+async function pricePhase(
+  db: AppDb,
+  targets: Target[],
+  pools: Map<string, string>,
+  deadline: number,
+  now: Date,
+): Promise<{ priced: number; lockMints: string[]; rateLimited: boolean }> {
+  let priced = 0;
+  let rateLimited = false;
+  const lockMints: string[] = [];
+  for (let i = 0; i < targets.length; i += 30) {
+    if (Date.now() + 2_500 > deadline) break;
+    const batch = targets.slice(i, i + 30);
+    let snaps;
+    try {
+      snaps = await getDexSnapshots(db, batch.map((t) => t.mint), { freshAfter: new Date(now.getTime() - 30_000) });
+    } catch (error) {
+      if (error instanceof RateLimitError) { rateLimited = true; break; }
+      console.warn(`[keel] live price ${error instanceof Error ? error.message.slice(0, 100) : "failed"}`);
+      continue;
+    }
+    for (const t of batch) {
+      const snap = snaps.get(t.mint);
+      const price = positive(snap?.priceUsd);
+      if (!snap || price == null) continue;
+      if (snap.poolAddress) pools.set(t.mint, snap.poolAddress);
+      const mcap = positive(snap.mcapUsd);
+      const observed = snap.observedAt ? new Date(snap.observedAt) : now;
+      const gain = resolveGain({ lastPrice: price, entryPrice: t.anchorPrice, lastMcap: mcap, entryMcap: t.anchorMcap });
+      const gainPct = gain.gainPct ?? t.gainPct;
+      const gainBasis = gain.gainPct != null ? gain.basis : t.gainBasis;
+      const ath = updateAth({
+        entryAt: t.entryAnchorAt,
+        entryPriceUsd: t.anchorPrice,
+        entryMcapUsd: t.anchorMcap,
+        athPriceUsd: t.athPrice,
+        athMcapUsd: t.athMcap,
+        athAt: t.athAt,
+        priceUsd: price,
+        mcapUsd: mcap,
+        observedAt: observed,
+      });
+      await db.execute(sql`UPDATE tokens SET
+          last_price_usd = ${price},
+          last_mcap_usd = COALESCE(${mcap}, last_mcap_usd),
+          last_liq_usd = COALESCE(${positive(snap.liqUsd)}, last_liq_usd),
+          price_at = ${observed.toISOString()},
+          gain_pct = COALESCE(${gainPct}, gain_pct),
+          gain_basis = COALESCE(${gainBasis}, gain_basis),
+          ath_price_usd = GREATEST(ath_price_usd, ${ath.athPriceUsd}),
+          ath_mcap_usd = GREATEST(ath_mcap_usd, ${ath.athMcapUsd}),
+          ath_at = CASE WHEN ${ath.athPriceUsd}::float8 > COALESCE(ath_price_usd, 0) THEN ${ath.athAt?.toISOString() ?? null}::timestamptz ELSE ath_at END,
+          ath_gain_pct = CASE WHEN ${ath.athPriceUsd}::float8 >= COALESCE(ath_price_usd, 0) THEN COALESCE(${ath.athGainPct}, ath_gain_pct) ELSE ath_gain_pct END
+        WHERE mint = ${t.mint} AND (price_at IS NULL OR price_at <= ${observed.toISOString()})`);
+      priced += 1;
+      if (t.lockedAt) lockMints.push(t.mint);
+    }
+  }
+  return { priced, lockMints, rateLimited };
+}
+
+/** Write the candle highs into tokens (since entry) and conf80_locks (since lock). Returns how many rows rose. */
+async function applyPeaks(db: AppDb, t: Target, high: number | null, highAt: Date | null, lockHigh: number | null, lockHighAt: Date | null): Promise<number> {
+  let raised = 0;
+  const supply = supplyOf(t.mint, t.lastMcap, t.lastPrice);
+  if (high != null && highAt) {
+    const mcap = supply != null ? high * supply : null;
+    const rows = asRows<{ mint: string }>(await db.execute(sql`UPDATE tokens SET
+        ath_price_usd = ${high},
+        ath_mcap_usd = GREATEST(ath_mcap_usd, ${mcap}::float8),
+        ath_at = ${highAt.toISOString()}::timestamptz,
+        ath_gain_pct = CASE
+          WHEN (CASE WHEN entry_at IS NOT NULL THEN entry_price_usd ELSE first_alert_price_usd END) > 0
+            THEN (${high}::float8 / (CASE WHEN entry_at IS NOT NULL THEN entry_price_usd ELSE first_alert_price_usd END) - 1) * 100
+          WHEN (CASE WHEN entry_at IS NOT NULL THEN entry_mcap_usd ELSE first_alert_mcap_usd END) > 0 AND ${mcap}::float8 IS NOT NULL
+            THEN (GREATEST(ath_mcap_usd, ${mcap}::float8) / (CASE WHEN entry_at IS NOT NULL THEN entry_mcap_usd ELSE first_alert_mcap_usd END) - 1) * 100
+          ELSE ath_gain_pct END
+      WHERE mint = ${t.mint} AND ${high}::float8 > COALESCE(ath_price_usd, 0)
+        AND COALESCE(entry_at, first_alert_at) IS NOT NULL
+      RETURNING mint`));
+    raised += rows.length;
+  }
+  if (t.lockedAt && lockHigh != null && lockHighAt) {
+    const mcap = supply != null ? lockHigh * supply : null;
+    const rows = asRows<{ mint: string }>(await db.execute(sql`UPDATE conf80_locks SET
+        peak_price_usd = ${lockHigh},
+        peak_mcap_usd = GREATEST(peak_mcap_usd, ${mcap}::float8),
+        peak_at = ${lockHighAt.toISOString()}::timestamptz
+      WHERE mint = ${t.mint} AND ${lockHigh}::float8 > COALESCE(peak_price_usd, 0)
+      RETURNING mint`));
+    raised += rows.length;
+  }
+  return raised;
+}
+
+const minutes = (n: number) => n * 60_000;
+
+async function saveTracker(db: AppDb, t: Target, patch: {
+  pool: string | null; status: string; lastCandleAt: Date | null; high: number | null; highAt: Date | null;
+  lockHigh: number | null; lockHighAt: Date | null; nextTryAt: Date | null; failed: boolean; note: string | null; candles: number; now: Date;
+}): Promise<void> {
+  await db.execute(sql`INSERT INTO price_tracker AS p (mint, pool_address, status, last_candle_at, high_usd, high_at, lock_high_usd, lock_high_at,
+      ohlcv_checked_at, next_try_at, fail_count, note, candles_read)
+    VALUES (${t.mint}, ${patch.pool}, ${patch.status}, ${patch.lastCandleAt?.toISOString() ?? null}, ${patch.high}, ${patch.highAt?.toISOString() ?? null},
+      ${patch.lockHigh}, ${patch.lockHighAt?.toISOString() ?? null}, ${patch.now.toISOString()}, ${patch.nextTryAt?.toISOString() ?? null},
+      ${patch.failed ? 1 : 0}, ${patch.note}, ${patch.candles})
+    ON CONFLICT (mint) DO UPDATE SET
+      pool_address = COALESCE(EXCLUDED.pool_address, p.pool_address),
+      status = EXCLUDED.status,
+      last_candle_at = GREATEST(p.last_candle_at, EXCLUDED.last_candle_at),
+      high_at = CASE WHEN EXCLUDED.high_usd > COALESCE(p.high_usd, 0) THEN EXCLUDED.high_at ELSE p.high_at END,
+      high_usd = GREATEST(p.high_usd, EXCLUDED.high_usd),
+      lock_high_at = CASE WHEN EXCLUDED.lock_high_usd > COALESCE(p.lock_high_usd, 0) THEN EXCLUDED.lock_high_at ELSE p.lock_high_at END,
+      lock_high_usd = GREATEST(p.lock_high_usd, EXCLUDED.lock_high_usd),
+      ohlcv_checked_at = EXCLUDED.ohlcv_checked_at,
+      next_try_at = EXCLUDED.next_try_at,
+      fail_count = CASE WHEN EXCLUDED.fail_count > 0 THEN p.fail_count + 1 ELSE 0 END,
+      note = EXCLUDED.note,
+      candles_read = p.candles_read + EXCLUDED.candles_read`);
+}
+
+export async function runLiveStep(db: AppDb, opts: LiveOptions = {}): Promise<LiveRun> {
+  const now = opts.now ?? new Date();
+  const deadline = opts.deadline ?? Date.now() + 20_000;
+  const run: LiveRun = { targets: 0, priced: 0, ohlcvCalls: 0, peaksRaised: 0, noPool: 0, rateLimited: false, errors: 0 };
+  const targets = await loadLiveTargets(db, opts.mints);
+  run.targets = targets.length;
+  if (!targets.length) return run;
+
+  const pools = new Map<string, string>();
+  for (const t of targets) if (t.pool) pools.set(t.mint, t.pool);
+  const price = await pricePhase(db, targets, pools, deadline, now);
+  run.priced = price.priced;
+  run.rateLimited = price.rateLimited;
+  if (price.lockMints.length) await refreshLockStats(db, price.lockMints);
+
+  if (opts.priceOnly) return run;
+  const maxCalls = opts.maxOhlcv ?? 5;
+  const order = orderForOhlcv(targets, now.getTime(), opts.force);
+  const touchedLocks: string[] = [];
+  let consecutiveErrors = 0;
+  for (const t of order) {
+    if (run.ohlcvCalls >= maxCalls || Date.now() + 4_000 > deadline) break;
+    const pool = pools.get(t.mint) ?? t.pool;
+    if (!pool) {
+      // Dex had no pair for it: try again later, don't burn a candle call.
+      await saveTracker(db, t, { pool: null, status: "no_pool", lastCandleAt: null, high: null, highAt: null, lockHigh: null, lockHighAt: null,
+        nextTryAt: new Date(now.getTime() + minutes(10)), failed: false, note: "no DexScreener pair", candles: 0, now });
+      run.noPool += 1;
+      continue;
+    }
+    // Resume after the newest candle already read. A lock that appeared after tracking began is re-read from the lock time once.
+    let since = t.lastCandleAt ?? t.anchorAt;
+    if (t.lockedAt && t.lockHigh == null && t.lockedAt < since) since = t.lockedAt;
+    run.ohlcvCalls += 1;
+    try {
+      const res = await fetchPoolOhlcv(db, pool, t.mint, since.getTime(), now.getTime());
+      consecutiveErrors = 0;
+      if ("missing" in res) {
+        run.noPool += 1;
+        await saveTracker(db, t, { pool, status: "no_pool", lastCandleAt: null, high: null, highAt: null, lockHigh: null, lockHighAt: null,
+          nextTryAt: new Date(now.getTime() + minutes(20)), failed: false, note: "GeckoTerminal has no pool (curve-only or not indexed)", candles: 0, now });
+        continue;
+      }
+      const { candles, request } = res;
+      const entryPeak = peakSince(candles, t.entryAnchorAt.getTime(), request.bucketMs);
+      const lockPeak = t.lockedAt ? peakSince(candles, t.lockedAt.getTime(), request.bucketMs) : null;
+      const newest = candles.length ? new Date(candles[candles.length - 1]!.t) : null;
+      await saveTracker(db, t, {
+        pool, status: "ok", lastCandleAt: newest,
+        high: entryPeak?.high ?? null, highAt: entryPeak ? new Date(entryPeak.at) : null,
+        lockHigh: lockPeak?.high ?? null, lockHighAt: lockPeak ? new Date(lockPeak.at) : null,
+        nextTryAt: candles.length ? null : new Date(now.getTime() + minutes(5)), failed: false,
+        note: candles.length ? null : "no candles yet", candles: candles.length, now,
+      });
+      // Apply the best of what is stored (this run's window may be only the newest candles).
+      const high = Math.max(t.high ?? 0, entryPeak?.high ?? 0) || null;
+      const highAt = entryPeak && entryPeak.high >= (t.high ?? 0) ? new Date(entryPeak.at) : t.highAt;
+      const lockHigh = Math.max(t.lockHigh ?? 0, lockPeak?.high ?? 0) || null;
+      const lockHighAt = lockPeak && lockPeak.high >= (t.lockHigh ?? 0) ? new Date(lockPeak.at) : t.lockHighAt;
+      const raised = await applyPeaks(db, t, high, highAt, lockHigh, lockHighAt);
+      run.peaksRaised += raised;
+      if (t.lockedAt) touchedLocks.push(t.mint);
+    } catch (error) {
+      if (error instanceof RateLimitError) { run.rateLimited = true; break; }
+      run.errors += 1;
+      consecutiveErrors += 1;
+      const failures = (await tracker(db, t.mint))?.fail_count ?? 0;
+      await saveTracker(db, t, { pool, status: "error", lastCandleAt: null, high: null, highAt: null, lockHigh: null, lockHighAt: null,
+        nextTryAt: new Date(now.getTime() + minutes(Math.min(30, 2 ** Math.min(5, failures + 1)))), failed: true,
+        note: error instanceof Error ? error.message.slice(0, 120) : "error", candles: 0, now });
+      if (consecutiveErrors >= 3) break;
+    }
+  }
+  if (touchedLocks.length) await refreshLockStats(db, touchedLocks);
+  return run;
+}
+
+async function tracker(db: AppDb, mint: string): Promise<{ fail_count: number } | null> {
+  const rows = asRows<{ fail_count: unknown }>(await db.execute(sql`SELECT fail_count FROM price_tracker WHERE mint = ${mint}`));
+  return rows[0] ? { fail_count: Number(rows[0].fail_count) || 0 } : null;
+}

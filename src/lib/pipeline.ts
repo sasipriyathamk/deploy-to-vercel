@@ -1,3 +1,4 @@
+import { runLiveStep, type LiveRun } from "@/lib/live/step";
 import { flushAlerts } from "@/lib/alerts/telegram";
 import { flushNtfyAlerts } from "@/lib/alerts/ntfy";
 import { runAPlusStep } from "@/lib/alerts/a-plus";
@@ -1100,6 +1101,7 @@ export async function runCron(db: AppDb, route: CronRoute) {
     if (route === "recheck") {
       const queue = await runRecheck(db, started);
       queue.heldLease = true;
+      const live = await liveStep(db, started);
       const conf80 = await runConf80Step(db);
       let lifecycle: { synced: number } | null = null;
       try {
@@ -1110,7 +1112,7 @@ export async function runCron(db: AppDb, route: CronRoute) {
       }
       const ntfy = await flushNtfyAlerts(db);
       const aplus = await runAPlusStep(db);
-      return { route, heldLease: true, polled: null, prices, queue, conf80, lifecycle, ntfy, aplus };
+      return { route, heldLease: true, polled: null, prices, live, queue, conf80, lifecycle, ntfy, aplus };
     }
     // Poll is capped at 20s so a backfill can't starve the steps below.
     const polled = route === "poll" ? await pollWallets(db, WALLET_POLL_LIMIT, { deadline: started + POLL_WALLET_BUDGET_MS }) : null;
@@ -1119,6 +1121,8 @@ export async function runCron(db: AppDb, route: CronRoute) {
     const gmgn = route === "poll" ? await runGmgnStep(db, Math.max(started + 36_000, Date.now() + 14_000)) : null;
     const queue = await drainQueue(db, started);
     queue.heldLease = true;
+    // Live prices + OHLCV peaks for locked/watching tokens (free APIs only, never throws).
+    const live = await liveStep(db, started);
     // Additive: lock/refresh Conf 80+ stats from tokens already in the DB. Never throws.
     const conf80 = route === "poll" || route === "gains" ? await runConf80Step(db) : null;
     let lifecycle: { synced: number } | null = null;
@@ -1132,10 +1136,22 @@ export async function runCron(db: AppDb, route: CronRoute) {
     }
     const ntfy = await flushNtfyAlerts(db);
     const aplus = await runAPlusStep(db);
-    return { route, heldLease: true, prices, polled, queue, gmgn, conf80, lifecycle, ntfy, aplus };
+    return { route, heldLease: true, prices, live, polled, queue, gmgn, conf80, lifecycle, ntfy, aplus };
   } finally {
     await releaseDrainLease(db, holder);
     await markPipelineRun(db, route, "finish");
+  }
+}
+
+/** Runs after the main work of a tick, only if the 60s function budget has room. Never throws. */
+async function liveStep(db: AppDb, started: number): Promise<LiveRun | null> {
+  const elapsed = Date.now() - started;
+  if (elapsed > 38_000) return null;
+  try {
+    return await runLiveStep(db, { maxOhlcv: 6, deadline: Math.min(Date.now() + 10_000, started + 48_000) });
+  } catch (error) {
+    console.warn(`[keel] live step ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
+    return null;
   }
 }
 

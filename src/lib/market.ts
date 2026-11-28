@@ -229,6 +229,7 @@ type DexPair = {
   };
   priceChange?: { m5?: number; h1?: number; h6?: number; h24?: number };
   pairCreatedAt?: number | string | null;
+  pairAddress?: string | null;
   info?: {
     imageUrl?: string | null;
     header?: string | null;
@@ -293,6 +294,7 @@ export function snapshotFromPairs(mint: string, pairs: DexPair[]): MarketSnapsho
     socials: socialsFromPairs(related),
     priceChangeH1: num(best.priceChange?.h1),
     pairCreatedAt: pairCreatedIso(pool),
+    poolAddress: blankToNull(best.pairAddress) ?? null,
   };
 }
 

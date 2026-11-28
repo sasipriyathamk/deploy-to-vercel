@@ -2,9 +2,14 @@
 
 import { useMemo, useState } from "react";
 import type { LockTableRow } from "@/lib/conf80/locks-table";
+import { SM_BUCKETS_ASKED, SM_BUCKETS_WIDE, bucketStats, type BucketStat } from "@/lib/conf80/locks-stats";
+import { agoShort } from "@/lib/live/overlay";
+import { useLive } from "@/components/use-live";
+import { drawdownFrom } from "@/lib/tokens/view";
 
-type Key = keyof LockTableRow;
-type Col = { key: Key; label: string; title?: string; render: (r: LockTableRow) => React.ReactNode };
+type Row = LockTableRow & { drawdown: number | null };
+type Key = keyof Row;
+type Col = { key: Key; label: string; title?: string; render: (r: Row, now: number) => React.ReactNode };
 
 const ist = (iso: string | null) =>
   iso ? new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit", day: "numeric", month: "short" }) : "—";
@@ -27,9 +32,12 @@ const COLS: Col[] = [
   { key: "mint", label: "CA", render: (r) => <Copy text={r.mint} /> },
   { key: "lockedAt", label: "Locked (IST)", render: (r) => <span title={r.readyAt ? `ready ${ist(r.readyAt)}, crossed $11K ${ist(r.crossedAt)}` : undefined}>{ist(r.lockedAt)}{r.readyAt ? " ⏳" : ""}</span> },
   { key: "lockMcap", label: "Lock MC", render: (r) => usd(r.lockMcap) },
-  { key: "curMcap", label: "MC now", render: (r) => usd(r.curMcap) },
+  { key: "curMcap", label: "MC now", title: "Live price x supply, refreshed every few minutes in the background and every ~30s while this page is open", render: (r) => usd(r.curMcap) },
+  { key: "priceAt", label: "Price age", title: "How old the current price is", render: (r, now) => <span className="k-dim">{agoShort(r.priceAt ? new Date(r.priceAt).getTime() : null, now)}</span> },
   { key: "gainPct", label: "Gain now", render: (r) => <span className={tone(r.gainPct)}>{pct(r.gainPct)}</span> },
   { key: "peakGainPct", label: "Peak gain", render: (r) => <span className={tone(r.peakGainPct)} title={`peak ${ist(r.peakAt)}`}>{pct(r.peakGainPct)} <span className="k-dim">{ist(r.peakAt)}</span></span> },
+  { key: "peakMcap", label: "Peak MC", title: "Highest candle high since the lock (GeckoTerminal 1-minute candles), not a sampled price", render: (r) => usd(r.peakMcap) },
+  { key: "drawdown", label: "Drawdown", title: "Current MC below the peak MC", render: (r) => (r.drawdown == null ? "—" : r.drawdown < 0.05 ? "at peak" : <span className="neg">−{r.drawdown.toFixed(0)}%</span>) },
   { key: "smart", label: "Smart money", title: "GMGN smart-degen holders at lock (* = current value, not captured at lock)", render: (r) => (r.smart == null ? "—" : <b>{r.smart}{r.smSource === "now" ? "*" : ""}</b>) },
   { key: "keelSmart", label: "Keel SW", title: "Keel smart_wallets list entries that have seen this token", render: (r) => r.keelSmart },
   { key: "aPlusAt", label: "A+", render: (r) => (r.aPlus ? <span className="k-tag aplus" title={ist(r.aPlusAt)}>A+ {ist(r.aPlusAt)}</span> : "no") },
@@ -51,7 +59,57 @@ function cmp(a: unknown, b: unknown): number {
   return String(a).localeCompare(String(b));
 }
 
-export function LocksTable({ rows }: { rows: LockTableRow[] }) {
+function Buckets({ title, stats }: { title: string; stats: BucketStat[] }) {
+  const p = (n: number | null) => (n == null ? "—" : `${n >= 0 ? "+" : ""}${n.toFixed(0)}%`);
+  return (
+    <table className="k-cap-table k-locks-buckets">
+      <thead><tr><th>{title}</th>{stats.map((b) => <th key={b.label}>{b.label}</th>)}</tr></thead>
+      <tbody>
+        <tr><td>Locks</td>{stats.map((b) => <td key={b.label}>{b.n}</td>)}</tr>
+        <tr><td>Median peak gain</td>{stats.map((b) => <td key={b.label}>{p(b.medianPeak)}</td>)}</tr>
+        <tr><td>Avg peak gain</td>{stats.map((b) => <td key={b.label}>{p(b.avgPeak)}</td>)}</tr>
+        <tr><td>Median gain now</td>{stats.map((b) => <td key={b.label}>{p(b.medianNow)}</td>)}</tr>
+      </tbody>
+    </table>
+  );
+}
+
+/** Locks page body: server rows overlaid with /api/live every ~20s (prices, peaks from candle highs, price age). */
+export function LocksLive({ rows }: { rows: LockTableRow[] }) {
+  const live = useLive("locks", 20_000);
+  const merged: Row[] = useMemo(() => rows.map((r) => {
+    const l = live.rows.get(r.mint);
+    const lk = l?.lk;
+    const curMcap = l?.c ?? r.curMcap;
+    const peakMcap = Math.max(lk?.pk ?? 0, r.peakMcap ?? 0, curMcap ?? 0) || null;
+    const peakGainPct = lk?.pg != null ? Math.max(lk.pg, r.peakGainPct ?? -Infinity) : r.peakGainPct;
+    return {
+      ...r,
+      curMcap,
+      gainPct: lk?.g ?? r.gainPct,
+      peakGainPct,
+      peakAt: lk?.pt != null && (r.peakGainPct == null || (lk.pg ?? -Infinity) >= r.peakGainPct) ? new Date(lk.pt).toISOString() : r.peakAt,
+      peakMcap,
+      priceAt: l?.at != null ? new Date(l.at).toISOString() : r.priceAt,
+      drawdown: drawdownFrom(curMcap, peakMcap),
+    };
+  }), [rows, live.rows]);
+  const newest = merged.reduce((m, r) => Math.max(m, r.priceAt ? new Date(r.priceAt).getTime() : 0), 0) || null;
+  return (
+    <>
+      <p className="k-dim k-live-line" aria-live="polite">
+        Live · newest price {agoShort(newest, live.now)}{live.failed ? " · live refresh failed, showing last values" : ""}. Peak = highest 1-minute candle high since the lock.
+      </p>
+      <section className="k-locks-summary">
+        <Buckets title="Smart money" stats={bucketStats(merged, SM_BUCKETS_ASKED)} />
+        <Buckets title="Smart money (wider)" stats={bucketStats(merged, SM_BUCKETS_WIDE)} />
+      </section>
+      <LocksTable rows={merged} now={live.now} />
+    </>
+  );
+}
+
+function LocksTable({ rows, now }: { rows: Row[]; now: number }) {
   const [sort, setSort] = useState<{ key: Key; dir: 1 | -1 }>({ key: "smart", dir: -1 });
   const sorted = useMemo(() => [...rows].sort((x, y) => {
     const c = cmp(x[sort.key], y[sort.key]);
@@ -77,7 +135,7 @@ export function LocksTable({ rows }: { rows: LockTableRow[] }) {
         </thead>
         <tbody>
           {sorted.map((r) => (
-            <tr key={r.mint}>{COLS.map((c) => <td key={c.key}>{c.render(r)}</td>)}</tr>
+            <tr key={r.mint}>{COLS.map((c) => <td key={c.key}>{c.render(r, now)}</td>)}</tr>
           ))}
         </tbody>
       </table>
