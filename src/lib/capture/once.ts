@@ -346,12 +346,15 @@ export type HeliusBudget = { ok: boolean; reason: string | null; captureCredits:
 
 /** Rolling-24h Helius budget check: capture's own credits, the whole key's estimate, token count and any pause. */
 export async function heliusBudget(db: AppDb): Promise<HeliusBudget> {
+  // Window = rolling 24h, but never before the current key went live (capture_state 'helius_key_since'),
+  // so a swapped-in key isn't charged for the old key's usage.
   const r = asRows<{ cap_credits: unknown; tokens: unknown; enhanced: unknown; rpc: unknown; paused: unknown; pause_why: unknown }>(await db.execute(sql`
+    WITH w AS (SELECT GREATEST(now() - interval '24 hours', COALESCE((SELECT updated_at FROM capture_state WHERE k = 'helius_key_since'), '-infinity'::timestamptz)) AS since)
     SELECT
       (SELECT COALESCE(sum(credits), 0)::int FROM capture_once WHERE COALESCE(captured_at, created_at) >= now() - interval '24 hours' AND credits > 0) AS cap_credits,
       (SELECT count(*)::int FROM capture_once WHERE captured_at >= now() - interval '24 hours' OR (status IN ('error','final') AND created_at >= now() - interval '24 hours' AND credits > 0)) AS tokens,
-      (SELECT count(*)::int FROM provider_calls WHERE provider = 'helius' AND created_at >= now() - interval '24 hours') AS enhanced,
-      (SELECT count(*)::int FROM provider_calls WHERE provider = 'rpc' AND created_at >= now() - interval '24 hours') AS rpc,
+      (SELECT count(*)::int FROM provider_calls, w WHERE provider = 'helius' AND created_at >= w.since) AS enhanced,
+      (SELECT count(*)::int FROM provider_calls, w WHERE provider = 'rpc' AND created_at >= w.since) AS rpc,
       (SELECT updated_at > now() FROM capture_state WHERE k = 'helius_paused_until') AS paused,
       (SELECT v FROM capture_state WHERE k = 'helius_paused_until') AS pause_why`))[0];
   const captureCredits = Number(r?.cap_credits ?? 0) || 0;
