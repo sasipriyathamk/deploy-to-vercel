@@ -80,6 +80,8 @@ import { runGmgnStep } from "@/lib/gmgn/step";
 import {
   applyExternalTrade,
   coerceWebhookBody,
+  isPlainOnly,
+  isTradeSide,
   isVersionedTxError,
   normalizeHelius,
   normalizeRpc,
@@ -504,7 +506,7 @@ async function runParse(db: AppDb, signature: string): Promise<void> {
 }
 
 function tradeResolved(event: NormalizedEvent | null): boolean {
-  return Boolean(event && !event.err && event.mint && event.side !== "unknown");
+  return Boolean(event && !event.err && event.mint && isTradeSide(event.side));
 }
 
 async function readChainTransaction(db: AppDb, signature: string): Promise<unknown | null> {
@@ -557,7 +559,9 @@ async function runParseRpc(db: AppDb, signature: string): Promise<void> {
   }
   const tx = await readChainTransaction(db, signature);
   let event = tx && typeof tx === "object" ? normalizeRpc(tx as RpcTransaction, row.wallet, signature) : null;
-  if (!tradeResolved(event)) {
+  // A transfer is not a trade, but the free pump.fun / GMGN trade lists are authoritative for a swap this wallet made.
+  // A tx with only System / Token / ATA programs cannot swap, so it skips the lookup.
+  if (!tradeResolved(event) && !isPlainOnly(event?.programs)) {
     const fallback = await eventFromFallbacks(db, signature, row.wallet, event);
     if (fallback) event = fallback;
   }
@@ -570,7 +574,7 @@ async function runParseRpc(db: AppDb, signature: string): Promise<void> {
   await updateRawFromRpc(db, event);
   const watched = await watchedAddressSet(db);
   if (!event.err) await discover(db, event, watched);
-  if (event.mint && event.tokenAfter != null && !event.err) {
+  if (event.mint && event.tokenAfter != null && !event.err && isTradeSide(event.side)) {
     await updateToken(db, event.mint, { sniperStillHolding: event.tokenAfter > 0 });
   }
 }

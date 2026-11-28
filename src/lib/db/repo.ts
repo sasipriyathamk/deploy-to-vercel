@@ -450,7 +450,7 @@ export async function updateRawFromRpc(db: AppDb, event: NormalizedEvent): Promi
       rawJson: event.raw,
     })
     .where(eq(rawEvents.signature, event.signature)).returning();
-  if (alertsEnabled() && updated[0]?.mint) {
+  if (alertsEnabled() && updated[0]?.mint && (event.side === "buy" || event.side === "sell")) {
     await captureObservation(tx, updated[0].mint, `rpc:${event.signature}`, new Date(), "parsed_transaction", updated[0], null);
   }
   };

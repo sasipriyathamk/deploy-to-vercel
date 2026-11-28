@@ -3,7 +3,8 @@
  * It is a label + priority + alert only; it does not enter the Conf80 / A+ gates or any score.
  *
  * Source: raw_events (side = 'buy', not a failed tx) joined to the wallets table, so only currently tracked
- * wallets count. Recomputed from every buy for mints that saw a buy in the last day, so it is idempotent.
+ * wallets count. A buy needs a quote leg (SOL/WSOL/stable out, token in); an airdrop or plain transfer is
+ * transfer_in and never counts. Recomputed from every buy for mints that saw a buy in the last day, so it is idempotent.
  */
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
@@ -101,20 +102,77 @@ export async function refreshMultiIntel(db: AppDb): Promise<{ touched: number; d
        OR EXCLUDED.wallets IS DISTINCT FROM multi_intel.wallets
        OR EXCLUDED.last_buy_at IS DISTINCT FROM multi_intel.last_buy_at
     RETURNING mint`));
+  // Resync every stored Multi Intel row from the buys that exist now. A count can only go down here: a wallet was
+  // disabled, or an event was re-read as a transfer instead of a buy. Alerts are keyed on the count, so this never sends.
   const demoted = asRows<{ mint: string }>(await db.execute(sql`
-    UPDATE multi_intel m SET wallet_count = COALESCE(x.n, 0), updated_at = now(),
-      wallets = COALESCE((SELECT jsonb_agg(e) FROM jsonb_array_elements(m.wallets) e
-        WHERE e->>'address' IN (SELECT address FROM wallets WHERE enabled)), '[]'::jsonb)
+    WITH real AS (
+      SELECT f.mint, count(*)::int AS n,
+        jsonb_agg(jsonb_build_object('address', f.wallet, 'label', f.label, 'firstBuyAt', f.first_buy) ORDER BY f.first_buy) AS wallets
+      FROM (
+        SELECT r.mint, r.wallet, COALESCE(w.label, left(r.wallet, 4) || '…') AS label,
+          min(COALESCE(r.block_time, r.ingested_at)) AS first_buy
+        FROM raw_events r JOIN wallets w ON w.address = r.wallet AND w.enabled
+        WHERE r.side = 'buy' AND NOT COALESCE(r.err, false)
+          AND r.mint IN (SELECT mint FROM multi_intel WHERE wallet_count >= ${MULTI_INTEL_MIN_WALLETS})
+        GROUP BY r.mint, r.wallet, w.label
+      ) f GROUP BY f.mint
+    )
+    UPDATE multi_intel m SET wallet_count = x.n, wallets = x.wallets, updated_at = now()
     FROM (
-      SELECT m2.mint, (SELECT count(DISTINCT r.wallet)::int FROM raw_events r JOIN wallets w ON w.address = r.wallet AND w.enabled
-        WHERE r.mint = m2.mint AND r.side = 'buy' AND NOT COALESCE(r.err, false)) AS n
-      FROM multi_intel m2 WHERE m2.wallet_count >= ${MULTI_INTEL_MIN_WALLETS}
-        AND EXISTS (
-          SELECT 1 FROM jsonb_array_elements(m2.wallets) e JOIN wallets w ON w.address = e->>'address' WHERE NOT w.enabled)
+      SELECT m2.mint, COALESCE(real.n, 0) AS n, COALESCE(real.wallets, '[]'::jsonb) AS wallets
+      FROM multi_intel m2 LEFT JOIN real ON real.mint = m2.mint
+      WHERE m2.wallet_count >= ${MULTI_INTEL_MIN_WALLETS}
     ) x
-    WHERE x.mint = m.mint AND COALESCE(x.n, 0) < m.wallet_count
+    WHERE x.mint = m.mint AND x.n < m.wallet_count
     RETURNING m.mint`));
   return { touched: rows.length, demoted: demoted.length };
+}
+
+/**
+ * One-off, after events were re-read from a buy to a transfer. Counts every tracked wallet whether or not it is
+ * enabled, so a wallet that was merely disabled keeps its row and its sent alerts. Never sends anything.
+ *  1. A multi:N alert row for a count the remaining real buys no longer reach was an alert for a fake count. It is
+ *     logged to multi_intel_recount_log and deleted, so a real wallet reaching that count later still alerts once.
+ *  2. A multi_intel row with fewer than 2 real buying wallets is not Multi Intel. It is logged and deleted, so the
+ *     badge, the filter, the priority queue and the archive hold all drop it. A later real second buyer recreates it.
+ * Rows that stay Multi Intel keep their notified_count.
+ */
+export async function removeFakeMultiIntel(db: AppDb, reason: string): Promise<{ alertRowsVoided: number; rowsRemoved: number; removed: string[] }> {
+  const voided = asRows<{ mint: string }>(await db.execute(sql`
+    WITH real AS (
+      SELECT r.mint, count(DISTINCT r.wallet)::int AS n
+      FROM raw_events r JOIN wallets w ON w.address = r.wallet
+      WHERE r.side = 'buy' AND NOT COALESCE(r.err, false) AND r.mint IN (SELECT mint FROM multi_intel)
+      GROUP BY r.mint
+    ), doomed AS (
+      SELECT n.mint, n.kind, substring(n.kind from 7)::int AS k, COALESCE(real.n, 0) AS real_n
+      FROM keel_notifications n
+      JOIN multi_intel m ON m.mint = n.mint
+      LEFT JOIN real ON real.mint = n.mint
+      WHERE n.kind ~ '^multi:[0-9]+$' AND substring(n.kind from 7)::int > COALESCE(real.n, 0)
+    ), logged AS (
+      INSERT INTO multi_intel_recount_log (mint, kind, old_count, new_count, reason)
+      SELECT mint, kind, k, real_n, ${reason} FROM doomed RETURNING mint
+    )
+    DELETE FROM keel_notifications n USING doomed d WHERE n.mint = d.mint AND n.kind = d.kind
+    RETURNING n.mint`));
+  const removed = asRows<{ mint: string }>(await db.execute(sql`
+    WITH real AS (
+      SELECT r.mint, count(DISTINCT r.wallet)::int AS n
+      FROM raw_events r JOIN wallets w ON w.address = r.wallet
+      WHERE r.side = 'buy' AND NOT COALESCE(r.err, false) AND r.mint IN (SELECT mint FROM multi_intel)
+      GROUP BY r.mint
+    ), gone AS (
+      SELECT m.mint, m.wallet_count AS old_count, COALESCE(real.n, 0) AS real_n
+      FROM multi_intel m LEFT JOIN real ON real.mint = m.mint
+      WHERE COALESCE(real.n, 0) < ${MULTI_INTEL_MIN_WALLETS}
+    ), logged AS (
+      INSERT INTO multi_intel_recount_log (mint, kind, old_count, new_count, reason)
+      SELECT mint, 'row', old_count, real_n, ${reason} FROM gone RETURNING mint
+    )
+    DELETE FROM multi_intel m USING gone g WHERE m.mint = g.mint
+    RETURNING m.mint`));
+  return { alertRowsVoided: voided.length, rowsRemoved: removed.length, removed: removed.map((r) => r.mint) };
 }
 
 /** Held in the watch list (never archived by the sweep) while a tracked wallet bought within the hold window. */
