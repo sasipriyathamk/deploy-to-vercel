@@ -106,7 +106,7 @@ function StatsTable({ s }: { s: { all: IntelStatBlock; h24: IntelStatBlock; toda
       <thead><tr><th /> {cols.map(([k]) => <th key={k} scope="col">{k}</th>)}</tr></thead>
       <tbody>
         {row("Tokens", (b) => ({ v: String(b.total) }))}
-        {row("Win rate", (b) => ({ v: b.winRate == null ? "—" : `${plainPct(b.winRate)} · ${b.wins}/${b.scored}` }))}
+        {row("Win rate", (b) => ({ v: b.winRate == null ? "—" : plainPct(b.winRate) }))}
         {row("Avg gain", (b) => ({ v: pct(b.avgGain), t: b.avgGain }))}
         {row("Median gain", (b) => ({ v: pct(b.medGain), t: b.medGain }))}
         {row("Avg peak", (b) => ({ v: pct(b.avgPeak), t: b.avgPeak }))}
