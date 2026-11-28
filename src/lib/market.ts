@@ -420,30 +420,63 @@ export type RugReport = {
   rugged: boolean | null;
   lpLockedPct: number | null;
   insiderNetwork: boolean | null;
-  /** Share of supply (0–100) held by RugCheck's insider networks (Σ currentHolding / token.supply). Null = not in this report. */
+  /** Share of supply (0–100) held by RugCheck insider networks, capped by real top-holder balances. Null = unknown. */
   insiderSupplyPct: number | null;
   totalHolders: number | null;
   /** True when this came from the full /report (holders + insider networks), false for /report/summary. */
   full: boolean;
 };
 
-/** Σ insiderNetworks[].currentHolding (else tokenAmount) / token.supply × 100. 0 when RugCheck found no insiders. */
+/**
+ * Insider share of supply: Σ per network min(currentHolding / supply, what its k largest non-LP holders hold).
+ * 0 when RugCheck found no insiders; null when unknown or inconsistent (over 100%).
+ */
 export function insiderSupplyPctOf(record: Record<string, unknown>): number | null {
   const nets = record.insiderNetworks ?? record.insider_networks;
   const insiders = num(record.graphInsidersDetected ?? record.graph_insiders_detected);
   const token = (record.token ?? {}) as Record<string, unknown>;
   const supply = num(token.supply);
-  if (Array.isArray(nets) && supply != null && supply > 0) {
-    let held = 0;
-    for (const n of nets) {
-      if (!n || typeof n !== "object") continue;
-      const row = n as Record<string, unknown>;
-      held += num(row.currentHolding) ?? num(row.tokenAmount) ?? 0;
-    }
-    return Math.max(0, Math.min(100, (held / supply) * 100));
+  if (insiders === 0 && (!Array.isArray(nets) || nets.length === 0)) return 0;
+  if (!Array.isArray(nets) || nets.length === 0 || supply == null || supply <= 0) return null;
+  // Real balances of the largest non-LP holders: a network of k wallets can hold at most what the k largest
+  // holders hold. RugCheck's currentHolding is NOT a clean balance (it equals tokenAmount received on many tokens:
+  // e.g. a 7-wallet network "holding" 41.8% while the top 7 non-LP holders hold 19.8%), so it is capped by that.
+  const holderPcts = nonLpHolderPcts(record);
+  let held = 0;
+  for (const n of nets) {
+    if (!n || typeof n !== "object") continue;
+    const row = n as Record<string, unknown>;
+    let pct = ((num(row.currentHolding) ?? num(row.tokenAmount) ?? 0) / supply) * 100;
+    const k = Math.max(1, Math.round(num(row.activeAccounts) ?? num(row.size) ?? 1));
+    if (holderPcts.length) pct = Math.min(pct, topKBound(holderPcts, k));
+    held += Math.max(0, pct);
   }
-  if (insiders === 0) return 0;
-  return null;
+  // Over 100% of supply is impossible: the report is inconsistent, so the share is unknown (ratio fallback applies).
+  if (!Number.isFinite(held) || held > 100) return null;
+  return Math.round(held * 100) / 100;
+}
+
+/** Most any k wallets can hold: the k largest listed holders, then the smallest listed share for the rest. */
+function topKBound(pcts: number[], k: number): number {
+  let sum = 0;
+  for (let i = 0; i < Math.min(k, pcts.length); i += 1) sum += pcts[i]!;
+  if (k > pcts.length) sum += (k - pcts.length) * (pcts[pcts.length - 1] ?? 0);
+  return sum;
+}
+
+function nonLpHolderPcts(record: Record<string, unknown>): number[] {
+  const holders = record.topHolders ?? record.top_holders;
+  if (!Array.isArray(holders)) return [];
+  const lp = collectLpAddresses(record);
+  const out: number[] = [];
+  for (const item of holders) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as Record<string, unknown>;
+    if (isLpHolder(row, lp)) continue;
+    const pct = holderPct(row);
+    if (pct != null && pct >= 0) out.push(pct);
+  }
+  return out.sort((x, y) => y - x);
 }
 
 const LP_HINT = /raydium|orca|meteora|pump\.fun|pumpswap|moonshot|whirlpool|lifinity|phoenix|openbook|amm|vault|authority|\blp\b|pool/i;

@@ -36,6 +36,24 @@ describe("insider veto = share of supply, not wallet count", () => {
     expect(insiderSupplyPctOf({ graphInsidersDetected: 0, token: { supply: 1 } })).toBe(0);
     expect(insiderSupplyPctOf({ graphInsidersDetected: 12, token: { supply: 1000 } })).toBeNull();
   });
+  it("caps a network at what its k largest non-LP holders really hold (Impeach: 7 wallets '41.8%', top-7 hold 19.8%)", () => {
+    const supply = 1_000_000;
+    const top = [
+      { owner: "AMMpool1111111111111111111111111111111111111", address: "AMMacct1111111111111111111111111111111111111", pct: 14.1 },
+      ...[5.8, 2.9, 2.6, 2.4, 2.1, 2.0, 2.0, 1.9, 1.7].map((pct, i) => ({ owner: `Holder${i}`.padEnd(44, "h"), address: `Acct${i}`.padEnd(44, "a"), pct })),
+    ];
+    const rep = { graphInsidersDetected: 7, token: { supply }, topHolders: top,
+      knownAccounts: { AMMpool1111111111111111111111111111111111111: { name: "Pump Fun AMM", type: "AMM" } },
+      insiderNetworks: [{ type: "transfer", size: 7, activeAccounts: 7, tokenAmount: 418_000, currentHolding: 418_000 }] };
+    expect(insiderSupplyPctOf(rep)).toBeCloseTo(19.8, 1);
+  });
+  it("treats an impossible >100% report as unknown (WINTER: 1,759-wallet network '182%' of supply)", () => {
+    const rep = { graphInsidersDetected: 1764, totalHolders: 1044, token: { supply: 1000 },
+      insiderNetworks: [{ type: "transfer", size: 1759, activeAccounts: 1759, currentHolding: 1822 }] };
+    expect(insiderSupplyPctOf(rep)).toBeNull();
+    // ...so the ratio fallback decides: more linked wallets than holders is extreme.
+    expect(insiderVeto({ graphInsiders: 1764, insiderSupplyPct: null, totalHolders: 1044 })).toBe(true);
+  });
 });
 
 describe("Conf80 lock integrity (pglite)", () => {
