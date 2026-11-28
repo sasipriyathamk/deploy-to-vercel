@@ -45,6 +45,7 @@ export type IntelSnapshot = {
   /** where the numbers came from */ src: "score_history" | "checks" | "current";
   /** when that sample was taken (ISO) */ sampledAt: string | null;
   /** seconds between the sample and entry_at (signed: negative = sample was earlier) */ lagSec: number | null;
+  /** same for the GMGN score (Conf, sub-scores, smart/KOL), which is sparser */ scoreLagSec: number | null;
   /** the wallets that made it Multi Intel, first two */ wallets: { address: string; label: string; at: string | null }[];
 };
 

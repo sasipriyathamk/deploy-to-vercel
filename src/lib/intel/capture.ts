@@ -18,6 +18,8 @@ const MIN = 60_000;
 export const EXACT_LAG_MS = 5 * MIN;
 /** Samples further than this from the moment are ignored (current values are used instead and flagged). */
 export const MAX_LAG_MS = 30 * MIN;
+/** The GMGN score (Conf, safety, momentum, flow, smart/KOL) is sparse, so it is taken from further out when needed. */
+export const SCORE_LAG_MS = 3 * 60 * MIN;
 /** A capture later than this after the entry moment is a backfill, not a live freeze. */
 export const LIVE_CAPTURE_MS = 20 * MIN;
 
@@ -36,7 +38,7 @@ function walletsOf(raw: unknown): WalletRef[] {
 type Sample = Omit<IntelSnapshot, "wallets">;
 const EMPTY: Sample = {
   conf: null, safety: null, momentum: null, flow: null, mcap: null, price: null, liq: null, buys1h: null, sells1h: null,
-  vol1h: null, chg1h: null, smart: null, kol: null, holders: null, src: "current", sampledAt: null, lagSec: null,
+  vol1h: null, chg1h: null, smart: null, kol: null, holders: null, src: "current", sampledAt: null, lagSec: null, scoreLagSec: null,
 };
 
 /**
@@ -48,11 +50,14 @@ export async function sampleAround(db: AppDb, mint: string, atMs: number): Promi
   const lo = new Date(atMs - MAX_LAG_MS);
   const hi = new Date(atMs + MAX_LAG_MS);
   const at = new Date(atMs);
-  const hist = asRows<Record<string, unknown>>(await db.execute(sql`
+  const histWide = asRows<Record<string, unknown>>(await db.execute(sql`
     SELECT observed_at, confidence, safety, momentum, flow, price_usd, mcap_usd, liq_usd, holder_count, smart_degen_count,
       renowned_count, change_1h, metrics
-    FROM token_score_history WHERE mint = ${mint} AND observed_at BETWEEN ${lo} AND ${hi}
+    FROM token_score_history WHERE mint = ${mint} AND observed_at BETWEEN ${new Date(atMs - SCORE_LAG_MS)} AND ${new Date(atMs + SCORE_LAG_MS)}
     ORDER BY abs(extract(epoch FROM (observed_at - ${at}))) LIMIT 1`))[0];
+  const wideAt = asDate(histWide?.observed_at)?.getTime() ?? null;
+  // Market numbers (MC, liquidity, 1h flow) only from a sample within MAX_LAG; the score may come from further out.
+  const hist = wideAt != null && Math.abs(wideAt - atMs) <= MAX_LAG_MS ? histWide : undefined;
   const check = asRows<Record<string, unknown>>(await db.execute(sql`
     SELECT checked_at, payload->'snap' AS snap, payload->'score'->>'total' AS total
     FROM token_checks WHERE mint = ${mint} AND checked_at BETWEEN ${lo} AND ${hi} AND payload->'snap'->>'mcapUsd' IS NOT NULL
@@ -61,6 +66,7 @@ export async function sampleAround(db: AppDb, mint: string, atMs: number): Promi
   const cAt = asDate(check?.checked_at)?.getTime() ?? null;
   const snap = (asJson<Record<string, unknown>>(check?.snap) ?? {}) as Record<string, unknown>;
   const m = (asJson<Record<string, unknown>>(hist?.metrics) ?? {}) as Record<string, unknown>;
+  const scoreLagSec = wideAt != null ? Math.round((wideAt - atMs) / 1000) : null;
   if (hist || check) {
     const histCloser = hAt != null && (cAt == null || Math.abs(hAt - atMs) <= Math.abs(cAt - atMs));
     const primaryAt = histCloser ? hAt : cAt;
@@ -70,10 +76,10 @@ export async function sampleAround(db: AppDb, mint: string, atMs: number): Promi
     const hPrice = asNumber(hist?.price_usd);
     const cPrice = asNumber(snap.priceUsd);
     return {
-      conf: asNumber(hist?.confidence),
-      safety: asNumber(hist?.safety),
-      momentum: asNumber(hist?.momentum),
-      flow: asNumber(hist?.flow),
+      conf: asNumber(histWide?.confidence),
+      safety: asNumber(histWide?.safety),
+      momentum: asNumber(histWide?.momentum),
+      flow: asNumber(histWide?.flow),
       mcap: pick(hMcap, cMcap),
       price: pick(hPrice, cPrice),
       liq: pick(asNumber(hist?.liq_usd), asNumber(snap.liqUsd)),
@@ -81,9 +87,10 @@ export async function sampleAround(db: AppDb, mint: string, atMs: number): Promi
       sells1h: asNumber(m.sells1h) ?? asNumber(snap.sellsH1),
       vol1h: asNumber(m.volume1h) ?? asNumber(snap.volH1),
       chg1h: asNumber(hist?.change_1h) ?? asNumber(snap.priceChangeH1),
-      smart: asNumber(hist?.smart_degen_count),
-      kol: asNumber(hist?.renowned_count),
-      holders: asNumber(hist?.holder_count),
+      smart: asNumber(histWide?.smart_degen_count),
+      kol: asNumber(histWide?.renowned_count),
+      holders: asNumber(histWide?.holder_count),
+      scoreLagSec,
       src: histCloser ? "score_history" : "checks",
       sampledAt: primaryAt != null ? new Date(primaryAt).toISOString() : null,
       lagSec: primaryAt != null ? Math.round((primaryAt - atMs) / 1000) : null,
@@ -112,10 +119,11 @@ export async function sampleAround(db: AppDb, mint: string, atMs: number): Promi
     src: "current",
     sampledAt: asDate(cur.price_at)?.toISOString() ?? null,
     lagSec: null,
+    scoreLagSec: null,
   };
 }
 
-export function approxNote(src: IntelSnapshot["src"], lagSec: number | null, source: "live" | "backfill"): string | null {
+export function approxNote(src: IntelSnapshot["src"], lagSec: number | null, source: "live" | "backfill", scoreLagSec: number | null = null): string | null {
   const parts: string[] = [];
   if (src === "current") parts.push("no stored sample near entry; used the token's values at capture time");
   else if (lagSec != null && Math.abs(lagSec) > EXACT_LAG_MS / 1000) {
@@ -126,6 +134,10 @@ export function approxNote(src: IntelSnapshot["src"], lagSec: number | null, sou
     parts.push(`reconstructed from the stored sample ${s < 90 ? `${s}s` : `${Math.round(s / 60)} min`} ${(lagSec ?? 0) < 0 ? "before" : "after"} entry`);
   }
   if (source === "backfill" && !parts.some((p) => p.startsWith("reconstructed"))) parts.push("backfilled after the fact");
+  if (scoreLagSec != null && Math.abs(scoreLagSec) > MAX_LAG_MS / 1000) {
+    const m = Math.round(Math.abs(scoreLagSec) / 60);
+    parts.push(`Conf score is from ${m} min ${scoreLagSec < 0 ? "before" : "after"} entry`);
+  }
   return parts.length ? parts.join("; ") : null;
 }
 
@@ -146,12 +158,13 @@ export async function captureIntelEntries(db: AppDb, nowMs = Date.now()): Promis
     const wallets = walletsOf(row.wallets);
     const sample = await sampleAround(db, mint, entryAt.getTime());
     const source: "live" | "backfill" = nowMs - entryAt.getTime() <= LIVE_CAPTURE_MS ? "live" : "backfill";
-    const approx = source === "backfill" || sample.src === "current" || sample.lagSec == null || Math.abs(sample.lagSec) * 1000 > EXACT_LAG_MS;
+    const approx = source === "backfill" || sample.src === "current" || sample.lagSec == null || Math.abs(sample.lagSec) * 1000 > EXACT_LAG_MS
+      || (sample.scoreLagSec != null && Math.abs(sample.scoreLagSec) * 1000 > MAX_LAG_MS);
     const snapshot: IntelSnapshot = { ...sample, wallets: wallets.slice(0, 2) };
     const res = asRows<{ mint: string }>(await db.execute(sql`
       INSERT INTO intel_entries (mint, entry_at, entry_count, entry_mcap_usd, entry_price_usd, snapshot, source, approx, approx_note)
       VALUES (${mint}, ${entryAt}, 2, ${sample.mcap}, ${sample.price}, ${JSON.stringify(snapshot)}::jsonb, ${source}, ${approx},
-        ${approx ? approxNote(sample.src, sample.lagSec, source) : null})
+        ${approx ? approxNote(sample.src, sample.lagSec, source, sample.scoreLagSec) : null})
       ON CONFLICT (mint) DO NOTHING RETURNING mint`));
     out.entries += res.length;
   }
@@ -227,10 +240,10 @@ async function trackedMints(db: AppDb): Promise<Tracked[]> {
   }));
 }
 
-export async function refreshIntelLive(db: AppDb, opts: IntelLiveOptions = {}): Promise<{ priced: number; candles: number; rateLimited: boolean }> {
+export async function refreshIntelLive(db: AppDb, opts: IntelLiveOptions = {}): Promise<{ priced: number; candles: number; rateLimited: boolean; dexLimited: boolean }> {
   const now = opts.nowMs ?? Date.now();
   const deadline = opts.deadline ?? now + 25_000;
-  const out = { priced: 0, candles: 0, rateLimited: false };
+  const out = { priced: 0, candles: 0, rateLimited: false, dexLimited: false };
   const tracked = await trackedMints(db);
   if (tracked.length === 0) return out;
   const byMint = new Map(tracked.map((t) => [t.mint, t]));
@@ -242,7 +255,7 @@ export async function refreshIntelLive(db: AppDb, opts: IntelLiveOptions = {}): 
     try {
       snaps = await getDexSnapshots(db, chunk, { freshAfter: new Date(now - 20_000) });
     } catch {
-      out.rateLimited = true;
+      out.dexLimited = true;
       break;
     }
     for (const [mint, s] of snaps) {

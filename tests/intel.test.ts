@@ -200,6 +200,22 @@ describe("Keel Intel capture", () => {
     expect(Number(e.entry_mcap_usd)).toBe(30_000);
   });
 
+  it("a sparse score is taken from the nearest GMGN sample within 3h and the entry says so", async () => {
+    const S = "SSSS1111111111111111111111111111111111111pump";
+    await db.execute(sql`INSERT INTO tokens (mint, symbol, status, score, confidence, last_mcap_usd, last_checked_at) VALUES (${S}, 'SSSS', 'watching', 50, 70, 12000, now())`);
+    await buy(W(1), S, min(-4)); await buy(W(2), S, min(-3));
+    await hist(S, min(-100), 66, 9_000);
+    await db.execute(sql`INSERT INTO token_checks (mint, checked_at, stage, payload, passed, flags) VALUES (${S}, ${min(-3)}, 'gain_refresh', ${JSON.stringify({ snap: { mcapUsd: 13_000, priceUsd: 0.000013, liqUsd: 4000, buysH1: 5, sellsH1: 4 } })}::jsonb, true, '[]'::jsonb)`);
+    await refreshMultiIntel(db);
+    await captureIntelEntries(db);
+    const e = (await entry(S))!;
+    const snap = e.snapshot as Record<string, unknown>;
+    expect(snap).toMatchObject({ conf: 66, src: "checks" });
+    expect(Number(e.entry_mcap_usd)).toBe(13_000);
+    expect(e.approx).toBe(true);
+    expect(String(e.approx_note)).toMatch(/Conf score is from \d+ min before entry/);
+  });
+
   it("no stored sample near entry falls back to current values and says so", async () => {
     await buy(W(1), B, min(-4));
     await buy(W(2), B, min(-3));
