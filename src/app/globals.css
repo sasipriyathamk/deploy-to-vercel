@@ -376,3 +376,12 @@ body { margin: 0; -webkit-font-smoothing: antialiased; }
 .k-cap-change ul { margin: 4px 0 0 16px; padding: 0; }
 .k-cap-help { display: block; color: var(--muted); font-size: 0.64rem; font-weight: 400; line-height: 1.25; }
 .k-cap-decision p { font-size: 0.76rem; margin: 4px 0; }
+
+/* Locked tokens page */
+.k-locks-summary { display: grid; gap: 8px; margin: 8px 0 14px; }
+.k-locks-buckets { max-width: 640px; }
+.k-locks-table { font-size: 0.8rem; white-space: nowrap; }
+.k-th-btn { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; font-weight: 600; }
+.k-copy { background: none; border: 0; padding: 0; cursor: pointer; font: inherit; }
+.k-ready-strip { margin: 6px 0; }
+.k-locks-wrap { overflow-x: auto; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }

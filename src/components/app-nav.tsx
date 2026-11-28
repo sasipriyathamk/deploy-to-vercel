@@ -1,9 +1,11 @@
+import Link from "next/link";
 import type { ReactNode } from "react";
 
-export function AppNav({ current, children }: { current: "tokens" | "wallets"; children?: ReactNode }) {
+export function AppNav({ current, children }: { current: "tokens" | "wallets" | "locks"; children?: ReactNode }) {
   return (
     <nav className="k-nav" aria-label="Main">
-      <a className={`k-btn${current === "tokens" ? " k-nav-on" : ""}`} href="/">Tokens</a>
+      <Link className={`k-btn${current === "tokens" ? " k-nav-on" : ""}`} href="/">Tokens</Link>
+      <a className={`k-btn${current === "locks" ? " k-nav-on" : ""}`} href="/locks">Locks</a>
       <a className={`k-btn${current === "wallets" ? " k-nav-on" : ""}`} href="/wallets">Wallets</a>
       {children}
     </nav>
