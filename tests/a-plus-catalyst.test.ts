@@ -167,15 +167,16 @@ describe("A+ Only filter", () => {
     ...p,
   });
 
-  it("narrows Conf80 locked rows to current A+ setups", () => {
+  it("narrows Conf80 locked rows to A+ at lock, not a later or current qualification", () => {
     const pass = evaluateAPlusCatalyst(base());
     const fail = evaluateAPlusCatalyst(base({ pairAgeHours: 80, dexVolH1: 2_000 }));
     const rows = [
-      row({ mint: "hacked", aPlus: pass }),
-      row({ mint: "stale", aPlus: fail }),
+      row({ mint: "hacked", aPlus: pass, lock: { ...row({}).lock!, aPlusAtLock: true } }),
+      row({ mint: "later", aPlus: pass, lock: { ...row({}).lock!, aPlusAtLock: false } }),
+      row({ mint: "stale", aPlus: fail, lock: { ...row({}).lock!, aPlusAtLock: false } }),
       row({ mint: "unlocked", lock: null, aPlus: pass }),
     ];
-    expect(filterRows(rows, DEFAULT_FILTERS).map((r) => r.mint)).toEqual(["hacked", "stale"]);
+    expect(filterRows(rows, DEFAULT_FILTERS).map((r) => r.mint)).toEqual(["hacked", "later", "stale"]);
     expect(filterRows(rows, { ...DEFAULT_FILTERS, aPlusOnly: true }).map((r) => r.mint)).toEqual(["hacked"]);
   });
 });

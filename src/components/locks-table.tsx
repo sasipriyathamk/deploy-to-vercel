@@ -119,7 +119,7 @@ export function LocksLive({ rows }: { rows: LockTableRow[] }) {
       <div className="k-frow k-multi-row" role="group" aria-label="Multi Intel filter">
         <button type="button" className={`k-chip k-multi ${multiMin != null ? "only" : ""}`} aria-pressed={multiMin != null} onClick={() => setMultiMin(multiMin != null ? null : 2)}
           title="Locks that 2+ of your tracked wallets bought (sells ignored)">
-          🧠 Multi Intel only ({multiCount})
+          🧠 Multi Intel only ({multiCount} lock{multiCount === 1 ? "" : "s"})
         </button>
         {[2, 3, 4].map((n) => (
           <button key={n} type="button" className={`k-chip ${multiMin === n ? "only" : ""}`} aria-pressed={multiMin === n} onClick={() => setMultiMin(multiMin === n ? null : n)}>

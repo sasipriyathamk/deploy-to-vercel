@@ -212,3 +212,44 @@ describe("honest trader winrate and life filters", () => {
     expect(filterRows(rows, { ...DEFAULT_FILTERS, only: [], stage: "watching" }).map((r) => r.mint)).toEqual(["d"]);
   });
 });
+
+
+describe("first-lock overview (re-locks excluded, A+ at lock)", () => {
+  const lockOf = (entry: number, gain: number, peak: number, extra: Record<string, unknown> = {}) => ({
+    lockedAt: "2026-11-26T00:00:00Z", entryConfidence: 81, minConfidence: 70, entryPriceUsd: 1,
+    entryMcapUsd: entry, gainPct: gain, peakGainPct: peak, entrySafety: null, entryMomentum: null, entryFlow: null, ...extra,
+  });
+  it("excludes re-locks from winrate, 2x, median peak and band counts, but reports them separately", () => {
+    const rows = [
+      row({ mint: "first-win", lock: lockOf(20_000, 40, 80) }),
+      row({ mint: "first-loss", lock: lockOf(20_000, -20, 10) }),
+      row({ mint: "relock-green", lock: lockOf(20_000, 90, 200, { relock: true }) }),
+    ];
+    const ov = lockOverviewOf(rows);
+    expect(ov.total).toBe(2);
+    expect(ov.relocks).toBe(1);
+    expect(ov.inProfit).toBe(1);
+    expect(ov.inProfitPct).toBe(50);
+    expect(ov.hit2x).toBe(0);
+    expect(ov.medianPeakPct).toBe(45);
+    expect(lockMcBandCounts(rows).all).toBe(2);
+    expect(lockMcBandCounts(rows).under50).toBe(2);
+  });
+
+  it("A+ only (at lock) does not count a later A+, and default winrate uses current MC vs entry", () => {
+    const rows = [
+      row({ mint: "at-lock-red", lock: lockOf(20_000, -10, 22.5, { aPlusAtLock: true }) }),
+      row({ mint: "later-green", lock: lockOf(20_000, 30, 40, { aPlusAtLock: false }) }),
+    ] as TokenRow[];
+    const all = lockOverviewOf(rows);
+    expect(all.total).toBe(2);
+    expect(all.inProfit).toBe(1);
+    expect(all.inProfitPct).toBe(50);
+    const aplus = lockOverviewOf(rows.filter((r) => r.lock?.aPlusAtLock));
+    expect(aplus.total).toBe(1);
+    expect(aplus.inProfit).toBe(0);
+    expect(aplus.inProfitPct).toBe(0);
+    expect(aplus.medianPeakPct).toBe(22.5);
+    expect(filterRows(rows, { ...DEFAULT_FILTERS, aPlusOnly: true }).map((r) => r.mint)).toEqual(["at-lock-red"]);
+  });
+});

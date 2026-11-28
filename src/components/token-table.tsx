@@ -401,7 +401,13 @@ function Content({ d }: { d: TableData }) {
   // Multi Intel tokens are often not locked: turning the filter on switches to the all-tokens view (the view buttons still override).
   const pickMulti = (n: number | null) => {
     setMultiMin(n);
-    if (n != null) setLabels((cur) => { const next = { ...cur }; delete next.locked; return next; });
+    if (n != null) {
+      // Multi Intel is its own view: drop Conf80-locked, entry-MC bands and A+ so the 26 (etc.) actually appear.
+      setLabels((cur) => { const next = { ...cur }; delete next.locked; return next; });
+      setLockMc("all");
+      setBand(null);
+      setAPlusOnly(false);
+    }
   };
   const clickSort = (k: SortKey) => setSort((s) => (s.key === k ? { key: k, dir: s.dir === "desc" ? "asc" : "desc" } : { key: k, dir: "desc" }));
   const s = d.stats;
@@ -416,7 +422,6 @@ function Content({ d }: { d: TableData }) {
     const inBand = lockMc === "all" ? lockedRows : lockedRows.filter((r) => inLockMcBand(entryLockMc(r), lockMc));
     return inBand.filter((r) => r.lock?.aPlusAtLock && !r.lock?.relock).length;
   }, [lockedRows, lockMc]);
-  const allLocked = lockedRows.length;
   const multiRows = useMemo(() => d.rows.filter((r) => r.multi).sort((a, b) => (b.multi?.wallets ?? 0) - (a.multi?.wallets ?? 0) || Date.parse(b.multi?.lastBuyAt ?? "") - Date.parse(a.multi?.lastBuyAt ?? "")), [d.rows]);
   const readyRows = useMemo(() => d.rows.filter((r) => !r.lock && r.ready?.passing).sort((a, b) => (b.ready?.mcapUsd ?? 0) - (a.ready?.mcapUsd ?? 0)), [d.rows]);
   const bandLabel = LOCK_MC_BANDS.find((b) => b.key === lockMc)?.label ?? "All";
@@ -425,7 +430,6 @@ function Content({ d }: { d: TableData }) {
     <>
       <LockOverviewPanel
         ov={ov}
-        allLocked={allLocked}
         lockMc={lockMc}
         counts={mcCounts}
         aPlusOnly={aPlusOnly}
@@ -433,7 +437,7 @@ function Content({ d }: { d: TableData }) {
         tracked={d.rows.length}
         lockedView={lockedView}
         onLocked={() => setLabels((cur) => ({ ...cur, locked: "only" }))}
-        onBand={setLockMc}
+        onBand={(k) => { setLockMc(k); setAPlusOnly(false); }}
         onAPlus={(on) => {
           setAPlusOnly(on);
           if (on) setLabels((cur) => ({ ...cur, locked: "only" }));
@@ -462,7 +466,7 @@ function Content({ d }: { d: TableData }) {
         </div>
         {multiRows.length ? (
           <p className="k-sub k-multi-strip">
-            <b>Multi Intel</b> ({multiRows.length}):{" "}
+            <b>Multi Intel</b> ({multiRows.length} token{multiRows.length === 1 ? "" : "s"}, {multiRows.filter((r) => r.lock).length} locked):{" "}
             {multiRows.slice(0, 12).map((r, n) => (
               <span key={r.mint}>{n ? " · " : ""}<a className="k-link" href={`/tokens/${r.mint}`} title={r.multi?.labels.join(", ")}>{r.symbol ?? r.mint.slice(0, 4)}</a> ×{r.multi?.wallets}</span>
             ))}
@@ -539,7 +543,10 @@ function Content({ d }: { d: TableData }) {
           </div>
         </div>
         <div className="k-frow k-meta">
-          <span className="k-dim">Showing {rows.length} of {d.rows.length}{lockedView ? " · Conf80 locked" : " · all tokens"}{aPlusOnly ? " · A+ Only" : ""}{multiMin != null ? ` · Multi Intel ${multiMin}+ wallets` : ""}{lockMc !== "all" ? ` · ${bandLabel}` : ""}{confR.min == null && confR.max == null ? "" : ` · conf now ${confR.min ?? "0"}–${confR.max ?? "∞"}`}{status !== "all" ? ` · ${status}` : ""}{band ? ` · ${MCAP_BANDS.find((b) => b.key === band)?.label}` : ""}{archetype !== "all" ? ` · ${ARCHETYPE_FILTERS.find((a) => a.key === archetype)?.label}` : ""}{stage !== "all" ? ` · ${STAGE_FILTERS.find((s) => s.key === stage)?.label}` : ""} · max MC $50M</span>
+          <span className="k-dim">Showing {rows.length} of {d.rows.length}{lockedView ? " · Conf80 locked" : " · all tokens"}{aPlusOnly ? " · A+ at lock" : ""}{multiMin != null ? ` · Multi Intel ${multiMin}+ wallets` : ""}{lockMc !== "all" ? ` · ${bandLabel}` : ""}{confR.min == null && confR.max == null ? "" : ` · conf now ${confR.min ?? "0"}–${confR.max ?? "∞"}`}{status !== "all" ? ` · ${status}` : ""}{band ? ` · ${MCAP_BANDS.find((b) => b.key === band)?.label}` : ""}{archetype !== "all" ? ` · ${ARCHETYPE_FILTERS.find((a) => a.key === archetype)?.label}` : ""}{stage !== "all" ? ` · ${STAGE_FILTERS.find((s) => s.key === stage)?.label}` : ""} · max MC $50M</span>
+          {multiMin != null && rows.length !== multiRows.length ? (
+            <span className="k-dim"> · {multiRows.length} total, {rows.length} matching your filters · <button type="button" className="k-link" onClick={() => { setQuery(""); setConf({ min: "", max: "" }); setMc({ min: "", max: "" }); setDd({ min: "", max: "" }); setBand(null); setStatus("all"); setLockMc("all"); setArchetype("all"); setStage("all"); setAPlusOnly(false); setLabels({}); }}>clear filters</button></span>
+          ) : null}
           <div className="k-frow-r">
             <label className="k-sort k-only-m">
               <select value={sort.key} onChange={(e) => setSort({ key: e.target.value as SortKey, dir: "desc" })} aria-label="Sort by">
@@ -698,9 +705,8 @@ function pctOrDash(count: number, pct: number, empty: boolean) {
   return `${count} · ${pct.toFixed(0)}%`;
 }
 
-function LockOverviewPanel({ ov, allLocked, lockMc, counts, aPlusOnly, aPlusCount, tracked, lockedView, onLocked, onBand, onAPlus }: {
+function LockOverviewPanel({ ov, lockMc, counts, aPlusOnly, aPlusCount, tracked, lockedView, onLocked, onBand, onAPlus }: {
   ov: import("@/lib/tokens/view").LockOverview;
-  allLocked: number;
   lockMc: LockMcBandKey;
   counts: Record<LockMcBandKey, number>;
   aPlusOnly: boolean;
@@ -712,7 +718,11 @@ function LockOverviewPanel({ ov, allLocked, lockMc, counts, aPlusOnly, aPlusCoun
   onAPlus: (on: boolean) => void;
 }) {
   const empty = ov.total === 0;
-  const title = lockMc === "all" || ov.total === allLocked ? `${ov.total} locked` : `${ov.total} / ${allLocked} locked`;
+  const title = aPlusOnly
+    ? `${ov.total} A+ at lock`
+    : lockMc === "all"
+      ? `${ov.total} first lock${ov.total === 1 ? "" : "s"}`
+      : `${ov.total} / ${counts.all} first locks`;
   return (
     <section className={`k-overview${lockedView ? " on" : ""}`}>
       <button type="button" className="k-overview-head" onClick={onLocked} aria-pressed={lockedView}>
@@ -732,8 +742,8 @@ function LockOverviewPanel({ ov, allLocked, lockMc, counts, aPlusOnly, aPlusCoun
             <button
               key={b.key}
               type="button"
-              className={`k-ov-band${lockMc === b.key ? " on" : ""}`}
-              aria-pressed={lockMc === b.key}
+              className={`k-ov-band${!aPlusOnly && lockMc === b.key ? " on" : ""}`}
+              aria-pressed={!aPlusOnly && lockMc === b.key}
               onClick={() => onBand(b.key)}
             >
               {label}
@@ -746,11 +756,11 @@ function LockOverviewPanel({ ov, allLocked, lockMc, counts, aPlusOnly, aPlusCoun
           aria-pressed={aPlusOnly}
           onClick={() => onAPlus(!aPlusOnly)}
         >
-          A+ Only · {aPlusCount}
+          A+ at lock · {aPlusCount}
         </button>
       </div>
       <dl className="k-ov-grid">
-        <div><dt>Winrate</dt><dd>{pctOrDash(ov.inProfit, ov.inProfitPct, empty)}</dd></div>
+        <div><dt title="Share of first locks whose current market cap is still above the lock entry. A dead token always counts as a loss. Peak multiples are under Hit 2x.">Winrate <span className="k-dim">now &gt; entry</span></dt><dd>{pctOrDash(ov.inProfit, ov.inProfitPct, empty)}</dd></div>
         <div><dt>Hit 2x</dt><dd>{pctOrDash(ov.hit2x, ov.hit2xPct, empty)}</dd></div>
         <div><dt>Median peak</dt><dd>{empty ? "—" : signedPct(ov.medianPeakPct)}</dd></div>
         <div><dt>Median time to peak</dt><dd>{empty ? "—" : fmtMinutes(ov.medianTimeToPeakMinutes)}</dd></div>

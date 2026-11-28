@@ -208,7 +208,7 @@ export type Filters = {
   archetype?: ArchetypeFilter;
   /** Lifecycle stage filter. */
   stage?: StageFilter;
-  /** Show only tokens that currently qualify as A+ Catalyst. */
+  /** Show only tokens that were A+ at the lock (locked view). Unlocked rows still use current A+. */
   aPlusOnly?: boolean;
   /** Multi Intel only: minimum distinct tracked wallets (2, 3, 4). null/undefined = off. */
   multiMin?: number | null;
@@ -271,7 +271,7 @@ export function filterRows(rows: TokenRow[], f: Filters): TokenRow[] {
     if (f.lockMc && f.lockMc !== "all" && !inLockMcBand(entryLockMc(r), f.lockMc)) return false;
     if (f.archetype && f.archetype !== "all" && (r.lifecycle?.archetype ?? "unknown") !== f.archetype) return false;
     if (f.stage && f.stage !== "all" && (r.lifecycle?.lifecycleStage ?? "watching") !== f.stage) return false;
-    if (f.aPlusOnly && !r.aPlus?.qualified) return false;
+    if (f.aPlusOnly && !(r.lock ? r.lock.aPlusAtLock : r.aPlus?.qualified)) return false;
     if (f.multiMin != null && (r.multi?.wallets ?? 0) < f.multiMin) return false;
     return true;
   });
@@ -424,7 +424,8 @@ export function fmtMinutes(n: number | null | undefined): string {
 
 
 export function lockMcBandCounts(rows: TokenRow[]): Record<LockMcBandKey, number> {
-  const locked = rows.filter((r) => r.lock);
+  // Counts match the overview: each mint once (re-locks are listed, not counted).
+  const locked = rows.filter((r) => r.lock && !r.lock.relock);
   const counts = { all: locked.length, under50: 0, under80: 0, under200: 0, mid200: 0, over500: 0 };
   for (const r of locked) {
     const mc = entryLockMc(r);
