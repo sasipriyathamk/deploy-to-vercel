@@ -392,3 +392,6 @@ body { margin: 0; -webkit-font-smoothing: antialiased; }
 
 .k-rename { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
 .k-rename input { min-width: 12rem; flex: 1 1 12rem; }
+
+.k-paste-results { list-style: none; margin: 8px 0 0; padding: 0; font-size: 0.9rem; }
+.k-paste-results li { margin: 0 0 4px; color: var(--muted, inherit); }

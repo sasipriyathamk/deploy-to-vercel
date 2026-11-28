@@ -43,8 +43,8 @@ describe("ntfy payload", () => {
   it("formats sandwich and keel80 titles, body, click, and DexScreener action", () => {
     expect(ntfyTitle("sandwich", facts)).toBe("🥪 SANDWICH · $OpenIndex (Open Index)");
     expect(ntfyTitle("conf80_lock", facts)).toBe("🔥 KEEL 82 LOCK · $OpenIndex (Open Index)");
-    expect(ntfyTitle("multi_intel", facts)).toBe("🔥 KEEL 82 · $OpenIndex (Open Index)");
-    expect(ntfyTitle("multi_intel", { ...facts, locked: true })).toBe("🔥 KEEL 82 LOCK · $OpenIndex (Open Index)");
+    expect(ntfyTitle("multi_intel", facts)).toBe("🔥 KEEL · $OpenIndex (Open Index)");
+    expect(ntfyTitle("multi_intel", { ...facts, locked: true })).toBe("🔥 KEEL · $OpenIndex (Open Index)");
     expect(ntfyWarning(facts)).toBeNull();
     const body = ntfyBody(facts);
     expect(body).toContain("Conf 82 | Safety 80 · Momentum 70 · Flow 65");

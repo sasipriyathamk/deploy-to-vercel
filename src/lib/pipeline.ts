@@ -88,7 +88,7 @@ import {
   type RpcTransaction,
 } from "@/lib/logic/parse";
 import { hasStoredSocials } from "@/lib/logic/quality";
-import { PARSE_RPC_CEILING, POLL_WALLET_BUDGET_MS, SIGS_PER_WALLET, STALE_PARSE_RPC_MINUTES, WALLET_POLL_LIMIT, parseRpcRoom, signaturePageSize, planWalletPoll, shouldStartWallet } from "@/lib/logic/poll-guard";
+import { PARSE_RPC_CEILING, POLL_WALLET_BUDGET_MS, SIGS_PER_WALLET, STALE_PARSE_RPC_MINUTES, WALLET_POLL_CONCURRENCY, WALLET_POLL_LIMIT, parseRpcRoom, poolMap, signaturePageSize, planWalletPoll, shouldStartWallet } from "@/lib/logic/poll-guard";
 import { newSignatures } from "@/lib/logic/dedupe";
 import { scoreLifeContext, loadScoreContexts } from "@/lib/lifecycle/sync";
 import { scoreToken, type ScoreBreakdown } from "@/lib/logic/score";
@@ -1516,9 +1516,10 @@ async function storePolledSignatures(
 export async function pollWallets(
   db: AppDb,
   walletLimit = WALLET_POLL_LIMIT,
-  options?: { deadline?: number },
+  options?: { deadline?: number; concurrency?: number },
 ): Promise<{ wallets: number; signatures: number; queued: number; throttled: number; skipped: number; blocked: boolean }> {
   const deadline = options?.deadline ?? Date.now() + POLL_WALLET_BUDGET_MS;
+  const concurrency = Math.max(1, options?.concurrency ?? WALLET_POLL_CONCURRENCY);
   await dropStaleParseRpc(db, STALE_PARSE_RPC_MINUTES);
   const rows = await enabledWallets(db, walletLimit);
   let signatures = 0;
@@ -1527,43 +1528,62 @@ export async function pollWallets(
   let skipped = 0;
   let pending = await countPendingParseRpc(db);
   let blocked = false;
-  for (const wallet of rows) {
-    if (blocked) { skipped += 1; continue; }
-    if (!shouldStartWallet(Date.now(), deadline)) { skipped += 1; continue; }
-    const room = parseRpcRoom(pending, PARSE_RPC_CEILING);
-    if (room <= 0) { skipped += 1; continue; }
+  let gate = Promise.resolve();
+  const locked = async <T,>(fn: () => Promise<T>): Promise<T> => {
+    let release: () => void = () => {};
+    const next = new Promise<void>((resolve) => { release = resolve; });
+    const wait = gate;
+    gate = next;
+    await wait;
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
+  };
+  await poolMap(rows, concurrency, async (wallet) => {
+    if (blocked || !shouldStartWallet(Date.now(), deadline)) {
+      skipped += 1;
+      return;
+    }
     try {
       const until = wallet.last_signature;
       const tip = await walkSignatures(db, wallet.address, until, deadline);
       if (tip.blocked) {
-        await markWalletPolled(db, wallet.address, null, null);
-        blocked = true;
-        skipped += 1;
-        break;
+        await locked(async () => {
+          await markWalletPolled(db, wallet.address, null, null);
+          blocked = true;
+          skipped += 1;
+        });
+        return;
       }
-      const stored = await storePolledSignatures(db, wallet.address, tip.rows, room);
-      signatures += stored.signatures;
-      queued += stored.queued;
-      pending += stored.queued;
-      const checkpoint = planWalletPoll({
-        previousCursor: until,
-        newest: tip.newest,
-        fetched: tip.rows.length,
-        cap: signaturePageSize(until),
-        exhausted: tip.exhausted,
+      await locked(async () => {
+        if (blocked) { skipped += 1; return; }
+        const room = parseRpcRoom(pending, PARSE_RPC_CEILING);
+        const stored = await storePolledSignatures(db, wallet.address, tip.rows, Math.max(0, room));
+        signatures += stored.signatures;
+        queued += stored.queued;
+        pending += stored.queued;
+        const checkpoint = planWalletPoll({
+          previousCursor: until,
+          newest: tip.newest,
+          fetched: tip.rows.length,
+          cap: signaturePageSize(until),
+          exhausted: tip.exhausted,
+        });
+        const burst = checkpoint.throttled || Boolean(wallet.resume_before);
+        await markWalletPolled(db, wallet.address, checkpoint.lastSignature, null, burst);
+        if (burst) throttled += 1;
       });
-      // leftover resume_before from an old backfill is always cleared (fast-forward, never resume history)
-      const burst = checkpoint.throttled || Boolean(wallet.resume_before);
-      await markWalletPolled(db, wallet.address, checkpoint.lastSignature, null, burst);
-      if (burst) throttled += 1;
     } catch (error) {
-      await markWalletPolled(db, wallet.address, null, null);
-      if (error instanceof RateLimitError) {
-        blocked = true;
-        break;
+      await locked(async () => {
+        await markWalletPolled(db, wallet.address, null, null);
+        if (error instanceof RateLimitError) blocked = true;
+      });
+      if (!(error instanceof RateLimitError)) {
+        console.warn(`[keel] poll failed for ${wallet.address}`, redactSecrets(error instanceof Error ? error.message : "poll failed"));
       }
-      console.warn(`[keel] poll failed for ${wallet.address}`, redactSecrets(error instanceof Error ? error.message : "poll failed"));
     }
-  }
+  });
   return { wallets: rows.length, signatures, queued, throttled, skipped, blocked };
 }

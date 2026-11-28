@@ -5,6 +5,7 @@ import { walletRows } from "@/lib/db/repo";
 import { HttpError } from "@/lib/http";
 import { getSignatures } from "@/lib/market";
 import { presentWallet } from "@/lib/present";
+import { poolMap } from "@/lib/logic/poll-guard";
 
 const BASE58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
@@ -92,6 +93,59 @@ export function parseWalletInputs(input: { address?: unknown; addresses?: unknow
 }
 
 
+
+export type WalletPasteRow = {
+  line: number;
+  raw: string;
+  address?: string;
+  label?: string;
+  error?: string;
+};
+
+/**
+ * Parse a bulk paste: one wallet per line as `address,name` (comma, tab, or semicolon).
+ * A bare address is kept as a name-required error. Duplicate addresses in the paste are
+ * merged (whitespace trimmed; Solana addresses are case-sensitive). A fallback name is
+ * used only for a single bare address (the form's name field).
+ */
+export function parseWalletPaste(text: string, fallbackLabel?: string): WalletPasteRow[] {
+  const fallback = typeof fallbackLabel === "string" ? fallbackLabel.trim().slice(0, 64) : "";
+  const rows: WalletPasteRow[] = [];
+  const seen = new Map<string, number>();
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i += 1) {
+    const raw = lines[i] ?? "";
+    if (!raw.trim()) continue;
+    const trimmed = raw.trim();
+    const split = trimmed.match(/^(\S+)\s*[,;\t]\s*(.*)$/) ?? trimmed.match(/^(\S+)(?:\s+(.+))?$/);
+    const addressRaw = (split?.[1] ?? trimmed).trim();
+    let label = (split?.[2] ?? "").trim().slice(0, 64);
+    let address: string | undefined;
+    try {
+      address = normalizeAddress(addressRaw);
+    } catch {
+      rows.push({ line: i + 1, raw: trimmed, address: addressRaw || undefined, label: label || undefined, error: "That doesn’t look like a Solana address." });
+      continue;
+    }
+    const prev = seen.get(address);
+    if (prev != null) {
+      if (label) rows[prev]!.label = label;
+      if (label && rows[prev]!.error === "Name this wallet before adding it.") delete rows[prev]!.error;
+      continue;
+    }
+    const row: WalletPasteRow = { line: i + 1, raw: trimmed, address, label: label || undefined };
+    if (!label) row.error = "Name this wallet before adding it.";
+    seen.set(address, rows.length);
+    rows.push(row);
+  }
+  // The form's name field applies only when the paste is a single wallet with no name on the line.
+  if (fallback && rows.length === 1 && rows[0]!.address && !rows[0]!.label) {
+    rows[0]!.label = fallback;
+    if (rows[0]!.error === "Name this wallet before adding it.") delete rows[0]!.error;
+  }
+  return rows;
+}
+
 export async function listTrackedWallets(db: AppDb) {
   const rows = (await walletRows(db)).map(presentWallet);
   return { wallets: rows, total: rows.length, enabled: rows.filter((w) => w.enabled).length };
@@ -177,35 +231,92 @@ export async function removeTrackedWallet(db: AppDb, addressRaw: unknown) {
   return { removed: address };
 }
 
+export type WalletAddResult = {
+  line: number;
+  address?: string;
+  label?: string;
+  status: "added" | "existing" | "error";
+  error?: string;
+  wallet?: ReturnType<typeof presentWallet>;
+};
+
+const TIP_CONCURRENCY = 5;
+
 export async function addTrackedWallets(db: AppDb, input: { address?: unknown; addresses?: unknown; label?: unknown }) {
-  const raw = parseWalletInputs(input);
-  if (!raw.length) throw new HttpError(400, "Enter a Solana wallet address.");
+  const chunks: string[] = [];
+  const take = (value: unknown) => {
+    if (typeof value === "string" && value.trim()) chunks.push(value);
+    else if (Array.isArray(value)) value.forEach(take);
+  };
+  take(input.address);
+  take(input.addresses);
+  const text = chunks.join("\n");
+  const fallback = typeof input.label === "string" ? input.label : undefined;
+  const rows = parseWalletPaste(text, fallback);
+  if (!rows.length) throw new HttpError(400, "Enter a Solana wallet address.");
+
+  const due = rows.filter((r) => r.address && r.label && !r.error);
+  const tips = new Map<string, string | null>();
+  const tipErrors = new Map<string, string>();
+  await poolMap(due, TIP_CONCURRENCY, async (row) => {
+    const address = row.address!;
+    const already = (await walletRows(db)).some((w) => String(w.address) === address);
+    if (already) return;
+    try {
+      tips.set(address, await tipSignature(db, address));
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : "RPC error";
+      tipErrors.set(address, `Couldn’t park this wallet at the chain tip (${detail}).`);
+    }
+  });
+
+  const results: WalletAddResult[] = [];
   const added: ReturnType<typeof presentWallet>[] = [];
   const existing: ReturnType<typeof presentWallet>[] = [];
   const errors: { address: string; error: string }[] = [];
-  for (const item of raw) {
-    try {
-      const result = await addTrackedWallet(db, { address: item, label: raw.length === 1 ? input.label : input.label });
-      if (result.wallet) added.push(result.wallet as ReturnType<typeof presentWallet>);
-    } catch (error) {
-      const message = error instanceof HttpError ? error.message : "Couldn’t add this wallet.";
-      if (error instanceof HttpError && error.status === 409 && error.extra?.wallet) {
-        existing.push(error.extra.wallet as ReturnType<typeof presentWallet>);
-      }
-      errors.push({ address: item, error: message });
+
+  for (const row of rows) {
+    if (row.error || !row.address) {
+      results.push({ line: row.line, address: row.address, label: row.label, status: "error", error: row.error ?? "Name this wallet before adding it." });
+      errors.push({ address: row.address ?? row.raw, error: row.error ?? "Name this wallet before adding it." });
+      continue;
     }
+    if (tipErrors.has(row.address)) {
+      const error = tipErrors.get(row.address)!;
+      results.push({ line: row.line, address: row.address, label: row.label, status: "error", error });
+      errors.push({ address: row.address, error });
+      continue;
+    }
+    const already = (await walletRows(db)).find((w) => String(w.address) === row.address);
+    if (already) {
+      const wallet = presentWallet(already);
+      results.push({ line: row.line, address: row.address, label: row.label, status: "existing", error: "Already tracking this wallet. You can update its name.", wallet });
+      existing.push(wallet);
+      errors.push({ address: row.address, error: "Already tracking this wallet. You can update its name." });
+      continue;
+    }
+    const tip = tips.get(row.address) ?? null;
+    await db.execute(sql`
+      INSERT INTO wallets (address, label, enabled, last_signature, resume_before, created_at)
+      VALUES (${row.address}, ${row.label}, true, ${tip}, NULL, now())
+    `);
+    const saved = (await walletRows(db)).find((w) => String(w.address) === row.address);
+    const wallet = saved ? presentWallet(saved) : { address: row.address, label: row.label, enabled: true, parked: Boolean(tip) };
+    added.push(wallet as ReturnType<typeof presentWallet>);
+    results.push({ line: row.line, address: row.address, label: row.label, status: "added", wallet: wallet as ReturnType<typeof presentWallet> });
   }
-  if (!added.length) {
-    if (existing.length === 1 && raw.length === 1) {
-      throw new HttpError(409, "Already tracking this wallet. You can update its name.", {
-        existing: true,
-        wallet: existing[0],
-      });
-    }
+
+  if (!added.length && existing.length === 1 && rows.length === 1) {
+    throw new HttpError(409, "Already tracking this wallet. You can update its name.", {
+      existing: true,
+      wallet: existing[0],
+      results,
+    });
+  }
+  if (!added.length && !existing.length) {
     const first = errors[0]?.error ?? "Couldn’t add this wallet.";
-    const status = first.includes("Already tracking") ? 409 : first.includes("park") ? 502 : 400;
-    const extra = existing.length ? { existing: true, wallet: existing[0], wallets: existing } : undefined;
-    throw new HttpError(status, errors.length === 1 ? first : `${errors.length} wallets couldn’t be added. ${first}`, extra);
+    const status = first.includes("park") ? 502 : 400;
+    throw new HttpError(status, errors.length === 1 ? first : `${errors.length} wallets couldn’t be added. ${first}`, { results });
   }
   return {
     wallet: added[0] ?? null,
@@ -213,6 +324,7 @@ export async function addTrackedWallets(db: AppDb, input: { address?: unknown; a
     added: added.length,
     existing,
     errors,
+    results,
     parked: added.filter((wallet) => wallet.parked).length,
   };
 }

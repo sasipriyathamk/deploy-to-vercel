@@ -87,9 +87,7 @@ export function ntfyTitle(kind: NtfyKind, facts: NtfyFacts): string {
   const label = tokenLabel(facts);
   if (kind === "sandwich") return `🥪 SANDWICH · ${label}`;
   const conf = facts.confidence != null && Number.isFinite(facts.confidence) ? Math.round(facts.confidence) : "—";
-  if (kind === "multi_intel") {
-    return facts.locked ? `🔥 KEEL ${conf} LOCK · ${label}` : `🔥 KEEL ${conf} · ${label}`;
-  }
+  if (kind === "multi_intel") return `🔥 KEEL · ${label}`;
   return `🔥 KEEL ${conf} LOCK · ${label}`;
 }
 

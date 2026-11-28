@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isSolanaAddress, normalizeAddress, normalizeLabel, parseWalletInputs, requireLabel } from "@/lib/wallets/manage";
+import { isSolanaAddress, normalizeAddress, normalizeLabel, parseWalletInputs, parseWalletPaste, requireLabel } from "@/lib/wallets/manage";
 import { HttpError } from "@/lib/http";
 
 describe("tracked wallet addresses", () => {
@@ -54,5 +54,30 @@ describe("requireLabel", () => {
     const a = "8sZvekak69SRU6yFNJFhg56VTouYGYebd23BLXEXjdmv";
     expect(normalizeAddress(`  ${a}  `)).toBe(a);
     expect(normalizeAddress(a)).toBe(a);
+  });
+});
+
+describe("parseWalletPaste", () => {
+  const a = "DZcyYa9aPRFnbkDPn3HYvfpiRH9GBz3EjTB5fLjk8Vge";
+  const b = "8sZvekak69SRU6yFNJFhg56VTouYGYebd23BLXEXjdmv";
+
+  it("reads address,name lines, trims whitespace, and merges duplicates", () => {
+    const rows = parseWalletPaste(`  ${a}  , Alpha\n${b}\tBeta\n${a}, Alpha 2`);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ address: a, label: "Alpha 2" });
+    expect(rows[1]).toMatchObject({ address: b, label: "Beta" });
+    expect(rows.every((r) => !r.error)).toBe(true);
+  });
+
+  it("treats a bare address as name-required, unless it is the only line and a fallback name is given", () => {
+    expect(parseWalletPaste(a)[0]).toMatchObject({ address: a, error: "Name this wallet before adding it." });
+    expect(parseWalletPaste(`${a}\n${b}, Beta`).map((r) => r.error)).toEqual(["Name this wallet before adding it.", undefined]);
+    expect(parseWalletPaste(`  ${a}  `, "  Knee  ")).toEqual([expect.objectContaining({ address: a, label: "Knee" })]);
+    expect(parseWalletPaste(`${a}\n${b}`, "Shared").every((r) => r.error === "Name this wallet before adding it.")).toBe(true);
+  });
+
+  it("flags an invalid address and does not fold case when merging", () => {
+    const rows = parseWalletPaste("not-an-address, X");
+    expect(rows[0]?.error).toMatch(/Solana address/);
   });
 });

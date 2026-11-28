@@ -63,7 +63,7 @@ describe("Multi Intel", () => {
     const body = JSON.parse((fetcher.mock.calls[0] as unknown as [string, { body: string }])[1].body);
     expect(body.topic).toBe("test-topic");
     expect(body.title).toBe(multiTitle({ symbol: "Mult", mint: T, count: 2, confidence: 70, name: null, locked: false }));
-    expect(body.title).toBe("🔥 KEEL 70 · $Mult");
+    expect(body.title).toBe("🔥 KEEL · $Mult");
     expect(body.message).toContain("Keel Intel: 2");
     expect(body.message).toContain("Conf 70");
     expect(body.message).not.toContain("Wallet 1");
@@ -94,7 +94,7 @@ describe("Multi Intel", () => {
     expect(body).not.toContain("A, B");
     expect(body).not.toContain("Wallet");
     expect(multiTitle({ mint: T, symbol: "X", name: "Token X", count: 2, confidence: 71, locked: true }))
-      .toBe("🔥 KEEL 71 LOCK · $X (Token X)");
+      .toBe("🔥 KEEL · $X (Token X)");
   });
 
   it("retries a failed Multi Intel push and does not re-alert a previously sent count after a disable drops it", async () => {

@@ -1,4 +1,4 @@
-/** Caps so 20–30 tracked wallets cannot flood Helius or the parse_rpc queue. */
+/** Caps so a large tracked-wallet list cannot flood Helius or the parse_rpc queue. */
 
 export const SIGS_PER_WALLET = 25;
 /**
@@ -14,7 +14,10 @@ export function signaturePageSize(cursor: string | null): number {
 export const PARSE_RPC_CEILING = 150;
 export const STALE_PARSE_RPC_MINUTES = 30;
 export const POLL_WALLET_BUDGET_MS = 20_000;
-export const WALLET_POLL_LIMIT = 30;
+/** Enough for 100 enabled wallets in one tick; leftovers rotate by last_polled_at. */
+export const WALLET_POLL_LIMIT = 120;
+/** Parallel getSignaturesForAddress calls. One credit each; no extra calls per wallet. */
+export const WALLET_POLL_CONCURRENCY = 6;
 export const WALLET_START_HEADROOM_MS = 2_000;
 /** UI badge: a wallet printing this many events in an hour is treated as noisy. */
 export const NOISY_EVENTS_1H = 40;
@@ -43,4 +46,22 @@ export function planWalletPoll(input: {
   const tip = input.newest ?? input.previousCursor;
   const throttled = !input.exhausted && input.fetched >= cap && Boolean(input.newest);
   return { lastSignature: tip, resumeBefore: null, throttled };
+}
+
+/** Run `fn` over items with at most `concurrency` in flight. */
+export async function poolMap<T, R>(items: readonly T[], concurrency: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  if (!items.length) return results;
+  const width = Math.max(1, Math.min(concurrency, items.length));
+  let next = 0;
+  const worker = async () => {
+    while (true) {
+      const index = next;
+      next += 1;
+      if (index >= items.length) return;
+      results[index] = await fn(items[index]!, index);
+    }
+  };
+  await Promise.all(Array.from({ length: width }, () => worker()));
+  return results;
 }

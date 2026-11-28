@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PARSE_RPC_CEILING, SIGS_PER_WALLET, parseRpcRoom, planWalletPoll, shouldStartWallet } from "@/lib/logic/poll-guard";
+import { PARSE_RPC_CEILING, SIGS_PER_WALLET, WALLET_POLL_CONCURRENCY, WALLET_POLL_LIMIT, parseRpcRoom, planWalletPoll, poolMap, shouldStartWallet } from "@/lib/logic/poll-guard";
 
 describe("planWalletPoll", () => {
   it("advances a quiet wallet to the newest signature and never leaves a resume cursor", () => {
@@ -50,5 +50,30 @@ describe("signaturePageSize", () => {
     expect(signaturePageSize(null)).toBe(SIGS_PER_WALLET);
     expect(signaturePageSize("sig")).toBe(SIGS_PER_WALLET_CURSOR);
     expect(SIGS_PER_WALLET_CURSOR).toBeGreaterThan(SIGS_PER_WALLET);
+  });
+});
+
+describe("wallet poll scale", () => {
+  it("allows 100 wallets per tick with a small concurrency pool", () => {
+    expect(WALLET_POLL_LIMIT).toBeGreaterThanOrEqual(100);
+    expect(WALLET_POLL_CONCURRENCY).toBeGreaterThanOrEqual(5);
+    expect(WALLET_POLL_CONCURRENCY).toBeLessThanOrEqual(8);
+  });
+
+  it("runs work with a concurrency cap and preserves order", async () => {
+    const seen: number[] = [];
+    let inflight = 0;
+    let max = 0;
+    const out = await poolMap([1, 2, 3, 4, 5, 6], 2, async (n) => {
+      inflight += 1;
+      max = Math.max(max, inflight);
+      seen.push(n);
+      await new Promise((r) => setTimeout(r, 10));
+      inflight -= 1;
+      return n * 10;
+    });
+    expect(out).toEqual([10, 20, 30, 40, 50, 60]);
+    expect(max).toBeLessThanOrEqual(2);
+    expect(seen).toHaveLength(6);
   });
 });
