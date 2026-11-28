@@ -18,7 +18,7 @@ import { fetchPoolOhlcv, peakSince } from "@/lib/live/ohlcv";
 export type LiveOptions = {
   /** Only these mints (e.g. the page being viewed). Default: the whole universe. */
   mints?: string[];
-  /** Max GeckoTerminal calls this run (free tier ~30/min; the shared gate allows 20/min). */
+  /** Max GeckoTerminal calls this run (free tier ~30/min; the shared gate allows 10/min). */
   maxOhlcv?: number;
   deadline?: number;
   /** Skip the candle phase (cheap path used inside page requests). */
@@ -132,15 +132,16 @@ export function ohlcvIntervalMs(t: Pick<Target, "lockedAt">, now: number): numbe
 }
 
 /** Most overdue first; never-checked locks lead. */
-export function orderForOhlcv(targets: Target[], now: number, force = false): Target[] {
-  const due = targets.filter((t) => force || (!t.nextTryAt || t.nextTryAt.getTime() <= now));
+export function orderForOhlcv(targets: Target[], now: number, force = false, poolChanged: ReadonlySet<string> = new Set()): Target[] {
+  // A new pool address (curve -> graduated AMM) ends any "no pool" wait immediately.
+  const due = targets.filter((t) => force || poolChanged.has(t.mint) || (!t.nextTryAt || t.nextTryAt.getTime() <= now));
   const score = (t: Target) => {
     if (!t.checkedAt) return (t.lockedAt ? 2e9 : 1e9);
     return (now - t.checkedAt.getTime()) / ohlcvIntervalMs(t, now);
   };
   return due
-    .filter((t) => force || !t.checkedAt || now - t.checkedAt.getTime() >= ohlcvIntervalMs(t, now) * 0.8)
-    .sort((a, b) => score(b) - score(a));
+    .filter((t) => force || poolChanged.has(t.mint) || !t.checkedAt || now - t.checkedAt.getTime() >= ohlcvIntervalMs(t, now) * 0.8)
+    .sort((a, b) => Number(poolChanged.has(b.mint)) - Number(poolChanged.has(a.mint)) || score(b) - score(a));
 }
 
 /** Pump.fun supply is a fixed 1B tokens; otherwise derive supply from the token's own MC / price. */
@@ -275,7 +276,7 @@ export async function runLiveStep(db: AppDb, opts: LiveOptions = {}): Promise<Li
   const now = opts.now ?? new Date();
   const deadline = opts.deadline ?? Date.now() + 20_000;
   const run: LiveRun = { targets: 0, priced: 0, ohlcvCalls: 0, peaksRaised: 0, noPool: 0, rateLimited: false, errors: 0 };
-  const targets = await loadLiveTargets(db, opts.mints);
+  const targets = (await loadLiveTargets(db, opts.mints)).sort((a, b) => Number(b.lockedAt != null) - Number(a.lockedAt != null));
   run.targets = targets.length;
   if (!targets.length) return run;
 
@@ -288,7 +289,8 @@ export async function runLiveStep(db: AppDb, opts: LiveOptions = {}): Promise<Li
 
   if (opts.priceOnly) return run;
   const maxCalls = opts.maxOhlcv ?? 5;
-  const order = orderForOhlcv(targets, now.getTime(), opts.force);
+  const poolChanged = new Set(targets.filter((t) => t.pool && pools.get(t.mint) && pools.get(t.mint) !== t.pool).map((t) => t.mint));
+  const order = orderForOhlcv(targets, now.getTime(), opts.force, poolChanged);
   const touchedLocks: string[] = [];
   let consecutiveErrors = 0;
   for (const t of order) {

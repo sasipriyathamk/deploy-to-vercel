@@ -207,6 +207,17 @@ describe("live peaks step", () => {
     expect(Number((await lock(SP)).peak_price_usd)).toBeCloseTo(0.00027, 8);
   });
 
+  it("a graduated pool (new pool address) ends the no_pool wait and is read right away", async () => {
+    await db.execute(sql`INSERT INTO price_tracker (mint, pool_address, status, ohlcv_checked_at, next_try_at, note)
+      VALUES (${SP}, 'OLD_CURVE_POOL', 'no_pool', now() - interval '1 minute', now() + interval '19 minutes', 'curve')`);
+    const run = await runLiveStep(db, { mints: [SP], maxOhlcv: 3, deadline: Date.now() + 30_000 });
+    expect(run.ohlcvCalls).toBe(1);
+    const tr = (await tracker(SP))!;
+    expect(tr.status).toBe("ok");
+    expect(tr.pool_address).toBe("POOL_SPSCte");
+    expect(Number((await lock(SP)).peak_price_usd)).toBeCloseTo(0.00027, 8);
+  });
+
   it("priceOnly makes no candle calls", async () => {
     const run = await runLiveStep(db, { mints: [SP], priceOnly: true, deadline: Date.now() + 30_000 });
     expect(run.priced).toBe(1);

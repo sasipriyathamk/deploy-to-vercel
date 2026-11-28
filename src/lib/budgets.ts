@@ -25,7 +25,7 @@ export function budgetPerMinute(provider: ProviderName): number {
     case "rugcheck":
       return 50;
     case "geckoterminal":
-      return 20; // free tier allows ~30/min; keep headroom for other users of the same egress IP
+      return 10; // free tier says ~30/min but a burst of 7 calls in 17s from one IP drew a 429; stay well under
     case "pump":
       return 30;
     case "gmgn":
@@ -45,7 +45,7 @@ export function minGapMs(provider: ProviderName): number {
     case "rugcheck":
       return 1100;
     case "geckoterminal":
-      return 2_800;
+      return 3_000;
     case "jupiter":
       return process.env.JUPITER_API_KEY ? 250 : 2500;
     case "pump":
