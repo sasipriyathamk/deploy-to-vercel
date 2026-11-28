@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db/index";
 import { isSolanaAddress } from "@/lib/logic/address";
 import { runManualRefresh } from "@/lib/capture/worker";
+import { appSessionAuthorized } from "@/lib/session";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -9,6 +10,7 @@ export const maxDuration = 60;
 
 /** Refresh button on the token page: one fresh multi-source snapshot (rate-limited per mint and per hour). */
 export async function POST(request: Request) {
+  if (!(await appSessionAuthorized(request))) return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
   let mint = "";
   try {
     const body = (await request.json()) as { mint?: unknown };

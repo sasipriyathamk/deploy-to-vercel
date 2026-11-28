@@ -22,7 +22,7 @@ function dex() {
 }
 beforeAll(async () => { await applyMigrations(db); }, 30_000);
 beforeEach(async () => {
-  await db.execute(sql`TRUNCATE token_checks,tokens`);
+  await db.execute(sql`TRUNCATE token_checks,tokens CASCADE`);
   vi.spyOn(market, "getJupiterPrices").mockResolvedValue(new Map());
 });
 afterEach(() => vi.restoreAllMocks());
@@ -103,7 +103,7 @@ describe("bounded refresh coverage", () => {
     const freshness=await watchingFreshness(db);
     expect(freshness).toMatchObject({total:2,neverChecked:1,stale30m:2});
     expect(freshness.p50CheckAgeSeconds).toBeGreaterThan(7100);
-    await db.execute(sql`TRUNCATE token_checks,tokens`);
+    await db.execute(sql`TRUNCATE token_checks,tokens CASCADE`);
     expect(await watchingFreshness(db)).toEqual({total:0,neverChecked:0,stale30m:0,p50CheckAgeSeconds:null,p95CheckAgeSeconds:null});
   });
 });

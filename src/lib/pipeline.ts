@@ -16,7 +16,6 @@ import {
   failJob,
   finishJob,
   gainRefreshMints,
-  heldPositionMints,
   getRawEvent,
   getToken,
   insertCheck,
@@ -75,7 +74,6 @@ import {
 import { planDiscovery } from "@/lib/logic/junk";
 import { tradeFollowup } from "@/lib/logic/trade-touch";
 import { runConf80Step } from "@/lib/conf80/book";
-import { runSignalsStep } from "@/lib/signals/engine";
 import { runGmgnStep } from "@/lib/gmgn/step";
 import {
   applyExternalTrade,
@@ -98,7 +96,6 @@ import {
   emptySnapshot,
   findExternalTrade,
   getDexSnapshots,
-  getEnhancedTransaction,
   getJupiterPrices,
   getParsedTransaction,
   getSignatures,
@@ -523,22 +520,19 @@ async function readChainTransaction(db: AppDb, signature: string): Promise<unkno
   }
 }
 
+/**
+ * Fallback when the v1 getTransaction (1 credit) didn't resolve a trade. Helius Enhanced
+ * Transactions (100 credits per call) used to run here for every non-trade or failed tx and
+ * was the single biggest credit sink; it is gone. Only the free pump.fun / GMGN trade lists
+ * are consulted, and only when the RPC already identified the mint.
+ */
 async function eventFromFallbacks(
   db: AppDb,
   signature: string,
   wallet: string,
   base: NormalizedEvent | null,
 ): Promise<NormalizedEvent | null> {
-  try {
-    const enhanced = await getEnhancedTransaction(db, signature);
-    if (enhanced) {
-      const event = normalizeHelius({ ...enhanced, signature: enhanced.signature ?? signature }, new Set([wallet]));
-      if (event?.mint && event.side !== "unknown") return { ...event, wallet };
-    }
-  } catch (error) {
-    if (error instanceof RateLimitError) throw error;
-  }
-  if (!base?.mint) return null;
+  if (!base?.mint || base.err) return null;
   try {
     const trade = await findExternalTrade(db, base.mint, signature, wallet);
     if (!trade) return null;
@@ -1100,11 +1094,8 @@ export async function runCron(db: AppDb, route: CronRoute) {
     try { await loadScoreContexts(db); } catch (error) {
       console.warn("[keel] score context", error instanceof Error ? error.message : "load failed");
     }
-    // Prices first, before any queue work can eat the budget: held paper positions every run
-    // (one batched DexScreener call), the whole watch list on the gains route. Then mark the
-    // paper portfolio from those fresh prices so gain/drawdown/stops/take-profits can fire.
+    // Prices first on the gains route (whole watch list), before queue work can eat the budget.
     const prices = await refreshPricesFirst(db, route, started);
-    const marked = route === "poll" ? null : await runSignalsStep(db);
     if (route === "recheck") {
       const queue = await runRecheck(db, started);
       queue.heldLease = true;
@@ -1118,7 +1109,7 @@ export async function runCron(db: AppDb, route: CronRoute) {
       }
       const ntfy = await flushNtfyAlerts(db);
       const aplus = await runAPlusStep(db);
-      return { route, heldLease: true, polled: null, prices, signals: marked, queue, conf80, lifecycle, ntfy, aplus };
+      return { route, heldLease: true, polled: null, prices, queue, conf80, lifecycle, ntfy, aplus };
     }
     // Poll is capped at 20s so a backfill can't starve the steps below.
     const polled = route === "poll" ? await pollWallets(db, WALLET_POLL_LIMIT, { deadline: started + POLL_WALLET_BUDGET_MS }) : null;
@@ -1129,8 +1120,6 @@ export async function runCron(db: AppDb, route: CronRoute) {
     queue.heldLease = true;
     // Additive: lock/refresh Conf 80+ stats from tokens already in the DB. Never throws.
     const conf80 = route === "poll" || route === "gains" ? await runConf80Step(db) : null;
-    // Additive, paper-only signals from data already in the DB. No external calls. Never throws.
-    const signals = route === "poll" ? await runSignalsStep(db) : null;
     let lifecycle: { synced: number } | null = null;
     if (route === "poll" || route === "gains") {
       try {
@@ -1142,29 +1131,22 @@ export async function runCron(db: AppDb, route: CronRoute) {
     }
     const ntfy = await flushNtfyAlerts(db);
     const aplus = await runAPlusStep(db);
-    return { route, heldLease: true, prices, polled, queue, gmgn, conf80, signals: signals ?? marked, lifecycle, ntfy, aplus };
+    return { route, heldLease: true, prices, polled, queue, gmgn, conf80, lifecycle, ntfy, aplus };
   } finally {
     await releaseDrainLease(db, holder);
     await markPipelineRun(db, route, "finish");
   }
 }
 
-async function refreshPricesFirst(db: AppDb, route: CronRoute, started: number): Promise<{ held: number; updated: number } | null> {
-  if (route === "archive") return null;
+async function refreshPricesFirst(db: AppDb, route: CronRoute, started: number): Promise<{ updated: number } | null> {
+  if (route !== "gains") return null;
   try {
-    if (route === "gains") {
-      // Whole watch list (held first), ~10 batched Dex calls; leaves the rest of the run for the queue.
-      const held = (await heldPositionMints(db)).length;
-      const r = await refreshGains(db, { limit: 450, deadline: started + 32_000, reserveMs: 4_000 });
-      return { held, updated: r.updated };
-    }
-    const mints = await heldPositionMints(db);
-    if (!mints.length) return { held: 0, updated: 0 };
-    const r = await refreshGains(db, { mints, deadline: Date.now() + 12_000, reserveMs: 4_000 });
-    return { held: mints.length, updated: r.updated };
+    // Whole watch list, ~10 batched Dex calls; leaves the rest of the run for the queue.
+    const r = await refreshGains(db, { limit: 450, deadline: started + 32_000, reserveMs: 4_000 });
+    return { updated: r.updated };
   } catch (error) {
     console.warn(`[keel] price refresh failed ${error instanceof Error ? error.message.slice(0, 120) : "error"}`);
-    return { held: 0, updated: 0 };
+    return { updated: 0 };
   }
 }
 

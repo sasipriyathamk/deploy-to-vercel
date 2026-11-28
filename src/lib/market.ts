@@ -1,4 +1,5 @@
 import type { AppDb } from "@/lib/db/index";
+import { PROTOCOL_VAULT_OWNERS, knownPoolAccounts } from "@/lib/protocol-accounts";
 import {
   countGateCalls,
   noteProviderBackoff,
@@ -452,6 +453,8 @@ function collectLpAddresses(record: Record<string, unknown>): Set<string> {
   };
   take(record.markets);
   take(record.marketsData);
+  for (const addr of knownPoolAccounts(record.knownAccounts)) out.add(addr);
+  for (const addr of PROTOCOL_VAULT_OWNERS) out.add(addr);
   return out;
 }
 
@@ -494,23 +497,34 @@ export function top10ExclLp(record: Record<string, unknown>): number | null {
   return counted > 0 ? Math.round(sum * 100) / 100 : null;
 }
 
-function lpLockedFrom(record: Record<string, unknown>): number | null {
-  const direct = num(record.lpLockedPct ?? record.lp_locked_pct ?? record.lpLocked);
-  if (direct != null) return direct <= 1 ? direct * 100 : direct;
-  const meta = (record.tokenMeta ?? record.token_meta ?? record.markets) as unknown;
+/**
+ * RugCheck lpLockedPct is already a percent (0.5 = 0.5%), same as topHolders[].pct, so no
+ * `<= 1 → ×100` rescale. The full report carries an object `tokenMeta` (name/symbol) next to
+ * the `markets[]` array; the old code read tokenMeta first and never reached markets, so LP
+ * lock was always null. Check direct, then tokenMeta, then markets[].lp, independently.
+ */
+export function lpLockedFrom(record: Record<string, unknown>): number | null {
+  const pct = (v: unknown) => {
+    const n = num(v);
+    return n == null ? null : Math.max(0, Math.min(100, n));
+  };
+  const direct = pct(record.lpLockedPct ?? record.lp_locked_pct ?? record.lpLocked);
+  if (direct != null) return direct;
+  const meta = record.tokenMeta ?? record.token_meta;
   if (meta && typeof meta === "object" && !Array.isArray(meta)) {
     const row = meta as Record<string, unknown>;
-    const nested = num(row.lpLockedPct ?? row.lp_locked_pct ?? row.lpLocked);
-    if (nested != null) return nested <= 1 ? nested * 100 : nested;
+    const nested = pct(row.lpLockedPct ?? row.lp_locked_pct ?? row.lpLocked);
+    if (nested != null) return nested;
   }
-  if (Array.isArray(meta)) {
+  const markets = record.markets;
+  if (Array.isArray(markets)) {
     const locks: number[] = [];
-    for (const item of meta) {
+    for (const item of markets) {
       if (!item || typeof item !== "object") continue;
       const row = item as Record<string, unknown>;
       const lp = (row.lp ?? row.liquidity) as Record<string, unknown> | undefined;
-      const val = num(row.lpLockedPct ?? row.lp_locked_pct ?? lp?.lpLockedPct ?? lp?.lp_locked_pct);
-      if (val != null) locks.push(val <= 1 ? val * 100 : val);
+      const val = pct(row.lpLockedPct ?? row.lp_locked_pct ?? lp?.lpLockedPct ?? lp?.lp_locked_pct);
+      if (val != null) locks.push(val);
     }
     if (locks.length) return Math.max(...locks);
   }
@@ -540,7 +554,7 @@ export function parseRugReport(body: unknown): RugReport {
 }
 
 export async function loadRug(db: AppDb, mint: string): Promise<RugReport | null> {
-  const hit = await cached<RugReport>(db, `rug:v2:${mint}`, 30 * 60_000);
+  const hit = await cached<RugReport>(db, `rug:v3:${mint}`, 30 * 60_000);
   if (hit && (hit.topHolderPct != null || hit.normalised != null)) return hit;
   let body: unknown = null;
   const full = await providerFetch(db, "rugcheck", `https://api.rugcheck.xyz/v1/tokens/${mint}/report`);
@@ -553,7 +567,7 @@ export async function loadRug(db: AppDb, mint: string): Promise<RugReport | null
     body = await summary.json();
   }
   const report = parseRugReport(body);
-  await storeCache(db, `rug:v2:${mint}`, report);
+  await storeCache(db, `rug:v3:${mint}`, report);
   return report;
 }
 
@@ -711,25 +725,6 @@ export async function getTransaction(db: AppDb, signature: string) {
 
 export async function getParsedTransaction(db: AppDb, signature: string) {
   return rpc<unknown>(db, "getParsedTransaction", [signature, PARSED_TX_METHOD_CONFIG]);
-}
-
-export async function getEnhancedTransaction(db: AppDb, signature: string): Promise<HeliusLike | null> {
-  const key = process.env.HELIUS_API_KEY?.trim();
-  if (!key) return null;
-  const cachedTx = await cached<HeliusLike>(db, `helius:tx:${signature}`, 60 * 60_000);
-  if (cachedTx) return cachedTx;
-  const response = await providerFetch(db, "helius", `https://api.helius.xyz/v0/transactions?api-key=${encodeURIComponent(key)}`, {
-    method: "POST",
-    timeoutMs: 4_000,
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ transactions: [signature] }),
-  });
-  if (!response.ok) return null;
-  const body = (await response.json()) as HeliusLike[] | { transactions?: HeliusLike[] };
-  const rows = Array.isArray(body) ? body : body.transactions ?? [];
-  const match = rows.find((row) => row?.signature === signature) ?? rows[0] ?? null;
-  if (match?.signature) await storeCache(db, `helius:tx:${signature}`, match);
-  return match;
 }
 
 export async function findExternalTrade(db: AppDb, mint: string, signature: string, wallet: string): Promise<ExternalTrade | null> {

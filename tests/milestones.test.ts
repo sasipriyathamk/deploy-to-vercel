@@ -88,7 +88,7 @@ beforeEach(async () => {
   vi.stubEnv("TELEGRAM_BOT_TOKEN", "");
   vi.stubEnv("TELEGRAM_CHAT_ID", "");
   await db.execute(
-    sql`TRUNCATE telegram_alert_milestones,alert_observations,telegram_alerts,tokens,token_checks RESTART IDENTITY`,
+    sql`TRUNCATE telegram_alert_milestones,alert_observations,telegram_alerts,tokens,token_checks RESTART IDENTITY CASCADE`,
   );
 });
 afterEach(() => {

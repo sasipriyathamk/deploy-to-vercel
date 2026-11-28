@@ -1,3 +1,5 @@
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { sql } from "drizzle-orm";
@@ -12,21 +14,9 @@ describe("postgres schema", () => {
     const client = new PGlite();
     const db = drizzle(client, { schema });
     const applied = await applyMigrations(db);
-    expect(applied).toEqual([
-      "0001_init.sql",
-      "0002_seed_wallet.sql",
-      "0003_token_image.sql",
-      "0004_candidate_confidence.sql",
-      "0005_ai_verdicts.sql",
-      "0006_parse_queue.sql",
-      "0010_keel_paper_book.sql",
-      "0011_conf80_locks.sql",
-      "0012_gmgn_phase1.sql",
-      "0013_keel_signals.sql",
-      "0014_wallet_follow.sql",
-      "0015_sandwich_handoff.sql",
-      "0016_keel_notifications.sql",
-    ]);
+    expect(applied).toEqual(readdirSync(join(process.cwd(), "db/migrations")).filter((f) => f.endsWith(".sql") && !/^000[89]_telegram/.test(f)).sort());
+    const paper = asRows<{ n: number }>(await db.execute(sql`SELECT count(*)::int AS n FROM information_schema.tables WHERE table_name IN ('keel_positions', 'keel_signals') OR table_name LIKE 'kp\\_%'`));
+    expect(paper[0]?.n).toBe(0);
     const quality = await dataQualityCounts(db);
     expect(Number(quality.no_dex_pair)).toBe(0);
     expect(Number(quality.parse_gap)).toBe(0);

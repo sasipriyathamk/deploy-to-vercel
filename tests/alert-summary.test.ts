@@ -27,7 +27,7 @@ beforeEach(async () => {
   vi.stubEnv("TELEGRAM_CHAT_ID", "");
   vi.stubEnv("CRON_SECRET", "");
   await db.execute(
-    sql`TRUNCATE telegram_alert_milestones,alert_observations,telegram_alerts,tokens,token_checks,pipeline_runs RESTART IDENTITY`,
+    sql`TRUNCATE telegram_alert_milestones,alert_observations,telegram_alerts,tokens,token_checks,pipeline_runs RESTART IDENTITY CASCADE`,
   );
 });
 afterEach(() => vi.unstubAllEnvs());

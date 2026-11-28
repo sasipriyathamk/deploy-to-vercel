@@ -2,12 +2,14 @@ import { NextResponse } from "next/server";
 import { sql } from "drizzle-orm";
 import { getDb } from "@/lib/db/index";
 import { asRows } from "@/lib/db/rows";
+import { appSessionAuthorized } from "@/lib/session";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /** Raw (lean) payload one source returned for one snapshot, or the Helius once-trace. */
 export async function GET(request: Request) {
+  if (!(await appSessionAuthorized(request))) return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
   const url = new URL(request.url);
   const id = Number(url.searchParams.get("snapshot"));
   const source = url.searchParams.get("source") ?? "";

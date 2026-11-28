@@ -3,6 +3,7 @@
  * Pure. Every parser tolerates missing/odd shapes and never throws.
  */
 import type { FieldValue, Parsed } from "@/lib/capture/fields";
+import { PROTOCOL_VAULT_OWNERS, knownPoolAccounts } from "@/lib/protocol-accounts";
 
 export const SOL_MINT = "So11111111111111111111111111111111111111112";
 const STABLE_OR_SOL = new Set([SOL_MINT, "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"]);
@@ -293,13 +294,8 @@ function lpAddressSet(r: Rec): Set<string> {
       if (v) out.add(v);
     }
   }
-  const known = r.knownAccounts;
-  if (known && typeof known === "object") {
-    for (const [addr, meta] of Object.entries(known as Rec)) {
-      const type = String(rec(meta).type ?? "").toUpperCase();
-      if (type === "AMM" || type === "LOCKER" || type.includes("POOL")) out.add(addr);
-    }
-  }
+  for (const addr of knownPoolAccounts(r.knownAccounts)) out.add(addr);
+  for (const addr of PROTOCOL_VAULT_OWNERS) out.add(addr);
   return out;
 }
 
