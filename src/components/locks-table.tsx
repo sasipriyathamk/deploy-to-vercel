@@ -29,6 +29,8 @@ function Copy({ text }: { text: string }) {
 
 const COLS: Col[] = [
   { key: "symbol", label: "Token", render: (r) => <a className="k-link" href={`/tokens/${r.mint}`}>{r.symbol ?? r.mint.slice(0, 6)}</a> },
+  { key: "tags", label: "Tags", title: "re-lock = locked before (first lock time/MC on hover; excluded from stats) · unverified = no top-10/insider data after the 10-min hold · pre-migration = still on the bonding curve · legacy <$11K = locked before the minimum · safety pending = no GMGN safety at lock",
+    render: (r) => (r.tags.length ? r.tags.map((t) => <span key={t} className={`k-tag ${t === "re-lock" ? "" : "warn"}`} title={t === "re-lock" && r.firstLockedAt ? `first locked ${ist(r.firstLockedAt)} at ${usd(r.firstLockMcap)}` : undefined}>{t}</span>) : "—") },
   { key: "mint", label: "CA", render: (r) => <Copy text={r.mint} /> },
   { key: "lockedAt", label: "Locked (IST)", render: (r) => <span title={r.readyAt ? `ready ${ist(r.readyAt)}, crossed $11K ${ist(r.crossedAt)}` : undefined}>{ist(r.lockedAt)}{r.readyAt ? " ⏳" : ""}</span> },
   { key: "lockMcap", label: "Lock MC", render: (r) => usd(r.lockMcap) },
@@ -41,10 +43,12 @@ const COLS: Col[] = [
   { key: "smart", label: "Smart money", title: "GMGN smart-degen holders at lock (* = current value, not captured at lock)", render: (r) => (r.smart == null ? "—" : <b>{r.smart}{r.smSource === "now" ? "*" : ""}</b>) },
   { key: "keelSmart", label: "Keel SW", title: "Keel smart_wallets list entries that have seen this token", render: (r) => r.keelSmart },
   { key: "multiWallets", label: "Multi Intel", title: "Distinct tracked wallets that bought this token (sells ignored). Hover for names.", render: (r) => (r.multiWallets ? <span className="k-tag good multi" title={r.multiLabels.join(", ")}>Multi Intel ×{r.multiWallets}</span> : "—") },
-  { key: "aPlusAt", label: "A+", render: (r) => (r.aPlus ? <span className="k-tag aplus" title={ist(r.aPlusAt)}>A+ {ist(r.aPlusAt)}</span> : "no") },
+  { key: "aPlusAtLock", label: "A+ at lock", title: "A+ as of the lock. 'later A+' = qualified only after the lock (not counted as an A+ lock).",
+    render: (r) => (r.aPlusAtLock ? <span className="k-tag aplus" title={ist(r.aPlusAt)}>A+</span> : r.laterAPlus ? <span className="k-dim" title={ist(r.aPlusAt)}>later A+ {ist(r.aPlusAt)}</span> : "no") },
   { key: "lockConfidence", label: "Conf at lock", render: (r) => r.lockConfidence ?? "—" },
   { key: "top10", label: "Top-10", render: (r) => pct(r.top10, false) },
-  { key: "insiders", label: "Insiders", render: (r) => r.insiders ?? "—" },
+  { key: "insiders", label: "Insiders", title: "RugCheck insider wallets (count) · share of supply they hold. The veto is on the share (≥30%), not the count.",
+    render: (r) => (r.insiders == null && r.insiderSupplyPct == null ? "—" : `${r.insiders ?? "—"}${r.insiderSupplyPct != null ? ` · ${r.insiderSupplyPct.toFixed(1)}%` : ""}`) },
   { key: "rugScore", label: "Rug score", render: (r) => r.rugScore ?? "—" },
   { key: "lpLocked", label: "LP locked", render: (r) => pct(r.lpLocked, false) },
   { key: "liq", label: "Liquidity", render: (r) => usd(r.liq) },
@@ -57,6 +61,7 @@ function cmp(a: unknown, b: unknown): number {
   if (b == null) return -1;
   if (typeof a === "boolean" || typeof b === "boolean") return Number(a) - Number(b);
   if (typeof a === "number" && typeof b === "number") return a - b;
+  if (Array.isArray(a) && Array.isArray(b)) return a.join(",").localeCompare(b.join(","));
   return String(a).localeCompare(String(b));
 }
 
@@ -98,15 +103,18 @@ export function LocksLive({ rows }: { rows: LockTableRow[] }) {
   const [multiMin, setMultiMin] = useState<number | null>(null);
   const shown = useMemo(() => (multiMin == null ? merged : merged.filter((r) => (r.multiWallets ?? 0) >= multiMin)), [merged, multiMin]);
   const multiCount = useMemo(() => merged.filter((r) => (r.multiWallets ?? 0) >= 2).length, [merged]);
+  // Stats count each mint once: re-locks are shown in the table (tagged) but excluded from the buckets.
+  const firsts = useMemo(() => merged.filter((r) => !r.relock), [merged]);
+  const relocks = merged.length - firsts.length;
   const newest = merged.reduce((m, r) => Math.max(m, r.priceAt ? new Date(r.priceAt).getTime() : 0), 0) || null;
   return (
     <>
       <p className="k-dim k-live-line" aria-live="polite">
-        Live · newest price {agoShort(newest, live.now)}{live.failed ? " · live refresh failed, showing last values" : ""}. Peak = highest 1-minute candle high since the lock.
+        Live · newest price {agoShort(newest, live.now)}{live.failed ? " · live refresh failed, showing last values" : ""}. Peak = highest 1-minute candle high since the lock. Buckets use {firsts.length} first locks; {relocks} re-lock{relocks === 1 ? "" : "s"} excluded.
       </p>
       <section className="k-locks-summary">
-        <Buckets title="Smart money" stats={bucketStats(merged, SM_BUCKETS_ASKED)} />
-        <Buckets title="Smart money (wider)" stats={bucketStats(merged, SM_BUCKETS_WIDE)} />
+        <Buckets title="Smart money (first locks)" stats={bucketStats(firsts, SM_BUCKETS_ASKED)} />
+        <Buckets title="Smart money (wider, first locks)" stats={bucketStats(firsts, SM_BUCKETS_WIDE)} />
       </section>
       <div className="k-frow k-multi-row" role="group" aria-label="Multi Intel filter">
         <button type="button" className={`k-chip k-multi ${multiMin != null ? "only" : ""}`} aria-pressed={multiMin != null} onClick={() => setMultiMin(multiMin != null ? null : 2)}

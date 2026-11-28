@@ -46,23 +46,36 @@ export const PEAK_GAIN_SQL = `CASE
   ELSE c.peak_gain_pct
 END`;
 
+/**
+ * peak_at = when the peak price was observed: the sampled price's own timestamp (never before the lock).
+ * Price is the primary peak; MC only decides when there is no price. Candle peaks write the candle time (live/step.ts).
+ */
+const PEAK_AT_SQL = `CASE
+  WHEN t.last_price_usd IS NOT NULL AND (c.peak_price_usd IS NULL OR t.last_price_usd > c.peak_price_usd)
+    THEN GREATEST(c.locked_at, COALESCE(t.price_at, now()))
+  WHEN t.last_price_usd IS NULL AND t.last_mcap_usd IS NOT NULL AND (c.peak_mcap_usd IS NULL OR t.last_mcap_usd > c.peak_mcap_usd)
+    THEN GREATEST(c.locked_at, COALESCE(t.price_at, now()))
+  ELSE c.peak_at
+END`;
+
 /** GMGN snapshot no older than 15 min (shadow sub-scores captured at lock). */
 const FRESH_SQL = `(t.gmgn ? 'safety' AND (t.gmgn->>'at')::bigint >= (extract(epoch from now()) * 1000 - 900000))`;
 /** First GMGN snapshot taken within 15 min of the lock, for locks made before data arrived. */
 const ENTRY_WINDOW_SQL = `(t.gmgn ? 'safety' AND to_timestamp((t.gmgn->>'at')::bigint / 1000.0) BETWEEN c.locked_at - interval '15 minutes' AND c.locked_at + interval '15 minutes')`;
 
 /** Refresh locks from tokens already in the DB. No external API calls. Never throws. */
-export async function runConf80Step(db: AppDb): Promise<{ locked: number; updated: number; note?: string }> {
+export async function runConf80Step(db: AppDb, deadline = Date.now() + 15_000): Promise<{ locked: number; updated: number; holders?: number; note?: string }> {
   try {
-    return await syncConf80(db);
+    const holders = await refreshPendingHolders(db, deadline).catch(() => 0);
+    return { ...(await syncConf80(db)), holders };
   } catch (error) {
     console.error("[keel] conf80", error);
     return { locked: 0, updated: 0, note: "sync failed" };
   }
 }
 
-/** Token MC is fresh when the token was refreshed within CONF80_MCAP_FRESH_MIN. */
-const TOKEN_MCAP_FRESH_SQL = `(t.last_mcap_usd > 0 AND t.last_checked_at > now() - interval '${CONF80_MCAP_FRESH_MIN} minutes')`;
+/** Token MC is fresh when the token's price/MC was observed within CONF80_MCAP_FRESH_MIN. */
+const TOKEN_MCAP_FRESH_SQL = `(t.last_mcap_usd > 0 AND GREATEST(t.last_checked_at, t.price_at) > now() - interval '${CONF80_MCAP_FRESH_MIN} minutes')`;
 /**
  * MC used for the Conf80 $11K minimum: the token's own MC (what the lock freezes) when fresh,
  * else the newest capture snapshot MC from the same window. NULL = unknown/stale → wait, never lock.
@@ -72,17 +85,24 @@ export const CONF80_EFF_MCAP_SQL = `(CASE WHEN ${TOKEN_MCAP_FRESH_SQL} THEN t.la
   WHERE s.mint = t.mint AND s.completed_at > now() - interval '${CONF80_MCAP_FRESH_MIN} minutes'
     AND jsonb_typeof(s.fields->'mcap_usd'->'v') = 'number' AND (s.fields->'mcap_usd'->>'v')::float8 > 0
   ORDER BY s.completed_at DESC LIMIT 1) END)`;
-/** Every Conf80 condition except the $11K minimum. Unchanged from before the minimum existed. */
+/** Every Conf80 condition except the $11K minimum and the holder-data hold. */
 const CONF80_BASE_SQL = `t.confidence > 80
           AND (t.last_mcap_usd IS NULL OR t.last_mcap_usd <= ${MAX_MCAP_USD})
           AND ${CONF80_LOCK_VETO_SQL}
           AND NOT EXISTS (SELECT 1 FROM conf80_locks c WHERE c.mint = t.mint)`;
+/**
+ * Holder data is known: RugCheck top-10 landed, and if RugCheck saw insiders we also know their supply share
+ * (or the full report landed and had none). Missing data is "pending", never a pass.
+ */
+export const HOLDERS_KNOWN_SQL = `(t.top10_pct IS NOT NULL AND (COALESCE(t.rug_insiders, 0) = 0 OR t.insider_supply_pct IS NOT NULL OR t.rug_full_at IS NOT NULL))`;
+/** How long a lock waits for holder data before it locks anyway, tagged "unverified". */
+export const HOLDERS_HOLD_MIN = 10;
 
 export async function syncConf80(db: AppDb): Promise<{ locked: number; updated: number; ready?: number }> {
   const inserted = asRows<{ mint: string }>(
     await db.execute(sql.raw(`
       WITH cand AS (
-        SELECT t.mint, ${CONF80_EFF_MCAP_SQL} AS eff_mcap, ${TOKEN_MCAP_FRESH_SQL} AS token_fresh
+        SELECT t.mint, ${CONF80_EFF_MCAP_SQL} AS eff_mcap, ${TOKEN_MCAP_FRESH_SQL} AS token_fresh, ${HOLDERS_KNOWN_SQL} AS holders_known
         FROM tokens t
         WHERE ${CONF80_BASE_SQL}
       ),
@@ -92,7 +112,8 @@ export async function syncConf80(db: AppDb): Promise<{ locked: number; updated: 
           cur_confidence, cur_price_usd, cur_mcap_usd, gain_pct,
           peak_price_usd, peak_mcap_usd, peak_gain_pct, peak_at, min_confidence, last_updated_at,
           entry_safety, entry_momentum, entry_flow, entry_gmgn_at,
-          ready_at, mcap_crossed_at, mcap_source
+          ready_at, mcap_crossed_at, mcap_source,
+          first_locked_at, first_entry_mcap_usd, relock, holders_unverified, pre_graduation
         )
         SELECT
           t.mint, t.symbol, now(), t.confidence, t.last_price_usd, cand.eff_mcap, t.last_liq_usd,
@@ -103,11 +124,21 @@ export async function syncConf80(db: AppDb): Promise<{ locked: number; updated: 
           CASE WHEN ${FRESH_SQL} THEN (t.gmgn->>'flow')::int END,
           CASE WHEN ${FRESH_SQL} THEN to_timestamp((t.gmgn->>'at')::bigint / 1000.0) END,
           r.ready_at, CASE WHEN r.mint IS NOT NULL THEN now() END,
-          CASE WHEN cand.token_fresh THEN 'token' ELSE 'capture_snapshot' END
+          CASE WHEN cand.token_fresh THEN 'token' ELSE 'capture_snapshot' END,
+          COALESCE(lg.first_locked_at, now()), COALESCE(lg.first_entry_mcap_usd, cand.eff_mcap), lg.mint IS NOT NULL,
+          NOT cand.holders_known, t.graduated IS FALSE
         FROM cand
         JOIN tokens t ON t.mint = cand.mint
         LEFT JOIN conf80_ready r ON r.mint = cand.mint AND r.locked_at IS NULL
+        LEFT JOIN conf80_lock_ledger lg ON lg.mint = cand.mint
         WHERE cand.eff_mcap >= ${CONF80_MIN_MCAP_USD}
+          AND (cand.holders_known OR r.holders_pending_at <= now() - interval '${HOLDERS_HOLD_MIN} minutes')
+        RETURNING mint, locked_at, entry_mcap_usd, entry_price_usd
+      ),
+      led AS (
+        INSERT INTO conf80_lock_ledger (mint, first_locked_at, first_entry_mcap_usd, first_entry_price_usd, last_locked_at)
+        SELECT mint, locked_at, entry_mcap_usd, entry_price_usd, locked_at FROM ins
+        ON CONFLICT (mint) DO UPDATE SET last_locked_at = EXCLUDED.last_locked_at, lock_count = conf80_lock_ledger.lock_count + 1
         RETURNING mint
       )
       SELECT mint FROM ins
@@ -118,22 +149,25 @@ export async function syncConf80(db: AppDb): Promise<{ locked: number; updated: 
     await db.execute(sql`UPDATE conf80_ready SET locked_at = now(), passing = false, last_eval_at = now()
       WHERE locked_at IS NULL AND mint IN (SELECT jsonb_array_elements_text(${JSON.stringify(lockedMints)}::jsonb))`);
   }
-  // Ready, waiting for $11K: passes every other check but MC is below the minimum or unknown/stale.
-  // ready_at is set once and never reset; there is no expiry. passing only mirrors this tick.
+  // Ready = passes every other check but waits: MC below the minimum / unknown / stale, or holder data pending
+  // (held up to HOLDERS_HOLD_MIN while RugCheck is re-fetched). ready_at is set once and never reset; passing mirrors this tick.
   const ready = asRows<{ mint: string }>(
     await db.execute(sql.raw(`
-      INSERT INTO conf80_ready (mint, symbol, ready_at, ready_confidence, ready_mcap_usd, reason, last_mcap_usd, last_eval_at, passing)
+      INSERT INTO conf80_ready (mint, symbol, ready_at, ready_confidence, ready_mcap_usd, reason, last_mcap_usd, last_eval_at, passing, holders_pending_at)
       SELECT t.mint, t.symbol, now(), t.confidence, e.m,
-        CASE WHEN e.m IS NULL THEN 'mcap_unknown' ELSE 'below_min' END, e.m, now(), true
+        CASE WHEN e.m IS NULL THEN 'mcap_unknown' WHEN e.m < ${CONF80_MIN_MCAP_USD} THEN 'below_min' ELSE 'holders_pending' END,
+        e.m, now(), true, CASE WHEN ${HOLDERS_KNOWN_SQL} THEN NULL ELSE now() END
       FROM tokens t CROSS JOIN LATERAL (SELECT ${CONF80_EFF_MCAP_SQL} AS m) e
       WHERE ${CONF80_BASE_SQL}
-        AND (e.m IS NULL OR e.m < ${CONF80_MIN_MCAP_USD})
+        AND (e.m IS NULL OR e.m < ${CONF80_MIN_MCAP_USD} OR NOT ${HOLDERS_KNOWN_SQL})
       ON CONFLICT (mint) DO UPDATE SET
         symbol = COALESCE(EXCLUDED.symbol, conf80_ready.symbol),
         reason = EXCLUDED.reason,
         last_mcap_usd = EXCLUDED.last_mcap_usd,
         last_eval_at = now(),
-        passing = true
+        passing = true,
+        holders_pending_at = CASE WHEN EXCLUDED.holders_pending_at IS NULL THEN conf80_ready.holders_pending_at
+          ELSE COALESCE(conf80_ready.holders_pending_at, EXCLUDED.holders_pending_at) END
       WHERE conf80_ready.locked_at IS NULL
       RETURNING mint
     `)),
@@ -168,12 +202,7 @@ export async function syncConf80(db: AppDb): Promise<{ locked: number; updated: 
             ELSE c.peak_mcap_usd
           END,
           peak_gain_pct = ${PEAK_GAIN_SQL},
-          peak_at = CASE
-            WHEN (t.last_price_usd IS NOT NULL AND (c.peak_price_usd IS NULL OR t.last_price_usd > c.peak_price_usd))
-              OR (t.last_mcap_usd IS NOT NULL AND (c.peak_mcap_usd IS NULL OR t.last_mcap_usd > c.peak_mcap_usd))
-            THEN now()
-            ELSE c.peak_at
-          END,
+          peak_at = ${PEAK_AT_SQL},
           min_confidence = CASE
             WHEN t.confidence IS NULL THEN c.min_confidence
             WHEN c.min_confidence IS NULL THEN t.confidence
@@ -195,6 +224,45 @@ export async function syncConf80(db: AppDb): Promise<{ locked: number; updated: 
 }
 
 const MINT_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+
+/**
+ * Holder-data re-fetch (free RugCheck full report only, never the summary): Conf80 tokens held for holder data,
+ * then locks tagged "unverified" (last 24h) so their top-10/insider fields backfill. At most `limit` per tick,
+ * inside the deadline. Returns how many tokens got holder data.
+ */
+export async function refreshPendingHolders(db: AppDb, deadline: number, limit = 4): Promise<number> {
+  const rows = asRows<{ mint: string }>(await db.execute(sql.raw(`
+    SELECT mint FROM (
+      SELECT r.mint, 0 AS pri, r.ready_at AS at FROM conf80_ready r JOIN tokens t ON t.mint = r.mint
+      WHERE r.locked_at IS NULL AND r.passing AND NOT ${HOLDERS_KNOWN_SQL}
+      UNION ALL
+      SELECT c.mint, 1 AS pri, c.locked_at AS at FROM conf80_locks c JOIN tokens t ON t.mint = c.mint
+      WHERE c.holders_unverified AND c.locked_at > now() - interval '24 hours' AND NOT ${HOLDERS_KNOWN_SQL}
+    ) x ORDER BY pri, at LIMIT ${Math.max(1, Math.min(10, limit))}`)));
+  let filled = 0;
+  for (const { mint } of rows) {
+    if (Date.now() + 8_000 > deadline) break;
+    const { loadRug } = await import("@/lib/market");
+    let rug;
+    try {
+      rug = await loadRug(db, mint, { fullOnly: true });
+    } catch {
+      break; // rate limited: next tick
+    }
+    if (!rug || !rug.full) continue;
+    await db.execute(sql`UPDATE tokens SET
+        top10_pct = COALESCE(${rug.top10Pct}, top10_pct),
+        top_holder_pct = COALESCE(${rug.topHolderPct}, top_holder_pct),
+        rug_insiders = COALESCE(${rug.graphInsiders}, rug_insiders),
+        insider_supply_pct = COALESCE(${rug.insiderSupplyPct}, insider_supply_pct),
+        total_holders = COALESCE(${rug.totalHolders}, total_holders),
+        rugcheck_normalised = COALESCE(${rug.normalised}, rugcheck_normalised),
+        rug_full_at = now()
+      WHERE mint = ${mint}`);
+    filled += 1;
+  }
+  return filled;
+}
 
 /**
  * Re-derive the current price/MC/gain and the peak gain for specific locks from tokens (no provider calls).
@@ -219,12 +287,7 @@ export async function refreshLockStats(db: AppDb, mints: string[]): Promise<numb
           ELSE c.peak_mcap_usd
         END,
         peak_gain_pct = ${PEAK_GAIN_SQL},
-        peak_at = CASE
-          WHEN (t.last_price_usd IS NOT NULL AND (c.peak_price_usd IS NULL OR t.last_price_usd > c.peak_price_usd))
-            OR (t.last_mcap_usd IS NOT NULL AND (c.peak_mcap_usd IS NULL OR t.last_mcap_usd > c.peak_mcap_usd))
-          THEN now()
-          ELSE c.peak_at
-        END,
+        peak_at = ${PEAK_AT_SQL},
         last_updated_at = now()
       FROM tokens t
       WHERE t.mint = c.mint AND c.mint IN (${list})
@@ -262,6 +325,9 @@ export type Conf80Row = {
   createdAt: string | null;
   gmgnAt: string | null;
   metrics: Partial<GmgnMetrics> | null;
+  /** Locked before (see conf80_lock_ledger): listed, but excluded from the summary stats. */
+  relock: boolean;
+  aPlusAtLock: boolean | null;
 };
 
 export { LATE_MCAP_USD, MAX_MCAP_USD } from "@/lib/market-bands";
@@ -269,7 +335,9 @@ export { LATE_MCAP_USD, MAX_MCAP_USD } from "@/lib/market-bands";
 export type Conf80Hit = { label: string; count: number; pct: number };
 
 export type Conf80Summary = {
+  /** First locks only (re-locks excluded from every stat below). */
   count: number;
+  relocks: number;
   inProfit: number;
   inProfitPct: number;
   hits: Conf80Hit[];
@@ -296,7 +364,7 @@ export async function conf80Summary(db: AppDb): Promise<Conf80Summary> {
              c.entry_confidence, c.cur_confidence, c.min_confidence, c.entry_price_usd,
              c.entry_mcap_usd, c.cur_mcap_usd, c.peak_mcap_usd, c.gain_pct, c.peak_gain_pct,
              c.entry_safety, c.entry_momentum, c.entry_flow, t.venue, t.first_seen_at, t.gmgn_at,
-             t.gmgn - 'src' - 'at' AS gmgn
+             t.gmgn - 'src' - 'at' AS gmgn, c.relock, c.a_plus_at_lock
       FROM conf80_locks c
       LEFT JOIN tokens t ON t.mint = c.mint
       ORDER BY c.peak_gain_pct DESC NULLS LAST, c.gain_pct DESC NULLS LAST, c.locked_at DESC
@@ -335,11 +403,15 @@ export async function conf80Summary(db: AppDb): Promise<Conf80Summary> {
       createdAt: created,
       gmgnAt: iso(row.gmgn_at),
       metrics: g,
+      relock: row.relock === true || row.relock === "t",
+      aPlusAtLock: row.a_plus_at_lock == null ? null : row.a_plus_at_lock === true || row.a_plus_at_lock === "t",
     };
   }).filter((r) => !exceedsMaxMcap(r.curMcapUsd, r.entryMcapUsd));
-  const gains = rows.map((r) => r.gainPct).filter((n): n is number => n != null);
-  const peaks = rows.map((r) => r.peakGainPct).filter((n): n is number => n != null);
-  const count = rows.length;
+  const all = rows;
+  const firsts = all.filter((r) => !r.relock);
+  const gains = firsts.map((r) => r.gainPct).filter((n): n is number => n != null);
+  const peaks = firsts.map((r) => r.peakGainPct).filter((n): n is number => n != null);
+  const count = firsts.length;
   const inProfit = gains.filter((n) => n > 0).length;
   const hits = HIT_LEVELS.map(({ label, min }) => {
     const hitCount = peaks.filter((n) => n >= min).length;
@@ -347,6 +419,7 @@ export async function conf80Summary(db: AppDb): Promise<Conf80Summary> {
   });
   return {
     count,
+    relocks: all.length - firsts.length,
     inProfit,
     inProfitPct: count ? (inProfit / count) * 100 : 0,
     hits,
@@ -362,7 +435,7 @@ export async function conf80Summary(db: AppDb): Promise<Conf80Summary> {
     },
     bands: MCAP_BANDS.map(({ key, label }) => ({
       label,
-      list: rows.filter((r) => (key === "early" ? !r.late && !r.conviction : key === "late" ? r.late : r.conviction)),
+      list: firsts.filter((r) => (key === "early" ? !r.late && !r.conviction : key === "late" ? r.late : r.conviction)),
     })).map(({ label, list }) => ({
       label,
       count: list.length,

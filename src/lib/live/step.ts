@@ -70,7 +70,8 @@ const asNum = (v: unknown): number | null => {
   return Number.isFinite(n) ? n : null;
 };
 
-export const LIVE_LOCK_WINDOW_H = 72;
+/** Locks stay in the live universe for 7 days (older than 72h re-read candles hourly). */
+export const LIVE_LOCK_WINDOW_H = 7 * 24;
 export const LIVE_WATCH_WINDOW_H = 24;
 
 export async function loadLiveTargets(db: AppDb, mints?: string[]): Promise<Target[]> {
@@ -126,7 +127,7 @@ export async function loadLiveTargets(db: AppDb, mints?: string[]): Promise<Targ
 export function ohlcvIntervalMs(t: Pick<Target, "lockedAt">, now: number): number {
   if (t.lockedAt) {
     const ageH = (now - t.lockedAt.getTime()) / 3_600_000;
-    return ageH < 6 ? 4 * 60_000 : 15 * 60_000;
+    return ageH < 6 ? 4 * 60_000 : ageH < 72 ? 15 * 60_000 : 60 * 60_000;
   }
   return 45 * 60_000;
 }
@@ -318,7 +319,9 @@ export async function runLiveStep(db: AppDb, opts: LiveOptions = {}): Promise<Li
       }
       const { candles, request } = res;
       const entryPeak = peakSince(candles, t.entryAnchorAt.getTime(), request.bucketMs);
-      const lockPeak = t.lockedAt ? peakSince(candles, t.lockedAt.getTime(), request.bucketMs) : null;
+      // Lock peak: only candles that START at/after the lock. The lock-minute candle can carry up to a minute of
+      // pre-lock price; that minute is covered by the sampled lock price instead.
+      const lockPeak = t.lockedAt ? peakSince(candles, t.lockedAt.getTime(), request.bucketMs, { strictAfter: true }) : null;
       const newest = candles.length ? new Date(candles[candles.length - 1]!.t) : null;
       await saveTracker(db, t, {
         pool, status: "ok", lastCandleAt: newest,

@@ -16,6 +16,7 @@ import {
   type APlusPath,
 } from "@/lib/logic/a-plus-catalyst";
 import { alertsEnabled } from "./store";
+import { NTFY_SERVER, NTFY_TIMEOUT_MS, dexscreenerUrl, gmgnUrl, leaseSend, needsSendSql, ntfyEnabled, ntfyTopic, settleSend } from "./ntfy";
 import { sendTelegramMessage } from "./telegram";
 
 export const A_PLUS_KIND = "a_plus";
@@ -42,8 +43,19 @@ function gmgnOf(row: Record<string, unknown>): Record<string, unknown> {
   return g && typeof g === "object" && !Array.isArray(g) ? (g as Record<string, unknown>) : {};
 }
 
+/** GMGN safety older than this is treated as missing for A+ (a stale "safe" read must not qualify a token). */
+export const A_PLUS_GMGN_MAX_AGE_MS = 60 * 60_000;
+
+/** GMGN snapshot time in ms ("at"), null when absent. */
+function gmgnAtMs(g: Record<string, unknown>): number | null {
+  const at = finiteNum(g.at);
+  return at == null ? null : at < 1e12 ? at * 1000 : at;
+}
+
 export function aPlusInputFromSources(row: Record<string, unknown>, now = new Date()): APlusInput {
   const g = gmgnOf(row);
+  const at = gmgnAtMs(g);
+  const safetyFresh = at == null || now.getTime() - at <= A_PLUS_GMGN_MAX_AGE_MS;
   const pairCreatedAt =
     (row.pair_created_at as Date | string | number | null | undefined) ??
     (row.pairCreatedAt as Date | string | number | null | undefined) ??
@@ -51,7 +63,7 @@ export function aPlusInputFromSources(row: Record<string, unknown>, now = new Da
   return {
     mcapUsd: finiteNum(row.last_mcap_usd) ?? finiteNum(row.mcapUsd) ?? finiteNum(g.mcapUsd),
     liqUsd: finiteNum(row.last_liq_usd) ?? finiteNum(row.liqUsd) ?? finiteNum(g.liqUsd),
-    safety: finiteNum(g.safety) ?? finiteNum(row.safety),
+    safety: (safetyFresh ? finiteNum(g.safety) : null) ?? finiteNum(row.safety),
     top10Pct: finiteNum(row.top10_pct) ?? finiteNum(row.top10Pct),
     gmgnTop10Rate: finiteNum(g.top10Rate),
     pairCreatedAt,
@@ -218,6 +230,10 @@ export async function runAPlusStep(
       await upsertEval(db, String(row.mint), ev, now);
     }
 
+    // A+ at lock = the first evaluation at/after the lock (same tick as the lock). Later qualifiers stay "later A+".
+    await db.execute(sql`UPDATE conf80_locks c SET a_plus_at_lock = e.qualified
+      FROM a_plus_evals e WHERE e.mint = c.mint AND c.a_plus_at_lock IS NULL AND e.evaluated_at >= c.locked_at`);
+
     if (!wasBackfilled) {
       result.backfilled = await markBackfilled(db);
       result.note = "backfilled historical A+ locks; no Telegram sent";
@@ -225,7 +241,13 @@ export async function runAPlusStep(
     }
 
     if (!telegramReady()) {
-      result.note = "telegram disabled";
+      // No Telegram configured: A+ alerts go to the existing ntfy topic, locked tokens only, recorded in keel_notifications.
+      if (!ntfyEnabled()) {
+        result.note = "telegram and ntfy disabled";
+        return result;
+      }
+      result.sent = await sendAPlusNtfy(db, qualified, options?.fetcher ?? fetch);
+      result.note = "a+ via ntfy";
       return result;
     }
 
@@ -266,6 +288,41 @@ export async function runAPlusStep(
     console.error("[keel] a+", error);
     return { ...result, note: "a+ step failed" };
   }
+}
+
+async function sendAPlusNtfy(db: AppDb, qualified: { row: RawCandidate; ev: APlusEvaluation }[], fetcher: typeof fetch): Promise<number> {
+  const locked = qualified.filter(({ row }) => row.locked === true || row.locked === "t");
+  if (!locked.length) return 0;
+  const due = new Set(asRows<{ mint: string }>(await db.execute(sql`SELECT c.mint FROM conf80_locks c
+    WHERE c.mint IN (SELECT jsonb_array_elements_text(${JSON.stringify(locked.map((q) => q.row.mint))}::jsonb))
+      AND ${sql.raw(needsSendSql("c.mint", A_PLUS_KIND))}`)).map((r) => r.mint));
+  let sent = 0;
+  for (const { row, ev } of locked.slice(0, 10)) {
+    const mint = String(row.mint);
+    if (!due.has(mint) || !(await leaseSend(db, mint, A_PLUS_KIND))) continue;
+    const message = aPlusTelegramMessage({ mint, symbol: typeof row.symbol === "string" ? row.symbol : null,
+      mcapUsd: finiteNum(row.last_mcap_usd), liqUsd: finiteNum(row.last_liq_usd) }, ev);
+    const [title, ...body] = message.split("\n");
+    let ok = false;
+    let error: string | null = null;
+    try {
+      const res = await fetcher(NTFY_SERVER, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ topic: ntfyTopic(), title, message: body.filter((l) => !l.startsWith("🔗")).join("\n").trim(), priority: 4,
+          tags: ["zap"], click: gmgnUrl(mint), actions: [{ action: "view", label: "DexScreener", url: dexscreenerUrl(mint) }] }),
+        signal: AbortSignal.timeout(NTFY_TIMEOUT_MS),
+      });
+      ok = res.ok;
+      if (!ok) error = `HTTP ${res.status}`;
+    } catch (e) {
+      error = e instanceof Error ? e.message : "error";
+    }
+    await settleSend(db, mint, A_PLUS_KIND, ok, error);
+    await db.execute(sql`UPDATE a_plus_evals SET alert_status = ${ok ? "sent" : "pending"} WHERE mint = ${mint} AND alert_status IN ('none', 'pending')`);
+    if (ok) sent += 1;
+  }
+  return sent;
 }
 
 export function aPlusPathLabel(path: APlusPath | null | undefined): string {

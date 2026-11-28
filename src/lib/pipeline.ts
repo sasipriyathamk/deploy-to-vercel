@@ -1,4 +1,3 @@
-import { runLiveStep, type LiveRun } from "@/lib/live/step";
 import { flushAlerts } from "@/lib/alerts/telegram";
 import { flushNtfyAlerts } from "@/lib/alerts/ntfy";
 import { multiIntelMints, runMultiIntelStep } from "@/lib/multi-intel";
@@ -310,6 +309,9 @@ function marketPatch(
     rugcheckNormalised: rug?.normalised ?? token.rugcheckNormalised,
     top10Pct: rug?.top10Pct ?? token.top10Pct,
     rugInsiders: rug?.graphInsiders ?? token.rugInsiders,
+    insiderSupplyPct: rug?.insiderSupplyPct ?? token.insiderSupplyPct,
+    totalHolders: rug?.totalHolders ?? token.totalHolders,
+    rugFullAt: rug?.full ? new Date() : token.rugFullAt,
     lastPriceChangeH1: snap.priceChangeH1 ?? token.lastPriceChangeH1,
     pairCreatedAt: snap.pairCreatedAt ? new Date(snap.pairCreatedAt) : token.pairCreatedAt,
     socials: hasStoredSocials(token.socials) ? undefined : hasStoredSocials(snap.socials) ? snap.socials : undefined,
@@ -1103,8 +1105,7 @@ export async function runCron(db: AppDb, route: CronRoute) {
       const queue = await runRecheck(db, started);
       queue.heldLease = true;
       const multi = await runMultiIntelStep(db);
-      const live = await liveStep(db, started);
-      const conf80 = await runConf80Step(db);
+      const conf80 = await runConf80Step(db, started + 52_000);
       let lifecycle: { synced: number } | null = null;
       try {
         const { syncLifecycles } = await import("@/lib/lifecycle/sync");
@@ -1114,7 +1115,7 @@ export async function runCron(db: AppDb, route: CronRoute) {
       }
       const ntfy = await flushNtfyAlerts(db);
       const aplus = await runAPlusStep(db);
-      return { route, heldLease: true, polled: null, prices, multi, live, queue, conf80, lifecycle, ntfy, aplus };
+      return { route, heldLease: true, polled: null, prices, multi, queue, conf80, lifecycle, ntfy, aplus };
     }
     // Poll is capped at 20s so a backfill can't starve the steps below.
     const polled = route === "poll" ? await pollWallets(db, WALLET_POLL_LIMIT, { deadline: started + POLL_WALLET_BUDGET_MS }) : null;
@@ -1125,10 +1126,9 @@ export async function runCron(db: AppDb, route: CronRoute) {
     queue.heldLease = true;
     // Multi Intel: buys were just parsed by the queue drain, so recount and alert now (one SQL + at most a few pushes).
     const multi = route === "poll" || route === "gains" ? await runMultiIntelStep(db) : null;
-    // Live prices + OHLCV peaks for locked/watching tokens (free APIs only, never throws).
-    const live = await liveStep(db, started);
-    // Additive: lock/refresh Conf 80+ stats from tokens already in the DB. Never throws.
-    const conf80 = route === "poll" || route === "gains" ? await runConf80Step(db) : null;
+    // Live prices + OHLCV peaks run in their own invocation (/api/cron/live, kicked by every cron route), so a
+    // long tick can no longer starve candle reads. Additive: lock/refresh Conf 80+ stats. Never throws.
+    const conf80 = route === "poll" || route === "gains" ? await runConf80Step(db, started + 52_000) : null;
     let lifecycle: { synced: number } | null = null;
     if (route === "poll" || route === "gains") {
       try {
@@ -1140,22 +1140,10 @@ export async function runCron(db: AppDb, route: CronRoute) {
     }
     const ntfy = await flushNtfyAlerts(db);
     const aplus = await runAPlusStep(db);
-    return { route, heldLease: true, prices, multi, live, polled, queue, gmgn, conf80, lifecycle, ntfy, aplus };
+    return { route, heldLease: true, prices, multi, polled, queue, gmgn, conf80, lifecycle, ntfy, aplus };
   } finally {
     await releaseDrainLease(db, holder);
     await markPipelineRun(db, route, "finish");
-  }
-}
-
-/** Runs after the main work of a tick, only if the 60s function budget has room. Never throws. */
-async function liveStep(db: AppDb, started: number): Promise<LiveRun | null> {
-  const elapsed = Date.now() - started;
-  if (elapsed > 38_000) return null;
-  try {
-    return await runLiveStep(db, { maxOhlcv: 6, deadline: Math.min(Date.now() + 10_000, started + 48_000) });
-  } catch (error) {
-    console.warn(`[keel] live step ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
-    return null;
   }
 }
 

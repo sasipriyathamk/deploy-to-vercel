@@ -420,7 +420,31 @@ export type RugReport = {
   rugged: boolean | null;
   lpLockedPct: number | null;
   insiderNetwork: boolean | null;
+  /** Share of supply (0–100) held by RugCheck's insider networks (Σ currentHolding / token.supply). Null = not in this report. */
+  insiderSupplyPct: number | null;
+  totalHolders: number | null;
+  /** True when this came from the full /report (holders + insider networks), false for /report/summary. */
+  full: boolean;
 };
+
+/** Σ insiderNetworks[].currentHolding (else tokenAmount) / token.supply × 100. 0 when RugCheck found no insiders. */
+export function insiderSupplyPctOf(record: Record<string, unknown>): number | null {
+  const nets = record.insiderNetworks ?? record.insider_networks;
+  const insiders = num(record.graphInsidersDetected ?? record.graph_insiders_detected);
+  const token = (record.token ?? {}) as Record<string, unknown>;
+  const supply = num(token.supply);
+  if (Array.isArray(nets) && supply != null && supply > 0) {
+    let held = 0;
+    for (const n of nets) {
+      if (!n || typeof n !== "object") continue;
+      const row = n as Record<string, unknown>;
+      held += num(row.currentHolding) ?? num(row.tokenAmount) ?? 0;
+    }
+    return Math.max(0, Math.min(100, (held / supply) * 100));
+  }
+  if (insiders === 0) return 0;
+  return null;
+}
 
 const LP_HINT = /raydium|orca|meteora|pump\.fun|pumpswap|moonshot|whirlpool|lifinity|phoenix|openbook|amm|vault|authority|\blp\b|pool/i;
 
@@ -553,6 +577,9 @@ export function parseRugReport(body: unknown): RugReport {
     rugged: known || typeof record.rugged === "boolean" ? ruggedFlag : null,
     lpLockedPct: lpLockedFrom(record),
     insiderNetwork: names.some((name) => name.includes("insider")) || (insiders != null && insiders > 0) ? true : known ? false : null,
+    insiderSupplyPct: insiderSupplyPctOf(record),
+    totalHolders: num(record.totalHolders ?? record.total_holders),
+    full: Array.isArray(record.topHolders ?? record.top_holders),
   };
 }
 
@@ -572,12 +599,23 @@ async function rugcheckTripped(db: AppDb): Promise<boolean> {
   }
 }
 
-export async function loadRug(db: AppDb, mint: string): Promise<RugReport | null> {
-  const hit = await cached<RugReport>(db, `rug:v3:${mint}`, 30 * 60_000);
-  if (hit && (hit.topHolderPct != null || hit.normalised != null)) return hit;
+/** A summary-only report (no holders) is reused for 5 minutes, then the full report is tried again. */
+const RUG_FULL_TTL_MS = 30 * 60_000;
+const RUG_SUMMARY_TTL_MS = 5 * 60_000;
+
+/**
+ * RugCheck report. Full /report first (holders, insider networks); on timeout falls back to /report/summary
+ * (score only) unless `fullOnly`. `fullOnly` is the holder re-fetch for Conf80 tokens waiting on holder data.
+ */
+export async function loadRug(db: AppDb, mint: string, options?: { fullOnly?: boolean }): Promise<RugReport | null> {
+  const hit = await cached<RugReport>(db, `rug:v4:${mint}`, RUG_FULL_TTL_MS);
+  if (hit && hit.topHolderPct != null) return hit;
+  if (!options?.fullOnly) {
+    const summary = await cached<RugReport>(db, `rug:sum:${mint}`, RUG_SUMMARY_TTL_MS);
+    if (summary && summary.normalised != null) return summary;
+  }
   // During an upstream hang, every timeout burns seconds of the shared queue budget: skip, the next recheck retries.
   if (await rugcheckTripped(db)) return null;
-  let body: unknown = null;
   let full: Response | null = null;
   try {
     full = await providerFetch(db, "rugcheck", `https://api.rugcheck.xyz/v1/tokens/${mint}/report`, { timeoutMs: RUGCHECK_FULL_TIMEOUT_MS });
@@ -586,15 +624,17 @@ export async function loadRug(db: AppDb, mint: string): Promise<RugReport | null
     full = null; // timeout / network error: fall back to the lighter summary endpoint
   }
   if (full?.status === 404) return null;
-  if (full?.ok) body = await full.json();
-  else {
-    const summary = await providerFetch(db, "rugcheck", `https://api.rugcheck.xyz/v1/tokens/${mint}/report/summary`, { timeoutMs: RUGCHECK_SUMMARY_TIMEOUT_MS });
-    if (summary.status === 404) return null;
-    if (!summary.ok) throw new Error(`RugCheck HTTP ${summary.status}`);
-    body = await summary.json();
+  if (full?.ok) {
+    const report = parseRugReport(await full.json());
+    await storeCache(db, report.full ? `rug:v4:${mint}` : `rug:sum:${mint}`, report);
+    return report;
   }
-  const report = parseRugReport(body);
-  await storeCache(db, `rug:v3:${mint}`, report);
+  if (options?.fullOnly) return null;
+  const summary = await providerFetch(db, "rugcheck", `https://api.rugcheck.xyz/v1/tokens/${mint}/report/summary`, { timeoutMs: RUGCHECK_SUMMARY_TIMEOUT_MS });
+  if (summary.status === 404) return null;
+  if (!summary.ok) throw new Error(`RugCheck HTTP ${summary.status}`);
+  const report = parseRugReport(await summary.json());
+  await storeCache(db, `rug:sum:${mint}`, report);
   return report;
 }
 

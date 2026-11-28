@@ -60,8 +60,12 @@ export async function loadMultiMap(db: AppDb, mint?: string): Promise<Map<string
   }
 }
 
-/** Upsert counts from raw_events. Counts only rise (a wallet removed later does not un-flag a token). */
-export async function refreshMultiIntel(db: AppDb): Promise<{ touched: number }> {
+/**
+ * Exact counts from raw_events for mints bought in the last day, ENABLED tracked wallets only (a disabled wallet
+ * never makes or keeps a token Multi Intel). Counts can go down when a wallet is disabled; a mint that drops below
+ * the minimum is demoted. Sells never count.
+ */
+export async function refreshMultiIntel(db: AppDb): Promise<{ touched: number; demoted: number }> {
   const rows = asRows<{ mint: string }>(await db.execute(sql`
     INSERT INTO multi_intel (mint, wallet_count, wallets, reached_at, last_buy_at)
     SELECT f.mint, count(*)::int,
@@ -70,20 +74,36 @@ export async function refreshMultiIntel(db: AppDb): Promise<{ touched: number }>
     FROM (
       SELECT r.mint, r.wallet, COALESCE(w.label, left(r.wallet, 4) || '…') AS label,
         min(COALESCE(r.block_time, r.ingested_at)) AS first_buy, max(COALESCE(r.block_time, r.ingested_at)) AS last_buy
-      FROM raw_events r JOIN wallets w ON w.address = r.wallet
+      FROM raw_events r JOIN wallets w ON w.address = r.wallet AND w.enabled
       WHERE r.side = 'buy' AND r.mint IS NOT NULL AND NOT COALESCE(r.err, false)
         AND r.mint IN (SELECT mint FROM raw_events WHERE side = 'buy' AND mint IS NOT NULL AND ingested_at > now() - interval '1 day')
       GROUP BY r.mint, r.wallet, w.label
     ) f
     GROUP BY f.mint HAVING count(*) >= ${MULTI_INTEL_MIN_WALLETS}
     ON CONFLICT (mint) DO UPDATE SET
-      wallets = CASE WHEN EXCLUDED.wallet_count >= multi_intel.wallet_count THEN EXCLUDED.wallets ELSE multi_intel.wallets END,
-      wallet_count = GREATEST(multi_intel.wallet_count, EXCLUDED.wallet_count),
+      wallets = EXCLUDED.wallets,
+      wallet_count = EXCLUDED.wallet_count,
+      reached_at = CASE WHEN multi_intel.wallet_count < ${MULTI_INTEL_MIN_WALLETS} THEN EXCLUDED.reached_at ELSE multi_intel.reached_at END,
       last_buy_at = EXCLUDED.last_buy_at,
       updated_at = now()
-    WHERE EXCLUDED.wallet_count > multi_intel.wallet_count OR EXCLUDED.last_buy_at IS DISTINCT FROM multi_intel.last_buy_at
+    WHERE EXCLUDED.wallet_count IS DISTINCT FROM multi_intel.wallet_count
+       OR EXCLUDED.wallets IS DISTINCT FROM multi_intel.wallets
+       OR EXCLUDED.last_buy_at IS DISTINCT FROM multi_intel.last_buy_at
     RETURNING mint`));
-  return { touched: rows.length };
+  const demoted = asRows<{ mint: string }>(await db.execute(sql`
+    UPDATE multi_intel m SET wallet_count = COALESCE(x.n, 0), updated_at = now(),
+      wallets = COALESCE((SELECT jsonb_agg(e) FROM jsonb_array_elements(m.wallets) e
+        WHERE e->>'address' IN (SELECT address FROM wallets WHERE enabled)), '[]'::jsonb)
+    FROM (
+      SELECT m2.mint, (SELECT count(DISTINCT r.wallet)::int FROM raw_events r JOIN wallets w ON w.address = r.wallet AND w.enabled
+        WHERE r.mint = m2.mint AND r.side = 'buy' AND NOT COALESCE(r.err, false)) AS n
+      FROM multi_intel m2 WHERE m2.wallet_count >= ${MULTI_INTEL_MIN_WALLETS}
+        AND EXISTS (
+          SELECT 1 FROM jsonb_array_elements(m2.wallets) e JOIN wallets w ON w.address = e->>'address' WHERE NOT w.enabled)
+    ) x
+    WHERE x.mint = m.mint AND COALESCE(x.n, 0) < m.wallet_count
+    RETURNING m.mint`));
+  return { touched: rows.length, demoted: demoted.length };
 }
 
 /** Held in the watch list (never archived by the sweep) while a tracked wallet bought within the hold window. */

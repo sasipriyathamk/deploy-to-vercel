@@ -15,7 +15,8 @@ const MC_WARN_USD = 60_000;
 const KOL_WARN = 4;
 const BUNDLER_WARN_PCT = 20;
 
-export type NtfyKind = "sandwich" | "keel80";
+/** keel80 = legacy (pre-lock confidence crossing, no longer sent). conf80_lock = the Conf80 lock event. */
+export type NtfyKind = "sandwich" | "keel80" | "conf80_lock";
 
 export type NtfyFacts = {
   mint: string;
@@ -34,6 +35,8 @@ export type NtfyFacts = {
   smart?: number | null;
   kol?: number | null;
   bundlerRate?: number | null;
+  /** Lock tags (re-lock, holders unverified, pre-migration). */
+  tags?: string[];
 };
 
 function num(value: unknown): number | null {
@@ -76,7 +79,7 @@ export function ntfyTitle(kind: NtfyKind, facts: NtfyFacts): string {
   const label = tokenLabel(facts);
   if (kind === "sandwich") return `🥪 SANDWICH · ${label}`;
   const conf = facts.confidence != null && Number.isFinite(facts.confidence) ? Math.round(facts.confidence) : "—";
-  return `🔥 KEEL ${conf} · ${label}`;
+  return `🔥 KEEL ${conf} LOCK · ${label}`;
 }
 
 export function ntfyWarning(facts: NtfyFacts): string | null {
@@ -97,6 +100,7 @@ export function ntfyBody(facts: NtfyFacts): string {
   ];
   const warn = ntfyWarning(facts);
   if (warn) lines.push(warn);
+  if (facts.tags?.length) lines.push(`🏷 ${facts.tags.join(" · ")}`);
   lines.push("Plan: TP +45% / SL −30%");
   return lines.join("\n");
 }
@@ -146,12 +150,39 @@ export function factsFromRow(row: Record<string, unknown>): NtfyFacts {
   };
 }
 
-async function claim(db: AppDb, mint: string, kind: NtfyKind): Promise<boolean> {
+/** Max delivery attempts per (mint, kind); a failed push is retried on the next ticks up to this. */
+export const NTFY_MAX_ATTEMPTS = 5;
+/** A 'sending' row older than this is treated as crashed mid-send and may be re-claimed. */
+const SENDING_LEASE = "2 minutes";
+
+/** SQL: this (mint, kind) still needs a send (no row, or failed with attempts left, or a stale 'sending'). */
+export function needsSendSql(mintCol: string, kind: string): string {
+  return `NOT EXISTS (SELECT 1 FROM keel_notifications n WHERE n.mint = ${mintCol} AND n.kind = '${kind.replace(/'/g, "''")}'
+    AND (n.status = 'sent' OR n.attempts >= ${NTFY_MAX_ATTEMPTS} OR (n.status = 'sending' AND n.claimed_at > now() - interval '${SENDING_LEASE}')))`;
+}
+
+/**
+ * Lease a send. The row says 'sending' (not sent) until the push actually succeeds; two overlapping ticks can't
+ * both hold the lease. Failed rows are re-leased until NTFY_MAX_ATTEMPTS.
+ */
+export async function leaseSend(db: AppDb, mint: string, kind: string): Promise<boolean> {
   const rows = asRows<{ mint: string }>(
-    await db.execute(sql`INSERT INTO keel_notifications (mint, kind) VALUES (${mint}, ${kind})
-      ON CONFLICT (mint, kind) DO NOTHING RETURNING mint`),
+    await db.execute(sql`INSERT INTO keel_notifications (mint, kind, status, attempts, claimed_at, notified_at)
+      VALUES (${mint}, ${kind}, 'sending', 1, now(), now())
+      ON CONFLICT (mint, kind) DO UPDATE SET status = 'sending', attempts = keel_notifications.attempts + 1, claimed_at = now()
+      WHERE (keel_notifications.status = 'failed' AND keel_notifications.attempts < ${NTFY_MAX_ATTEMPTS})
+         OR (keel_notifications.status = 'sending' AND keel_notifications.claimed_at < now() - interval '2 minutes'
+             AND keel_notifications.attempts < ${NTFY_MAX_ATTEMPTS})
+      RETURNING mint`),
   );
   return rows.length > 0;
+}
+
+/** Record the outcome of a leased send. notified_at/sent_at only move when the push was accepted. */
+export async function settleSend(db: AppDb, mint: string, kind: string, ok: boolean, error: string | null): Promise<void> {
+  await db.execute(ok
+    ? sql`UPDATE keel_notifications SET status = 'sent', sent_at = now(), notified_at = now(), last_error = NULL WHERE mint = ${mint} AND kind = ${kind}`
+    : sql`UPDATE keel_notifications SET status = 'failed', last_error = ${(error ?? "failed").slice(0, 200)} WHERE mint = ${mint} AND kind = ${kind}`);
 }
 
 export async function publishNtfy(
@@ -190,27 +221,35 @@ async function sandwichCandidates(db: AppDb, limit: number): Promise<NtfyFacts[]
     FROM wallet_follow_tokens w
     LEFT JOIN tokens t ON t.mint = w.mint
     WHERE w.keel_handoff_at IS NOT NULL
-      AND NOT EXISTS (SELECT 1 FROM keel_notifications n WHERE n.mint = w.mint AND n.kind = 'sandwich')
+      AND ${sql.raw(needsSendSql("w.mint", "sandwich"))}
     ORDER BY w.mint, w.keel_handoff_at DESC
     LIMIT ${limit}`));
   return rows.filter((r) => r.mint).map(factsFromRow).filter((f) => !exceedsMaxMcap(f.mcapUsd));
 }
 
-async function keel80Candidates(db: AppDb, limit: number): Promise<NtfyFacts[]> {
+/**
+ * Conf80 lock alerts: fired from the lock itself, so the alert uses exactly the lock gate
+ * (confidence > 80, every veto, the $11K minimum, holder-data hold). Locks from the last 6h only.
+ */
+async function lockCandidates(db: AppDb, limit: number): Promise<NtfyFacts[]> {
   const rows = asRows<Record<string, unknown>>(await db.execute(sql`
-    SELECT ${CANDIDATE_COLS}
-    FROM tokens t
+    SELECT ${CANDIDATE_COLS}, c.entry_confidence, c.entry_mcap_usd, c.relock, c.holders_unverified, c.pre_graduation
+    FROM conf80_locks c
+    JOIN tokens t ON t.mint = c.mint
     LEFT JOIN LATERAL (
       SELECT symbol, name, sv_confidence, sv_safety, sv_momentum, sv_flow, sv_mcap_usd, sv_liq_usd
       FROM wallet_follow_tokens w WHERE w.mint = t.mint
       ORDER BY w.keel_handoff_at DESC NULLS LAST LIMIT 1
     ) w ON true
-    WHERE t.confidence >= 80
-      AND (t.last_mcap_usd IS NULL OR t.last_mcap_usd <= ${MAX_MCAP_USD})
-      AND NOT EXISTS (SELECT 1 FROM keel_notifications n WHERE n.mint = t.mint AND n.kind = 'keel80')
-    ORDER BY t.confidence DESC NULLS LAST
+    WHERE c.locked_at > now() - interval '6 hours'
+      AND ${sql.raw(needsSendSql("c.mint", "conf80_lock"))}
+    ORDER BY c.locked_at
     LIMIT ${limit}`));
-  return rows.filter((r) => r.mint).map(factsFromRow).filter((f) => !exceedsMaxMcap(f.mcapUsd));
+  return rows.filter((r) => r.mint).map((r) => {
+    const f = factsFromRow(r);
+    const tags = [r.relock ? "re-lock" : null, r.holders_unverified ? "holders unverified" : null, r.pre_graduation ? "pre-migration" : null].filter(Boolean);
+    return { ...f, confidence: num(r.entry_confidence) ?? f.confidence, mcapUsd: num(r.entry_mcap_usd) ?? f.mcapUsd, tags: tags as string[] };
+  });
 }
 
 async function deliver(
@@ -220,25 +259,23 @@ async function deliver(
   fetcher: typeof fetch,
 ): Promise<number> {
   let sent = 0;
-  const claimed: NtfyFacts[] = [];
   for (const fact of facts) {
+    let leased = false;
     try {
-      if (await claim(db, fact.mint, kind)) claimed.push(fact);
+      leased = await leaseSend(db, fact.mint, kind);
     } catch (error) {
-      console.warn("[keel] ntfy claim failed", error instanceof Error ? error.message : "error");
+      console.warn("[keel] ntfy lease failed", error instanceof Error ? error.message : "error");
     }
-  }
-  if (!claimed.length) return 0;
-  const results = await Promise.allSettled(claimed.map((fact) => publishNtfy(kind, fact, { fetcher })));
-  for (const result of results) {
-    if (result.status === "fulfilled" && result.value.ok) sent += 1;
-    else if (result.status === "rejected") console.warn("[keel] ntfy publish failed");
-    else if (result.status === "fulfilled" && !result.value.ok) console.warn("[keel] ntfy publish rejected", result.value.status);
+    if (!leased) continue;
+    const result = await publishNtfy(kind, fact, { fetcher });
+    if (!result.ok) console.warn("[keel] ntfy publish failed", result.status);
+    await settleSend(db, fact.mint, kind, result.ok, result.ok ? null : `HTTP ${result.status ?? "error"}`);
+    if (result.ok) sent += 1;
   }
   return sent;
 }
 
-/** Scan for new sandwich handoffs and first conf>=80 crossings. Never throws. */
+/** Send new sandwich handoffs and new Conf80 locks (retrying failed sends). Never throws. */
 export async function flushNtfyAlerts(
   db: AppDb,
   options?: { fetcher?: typeof fetch; limit?: number },
@@ -248,9 +285,9 @@ export async function flushNtfyAlerts(
   try {
     const limit = Math.max(1, Math.min(20, options?.limit ?? NTFY_FLUSH_LIMIT));
     const fetcher = options?.fetcher ?? fetch;
-    const [sandwiches, keel80] = await Promise.all([sandwichCandidates(db, limit), keel80Candidates(db, limit)]);
+    const [sandwiches, locks] = await Promise.all([sandwichCandidates(db, limit), lockCandidates(db, limit)]);
     result.sandwich = await deliver(db, "sandwich", sandwiches, fetcher);
-    result.keel80 = await deliver(db, "keel80", keel80, fetcher);
+    result.keel80 = await deliver(db, "conf80_lock", locks, fetcher);
     return result;
   } catch (error) {
     console.warn("[keel] ntfy flush", error instanceof Error ? error.message : "error");

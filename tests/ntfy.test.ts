@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { applyMigrations } from "@/lib/db/migrate";
 import * as schema from "@/lib/db/schema";
 import {
+  NTFY_MAX_ATTEMPTS,
   factsFromRow,
   flushNtfyAlerts,
   ntfyBody,
@@ -42,7 +43,7 @@ describe("ntfy payload", () => {
 
   it("formats sandwich and keel80 titles, body, click, and DexScreener action", () => {
     expect(ntfyTitle("sandwich", facts)).toBe("🥪 SANDWICH · $OpenIndex (Open Index)");
-    expect(ntfyTitle("keel80", facts)).toBe("🔥 KEEL 82 · $OpenIndex (Open Index)");
+    expect(ntfyTitle("conf80_lock", facts)).toBe("🔥 KEEL 82 LOCK · $OpenIndex (Open Index)");
     expect(ntfyWarning(facts)).toBeNull();
     const body = ntfyBody(facts);
     expect(body).toContain("Conf 82 | Safety 80 · Momentum 70 · Flow 65");
@@ -104,7 +105,7 @@ describe("ntfy flush", () => {
     expect(ntfyEnabled()).toBe(false);
   });
 
-  it("backfills existing handoffs and conf 80, then notifies a new crossing once", async () => {
+  it("alerts from the lock event (not a confidence crossing), once, never before it is sent", async () => {
     process.env.NTFY_TOPIC = "test-topic";
     const db = drizzle(new PGlite(), { schema });
     await applyMigrations(db);
@@ -124,40 +125,53 @@ describe("ntfy flush", () => {
       return new Response("ok", { status: 200 });
     }) as typeof fetch;
 
-    expect((await flushNtfyAlerts(db, { fetcher })).keel80).toBe(0);
-    expect((await flushNtfyAlerts(db, { fetcher })).sandwich).toBe(0);
+    // Confidence 85 without a lock (e.g. vetoed or below $11K) never alerts.
+    expect(await flushNtfyAlerts(db, { fetcher })).toEqual({ sandwich: 0, keel80: 0 });
     expect(posts).toHaveLength(0);
 
     await db.execute(sql`UPDATE tokens SET confidence = 82, last_mcap_usd = 25000, last_liq_usd = 8000,
       last_buys_h1 = 10, last_sells_h1 = 4, last_vol_h1 = 9000,
       gmgn = ${JSON.stringify({ safety: 80, momentum: 70, flow: 65, change1h: 12, smartDegen: 3, renowned: 0, bundlerRate: 0.05 })}::jsonb
       WHERE mint = 'new80pump'`);
+    await db.execute(sql`INSERT INTO conf80_locks (mint, symbol, locked_at, entry_confidence, entry_mcap_usd, relock)
+      VALUES ('new80pump', 'NEW', now(), 82, 24000, true)`);
     await db.execute(sql`INSERT INTO wallet_follow_tokens (wallet, mint, first_buy_at, first_buy_sol, survivor, keel_handoff, keel_handoff_at, symbol, name, sv_confidence, sv_safety, sv_momentum, sv_flow, sv_mcap_usd, sv_liq_usd)
       VALUES ('W1', 'newsandpump', now(), 1, true, 'inserted', now(), 'SAND', 'Sandwich', 84, 79, 71, 68, 30000, 7000)`);
 
     const first = await flushNtfyAlerts(db, { fetcher });
-    expect(first.keel80).toBe(1);
-    expect(first.sandwich).toBe(1);
-    expect(posts).toHaveLength(2);
+    expect(first).toEqual({ sandwich: 1, keel80: 1 });
     const titles = posts.map((p) => (p as { title: string }).title).sort();
-    expect(titles).toEqual(["🔥 KEEL 82 · $NEW (New)", "🥪 SANDWICH · $SAND (Sandwich)"]);
-    expect((posts[0] as { click: string }).click).toMatch(/^https:\/\/gmgn\.ai\/sol\/token\//);
+    expect(titles).toEqual(["🔥 KEEL 82 LOCK · $NEW (New)", "🥪 SANDWICH · $SAND (Sandwich)"]);
+    const lockPost = posts.find((p) => (p as { title: string }).title.includes("LOCK")) as { message: string; click: string };
+    expect(lockPost.message).toContain("re-lock");
+    expect(lockPost.message).toContain("MC $24.00k");
+    expect(lockPost.click).toMatch(/^https:\/\/gmgn\.ai\/sol\/token\//);
+    const row = (await db.execute(sql`SELECT status, attempts, sent_at FROM keel_notifications WHERE mint = 'new80pump' AND kind = 'conf80_lock'`)) as { rows: Record<string, unknown>[] };
+    expect(row.rows[0]).toMatchObject({ status: "sent", attempts: 1 });
+    expect(row.rows[0]!.sent_at).not.toBeNull();
 
-    const second = await flushNtfyAlerts(db, { fetcher });
-    expect(second).toEqual({ sandwich: 0, keel80: 0 });
+    expect(await flushNtfyAlerts(db, { fetcher })).toEqual({ sandwich: 0, keel80: 0 });
     expect(posts).toHaveLength(2);
   });
 
-  it("does not throw when publish fails", async () => {
+  it("records a failed push as failed and retries it up to the attempt cap", async () => {
     process.env.NTFY_TOPIC = "test-topic";
     const db = drizzle(new PGlite(), { schema });
     await applyMigrations(db);
     await db.execute(sql`INSERT INTO tokens (mint, symbol, confidence) VALUES ('failpump', 'FAIL', 90)`);
-    const fetcher = (async () => {
+    await db.execute(sql`INSERT INTO conf80_locks (mint, symbol, locked_at, entry_confidence, entry_mcap_usd) VALUES ('failpump', 'FAIL', now(), 90, 15000)`);
+    const failing = (async () => {
       throw new Error("network");
     }) as typeof fetch;
-    await expect(flushNtfyAlerts(db, { fetcher })).resolves.toEqual({ sandwich: 0, keel80: 0 });
-    const claimed = await db.execute(sql`SELECT mint FROM keel_notifications WHERE mint = 'failpump'`);
-    expect((claimed as { rows: unknown[] }).rows.length).toBe(1);
+    await expect(flushNtfyAlerts(db, { fetcher: failing })).resolves.toEqual({ sandwich: 0, keel80: 0 });
+    const read = async () => ((await db.execute(sql`SELECT status, attempts, sent_at, last_error FROM keel_notifications WHERE mint = 'failpump'`)) as { rows: Record<string, unknown>[] }).rows[0]!;
+    expect(await read()).toMatchObject({ status: "failed", attempts: 1, sent_at: null });
+    for (let i = 0; i < NTFY_MAX_ATTEMPTS + 2; i += 1) await flushNtfyAlerts(db, { fetcher: failing });
+    expect(await read()).toMatchObject({ status: "failed", attempts: NTFY_MAX_ATTEMPTS });
+    // A transient failure that then succeeds is delivered.
+    await db.execute(sql`UPDATE keel_notifications SET attempts = 2 WHERE mint = 'failpump'`);
+    const ok = (async () => new Response("ok", { status: 200 })) as typeof fetch;
+    expect((await flushNtfyAlerts(db, { fetcher: ok })).keel80).toBe(1);
+    expect(await read()).toMatchObject({ status: "sent", attempts: 3, last_error: null });
   });
 });

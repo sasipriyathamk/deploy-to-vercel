@@ -154,7 +154,8 @@ export async function runGmgnStep(db: AppDb, deadline: number): Promise<GmgnStep
       }
     }
 
-    // 2) Per-token enrich, only near the lock or on a volume spike.
+    // 2) Per-token enrich, only near the lock or on a volume spike. Tokens waiting to lock (conf80_ready) go first so
+    //    GMGN safety lands before the lock; a lock without it shows "safety pending" on /locks.
     const slots = Math.min(ENRICH_PER_RUN, budget);
     if (slots > 0 && timeLeft() > 12_000) {
       const due = asRows<{ mint: string; mint_revoked: boolean | null; freeze_revoked: boolean | null }>(await db.execute(sql`
@@ -166,7 +167,8 @@ export async function runGmgnStep(db: AppDb, deadline: number): Promise<GmgnStep
           AND (t.gmgn_at IS NULL OR t.gmgn_at < now() - (${ENRICH_TTL_MIN} * interval '1 minute'))
           AND (t.confidence >= 70
                OR (COALESCE(t.last_vol_m5, 0) >= 3000 AND COALESCE(t.last_vol_m5, 0) * 12 >= 3 * GREATEST(COALESCE(t.last_vol_h1, 0), 1)))
-        ORDER BY (c.entry_safety IS NULL AND c.locked_at > now() - interval '30 minutes') DESC NULLS LAST, t.confidence DESC NULLS LAST, t.gmgn_at ASC NULLS FIRST
+        ORDER BY (c.mint IS NULL AND EXISTS (SELECT 1 FROM conf80_ready r WHERE r.mint = t.mint AND r.locked_at IS NULL AND r.passing)) DESC,
+          (c.entry_safety IS NULL AND c.locked_at > now() - interval '30 minutes') DESC NULLS LAST, t.confidence DESC NULLS LAST, t.gmgn_at ASC NULLS FIRST
         LIMIT ${slots}`));
       for (const row of due) {
         if (timeLeft() < 10_000) break;

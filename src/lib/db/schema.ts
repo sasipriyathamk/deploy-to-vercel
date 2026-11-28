@@ -121,6 +121,9 @@ export const tokens = pgTable(
     pairCreatedAt: timestamp("pair_created_at", { withTimezone: true, mode: "date" }),
     rugInsiders: integer("rug_insiders"),
     top10Pct: doublePrecision("top10_pct"),
+    insiderSupplyPct: doublePrecision("insider_supply_pct"),
+    totalHolders: integer("total_holders"),
+    rugFullAt: timestamp("rug_full_at", { withTimezone: true, mode: "date" }),
   },
   (table) => [
     index("tokens_status_score").on(table.status, table.score),

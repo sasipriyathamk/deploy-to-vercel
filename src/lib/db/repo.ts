@@ -92,6 +92,9 @@ export type TokenRecord = {
   pairCreatedAt: Date | null;
   rugInsiders: number | null;
   top10Pct: number | null;
+  insiderSupplyPct: number | null;
+  totalHolders: number | null;
+  rugFullAt: Date | null;
 };
 
 type TokenRow = typeof tokens.$inferSelect;
@@ -170,6 +173,9 @@ export function mapToken(row: TokenRow | Record<string, unknown>): TokenRecord {
     pairCreatedAt: asDate(source.pairCreatedAt ?? source.pair_created_at),
     rugInsiders: asNumber(source.rugInsiders ?? source.rug_insiders),
     top10Pct: asNumber(source.top10Pct ?? source.top10_pct),
+    insiderSupplyPct: asNumber(source.insiderSupplyPct ?? source.insider_supply_pct),
+    totalHolders: asNumber(source.totalHolders ?? source.total_holders),
+    rugFullAt: asDate(source.rugFullAt ?? source.rug_full_at),
   };
 }
 
@@ -268,6 +274,9 @@ export type TokenPatch = Partial<{
   pairCreatedAt: Date | null;
   rugInsiders: number | null;
   top10Pct: number | null;
+  insiderSupplyPct: number | null;
+  totalHolders: number | null;
+  rugFullAt: Date | null;
 }>;
 
 export async function updateToken(db: AppDb, mint: string, patch: TokenPatch): Promise<void> {

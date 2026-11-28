@@ -20,3 +20,24 @@ export function kickCapture(request: Request): void {
     }
   });
 }
+
+/**
+ * Fire live prices + OHLCV candle peaks (/api/cron/live) as their own invocation after every pipeline cron.
+ * The tick used to run this only when it had < 38s elapsed, so a 47s poll starved candle reads.
+ * The live route holds a 60s lease, so overlapping kicks are no-ops.
+ */
+export function kickLive(request: Request): void {
+  const secret = process.env.CRON_SECRET?.trim();
+  const origin = new URL(request.url).origin;
+  after(async () => {
+    try {
+      await fetch(`${origin}/api/cron/live?background=1`, {
+        headers: secret ? { authorization: `Bearer ${secret}` } : {},
+        cache: "no-store",
+        signal: AbortSignal.timeout(8_000),
+      });
+    } catch {
+      // Next cron run kicks again.
+    }
+  });
+}

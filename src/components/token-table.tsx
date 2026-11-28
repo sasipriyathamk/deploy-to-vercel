@@ -410,11 +410,11 @@ function Content({ d }: { d: TableData }) {
   const mcCounts = useMemo(() => lockMcBandCounts(d.rows), [d.rows]);
   const ov = useMemo(() => {
     const inBand = lockMc === "all" ? lockedRows : lockedRows.filter((r) => inLockMcBand(entryLockMc(r), lockMc));
-    return lockOverviewOf(aPlusOnly ? inBand.filter((r) => r.aPlus?.qualified) : inBand);
+    return lockOverviewOf(aPlusOnly ? inBand.filter((r) => r.lock?.aPlusAtLock) : inBand);
   }, [lockedRows, lockMc, aPlusOnly]);
   const aPlusCount = useMemo(() => {
     const inBand = lockMc === "all" ? lockedRows : lockedRows.filter((r) => inLockMcBand(entryLockMc(r), lockMc));
-    return inBand.filter((r) => r.aPlus?.qualified).length;
+    return inBand.filter((r) => r.lock?.aPlusAtLock && !r.lock?.relock).length;
   }, [lockedRows, lockMc]);
   const allLocked = lockedRows.length;
   const multiRows = useMemo(() => d.rows.filter((r) => r.multi).sort((a, b) => (b.multi?.wallets ?? 0) - (a.multi?.wallets ?? 0) || Date.parse(b.multi?.lastBuyAt ?? "") - Date.parse(a.multi?.lastBuyAt ?? "")), [d.rows]);
@@ -759,7 +759,7 @@ function LockOverviewPanel({ ov, allLocked, lockMc, counts, aPlusOnly, aPlusCoun
         {ov.archetypes.filter((a) => a.key !== "unknown" || a.locks > 0).map((a) => (
           <span key={a.key} className={`k-lpil arch-${a.key}`}>{a.label} {a.locks} · 2x {a.hit2x}</span>
         ))}
-        <span className="k-dim">Tracked {tracked}</span>
+        <span className="k-dim">Tracked {tracked}{ov.relocks ? ` · ${ov.relocks} re-lock${ov.relocks === 1 ? "" : "s"} excluded from stats` : ""}</span>
       </div>
     </section>
   );

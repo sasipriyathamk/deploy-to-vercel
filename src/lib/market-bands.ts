@@ -13,7 +13,7 @@ export const MAX_MCAP_USD = 50_000_000;
  */
 export const CONF80_MIN_MCAP_USD = 11_000;
 /** A market cap older than this is treated as unknown for the Conf80 minimum (token waits, never locks on it). */
-export const CONF80_MCAP_FRESH_MIN = 30;
+export const CONF80_MCAP_FRESH_MIN = 5;
 
 export type McapBand = "early" | "late" | "conviction";
 

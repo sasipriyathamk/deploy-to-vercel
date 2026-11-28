@@ -11,6 +11,7 @@ import {
   BLOWOFF_CHANGE_PCT,
   BLOWOFF_VOL_MC,
   INSIDER_VETO,
+  insiderVeto,
   LATE_RED_PCT,
   SEVERE_RUG_SCORE,
   TOP10_VETO_PCT,
@@ -56,6 +57,8 @@ export function buildLockDecision(keelState: unknown, lockedAt: string | null, m
   const volH1 = num(k.vol_h1);
   const rug = num(k.rug_score);
   const insiders = num(k.rug_insiders);
+  const insiderShare = num(k.insider_supply_pct);
+  const holders = num(k.total_holders);
   const top10 = num(k.top10_pct);
   const at = lockedAt ? Date.parse(lockedAt) : k.at ? Date.parse(String(k.at)) : Date.now();
   const born = k.pair_created_at ? Date.parse(String(k.pair_created_at)) : k.first_seen_at ? Date.parse(String(k.first_seen_at)) : NaN;
@@ -73,7 +76,12 @@ export function buildLockDecision(keelState: unknown, lockedAt: string | null, m
     },
     { key: "late_red_top", label: "Veto: late red top", value: pct(chg), threshold: `blocks if 1h < ${LATE_RED_PCT}%`, pass: !(chg != null && chg < LATE_RED_PCT) },
     { key: "severe_rug", label: "Veto: RugCheck score", value: rug == null ? "—" : String(rug), threshold: `blocks if ≥ ${SEVERE_RUG_SCORE}`, pass: !(rug != null && rug >= SEVERE_RUG_SCORE) },
-    { key: "insiders", label: "Veto: insider wallets", value: insiders == null ? "—" : String(insiders), threshold: `blocks if ≥ ${INSIDER_VETO}`, pass: !(insiders != null && insiders >= INSIDER_VETO) },
+    {
+      key: "insiders", label: "Veto: insider supply share",
+      value: insiderShare != null ? `${insiderShare.toFixed(1)}% of supply (${insiders ?? "—"} wallets)` : insiders == null ? "—" : `${insiders} wallets${holders ? ` of ${holders} holders` : ""}`,
+      threshold: `blocks if insiders hold ≥ ${INSIDER_VETO}% of supply (no supply data: ≥ half of holders)`,
+      pass: !insiderVeto({ graphInsiders: insiders, insiderSupplyPct: insiderShare, totalHolders: holders }),
+    },
     { key: "top10", label: "Veto: top-10 holders", value: pct(top10), threshold: `blocks if ≥ ${TOP10_VETO_PCT}%`, pass: !(top10 != null && top10 >= TOP10_VETO_PCT) },
   ];
   for (const c of checks) if (c.value.includes("—") && c.pass && c.key !== "confidence") c.note = "missing data never vetoes (fail open)";

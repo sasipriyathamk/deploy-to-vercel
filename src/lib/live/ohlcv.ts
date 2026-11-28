@@ -50,11 +50,11 @@ export function candleHigh(c: Candle): number {
   return c.h > body * MAX_WICK_MULTIPLE ? body : c.h;
 }
 
-/** Highest candle high among candles that overlap [sinceMs, now]. Null when none qualify. */
-export function peakSince(candles: Candle[], sinceMs: number, bucketMs: number): { high: number; at: number } | null {
+/** Highest candle high among candles that overlap [sinceMs, now] (strictAfter: candles starting at/after sinceMs). Null when none qualify. */
+export function peakSince(candles: Candle[], sinceMs: number, bucketMs: number, opts?: { strictAfter?: boolean }): { high: number; at: number } | null {
   let best: { high: number; at: number } | null = null;
   for (const c of candles) {
-    if (c.t + bucketMs <= sinceMs) continue;
+    if (opts?.strictAfter ? c.t < sinceMs : c.t + bucketMs <= sinceMs) continue;
     const high = candleHigh(c);
     if (best == null || high > best.high) best = { high, at: c.t };
   }

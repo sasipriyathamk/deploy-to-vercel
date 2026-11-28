@@ -12,7 +12,17 @@ export const BLOWOFF_CHANGE_PCT = 500;
 export const BLOWOFF_VOL_MC = 3;
 export const LATE_RED_PCT = -30;
 export const SEVERE_RUG_SCORE = 70;
-export const INSIDER_VETO = 80;
+/**
+ * Insider veto = share of SUPPLY held by RugCheck's insider networks (Σ currentHolding / supply), not the
+ * wallet count. graphInsidersDetected is a count of linked wallets (385, 9,665…): it grows with holder count,
+ * so the old `count >= 80` blocked nearly every large token. The count now only feeds the small rug-score
+ * penalty (score.ts, insider = -3).
+ */
+export const INSIDER_SUPPLY_VETO_PCT = 30;
+/** Fallback when no supply share is known: block only if linked wallets are at least half of all holders. */
+export const INSIDER_HOLDER_RATIO_VETO = 0.5;
+/** Kept for display/back-compat: the veto threshold is now a % of supply. */
+export const INSIDER_VETO = INSIDER_SUPPLY_VETO_PCT;
 export const TOP10_VETO_PCT = 50;
 
 export type LockVetoInput = {
@@ -24,8 +34,19 @@ export type LockVetoInput = {
   mcapUsd?: number | null;
   rugcheckNormalised?: number | null;
   graphInsiders?: number | null;
+  insiderSupplyPct?: number | null;
+  totalHolders?: number | null;
   top10Pct?: number | null;
 };
+
+/** True = insiders control too much supply (or, with no supply data, an extreme share of holders). */
+export function insiderVeto(input: Pick<LockVetoInput, "graphInsiders" | "insiderSupplyPct" | "totalHolders">): boolean {
+  const share = finite(input.insiderSupplyPct);
+  if (share != null) return share >= INSIDER_SUPPLY_VETO_PCT;
+  const insiders = finite(input.graphInsiders);
+  const holders = finite(input.totalHolders);
+  return insiders != null && holders != null && holders > 0 && insiders / holders >= INSIDER_HOLDER_RATIO_VETO;
+}
 
 function finite(n: number | null | undefined): number | null {
   return n != null && Number.isFinite(n) ? n : null;
@@ -49,16 +70,18 @@ export function conf80LockVeto(input: LockVetoInput): string | null {
   }
   if (change != null && change < LATE_RED_PCT) return "late_red_top";
   const rug = finite(input.rugcheckNormalised);
-  const insiders = finite(input.graphInsiders);
   const top10 = finite(input.top10Pct);
-  if ((rug != null && rug >= SEVERE_RUG_SCORE) || (insiders != null && insiders >= INSIDER_VETO) || (top10 != null && top10 >= TOP10_VETO_PCT)) {
+  if ((rug != null && rug >= SEVERE_RUG_SCORE) || insiderVeto(input) || (top10 != null && top10 >= TOP10_VETO_PCT)) {
     return "insider_concentration";
   }
   return null;
 }
 
-/** SQL predicate (AND-ed into the Conf80 insert). True = allow lock. */
-export const CONF80_LOCK_VETO_SQL = `NOT (
+/**
+ * SQL predicate (AND-ed into the Conf80 insert). True = allow lock. Every branch guards its NULLs (missing data
+ * never vetoes); the outer COALESCE is a belt-and-braces guard so a NULL can never silently block a lock.
+ */
+export const CONF80_LOCK_VETO_SQL = `NOT COALESCE(
   (
     EXTRACT(EPOCH FROM (now() - COALESCE(t.pair_created_at, t.first_seen_at))) < 3600
     AND (
@@ -68,6 +91,8 @@ export const CONF80_LOCK_VETO_SQL = `NOT (
   )
   OR (t.last_price_change_h1 IS NOT NULL AND t.last_price_change_h1 < -30)
   OR (t.rugcheck_normalised IS NOT NULL AND t.rugcheck_normalised >= 70)
-  OR (t.rug_insiders IS NOT NULL AND t.rug_insiders >= 80)
+  OR (t.insider_supply_pct IS NOT NULL AND t.insider_supply_pct >= ${INSIDER_SUPPLY_VETO_PCT})
+  OR (t.insider_supply_pct IS NULL AND t.rug_insiders IS NOT NULL AND t.total_holders IS NOT NULL AND t.total_holders > 0
+      AND t.rug_insiders::float8 / t.total_holders >= ${INSIDER_HOLDER_RATIO_VETO})
   OR (t.top10_pct IS NOT NULL AND t.top10_pct >= 50)
-)`;
+, false)`;

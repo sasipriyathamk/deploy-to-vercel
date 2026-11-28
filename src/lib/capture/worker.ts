@@ -54,7 +54,7 @@ export const KEEL_STATE_SQL = `jsonb_build_object(
   'vol_m5', t.last_vol_m5, 'vol_h1', t.last_vol_h1, 'vol_h24', t.last_vol_h24,
   'buys_m5', t.last_buys_m5, 'sells_m5', t.last_sells_m5, 'chg_h1', t.last_price_change_h1,
   'top10_pct', t.top10_pct, 'top_holder_pct', t.top_holder_pct, 'rug_score', t.rugcheck_normalised,
-  'rug_insiders', t.rug_insiders, 'mint_revoked', t.mint_revoked, 'freeze_revoked', t.freeze_revoked,
+  'rug_insiders', t.rug_insiders, 'insider_supply_pct', t.insider_supply_pct, 'total_holders', t.total_holders, 'mint_revoked', t.mint_revoked, 'freeze_revoked', t.freeze_revoked,
   'pair_created_at', t.pair_created_at, 'venue', t.venue, 'graduated', t.graduated,
   'checked_at', t.last_checked_at, 'gmgn_at', t.gmgn_at, 'first_seen_at', t.first_seen_at,
   'score_breakdown', t.score_breakdown, 'confidence_reasons', t.confidence_reasons, 'alert_path', t.alert_path,
@@ -314,6 +314,7 @@ export type CaptureRun = {
   released: number;
   once?: Awaited<ReturnType<typeof runOnceStep>>;
   pruned?: number;
+  expired?: number;
   note?: string;
 };
 
@@ -427,6 +428,23 @@ export async function pruneCapture(db: AppDb): Promise<number> {
   return (Number(a[0]?.n) || 0) + (Number(b[0]?.n) || 0);
 }
 
+/** A fixed-horizon follow-up read more than this past due no longer measures its horizon (f360 read at 9h). */
+export const FOLLOWUP_MAX_LATE = "2 hours";
+
+/**
+ * Lock/manual/discovery snapshots always run first (PRIORITY_SQL); when those keep the worker busy, f15/f60/f360
+ * rows pile up. Instead of reading them hours late (mislabelled data), close never-started ones as 'expired'.
+ */
+export async function expireStaleFollowUps(db: AppDb): Promise<number> {
+  const rows = asRows<{ n: unknown }>(await db.execute(sql.raw(`WITH e AS (
+      UPDATE capture_snapshots SET status = 'expired', completed_at = now(), lease_until = NULL
+      WHERE kind IN ('f15', 'f60', 'f360') AND status = 'pending' AND attempts = 0 AND fields IS NULL
+        AND due_at < now() - interval '${FOLLOWUP_MAX_LATE}'
+      RETURNING 1)
+    SELECT count(*)::int AS n FROM e`)));
+  return Number(rows[0]?.n) || 0;
+}
+
 /** One capture pass (cron). Never throws. */
 export async function runCaptureStep(db: AppDb, deadline: number): Promise<CaptureRun> {
   const out: CaptureRun = { claimed: 0, finished: 0, released: 0 };
@@ -436,6 +454,7 @@ export async function runCaptureStep(db: AppDb, deadline: number): Promise<Captu
     try {
       out.scheduled = await ensureSnapshots(db);
       await stampLockDecisions(db);
+      out.expired = await expireStaleFollowUps(db);
       while (deadline - Date.now() > 20_000) {
         const batch = await claim(db, 10);
         if (!batch.length) break;

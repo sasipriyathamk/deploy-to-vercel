@@ -32,6 +32,8 @@ export function lockInfo(c: Conf80Row): LockInfo {
     entrySafety: c.entrySafety,
     entryMomentum: c.entryMomentum,
     entryFlow: c.entryFlow,
+    relock: c.relock,
+    aPlusAtLock: c.aPlusAtLock,
   };
 }
 

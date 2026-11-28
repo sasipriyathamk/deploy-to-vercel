@@ -20,6 +20,10 @@ export type LockInfo = {
   entrySafety: number | null;
   entryMomentum: number | null;
   entryFlow: number | null;
+  /** Re-lock of a mint locked before: excluded from the overview stats. */
+  relock?: boolean;
+  /** A+ at the lock (null = not evaluated yet). */
+  aPlusAtLock?: boolean | null;
 };
 
 export type TokenRow = {
@@ -332,7 +336,9 @@ export function alertStatusOf(r: Pick<TokenRow, "lock" | "alertedAt">): AlertSta
 export type ArchetypeLockStat = { key: string; label: string; locks: number; hit2x: number };
 
 export type LockOverview = {
+  /** First locks only. */
   total: number;
+  relocks: number;
   active: number;
   survivedDip: number;
   cooling: number;
@@ -355,7 +361,9 @@ function median(values: number[]): number | null {
 
 /** Conf80-locked overview from already-loaded rows. Pure, no DB. */
 export function lockOverviewOf(rows: TokenRow[]): LockOverview {
-  const locked = rows.filter((r) => r.lock);
+  const all = rows.filter((r) => r.lock);
+  // Winrate etc. count each mint once: a re-lock (same mint locked again after a rebuild) is excluded.
+  const locked = all.filter((r) => !r.lock?.relock);
   const stages = { active: 0, survived_dip: 0, cooling: 0, dead: 0 };
   const arch: Record<string, { locks: number; hit2x: number }> = {
     fresh: { locks: 0, hit2x: 0 },
@@ -390,6 +398,7 @@ export function lockOverviewOf(rows: TokenRow[]): LockOverview {
   const labels: Record<string, string> = { fresh: "Fresh", young: "Young", revival: "Revival", unknown: "Age unknown" };
   return {
     total: n,
+    relocks: all.length - n,
     active: stages.active,
     survivedDip: stages.survived_dip,
     cooling: stages.cooling,
