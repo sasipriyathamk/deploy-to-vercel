@@ -13,7 +13,7 @@ html.ki-lock { overflow: hidden; }
 }
 .ki-root * { box-sizing: border-box; }
 .ki-root a { color: inherit; }
-.ki-wrap { max-width: 980px; margin: 0 auto; }
+.ki-wrap { max-width: 980px; margin: 0 auto; min-width: 0; }
 .ki-root .up { color: var(--up); }
 .ki-root .dn { color: var(--dn); }
 .ki-root label { display: block; font-size: 0.66rem; letter-spacing: 0.09em; text-transform: uppercase; color: var(--mut); margin-bottom: 4px; font-weight: 600; }
@@ -49,7 +49,8 @@ html.ki-lock { overflow: hidden; }
 .ki-live i.bad { background: var(--amb); animation: none; }
 @keyframes ki-pulse { 70% { box-shadow: 0 0 0 7px rgba(52,211,153,0); } 100% { box-shadow: 0 0 0 0 rgba(52,211,153,0); } }
 
-.ki-list { display: grid; gap: 12px; }
+.ki-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.ki-list > * { min-width: 0; }
 .ki-card { background: linear-gradient(180deg, var(--s1), #0b0f15); border: 1px solid var(--line); border-radius: 20px; padding: 14px; cursor: pointer; transition: border-color 0.15s, transform 0.15s; content-visibility: auto; contain-intrinsic-size: auto 210px; outline-offset: 2px; }
 .ki-card:hover, .ki-card:focus-visible { border-color: #3a3f78; }
 .ki-card:active { transform: scale(0.992); }
@@ -131,7 +132,7 @@ html.ki-lock { overflow: hidden; }
   .ki-head { flex-direction: row; justify-content: space-between; align-items: flex-end; }
   .ki-hero { grid-template-columns: 1.6fr repeat(4, 1fr); }
   .ki-hero-main { grid-column: auto; border-bottom: 0; padding-bottom: 0; border-right: 1px solid var(--line); padding-right: 14px; }
-  .ki-list { grid-template-columns: repeat(2, 1fr); }
+  .ki-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ki-sheet-wrap { align-items: center; }
   .ki-sheet { border-radius: 24px; border-bottom: 1px solid #243042; max-height: 86dvh; }
 }

@@ -132,7 +132,7 @@ export function approxNote(src: IntelSnapshot["src"], lagSec: number | null, sou
     parts.push(`nearest stored sample was ${m} min ${lagSec < 0 ? "before" : "after"} entry`);
   } else if (source === "backfill") {
     const s = Math.abs(lagSec ?? 0);
-    parts.push(`reconstructed from the stored sample ${s < 90 ? `${s}s` : `${Math.round(s / 60)} min`} ${(lagSec ?? 0) < 0 ? "before" : "after"} entry`);
+    parts.push(s < 90 ? "reconstructed from the stored sample taken at entry" : `reconstructed from the stored sample ${Math.round(s / 60)} min ${(lagSec ?? 0) < 0 ? "before" : "after"} entry`);
   }
   if (source === "backfill" && !parts.some((p) => p.startsWith("reconstructed"))) parts.push("backfilled after the fact");
   if (scoreLagSec != null && Math.abs(scoreLagSec) > MAX_LAG_MS / 1000) {
