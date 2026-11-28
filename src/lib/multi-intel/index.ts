@@ -24,6 +24,7 @@ import {
   type NtfyFacts,
 } from "@/lib/alerts/ntfy";
 import { captureIntelEntries, removeIntelFor } from "@/lib/intel/capture";
+import { evaluateGate, type GateResult } from "@/lib/intel/gate";
 
 export const MULTI_INTEL_MIN_WALLETS = 2;
 /** A token stays out of the archive sweep this long after the latest tracked-wallet buy. */
@@ -249,13 +250,14 @@ export function multiPayload(f: MultiAlertFacts, topic: string) {
 }
 
 /**
- * Alert when a token first reaches 2 wallets and again at each higher count.
+ * Alert when a token first passes the Keel Intel gate (2+ real buys, conf >= 70, fresh MC >= $11K) and again at each
+ * higher count whose gate passes at that moment. A token that fails the gate waits; nothing is sent or marked.
  * Each count is a lease on keel_notifications (kind multi:N), so a failed
  * publish is retried and the same count is never sent twice. Never throws.
  */
 export async function flushMultiIntelAlerts(
   db: AppDb,
-  options?: { fetcher?: typeof fetch; limit?: number },
+  options?: { fetcher?: typeof fetch; limit?: number; gate?: Map<string, GateResult> },
 ): Promise<{ claimed: number; sent: number; skipped: number }> {
   const out = { claimed: 0, sent: 0, skipped: 0 };
   try {
@@ -277,9 +279,14 @@ export async function flushMultiIntelAlerts(
       WHERE m.wallet_count >= ${MULTI_INTEL_MIN_WALLETS}
         AND ${sql.raw(needsMultiIntelSendSql("m.mint", "m.wallet_count"))}
       ORDER BY m.updated_at
-      LIMIT ${limit}`));
+      LIMIT 80`));
+    const gate = options?.gate ?? (await evaluateGate(db, due.map((r) => String(r.mint))));
     const fetcher = options?.fetcher ?? fetch;
+    let attempts = 0;
     for (const row of due) {
+      if (attempts >= limit) break;
+      if (!gate.get(String(row.mint))?.pass) continue;
+      attempts += 1;
       const mint = String(row.mint);
       const count = asNumber(row.wallet_count) ?? 0;
       if (count < MULTI_INTEL_MIN_WALLETS) continue;
@@ -329,13 +336,16 @@ export async function flushMultiIntelAlerts(
 export async function runMultiIntelStep(db: AppDb): Promise<{ touched: number; sent: number } | null> {
   try {
     const { touched } = await refreshMultiIntel(db);
-    // Freeze the entry snapshot before any alert goes out. A failure here never blocks the alert.
+    // One gate verdict per tick, shared by the entry freeze and the alert so they always agree. The entry is frozen
+    // before any alert goes out. A failure here never blocks the alert.
+    let gate: Map<string, GateResult> | undefined;
     try {
-      await captureIntelEntries(db);
+      gate = await evaluateGate(db);
+      await captureIntelEntries(db, { gate });
     } catch (error) {
       console.warn("[keel] intel capture", error instanceof Error ? error.message.slice(0, 120) : "error");
     }
-    const { sent } = await flushMultiIntelAlerts(db);
+    const { sent } = await flushMultiIntelAlerts(db, { gate });
     return { touched, sent };
   } catch (error) {
     console.warn("[keel] multi-intel", error instanceof Error ? error.message.slice(0, 120) : "error");

@@ -1,8 +1,9 @@
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
 import { asBoolean, asDate, asJson, asNumber, asRows } from "@/lib/db/rows";
+import { evaluateGate } from "./gate";
 import { isDead } from "./stats";
-import type { IntelCard, IntelDetail, IntelEventRow, IntelLiveRow, IntelSnapshot, IntelWalletBuy } from "./types";
+import type { IntelCard, IntelDetail, IntelEventRow, IntelLiveRow, IntelPending, IntelSnapshot, IntelWalletBuy } from "./types";
 
 const ms = (v: unknown): number | null => asDate(v)?.getTime() ?? null;
 const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
@@ -80,7 +81,7 @@ export async function loadIntelDetail(db: AppDb, mint: string): Promise<IntelDet
       ORDER BY r.wallet, COALESCE(r.block_time, r.ingested_at)`),
     db.execute(sql`SELECT locked_at, entry_mcap_usd, relock FROM conf80_locks WHERE mint = ${mint}`),
     db.execute(sql`SELECT mcap_usd, liq_usd, price_at, peak_mcap_usd, peak_at FROM intel_live WHERE mint = ${mint}`),
-    db.execute(sql`SELECT last_mcap_usd, last_liq_usd, price_at FROM tokens WHERE mint = ${mint}`),
+    db.execute(sql`SELECT last_mcap_usd, last_liq_usd, price_at, confidence FROM tokens WHERE mint = ${mint}`),
   ]);
   const eventRows: IntelEventRow[] = asRows<Record<string, unknown>>(events).map((x) => ({
     count: asNumber(x.count) ?? 0,
@@ -114,6 +115,29 @@ export async function loadIntelDetail(db: AppDb, mint: string): Promise<IntelDet
     events: eventRows,
     wallets,
     lock: lockRow ? { at: asDate(lockRow.locked_at)!.toISOString(), entryMcap: asNumber(lockRow.entry_mcap_usd), relock: Boolean(lockRow.relock) } : null,
-    live: { mcap: cur.c, liq: cur.lq, at: cur.ob ? new Date(cur.ob).toISOString() : null, peakMcap: asNumber(l.peak_mcap_usd), peakAt: asDate(l.peak_at)?.toISOString() ?? null },
+    live: { mcap: cur.c, liq: cur.lq, at: cur.ob ? new Date(cur.ob).toISOString() : null, peakMcap: asNumber(l.peak_mcap_usd), peakAt: asDate(l.peak_at)?.toISOString() ?? null, conf: asNumber(t.confidence) },
   };
+}
+
+/** Multi Intel tokens (2+ real buys) still waiting on conf >= 70 and a fresh MC >= $11K. Small and muted on the page. */
+export async function loadIntelPending(db: AppDb): Promise<IntelPending[]> {
+  const rows = asRows<Record<string, unknown>>(await db.execute(sql`
+    SELECT m.mint, m.wallet_count, t.symbol, t.image_url, t.last_mcap_usd
+    FROM multi_intel m JOIN tokens t ON t.mint = m.mint
+    WHERE m.wallet_count >= 2 AND NOT EXISTS (SELECT 1 FROM intel_entries e WHERE e.mint = m.mint)
+    ORDER BY m.updated_at DESC LIMIT 40`));
+  if (rows.length === 0) return [];
+  const gate = await evaluateGate(db, rows.map((r) => String(r.mint)));
+  return rows.map((r) => {
+    const g = gate.get(String(r.mint));
+    return {
+      m: String(r.mint),
+      s: str(r.symbol) ?? String(r.mint).slice(0, 5),
+      img: str(r.image_url),
+      n: asNumber(r.wallet_count) ?? 2,
+      cf: g?.conf ?? null,
+      mc: g?.mcap ?? asNumber(r.last_mcap_usd),
+      why: g && g.why.length ? g.why.join(" · ") : "checking",
+    };
+  });
 }

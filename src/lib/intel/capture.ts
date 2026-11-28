@@ -11,6 +11,7 @@ import { asDate, asJson, asNumber, asRows } from "@/lib/db/rows";
 import { getDexSnapshots } from "@/lib/market";
 import { fetchPoolOhlcv, peakSince } from "@/lib/live/ohlcv";
 import { supplyOf } from "@/lib/live/step";
+import { INTEL_GATE_FROM_MS, INTEL_MIN_CONF, INTEL_MIN_MCAP_USD, evaluateGate, type GateResult } from "./gate";
 import type { IntelSnapshot } from "./types";
 
 const MIN = 60_000;
@@ -141,29 +142,72 @@ export function approxNote(src: IntelSnapshot["src"], lagSec: number | null, sou
   return parts.length ? parts.join("; ") : null;
 }
 
+export type CaptureOptions = {
+  nowMs?: number;
+  /** Tokens that reached x2 before this were alerted under the old rule: entry reconstructed from history, never alerted. */
+  gateFromMs?: number;
+  /** Gate verdicts already computed this tick (so the entry and the alert agree). Computed here when absent. */
+  gate?: Map<string, GateResult>;
+};
+
 /**
- * Insert an entry snapshot for every Multi Intel token that has none. The first run after deploy backfills the
- * existing ones (source = backfill, flagged approximate); afterwards it freezes each token within one tick.
+ * Entry for a token that reached x2 before the gate existed: the first stored sample at/after x2 where Keel conf >= 70
+ * and the sampled MC >= $11K. Null when no stored sample ever passed (the token is then judged live like any other).
  */
-export async function captureIntelEntries(db: AppDb, nowMs = Date.now()): Promise<{ entries: number; events: number }> {
-  const out = { entries: 0, events: 0 };
+async function reconstructFromHistory(db: AppDb, mint: string, reachedMs: number): Promise<{ at: Date; conf: number; mcap: number } | null> {
+  const rows = asRows<Record<string, unknown>>(await db.execute(sql`
+    SELECT observed_at, confidence, mcap_usd FROM token_score_history
+    WHERE mint = ${mint} AND observed_at >= ${new Date(reachedMs)} AND confidence >= ${INTEL_MIN_CONF} AND mcap_usd >= ${INTEL_MIN_MCAP_USD}
+    ORDER BY observed_at LIMIT 1`));
+  const r = rows[0];
+  if (!r) return null;
+  return { at: asDate(r.observed_at)!, conf: asNumber(r.confidence)!, mcap: asNumber(r.mcap_usd)! };
+}
+
+/**
+ * Freeze a Keel Intel entry for every Multi Intel token that has none AND passes the gate. Entry time is the first
+ * moment the gate passed (reconstructed from stored samples for tokens that predate the gate, flagged approximate).
+ * Insert-only. Never sends anything.
+ */
+export async function captureIntelEntries(db: AppDb, opts: CaptureOptions = {}): Promise<{ entries: number; events: number; pending: number }> {
+  const nowMs = opts.nowMs ?? Date.now();
+  const gateFrom = opts.gateFromMs ?? INTEL_GATE_FROM_MS;
+  const out = { entries: 0, events: 0, pending: 0 };
   const missing = asRows<Record<string, unknown>>(await db.execute(sql`
-    SELECT m.mint, m.wallets, m.reached_at FROM multi_intel m
+    SELECT m.mint, m.wallets, m.wallet_count, m.reached_at FROM multi_intel m
     WHERE m.wallet_count >= 2 AND NOT EXISTS (SELECT 1 FROM intel_entries e WHERE e.mint = m.mint)
-    ORDER BY m.reached_at LIMIT 60`));
+    ORDER BY m.reached_at LIMIT 80`));
+  const gate = opts.gate ?? (await evaluateGate(db, missing.map((r) => String(r.mint))));
   for (const row of missing) {
     const mint = String(row.mint);
-    const entryAt = asDate(row.reached_at);
-    if (!entryAt) continue;
+    const reachedAt = asDate(row.reached_at);
+    if (!reachedAt) continue;
     const wallets = walletsOf(row.wallets);
+    const count = Math.max(2, asNumber(row.wallet_count) ?? 2);
+    let entryAt: Date | null = null;
+    let conf: number | null = null;
+    let mcap: number | null = null;
+    let source: "live" | "backfill" = "live";
+    if (reachedAt.getTime() < gateFrom) {
+      const h = await reconstructFromHistory(db, mint, reachedAt.getTime());
+      if (h) { entryAt = h.at; conf = h.conf; mcap = h.mcap; source = "backfill"; }
+    }
+    if (!entryAt) {
+      const g = gate.get(mint);
+      if (!g?.pass) { out.pending += 1; continue; }
+      entryAt = new Date(nowMs);
+      conf = g.conf;
+      mcap = g.mcap;
+    }
     const sample = await sampleAround(db, mint, entryAt.getTime());
-    const source: "live" | "backfill" = nowMs - entryAt.getTime() <= LIVE_CAPTURE_MS ? "live" : "backfill";
+    // The gate's own numbers are the frozen ones: they are what the alert showed and what passed.
+    const frozen: Sample = { ...sample, conf, mcap };
     const approx = source === "backfill" || sample.src === "current" || sample.lagSec == null || Math.abs(sample.lagSec) * 1000 > EXACT_LAG_MS
       || (sample.scoreLagSec != null && Math.abs(sample.scoreLagSec) * 1000 > MAX_LAG_MS);
-    const snapshot: IntelSnapshot = { ...sample, wallets: wallets.slice(0, 2) };
+    const snapshot: IntelSnapshot = { ...frozen, wallets: wallets.slice(0, count) };
     const res = asRows<{ mint: string }>(await db.execute(sql`
       INSERT INTO intel_entries (mint, entry_at, entry_count, entry_mcap_usd, entry_price_usd, snapshot, source, approx, approx_note)
-      VALUES (${mint}, ${entryAt}, 2, ${sample.mcap}, ${sample.price}, ${JSON.stringify(snapshot)}::jsonb, ${source}, ${approx},
+      VALUES (${mint}, ${entryAt}, ${count}, ${mcap}, ${sample.price}, ${JSON.stringify(snapshot)}::jsonb, ${source}, ${approx},
         ${approx ? approxNote(sample.src, sample.lagSec, source, sample.scoreLagSec) : null})
       ON CONFLICT (mint) DO NOTHING RETURNING mint`));
     out.entries += res.length;

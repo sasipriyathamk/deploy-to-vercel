@@ -60,7 +60,17 @@ html.ki-lock { overflow: hidden; }
 .ki-id { min-width: 0; flex: 1; }
 .ki-sym { font-size: 1.08rem; font-weight: 750; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ki-name { color: var(--mut); font-size: 0.8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ki-badge { flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 64px; padding: 6px 10px 7px; border-radius: 14px; background: linear-gradient(160deg, rgba(139,123,255,0.28), rgba(94,234,212,0.12)); border: 1px solid rgba(139,123,255,0.45); }
+.ki-badges { display: flex; gap: 8px; flex: none; }
+.ki-conf { flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 62px; padding: 6px 8px 7px; border-radius: 14px; border: 1px solid; }
+.ki-conf b { font-size: 1.7rem; line-height: 1; font-weight: 850; letter-spacing: -0.02em; }
+.ki-conf i { font-style: normal; font-size: 0.54rem; letter-spacing: 0.09em; text-transform: uppercase; margin-top: 3px; font-weight: 700; opacity: 0.85; }
+.ki-conf.c-hi { color: #34d399; background: rgba(52,211,153,0.13); border-color: rgba(52,211,153,0.5); }
+.ki-conf.c-good { color: #5eead4; background: rgba(94,234,212,0.11); border-color: rgba(94,234,212,0.45); }
+.ki-conf.c-ok { color: #fbbf24; background: rgba(251,191,36,0.11); border-color: rgba(251,191,36,0.45); }
+.ki-conf.c-lo { color: #f87171; background: rgba(248,113,113,0.11); border-color: rgba(248,113,113,0.45); }
+.ki-conf.c-na { color: #8793a6; background: rgba(135,147,166,0.1); border-color: rgba(135,147,166,0.35); }
+.ki-root b.c-hi { color: #34d399; } .ki-root b.c-good { color: #5eead4; } .ki-root b.c-ok { color: #fbbf24; } .ki-root b.c-lo { color: #f87171; } .ki-root b.c-na { color: #8793a6; }
+.ki-badge { flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 58px; padding: 6px 8px 7px; border-radius: 14px; background: linear-gradient(160deg, rgba(139,123,255,0.28), rgba(94,234,212,0.12)); border: 1px solid rgba(139,123,255,0.45); }
 .ki-badge b { font-size: 1.55rem; line-height: 1; font-weight: 800; color: #fff; }
 .ki-badge i { font-style: normal; font-size: 0.56rem; letter-spacing: 0.1em; text-transform: uppercase; color: #c8c0ff; margin-top: 3px; font-weight: 700; }
 .ki-when { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--mut); font-size: 0.78rem; margin: 12px 0 12px; }
@@ -126,3 +136,21 @@ html.ki-lock { overflow: hidden; }
   .ki-sheet { border-radius: 24px; border-bottom: 1px solid #243042; max-height: 86dvh; }
 }
 @media (prefers-reduced-motion: reduce) { .ki-sheet, .ki-scrim, .ki-live i, .ki-skel { animation: none; } .ki-card { transition: none; } }
+
+.ki-gate { font-size: 0.74rem; color: var(--dim); margin: 0 0 10px; }
+.ki-liveconf { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 10px; }
+.ki-liveconf label { margin: 0; }
+.ki-liveconf b { font-size: 1.5rem; font-weight: 850; }
+.ki-liveconf small { color: var(--dim); font-size: 0.72rem; margin-left: auto; }
+.ki-tl-entry::before { background: var(--up) !important; box-shadow: 0 0 0 4px rgba(52,211,153,0.18); }
+.ki-tl-entry b { color: var(--up) !important; }
+.ki-pend { margin-top: 22px; border: 1px dashed var(--line); border-radius: 16px; padding: 12px 14px; color: var(--mut); font-size: 0.8rem; }
+.ki-pend summary { cursor: pointer; font-weight: 650; list-style: none; display: flex; justify-content: space-between; min-height: 32px; align-items: center; }
+.ki-pend summary::-webkit-details-marker { display: none; }
+.ki-pend summary b { color: var(--tx); background: #1a212c; border-radius: 999px; padding: 2px 10px; }
+.ki-pend p { margin: 6px 0 10px; font-size: 0.74rem; color: var(--dim); }
+.ki-pend ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.ki-pend li { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 8px 10px; border-radius: 10px; background: rgba(255,255,255,0.02); opacity: 0.85; }
+.ki-p-sym { font-weight: 650; color: var(--tx); } .ki-p-sym em { font-style: normal; color: var(--ac2); margin-left: 6px; font-size: 0.74rem; }
+.ki-p-num { text-align: right; color: var(--mut); }
+.ki-p-why { grid-column: 1 / -1; color: var(--amb); font-size: 0.72rem; order: 3; }

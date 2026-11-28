@@ -4,13 +4,28 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ago, dexUrl, gmgnUrl, istStamp, istTime, mc, pct, plainPct, solscanTokenUrl, solscanTxUrl } from "@/lib/intel/format";
 import { gainPct, intelStats, peakGainPct, type IntelStatBlock } from "@/lib/intel/stats";
-import type { IntelCard, IntelDetail, IntelLiveResponse } from "@/lib/intel/types";
+import type { IntelCard, IntelDetail, IntelLiveResponse, IntelPending } from "@/lib/intel/types";
 
 type Sort = "new" | "gain" | "peak";
 const POLL_MS = 20_000;
 
 function tone(v: number | null): string {
   return v == null ? "" : v > 0 ? " up" : v < 0 ? " dn" : "";
+}
+
+/** Keel conf colour: green 85+, teal 78-84, amber 70-77, red below the 70 gate (legacy rows only), grey when unknown. */
+export function confTone(v: number | null | undefined): string {
+  if (v == null) return "c-na";
+  return v >= 85 ? "c-hi" : v >= 78 ? "c-good" : v >= 70 ? "c-ok" : "c-lo";
+}
+
+function ConfBadge({ v, label = "Keel conf" }: { v: number | null; label?: string }) {
+  return (
+    <div className={`ki-conf ${confTone(v)}`} title="Keel conf score frozen at entry">
+      <b>{v != null ? Math.round(v) : "—"}</b>
+      <i>{label}</i>
+    </div>
+  );
 }
 
 function Icon({ kind }: { kind: "gmgn" | "dex" | "scan" }) {
@@ -51,9 +66,12 @@ function Card({ c, now, onOpen }: { c: IntelCard; now: number; onOpen: (m: strin
           <div className="ki-sym">{c.s}</div>
           <div className="ki-name">{c.n ?? c.m.slice(0, 8)}</div>
         </div>
-        <div className="ki-badge" title={c.n1 > c.n0 ? `Entered at ${c.n0} wallets, now ${c.n1}` : `${c.n1} tracked wallets bought`}>
-          <b>{c.n1}</b>
-          <i>Keel Intel</i>
+        <div className="ki-badges">
+          <ConfBadge v={c.cf} />
+          <div className="ki-badge" title={c.n1 > c.n0 ? `Entered at ${c.n0} wallets, now ${c.n1}` : `${c.n1} tracked wallets bought`}>
+            <b>{c.n1}</b>
+            <i>Keel Intel</i>
+          </div>
         </div>
       </div>
       <div className="ki-when">
@@ -62,13 +80,12 @@ function Card({ c, now, onOpen }: { c: IntelCard; now: number; onOpen: (m: strin
         {c.n1 > c.n0 ? <><span className="ki-dot" /><span className="ki-grow">entered at {c.n0}</span></> : null}
       </div>
       <div className="ki-nums">
-        <div><label>Entry MC</label><b>{mc(c.e)}</b><small>at alert</small></div>
+        <div><label>Entry MC</label><b>{mc(c.e)}</b><small>at entry</small></div>
         <div><label>Now</label><b className={tone(g)}>{mc(c.c)}</b><small className={tone(g)}>{c.d ? "dead" : pct(g)}</small></div>
         <div><label>Peak</label><b>{mc(peakMc)}</b><small className={tone(p)}>{pct(p)}</small></div>
       </div>
       <div className="ki-foot">
         <span className="ki-chips">
-          <span className="ki-chip" title="Conf score frozen at entry">Conf {c.cf != null ? Math.round(c.cf) : "—"}</span>
           {c.lk ? <span className="ki-chip ki-chip-lock">Lock</span> : null}
           {c.d ? <span className="ki-chip ki-chip-dead">Dead</span> : null}
           {c.ap ? <span className="ki-chip ki-chip-ap" title="Entry numbers reconstructed from the nearest stored sample">≈ approx</span> : null}
@@ -124,6 +141,7 @@ function Sheet({ card, mint, now, onClose }: { card: IntelCard | undefined; mint
         <header className="ki-sh-head">
           <Logo src={card?.img ?? null} sym={card?.s ?? "?"} />
           <div className="ki-id"><div className="ki-sym">{card?.s ?? mint.slice(0, 6)}</div><div className="ki-name">{card?.n ?? mint}</div></div>
+          {card ? <ConfBadge v={card.cf} /> : null}
           <button className="ki-x" onClick={onClose} aria-label="Close">×</button>
         </header>
         {card ? (
@@ -138,9 +156,10 @@ function Sheet({ card, mint, now, onClose }: { card: IntelCard | undefined; mint
           <>
             <section>
               <h3>Frozen at entry <span className="ki-sub-t">{istStamp(Date.parse(d.entryAt))} IST · {d.entryCount} wallets</span></h3>
+              <p className="ki-gate">Entered when it first had 2+ real buys, Keel conf 70+ and a fresh MC of $11K+.</p>
               {d.approx ? <p className="ki-note">≈ Approximate. {d.approxNote ?? "Reconstructed from the nearest stored sample."}</p> : <p className="ki-note ki-note-ok">Captured live when it became Keel Intel. Never overwritten.</p>}
               <div className="ki-grid">
-                {cell("Conf", n(s?.conf))}{cell("Safety", n(s?.safety))}{cell("Momentum", n(s?.momentum))}{cell("Flow", n(s?.flow))}
+                {cell("Keel conf", n(s?.conf))}{cell("Safety", n(s?.safety))}{cell("Momentum", n(s?.momentum))}{cell("Flow", n(s?.flow))}
                 {cell("MC", mc(s?.mcap))}{cell("Liquidity", mc(s?.liq))}{cell("1h buys / sells", `${n(s?.buys1h)} / ${n(s?.sells1h)}`)}{cell("1h volume", mc(s?.vol1h))}
                 {cell("1h change", s?.chg1h == null ? "—" : pct(s.chg1h))}{cell("Smart", n(s?.smart))}{cell("KOL", n(s?.kol))}{cell("Holders", n(s?.holders))}
               </div>
@@ -148,8 +167,11 @@ function Sheet({ card, mint, now, onClose }: { card: IntelCard | undefined; mint
             <section>
               <h3>Timeline</h3>
               <ol className="ki-tl">
-                {d.events.length === 0 ? <li><b>×{d.entryCount}</b><span>{istTime(Date.parse(d.entryAt))}</span><em>{mc(d.entryMcap)}</em></li> : d.events.map((e) => (
-                  <li key={e.count}><b>×{e.count}</b><span>{istStamp(Date.parse(e.at))}</span><em>{e.approx ? "≈ " : ""}{mc(e.mcap)}{e.label ? ` · ${e.label}` : ""}</em></li>
+                {[
+                  ...d.events.map((e) => ({ t: Date.parse(e.at), key: `e${e.count}`, tag: `×${e.count}`, mcap: e.mcap, approx: e.approx, note: e.label, entry: false })),
+                  { t: Date.parse(d.entryAt), key: "entry", tag: "Entry", mcap: d.entryMcap, approx: d.approx, note: `gate passed · conf ${n(s?.conf)}`, entry: true },
+                ].sort((a, b) => a.t - b.t || Number(a.entry) - Number(b.entry)).map((x) => (
+                  <li key={x.key} className={x.entry ? "ki-tl-entry" : ""}><b>{x.tag}</b><span>{istStamp(x.t)}</span><em>{x.approx ? "≈ " : ""}{mc(x.mcap)}{x.note ? ` · ${x.note}` : ""}</em></li>
                 ))}
               </ol>
             </section>
@@ -168,6 +190,7 @@ function Sheet({ card, mint, now, onClose }: { card: IntelCard | undefined; mint
             <section>
               <h3>Live</h3>
               <div className="ki-grid">
+                <div className="ki-liveconf"><label>Keel conf now</label><b className={confTone(d.live.conf)}>{n(d.live.conf)}</b><small>entry {n(s?.conf)} stays frozen</small></div>
                 {cell("Current MC", mc(d.live.mcap))}{cell("Liquidity", mc(d.live.liq))}
                 {cell("Peak MC", mc(d.live.peakMcap))}{cell("Peak at", d.live.peakAt ? istStamp(Date.parse(d.live.peakAt)) : "—")}
                 {cell("Updated", d.live.at ? `${ago(Date.parse(d.live.at), now)} ago` : "—")}{cell("Conf80 lock", d.lock ? `${istStamp(Date.parse(d.lock.at))}${d.lock.relock ? " (re-lock)" : ""}` : "None")}
@@ -180,7 +203,7 @@ function Sheet({ card, mint, now, onClose }: { card: IntelCard | undefined; mint
   );
 }
 
-export function IntelApp({ cards, now: serverNow, open }: { cards: IntelCard[]; now: number; open: string | null }) {
+export function IntelApp({ cards, pending = [], now: serverNow, open }: { cards: IntelCard[]; pending?: IntelPending[]; now: number; open: string | null }) {
   const [live, setLive] = useState<Map<string, IntelLiveResponse["rows"][number]>>(new Map());
   const [now, setNow] = useState(serverNow);
   const [updated, setUpdated] = useState<number>(serverNow);
@@ -280,10 +303,25 @@ export function IntelApp({ cards, now: serverNow, open }: { cards: IntelCard[]; 
         <div className="ki-live"><i className={failed ? "bad" : ""} />{failed ? "Live update failed, retrying" : `Live · updated ${secs}s ago`} · IST</div>
 
         {shown.length === 0 ? (
-          <p className="ki-empty">{merged.length === 0 ? "No Keel Intel yet. A token appears here when 2 tracked wallets have really bought it." : `No token with ${min}+ wallets yet.`}</p>
+          <p className="ki-empty">{merged.length === 0 ? "No Keel Intel yet. A token appears here when 2+ tracked wallets really bought it, Keel conf is 70+ and its fresh MC is $11K+." : `No token with ${min}+ wallets yet.`}</p>
         ) : (
           <div className="ki-list">{shown.map((c) => <Card key={c.m} c={c} now={now} onOpen={openSheet} />)}</div>
         )}
+        {pending.length > 0 ? (
+          <details className="ki-pend">
+            <summary>Waiting for the gate <b>{pending.length}</b></summary>
+            <p>2+ wallets really bought these, but Keel conf 70+ and fresh MC $11K+ are not both true yet. They enter the moment they are.</p>
+            <ul>
+              {pending.map((p) => (
+                <li key={p.m}>
+                  <span className="ki-p-sym">{p.s}<em>×{p.n}</em></span>
+                  <span className="ki-p-why">{p.why}</span>
+                  <span className="ki-p-num">{p.cf != null ? Math.round(p.cf) : "—"} · {mc(p.mc)}</span>
+                </li>
+              ))}
+            </ul>
+          </details>
+        ) : null}
       </div>
       {sel ? <Sheet key={sel} card={merged.find((c) => c.m === sel)} mint={sel} now={now} onClose={closeSheet} /> : null}
     </div>

@@ -8,9 +8,10 @@ import { reviveCandidates } from "@/lib/db/repo";
 import { applyMigrations } from "@/lib/db/migrate";
 import * as schema from "@/lib/db/schema";
 import { asRows } from "@/lib/db/rows";
-import { refreshMultiIntel, removeFakeMultiIntel, runMultiIntelStep } from "@/lib/multi-intel";
+import { flushMultiIntelAlerts, refreshMultiIntel, removeFakeMultiIntel, runMultiIntelStep } from "@/lib/multi-intel";
+import { gateVerdict } from "@/lib/intel/gate";
 import { captureIntelEntries, refreshIntelLive } from "@/lib/intel/capture";
-import { cardFromRow, liveFromCards, loadIntelCards, loadIntelDetail } from "@/lib/intel/load";
+import { cardFromRow, liveFromCards, loadIntelCards, loadIntelDetail, loadIntelPending } from "@/lib/intel/load";
 import { gainPct, intelStats, istMidnightMs, median, peakGainPct, statBlock } from "@/lib/intel/stats";
 import { ago, istStamp, mc, pct } from "@/lib/intel/format";
 import type { IntelCard } from "@/lib/intel/types";
@@ -88,6 +89,18 @@ const PUMPP = "{6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P,TokenkegQfeZyiNwAJbN
 const PLAIN = "{TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA,11111111111111111111111111111111}";
 const min = (m: number) => new Date(Date.now() + m * 60_000);
 
+describe("Keel Intel gate (pure)", () => {
+  it("needs 2+ wallets, conf >= 70 and fresh MC >= $11K; missing data waits", () => {
+    expect(gateVerdict(70, 11_000).pass).toBe(true);
+    expect(gateVerdict(69.9, 50_000).why).toEqual(["conf 69.9 < 70"]);
+    expect(gateVerdict(90, 10_999).why).toEqual(["MC $10,999 < $11,000"]);
+    expect(gateVerdict(null, 20_000).why).toEqual(["no Keel conf yet"]);
+    expect(gateVerdict(80, null).why).toEqual(["no fresh MC"]);
+    expect(gateVerdict(60, 5_000).why).toHaveLength(2);
+    expect(gateVerdict(80, 20_000, 1).pass).toBe(false);
+  });
+});
+
 describe("Keel Intel capture", () => {
   const client = new PGlite();
   const db = drizzle(client, { schema });
@@ -100,8 +113,10 @@ describe("Keel Intel capture", () => {
     volume: { m5: 1, h1: 2, h24: 3 }, txns: { m5: { buys: 1, sells: 1 }, h1: { buys: 2, sells: 2 } },
   });
   let candles: Record<string, number[][]> = {};
-  async function fakeFetch(input: string | URL | Request): Promise<Response> {
+  const posts: { title: string; body: string }[] = [];
+  async function fakeFetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
     const url = String(input instanceof Request ? input.url : input);
+    if (url.includes("ntfy.sh")) { posts.push({ title: String((init?.headers as Record<string, string> | undefined)?.Title ?? (init?.headers as Record<string, string> | undefined)?.title ?? ""), body: String(init?.body ?? "") }); return json({ ok: true }); }
     if (url.includes("api.dexscreener.com/tokens/v1/solana/")) return json(url.split("/").pop()!.split(",").filter((m) => prices[m]).map(pair));
     const m = url.match(/pools\/POOL_([^/]+)\/ohlcv/);
     if (m) {
@@ -119,7 +134,21 @@ describe("Keel Intel capture", () => {
     await db.execute(sql`INSERT INTO token_score_history (mint, observed_at, source, confidence, safety, momentum, flow, price_usd, mcap_usd, liq_usd, smart_degen_count, renowned_count, change_1h, metrics)
       VALUES (${mint}, ${at}, 'info', ${conf}, 70, 40, 50, ${mcap / 1e9}, ${mcap}, ${extra.liq ?? 9000}, ${extra.smart ?? 7}, 2, 12.5, ${JSON.stringify({ buys1h: 30, sells1h: 20, volume1h: 5000 })}::jsonb)`);
   };
+  /** A token row with Keel conf and a market cap observed `ageMin` minutes ago (fresh = within 5 min). */
+  const tok = async (mint: string, conf: number | null, mcap: number, ageMin = 0) => {
+    await db.execute(sql`INSERT INTO tokens (mint, symbol, name, status, score, confidence, last_mcap_usd, last_liq_usd, price_at, last_checked_at)
+      VALUES (${mint}, ${mint.slice(0, 4)}, ${`Name ${mint.slice(0, 4)}`}, 'watching', 50, ${conf}, ${mcap}, 9000, ${min(-ageMin)}, ${min(-ageMin)})`);
+  };
+  const setTok = async (mint: string, conf: number, mcap: number, ageMin = 0) => {
+    await db.execute(sql`UPDATE tokens SET confidence = ${conf}, last_mcap_usd = ${mcap}, price_at = ${min(-ageMin)}, last_checked_at = ${min(-ageMin)} WHERE mint = ${mint}`);
+  };
   const entry = async (mint: string) => asRows<Record<string, unknown>>(await db.execute(sql`SELECT * FROM intel_entries WHERE mint = ${mint}`))[0];
+  const live = (o: Record<string, unknown> = {}) => ({ gateFromMs: 0, ...o });
+  const cap = async (o: Record<string, unknown> = {}) => { await refreshMultiIntel(db); return captureIntelEntries(db, live(o)); };
+  const newTok = (c: string) => `${c}`.repeat(4) + "1".repeat(36) + "pump";
+  const A = newTok("A"); const B = newTok("B"); const D = newTok("D"); const FAKE = newTok("F");
+  const LC = newTok("L"); const LM = newTok("M"); const ST = newTok("S"); const T3 = newTok("T"); const OLD = newTok("O"); const OLD2 = newTok("P");
+  const P1 = newTok("Q"); const P2 = newTok("R"); const P3 = newTok("U");
 
   beforeAll(async () => {
     delete process.env.HELIUS_API_KEY;
@@ -127,43 +156,92 @@ describe("Keel Intel capture", () => {
     vi.stubGlobal("fetch", vi.fn(fakeFetch));
     await applyMigrations(db);
     for (const i of [1, 2, 3, 4]) await db.execute(sql`INSERT INTO wallets (address, label) VALUES (${W(i)}, ${`Wallet ${i}`})`);
-    for (const m of [A, B, D, OLD, FAKE]) {
-      await db.execute(sql`INSERT INTO tokens (mint, symbol, name, status, score, confidence, last_mcap_usd, last_liq_usd, price_at, last_checked_at)
-        VALUES (${m}, ${m.slice(0, 4)}, ${`Name ${m.slice(0, 4)}`}, 'watching', 50, 70, 99999, 9000, now(), now())`);
-    }
   }, 60_000);
-  afterAll(async () => { vi.unstubAllGlobals(); await client.close(); });
+  afterAll(async () => { vi.unstubAllGlobals(); delete process.env.NTFY_TOPIC; await client.close(); });
 
-  it("empty state: no Multi Intel, no cards, no stats noise", async () => {
+  it("empty state: no Multi Intel, no cards, nothing pending", async () => {
     expect(await loadIntelCards(db)).toEqual([]);
-    expect(await captureIntelEntries(db)).toEqual({ entries: 0, events: 0 });
+    expect(await loadIntelPending(db)).toEqual([]);
+    expect(await captureIntelEntries(db, live())).toEqual({ entries: 0, events: 0, pending: 0 });
     expect(await refreshIntelLive(db, { maxOhlcv: 0 })).toMatchObject({ priced: 0 });
   });
 
-  it("freezes the entry at the 2nd wallet's real buy: score, sub-scores, MC from the sample at that moment", async () => {
-    await buy(W(1), A, min(-12));
-    await buy(W(2), A, min(-6));
-    await buy(W(3), FAKE, min(-9), PLAIN, 0, "transfer_in");
-    await buy(W(4), FAKE, min(-8), PLAIN, 0, "transfer_in");
-    await hist(A, min(-7), 88, 42_000);
-    await hist(A, min(-1), 61, 90_000);
-    await refreshMultiIntel(db);
-    const out = await captureIntelEntries(db);
+  it("a token that passes the gate is frozen at that moment: gate conf and fresh MC, sub-scores from the nearest sample", async () => {
+    await tok(A, 88, 42_000);
+    await buy(W(1), A, min(-12)); await buy(W(2), A, min(-6));
+    await tok(FAKE, 95, 50_000);
+    await buy(W(3), FAKE, min(-9), PLAIN, 0, "transfer_in"); await buy(W(4), FAKE, min(-8), PLAIN, 0, "transfer_in");
+    await hist(A, min(-1), 88, 42_000);
+    const out = await cap();
     expect(out.entries).toBe(1);
     const e = (await entry(A))!;
     expect(Number(e.entry_mcap_usd)).toBe(42_000);
+    expect(Math.abs(new Date(e.entry_at as string).getTime() - Date.now())).toBeLessThan(10_000); // the gate moment, not the 2nd buy
     expect(e.source).toBe("live");
     expect(e.approx).toBe(false);
-    const snap = e.snapshot as Record<string, unknown>;
-    expect(snap).toMatchObject({ conf: 88, safety: 70, momentum: 40, flow: 50, liq: 9000, buys1h: 30, sells1h: 20, smart: 7, kol: 2, src: "score_history" });
     expect(e.entry_count).toBe(2);
-    expect(await entry(FAKE)).toBeUndefined();
+    expect(e.snapshot as Record<string, unknown>).toMatchObject({ conf: 88, safety: 70, momentum: 40, flow: 50, liq: 9000, buys1h: 30, sells1h: 20, smart: 7, kol: 2 });
+    expect(await entry(FAKE)).toBeUndefined(); // transfers never count
   });
 
-  it("entry never changes: later samples and a re-run leave it untouched, and no source file updates intel_entries", async () => {
+  it("fails conf: waits (pending with the reason); the first tick both pass is the entry", async () => {
+    await tok(LC, 60, 30_000);
+    await buy(W(1), LC, min(-20)); await buy(W(2), LC, min(-19));
+    expect((await cap()).entries).toBe(0);
+    expect(await entry(LC)).toBeUndefined();
+    const pend = (await loadIntelPending(db)).find((p) => p.m === LC)!;
+    expect(pend.why).toMatch(/conf 60 < 70/);
+    expect(await loadIntelCards(db).then((c) => c.find((x) => x.m === LC))).toBeUndefined();
+    await setTok(LC, 75, 31_000);
+    expect((await cap()).entries).toBe(1);
+    const e = (await entry(LC))!;
+    expect(Number(e.entry_mcap_usd)).toBe(31_000);
+    expect((e.snapshot as Record<string, unknown>).conf).toBe(75);
+    expect((await loadIntelPending(db)).find((p) => p.m === LC)).toBeUndefined();
+  });
+
+  it("fails the $11K minimum: waits; passes at exactly $11K", async () => {
+    await tok(LM, 90, 8_000);
+    await buy(W(1), LM, min(-20)); await buy(W(2), LM, min(-19));
+    await cap();
+    expect(await entry(LM)).toBeUndefined();
+    expect((await loadIntelPending(db)).find((p) => p.m === LM)!.why).toMatch(/MC \$8,000 < \$11,000/);
+    await setTok(LM, 90, 10_999);
+    await cap();
+    expect(await entry(LM)).toBeUndefined();
+    await setTok(LM, 90, 11_000);
+    await cap();
+    expect(Number((await entry(LM))!.entry_mcap_usd)).toBe(11_000);
+  });
+
+  it("stale MC (older than the lock's 5 minute window) waits even with conf 90 and MC 50K", async () => {
+    await tok(ST, 90, 50_000, 20);
+    await buy(W(1), ST, min(-30)); await buy(W(2), ST, min(-29));
+    await cap();
+    expect(await entry(ST)).toBeUndefined();
+    expect((await loadIntelPending(db)).find((p) => p.m === ST)!.why).toMatch(/no fresh MC/);
+    await setTok(ST, 90, 50_000, 1);
+    await cap();
+    expect(await entry(ST)).toBeDefined();
+  });
+
+  it("reaching x3 while failing: the entry is at the count it had when the gate passed, earlier counts are timeline events", async () => {
+    await tok(T3, 60, 40_000);
+    await buy(W(1), T3, min(-30)); await buy(W(2), T3, min(-25)); await buy(W(3), T3, min(-5));
+    await cap();
+    expect(await entry(T3)).toBeUndefined();
+    await setTok(T3, 80, 45_000);
+    await cap();
+    const e = (await entry(T3))!;
+    expect(e.entry_count).toBe(3);
+    const ev = asRows<{ count: number }>(await db.execute(sql`SELECT count FROM intel_events WHERE mint = ${T3} ORDER BY count`));
+    expect(ev.map((x) => x.count)).toEqual([2, 3]);
+  });
+
+  it("entry never changes: conf drops, MC moves, a re-run, new samples, and no source file updates intel_entries", async () => {
     await hist(A, min(0), 95, 500_000);
-    const dup = await captureIntelEntries(db);
-    expect(dup.entries).toBe(0);
+    await setTok(A, 50, 900_000);
+    expect((await cap()).entries).toBe(0);
     const e = (await entry(A))!;
     expect(Number(e.entry_mcap_usd)).toBe(42_000);
     expect((e.snapshot as Record<string, unknown>).conf).toBe(88);
@@ -171,87 +249,118 @@ describe("Keel Intel capture", () => {
     expect(files).toBe("");
   });
 
-  it("count increases become events; the entry stays at 2 and nothing is recorded twice", async () => {
+  it("count increases become events; the entry stays; nothing is recorded twice", async () => {
     await buy(W(3), A, min(-1));
-    await refreshMultiIntel(db);
-    const out = await captureIntelEntries(db);
+    await setTok(A, 50, 60_000);
+    const out = await cap();
     expect(out.events).toBeGreaterThanOrEqual(1);
-    const ev = asRows<Record<string, unknown>>(await db.execute(sql`SELECT count, mcap_usd, label FROM intel_events WHERE mint = ${A} ORDER BY count`));
-    expect(ev.map((e) => e.count)).toEqual([2, 3]);
-    expect(Number(ev[1]!.mcap_usd)).toBe(90_000);
+    const ev = asRows<Record<string, unknown>>(await db.execute(sql`SELECT count, label FROM intel_events WHERE mint = ${A} ORDER BY count`));
+    expect(ev.map((x) => x.count)).toEqual([2, 3]);
     expect(ev[1]!.label).toBe("Wallet 3");
     expect((await entry(A))!.entry_count).toBe(2);
-    expect(Number((await entry(A))!.entry_mcap_usd)).toBe(42_000);
-    expect((await captureIntelEntries(db)).events).toBe(0);
+    expect((await cap()).events).toBe(0);
     const card = (await loadIntelCards(db)).find((c) => c.m === A)!;
     expect(card).toMatchObject({ n0: 2, n1: 3, e: 42_000, cf: 88 });
   });
 
-  it("backfill of an old entry is labelled approximate with a reason, and uses the nearest sample", async () => {
-    await buy(W(1), OLD, new Date(Date.now() - 5 * 3_600_000));
-    await buy(W(2), OLD, new Date(Date.now() - 5 * 3_600_000 + 60_000));
-    await hist(OLD, new Date(Date.now() - 5 * 3_600_000 + 3 * 60_000), 77, 30_000);
+  it("legacy token (x2 before the gate): entry is the first stored sample with conf >= 70 and MC >= $11K, flagged approximate", async () => {
+    await tok(OLD, 55, 6_000);
+    const t0 = Date.now() - 5 * 3_600_000;
+    await buy(W(1), OLD, new Date(t0)); await buy(W(2), OLD, new Date(t0 + 60_000));
+    await hist(OLD, new Date(t0 + 10 * 60_000), 60, 20_000);   // conf too low
+    await hist(OLD, new Date(t0 + 20 * 60_000), 75, 8_000);    // MC too low
+    await hist(OLD, new Date(t0 + 30 * 60_000), 78, 15_000);   // first pass
+    await hist(OLD, new Date(t0 + 40 * 60_000), 90, 60_000);
     await refreshMultiIntel(db);
-    await captureIntelEntries(db);
+    await captureIntelEntries(db, { gateFromMs: Date.now() + 1e9 });
     const e = (await entry(OLD))!;
     expect(e.source).toBe("backfill");
     expect(e.approx).toBe(true);
-    expect(String(e.approx_note)).toMatch(/reconstructed from the stored sample/);
-    expect(Number(e.entry_mcap_usd)).toBe(30_000);
+    expect(new Date(e.entry_at as string).getTime()).toBe(t0 + 30 * 60_000);
+    expect(Number(e.entry_mcap_usd)).toBe(15_000);
+    expect((e.snapshot as Record<string, unknown>).conf).toBe(78);
   });
 
-  it("a sparse score is taken from the nearest GMGN sample within 3h and the entry says so", async () => {
-    const S = "SSSS1111111111111111111111111111111111111pump";
-    await db.execute(sql`INSERT INTO tokens (mint, symbol, status, score, confidence, last_mcap_usd, last_checked_at) VALUES (${S}, 'SSSS', 'watching', 50, 70, 12000, now())`);
-    await buy(W(1), S, min(-4)); await buy(W(2), S, min(-3));
-    await hist(S, min(-100), 66, 9_000);
-    await db.execute(sql`INSERT INTO token_checks (mint, checked_at, stage, payload, passed, flags) VALUES (${S}, ${min(-3)}, 'gain_refresh', ${JSON.stringify({ snap: { mcapUsd: 13_000, priceUsd: 0.000013, liqUsd: 4000, buysH1: 5, sellsH1: 4 } })}::jsonb, true, '[]'::jsonb)`);
+  it("legacy token that never passed in history and fails now stays pending; one that passes now enters live", async () => {
+    await tok(OLD2, 55, 30_000);
+    const t0 = Date.now() - 4 * 3_600_000;
+    await buy(W(1), OLD2, new Date(t0)); await buy(W(2), OLD2, new Date(t0 + 60_000));
+    await hist(OLD2, new Date(t0 + 10 * 60_000), 60, 20_000);
     await refreshMultiIntel(db);
-    await captureIntelEntries(db);
-    const e = (await entry(S))!;
-    const snap = e.snapshot as Record<string, unknown>;
-    expect(snap).toMatchObject({ conf: 66, src: "checks" });
-    expect(Number(e.entry_mcap_usd)).toBe(13_000);
-    expect(e.approx).toBe(true);
-    expect(String(e.approx_note)).toMatch(/Conf score is from \d+ min before entry/);
+    await captureIntelEntries(db, { gateFromMs: Date.now() + 1e9 });
+    expect(await entry(OLD2)).toBeUndefined();
+    await setTok(OLD2, 72, 30_000);
+    await captureIntelEntries(db, { gateFromMs: Date.now() + 1e9 });
+    const e = (await entry(OLD2))!;
+    expect(e.source).toBe("live");
+    expect(Math.abs(new Date(e.entry_at as string).getTime() - Date.now())).toBeLessThan(10_000);
   });
 
-  it("no stored sample near entry falls back to current values and says so", async () => {
-    await buy(W(1), B, min(-4));
-    await buy(W(2), B, min(-3));
+  it("alerts follow the gate: send only when it passes, never retroactively, x3 only if the gate passes then", async () => {
+    // Everything already Multi Intel was alerted under the old rule and is pre-marked: it must never re-alert.
+    await db.execute(sql`INSERT INTO keel_notifications (mint, kind, status, attempts, sent_at, notified_at)
+      SELECT mint, 'multi:' || wallet_count, 'sent', 1, now(), now() FROM multi_intel ON CONFLICT DO NOTHING`);
+    process.env.NTFY_TOPIC = "keel-test";
+    const sentKinds = async () => asRows<{ mint: string; kind: string; status: string }>(await db.execute(sql`SELECT mint, kind, status FROM keel_notifications WHERE mint IN (${P1}, ${P2}, ${P3}) ORDER BY mint, kind`));
+    const flush = () => flushMultiIntelAlerts(db, { fetcher: fakeFetch as typeof fetch });
+    await tok(P1, 80, 20_000); await tok(P2, 60, 20_000); await tok(P3, 50, 20_000);
+    for (const m of [P1, P2, P3]) { await buy(W(1), m, min(-9)); await buy(W(2), m, min(-8)); }
+    // P3 was already alerted under the old rule: its x2 is marked sent. A later pass must not alert it again.
+    await db.execute(sql`INSERT INTO keel_notifications (mint, kind, status, attempts, sent_at, notified_at) VALUES (${P3}, 'multi:2', 'sent', 1, now(), now())`);
     await refreshMultiIntel(db);
-    await captureIntelEntries(db);
-    const e = (await entry(B))!;
-    expect((e.snapshot as Record<string, unknown>).src).toBe("current");
-    expect(e.approx).toBe(true);
-    expect(String(e.approx_note)).toMatch(/no stored sample/);
-    expect(Number(e.entry_mcap_usd)).toBe(99_999);
+    const before = posts.length;
+    let r = await flush();
+    expect(r.sent).toBe(1);
+    const tag = (x: { mint: string; kind: string }) => `${x.mint === P1 ? "P1" : x.mint === P2 ? "P2" : "P3"}:${x.kind}`;
+    expect((await sentKinds()).map(tag).sort()).toEqual(["P1:multi:2", "P3:multi:2"]);
+    expect(posts.length - before).toBe(1);
+    // P2 reaches the gate later: alerts once, then never again for x2.
+    await setTok(P2, 71, 20_000);
+    r = await flush();
+    expect(r.sent).toBe(1);
+    r = await flush();
+    expect(r.sent).toBe(0);
+    // P3 passes later but its x2 was already sent: nothing.
+    await setTok(P3, 90, 20_000);
+    expect((await flush()).sent).toBe(0);
+    // x3 for P1 while conf drops below 70: no alert and no marker; passes later: one alert.
+    await setTok(P1, 65, 20_000);
+    await buy(W(3), P1, min(-1));
+    await refreshMultiIntel(db);
+    expect((await flush()).sent).toBe(0);
+    expect((await sentKinds()).some((x) => x.mint === P1 && x.kind === "multi:3")).toBe(false);
+    await setTok(P1, 76, 20_000);
+    expect((await flush()).sent).toBe(1);
+    expect((await sentKinds()).filter((x) => x.mint === P1).map((x) => x.kind)).toEqual(["multi:2", "multi:3"]);
+    delete process.env.NTFY_TOPIC;
   });
 
   it("live refresh: current MC moves, peak only ever rises, candle highs set the peak", async () => {
-    await buy(W(1), D, min(-30));
-    await buy(W(2), D, min(-25));
-    await hist(D, min(-25), 80, 20_000);
-    await refreshMultiIntel(db);
-    await captureIntelEntries(db);
+    await tok(B, 70, 99_999);
+    await buy(W(1), B, min(-4)); await buy(W(2), B, min(-3));
+    await tok(D, 80, 20_000);
+    await buy(W(1), D, min(-30)); await buy(W(2), D, min(-25));
+    await cap();
+    expect(Number((await entry(B))!.entry_mcap_usd)).toBe(99_999);
+    expect(Number((await entry(D))!.entry_mcap_usd)).toBe(20_000);
     prices[A] = { price: "0.00006", mcap: 60_000, liq: 9000 };
     prices[B] = { price: "0.0001", mcap: 100_000, liq: 9000 };
     prices[D] = { price: "0.00001", mcap: 10_000, liq: 300 }; // drained
     prices[OLD] = { price: "0.00002", mcap: 20_000, liq: 9000 };
     const run = await refreshIntelLive(db, { maxOhlcv: 0, nowMs: Date.now() });
-    expect(run.priced).toBe(4);
+    expect(run.priced).toBeGreaterThanOrEqual(4);
     const peak = async (m: string) => asRows<{ p: number }>(await db.execute(sql`SELECT peak_mcap_usd AS p FROM intel_live WHERE mint = ${m}`))[0]!.p;
     expect(await peak(A)).toBe(60_000);
     prices[A] = { price: "0.00005", mcap: 50_000, liq: 9000 };
-    await refreshIntelLive(db, { maxOhlcv: 0, nowMs: Date.now() + 60_000 }); // +60s: the 20s price cache is stale
-    expect(await peak(A)).toBe(60_000); // peak is monotonic
+    await refreshIntelLive(db, { maxOhlcv: 0, nowMs: Date.now() + 60_000 });
+    expect(await peak(A)).toBe(60_000);
     const cardA = (await loadIntelCards(db)).find((c) => c.m === A)!;
     expect(cardA.c).toBe(50_000);
     expect(cardA.pk).toBe(60_000);
-    // candle read: a 1m candle high of 0.00012 -> 120k MC (pump supply 1B)
-    const t = Math.floor((Date.now() - 2 * 60_000) / 60_000) * 60;
+    const t = Math.floor((Date.now() + 30_000) / 60_000) * 60; // after the gate-moment entry
+    await db.execute(sql`UPDATE intel_live SET next_candle_at = ${min(60)} WHERE mint <> ${A}`); // only A is due
     candles = { [A]: [[t, 0.00005, 0.00012, 0.00005, 0.00006, 10]] };
-    const withCandles = await refreshIntelLive(db, { maxOhlcv: 3, nowMs: Date.now() + 120_000, deadline: Date.now() + 30_000 });
+    const withCandles = await refreshIntelLive(db, { maxOhlcv: 30, nowMs: Date.now() + 120_000, deadline: Date.now() + 30_000 });
     expect(withCandles.candles).toBeGreaterThan(0);
     expect(await peak(A)).toBeCloseTo(120_000, 0);
   });
@@ -261,15 +370,14 @@ describe("Keel Intel capture", () => {
     const d = cards.find((c) => c.m === D)!;
     expect(d.d).toBe(true);
     expect(d.e).toBe(20_000);
-    const stats = statBlock(cards);
-    expect(stats.dead).toBeGreaterThanOrEqual(1);
+    expect(statBlock(cards).dead).toBeGreaterThanOrEqual(1);
     expect(gainPct(d.e, d.c, d.d)).toBe(-100);
-    const live = liveFromCards(cards).find((r) => r.m === D)!;
-    expect(live).toMatchObject({ d: true });
-    expect(Object.keys(live).sort()).toEqual(["c", "d", "lq", "m", "n1", "ob", "pk", "pt"]);
+    const lv = liveFromCards(cards).find((r) => r.m === D)!;
+    expect(lv).toMatchObject({ d: true });
+    expect(Object.keys(lv).sort()).toEqual(["c", "d", "lq", "m", "n1", "ob", "pk", "pt"]);
   });
 
-  it("detail: wallets with first real buy + tx, timeline, lock status", async () => {
+  it("detail: frozen vs live conf, wallets with first real buy + tx, timeline, lock status", async () => {
     await db.execute(sql`INSERT INTO conf80_locks (mint, symbol, locked_at, entry_confidence, entry_mcap_usd) VALUES (${A}, 'AAAA', now(), 88, 42000)`);
     const d = (await loadIntelDetail(db, A))!;
     expect(d.wallets.map((w) => w.label)).toEqual(["Wallet 1", "Wallet 2", "Wallet 3"]);
@@ -277,35 +385,34 @@ describe("Keel Intel capture", () => {
     expect(d.events.map((e) => e.count)).toEqual([2, 3]);
     expect(d.lock).not.toBeNull();
     expect(d.entryMcap).toBe(42_000);
+    expect(d.snapshot.conf).toBe(88);
+    expect(d.live.conf).toBe(50); // live conf moves, the frozen one does not
     expect(await loadIntelDetail(db, FAKE)).toBeNull();
-    const card = (await loadIntelCards(db)).find((c) => c.m === A)!;
-    expect(card.lk).toBe(true);
+    expect((await loadIntelCards(db)).find((c) => c.m === A)!.lk).toBe(true);
   });
 
   it("a token that drops out of Multi Intel leaves the board but keeps its frozen entry; it returns with the same entry", async () => {
     await db.execute(sql`UPDATE wallets SET enabled = false WHERE address = ${W(2)}`);
     await refreshMultiIntel(db);
-    const cards = await loadIntelCards(db);
-    expect(cards.find((c) => c.m === B)).toBeUndefined(); // B had wallets 1+2 only
+    expect((await loadIntelCards(db)).find((c) => c.m === B)).toBeUndefined();
     expect(await loadIntelDetail(db, B)).toBeNull();
     expect(await entry(B)).toBeDefined();
     await db.execute(sql`UPDATE wallets SET enabled = true WHERE address = ${W(2)}`);
     await refreshMultiIntel(db);
     const back = (await loadIntelCards(db)).find((c) => c.m === B)!;
     expect(back.e).toBe(99_999);
-    expect((await entry(B))!.source).toBe("live");
   });
 
-  it("runMultiIntelStep freezes the entry before alerting, and sends nothing without a topic", async () => {
-    const C = "CCCC1111111111111111111111111111111111111pump";
-    await db.execute(sql`INSERT INTO tokens (mint, symbol, status, score, confidence, last_mcap_usd, last_checked_at) VALUES (${C}, 'CCCC', 'watching', 50, 70, 15000, now())`);
+  it("runMultiIntelStep: entry is frozen before the alert; with no topic nothing is sent", async () => {
+    const C = newTok("C");
+    await tok(C, 83, 15_000);
     await buy(W(1), C, min(-2)); await buy(W(4), C, min(-1));
-    await hist(C, min(-1), 83, 15_000);
     const step = await runMultiIntelStep(db);
     expect(step).not.toBeNull();
-    expect(Number((await entry(C))!.entry_mcap_usd)).toBe(15_000);
-    const sent = asRows<{ n: number }>(await db.execute(sql`SELECT count(*)::int AS n FROM keel_notifications WHERE kind NOT LIKE 'multi:%'`));
-    expect(sent[0]!.n).toBe(0);
+    const e = (await entry(C))!;
+    expect(Number(e.entry_mcap_usd)).toBe(15_000);
+    expect((e.snapshot as Record<string, unknown>).conf).toBe(83);
+    expect(asRows<{ n: number }>(await db.execute(sql`SELECT count(*)::int AS n FROM keel_notifications WHERE mint = ${C}`))[0]!.n).toBe(0);
   });
 
   it("removeFakeMultiIntel also deletes the Keel Intel trace of a fake token", async () => {
@@ -322,10 +429,8 @@ describe("Keel Intel capture", () => {
 
   it("cardFromRow prefers the newer price source and treats a missing price as dead", () => {
     const base = { mint: "X", entry_at: new Date(1000), entry_count: 2, wallet_count: 2, entry_mcap_usd: 10, approx: false };
-    const live = cardFromRow({ ...base, live_mcap: 50, live_liq: 9000, live_at: new Date(5000), tok_mcap: 20, tok_liq: 9000, tok_at: new Date(2000) });
-    expect(live.c).toBe(50);
-    const tok = cardFromRow({ ...base, live_mcap: 50, live_at: new Date(1500), tok_mcap: 20, tok_liq: 9000, tok_at: new Date(2000) });
-    expect(tok.c).toBe(20);
+    expect(cardFromRow({ ...base, live_mcap: 50, live_liq: 9000, live_at: new Date(5000), tok_mcap: 20, tok_liq: 9000, tok_at: new Date(2000) }).c).toBe(50);
+    expect(cardFromRow({ ...base, live_mcap: 50, live_at: new Date(1500), tok_mcap: 20, tok_liq: 9000, tok_at: new Date(2000) }).c).toBe(20);
     expect(cardFromRow({ ...base }).d).toBe(true);
   });
 });
