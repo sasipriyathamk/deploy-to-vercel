@@ -62,7 +62,7 @@ export async function runConf80Step(db: AppDb): Promise<{ locked: number; update
 }
 
 export async function syncConf80(db: AppDb): Promise<{ locked: number; updated: number }> {
-  const inserted = asRows<{ n: unknown }>(
+  const inserted = asRows<{ mint: string }>(
     await db.execute(sql.raw(`
       WITH ins AS (
         INSERT INTO conf80_locks (
@@ -86,9 +86,18 @@ export async function syncConf80(db: AppDb): Promise<{ locked: number; updated: 
           AND NOT EXISTS (SELECT 1 FROM conf80_locks c WHERE c.mint = t.mint)
         RETURNING mint
       )
-      SELECT COUNT(*)::int AS n FROM ins
+      SELECT mint FROM ins
     `)),
   );
+  // Data capture (record-only): freeze what Keel knew at the lock and queue a full multi-source pull.
+  if (inserted.length) {
+    try {
+      const { queueLockSnapshots } = await import("@/lib/capture/worker");
+      await queueLockSnapshots(db, inserted.map((r) => r.mint));
+    } catch (error) {
+      console.warn("[keel] capture lock snapshot", error instanceof Error ? error.message.slice(0, 120) : "failed");
+    }
+  }
   const updated = asRows<{ n: unknown }>(
     await db.execute(sql.raw(`
       WITH upd AS (
@@ -130,7 +139,7 @@ export async function syncConf80(db: AppDb): Promise<{ locked: number; updated: 
       SELECT COUNT(*)::int AS n FROM upd
     `)),
   );
-  return { locked: num(inserted[0]?.n) ?? 0, updated: num(updated[0]?.n) ?? 0 };
+  return { locked: inserted.length, updated: num(updated[0]?.n) ?? 0 };
 }
 
 export type Conf80Row = {

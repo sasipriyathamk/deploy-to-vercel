@@ -21,6 +21,7 @@ import type { MarketSnapshot } from "@/lib/logic/funnel";
 import {
   mergeMeta,
   parseGmgnToken,
+  parseJupiterToken,
   parsePumpCoin,
   tradeFromRows,
   type ExternalTrade,
@@ -173,9 +174,9 @@ function releaseProvider(provider: ProviderName): void {
   inFlight.set(gate, Math.max(0, (inFlight.get(gate) ?? 1) - 1));
 }
 
-type ProviderInit = RequestInit & { timeoutMs?: number };
+export type ProviderInit = RequestInit & { timeoutMs?: number };
 
-async function providerFetch(db: AppDb, provider: ProviderName, url: string, init?: ProviderInit): Promise<Response> {
+export async function providerFetch(db: AppDb, provider: ProviderName, url: string, init?: ProviderInit): Promise<Response> {
   const timeoutMs = init?.timeoutMs ?? 8_000;
   const rest = { ...(init ?? {}) };
   delete rest.timeoutMs;
@@ -454,10 +455,14 @@ function collectLpAddresses(record: Record<string, unknown>): Set<string> {
   return out;
 }
 
-function holderPct(row: Record<string, unknown>): number | null {
+/**
+ * RugCheck's topHolders[].pct is already a percent (2.77 = 2.77%). The old `<= 1 → ×100`
+ * turned every small holder (0.65%) into 65% and pushed stored top-10 values past 100%.
+ */
+export function holderPct(row: Record<string, unknown>): number | null {
   const raw = num(row.pct ?? row.percentage ?? row.percent ?? row.uiPercentage);
   if (raw == null) return null;
-  return raw <= 1 ? raw * 100 : raw;
+  return raw;
 }
 
 function isLpHolder(row: Record<string, unknown>, lp: Set<string>): boolean {
@@ -625,14 +630,25 @@ async function softJson(db: AppDb, provider: ProviderName, url: string): Promise
   }
 }
 
+function pumpFrontendEnabled(): boolean {
+  return process.env.PUMP_FRONTEND_ENABLED === "1";
+}
+
 export async function lookupPublicMetadata(db: AppDb, mint: string): Promise<PublicTokenMeta | null> {
   const hit = await cached<PublicTokenMeta>(db, `meta:${mint}`, 10 * 60_000);
   if (hit) return hit;
-  const pump = parsePumpCoin(await softJson(db, "pump", `https://frontend-api-v3.pump.fun/coins/${encodeURIComponent(mint)}`));
+  // pump.fun's frontend API answers 404 to every call from Vercel (154/154 in 24h), so it is
+  // off unless PUMP_FRONTEND_ENABLED=1. Jupiter's free token search fills name/symbol/icon/price.
+  const pump = pumpFrontendEnabled()
+    ? parsePumpCoin(await softJson(db, "pump", `https://frontend-api-v3.pump.fun/coins/${encodeURIComponent(mint)}`))
+    : null;
+  const jupBody = await softJson(db, "jupiter_lite", `https://lite-api.jup.ag/tokens/v2/search?query=${encodeURIComponent(mint)}`);
+  const jupRow = Array.isArray(jupBody) ? jupBody.find((row) => (row as { id?: string } | null)?.id === mint) : null;
+  const jup = parseJupiterToken(jupRow ?? null);
   // gmgn.ai's public web endpoint 403s every request from Vercel and was eating the
   // 140/hr openapi budget (same "gmgn" counter). GMGN data comes from the openapi step instead.
   const gmgn = parseGmgnToken(null);
-  const merged = mergeMeta(pump, gmgn);
+  const merged = mergeMeta(mergeMeta(pump, jup), gmgn);
   if (!merged) return null;
   const stamped = { ...merged, observedAt: new Date().toISOString() };
   await storeCache(db, `meta:${mint}`, stamped);
@@ -717,13 +733,15 @@ export async function getEnhancedTransaction(db: AppDb, signature: string): Prom
 }
 
 export async function findExternalTrade(db: AppDb, mint: string, signature: string, wallet: string): Promise<ExternalTrade | null> {
-  const pumpBody = await softJson(
-    db,
-    "pump",
-    `https://frontend-api-v3.pump.fun/trades/all/${encodeURIComponent(mint)}?limit=40&offset=0`,
-  );
-  const pump = tradeFromRows(pumpBody, signature, wallet, mint, "pump.fun");
-  if (pump) return pump;
+  if (pumpFrontendEnabled()) {
+    const pumpBody = await softJson(
+      db,
+      "pump",
+      `https://frontend-api-v3.pump.fun/trades/all/${encodeURIComponent(mint)}?limit=40&offset=0`,
+    );
+    const pump = tradeFromRows(pumpBody, signature, wallet, mint, "pump.fun");
+    if (pump) return pump;
+  }
   const gmgnBody = await softJson(
     db,
     "gmgn",

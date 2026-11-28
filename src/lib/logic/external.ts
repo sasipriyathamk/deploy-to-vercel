@@ -130,6 +130,12 @@ export function parsePumpCoin(body: unknown): PublicTokenMeta | null {
   return metaFromRecord(row, "pump.fun");
 }
 
+/** Jupiter tokens/v2 search row (id, name, symbol, icon, usdPrice, mcap). */
+export function parseJupiterToken(body: unknown): PublicTokenMeta | null {
+  if (!isRecord(body)) return null;
+  return metaFromRecord(body, "jupiter");
+}
+
 export function parseGmgnToken(body: unknown): PublicTokenMeta | null {
   if (!isRecord(body)) return null;
   const data = isRecord(body.data) ? body.data : body;

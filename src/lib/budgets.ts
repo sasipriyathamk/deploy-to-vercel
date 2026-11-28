@@ -6,7 +6,8 @@ export type ProviderName =
   | "rpc"
   | "helius"
   | "pump"
-  | "gmgn";
+  | "gmgn"
+  | "jupiter_lite";
 
 /** Helius RPC and the enhanced transactions API share one key, so they share one gate. */
 export function providerGate(provider: ProviderName): string {
@@ -29,6 +30,8 @@ export function budgetPerMinute(provider: ProviderName): number {
       return 30;
     case "gmgn":
       return 20;
+    case "jupiter_lite":
+      return 50;
     case "helius":
     case "rpc":
       return process.env.HELIUS_API_KEY ? 120 : 20;
@@ -49,6 +52,8 @@ export function minGapMs(provider: ProviderName): number {
       return 250;
     case "gmgn":
       return 400;
+    case "jupiter_lite":
+      return 300;
     case "helius":
     case "rpc":
       return process.env.HELIUS_API_KEY ? 500 : 400;

@@ -8,6 +8,8 @@ import { sortMilestones } from "@/lib/logic/lifecycle";
 import { CAP_TIER_LABEL, SCORE_FACTORS, type CapTier, type ScoreBreakdown } from "@/lib/logic/score";
 import { A_PLUS_PATH_LABEL, A_PLUS_REASON_LABEL } from "@/lib/logic/a-plus-catalyst";
 import { tokenFromDb } from "@/lib/tokens/table";
+import { DataCapture } from "@/components/data-capture";
+import { loadCaptureView } from "@/lib/capture/read";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -81,6 +83,7 @@ export default async function TokenDetail({ params }: { params: Promise<Params> 
   const peak = life?.peakMc ?? null;
   const peakX = lockMc && peak && lockMc > 0 ? peak / lockMc : null;
   const kind = (k: string) => k === "first_seen" ? "First seen" : k === "conf80_lock" ? "Conf80 lock" : k === "new_peak" ? "New peak" : k === "dip" ? "Dip" : k === "recovery" ? "Recovery" : k === "dead" ? "Ended / dead" : k;
+  const capture = await loadCaptureView(db, mint);
   const breakdown = parseBreakdown(found.raw);
   const liveScore = typeof found.raw.score === "number" ? found.raw.score : breakdown?.total;
 
@@ -196,6 +199,8 @@ export default async function TokenDetail({ params }: { params: Promise<Params> 
           <p className="k-dim">No lifecycle memory recorded yet.</p>
         )}
       </section>
+
+      <DataCapture mint={r.mint} view={capture} />
     </div>
   );
 }

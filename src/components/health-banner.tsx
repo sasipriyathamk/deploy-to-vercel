@@ -69,6 +69,7 @@ export function HealthBanner() {
           {" · "}poll {agoIst(ingest.lastWalletPollAt)}
           {" · "}buy {agoIst(ingest.lastParsedBuyAt)}
           {" · "}token {agoIst(ingest.lastNewTokenAt)}
+          {" · "}<a className="k-link" href="/coverage">data coverage</a>
         </span>
       ) : (
         <span className="k-health-meta">{error ? "Couldn’t load ingest status" : "Checking…"}</span>
