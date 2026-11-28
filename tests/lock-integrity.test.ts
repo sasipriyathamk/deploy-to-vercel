@@ -104,6 +104,20 @@ describe("Conf80 lock integrity (pglite)", () => {
     expect((await lock(JOB))!.holders_unverified).toBe(false);
   });
 
+  it("an old-veto token (>= 80 insider wallets) never locks on the timeout without a measured supply share", async () => {
+    const M = mk("Many");
+    await db.execute(sql`INSERT INTO tokens (mint, symbol, status, score, confidence, last_mcap_usd, last_price_usd, last_checked_at, price_at, pair_created_at, top10_pct, rug_insiders, graduated)
+      VALUES (${M}, 'MANY', 'watching', 90, 85, 20000, 0.00002, now(), now(), now() - interval '5 hours', 15, 385, true)`);
+    await syncConf80(db);
+    await db.execute(sql`UPDATE conf80_ready SET holders_pending_at = now() - interval '30 minutes' WHERE mint = ${M}`);
+    await syncConf80(db);
+    expect(await lock(M)).toBeUndefined();
+    expect((await ready(M))!.reason).toBe("holders_pending");
+    await db.execute(sql`UPDATE tokens SET insider_supply_pct = 22.5, total_holders = 7894, rug_full_at = now() WHERE mint = ${M}`);
+    await syncConf80(db);
+    expect((await lock(M))!.holders_unverified).toBe(false);
+  });
+
   it("holder data arriving during the hold locks it verified", async () => {
     const M = mk("Late");
     await db.execute(sql`INSERT INTO tokens (mint, symbol, status, score, confidence, last_mcap_usd, last_price_usd, last_checked_at, price_at, pair_created_at, graduated)

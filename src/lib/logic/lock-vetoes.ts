@@ -21,6 +21,11 @@ export const SEVERE_RUG_SCORE = 70;
 export const INSIDER_SUPPLY_VETO_PCT = 30;
 /** Fallback when no supply share is known: block only if linked wallets are at least half of all holders. */
 export const INSIDER_HOLDER_RATIO_VETO = 0.5;
+/**
+ * A token with this many RugCheck insider wallets (the old count veto) never locks on the 10-minute holder-data
+ * timeout: it waits until its insider supply share is actually measured. Unblocking needs evidence, not a timeout.
+ */
+export const INSIDER_COUNT_NEEDS_SHARE = 80;
 /** Kept for display/back-compat: the veto threshold is now a % of supply. */
 export const INSIDER_VETO = INSIDER_SUPPLY_VETO_PCT;
 export const TOP10_VETO_PCT = 50;

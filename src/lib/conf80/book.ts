@@ -3,7 +3,7 @@ import type { AppDb } from "@/lib/db/index";
 import { asRows } from "@/lib/db/rows";
 import type { GmgnMetrics } from "@/lib/gmgn/scores";
 import { CONF80_MCAP_FRESH_MIN, CONF80_MIN_MCAP_USD, MAX_MCAP_USD, MCAP_BANDS, exceedsMaxMcap, mcapFlags } from "@/lib/market-bands";
-import { CONF80_LOCK_VETO_SQL } from "@/lib/logic/lock-vetoes";
+import { CONF80_LOCK_VETO_SQL, INSIDER_COUNT_NEEDS_SHARE } from "@/lib/logic/lock-vetoes";
 
 function num(value: unknown): number | null {
   if (value == null) return null;
@@ -132,7 +132,8 @@ export async function syncConf80(db: AppDb): Promise<{ locked: number; updated: 
         LEFT JOIN conf80_ready r ON r.mint = cand.mint AND r.locked_at IS NULL
         LEFT JOIN conf80_lock_ledger lg ON lg.mint = cand.mint
         WHERE cand.eff_mcap >= ${CONF80_MIN_MCAP_USD}
-          AND (cand.holders_known OR r.holders_pending_at <= now() - interval '${HOLDERS_HOLD_MIN} minutes')
+          AND (cand.holders_known OR (r.holders_pending_at <= now() - interval '${HOLDERS_HOLD_MIN} minutes'
+            AND COALESCE(t.rug_insiders, 0) < ${INSIDER_COUNT_NEEDS_SHARE}))
         RETURNING mint, locked_at, entry_mcap_usd, entry_price_usd
       ),
       led AS (
