@@ -15,9 +15,6 @@ import {
   type APlusInput,
   type APlusPath,
 } from "@/lib/logic/a-plus-catalyst";
-import { alertsEnabled } from "./store";
-import { NTFY_SERVER, NTFY_TIMEOUT_MS, dexscreenerUrl, gmgnUrl, leaseSend, needsSendSql, ntfyEnabled, ntfyTopic, settleSend } from "./ntfy";
-import { sendTelegramMessage } from "./telegram";
 
 export const A_PLUS_KIND = "a_plus";
 
@@ -114,13 +111,6 @@ export function aPlusTelegramMessage(
   ].join("\n");
 }
 
-function telegramReady(): boolean {
-  return (
-    alertsEnabled() &&
-    !!process.env.TELEGRAM_BOT_TOKEN?.trim() &&
-    !!process.env.TELEGRAM_CHAT_ID?.trim()
-  );
-}
 
 async function loadCandidates(db: AppDb): Promise<RawCandidate[]> {
   return asRows<RawCandidate>(await db.execute(sql`
@@ -191,14 +181,6 @@ async function markBackfilled(db: AppDb): Promise<number> {
   return claimed.length;
 }
 
-async function claimAPlus(db: AppDb, mint: string): Promise<boolean> {
-  const rows = asRows<{ mint: string }>(await db.execute(sql`
-    INSERT INTO keel_notifications (mint, kind) VALUES (${mint}, ${A_PLUS_KIND})
-    ON CONFLICT (mint, kind) DO NOTHING
-    RETURNING mint
-  `));
-  return rows.length > 0;
-}
 
 export type APlusStepResult = {
   evaluated: number;
@@ -240,89 +222,13 @@ export async function runAPlusStep(
       return result;
     }
 
-    if (!telegramReady()) {
-      // No Telegram configured: A+ alerts go to the existing ntfy topic, locked tokens only, recorded in keel_notifications.
-      if (!ntfyEnabled()) {
-        result.note = "telegram and ntfy disabled";
-        return result;
-      }
-      result.sent = await sendAPlusNtfy(db, qualified, options?.fetcher ?? fetch);
-      result.note = "a+ via ntfy";
-      return result;
-    }
-
-    const fetcher = options?.fetcher ?? fetch;
-    for (const { row, ev } of qualified) {
-      const mint = String(row.mint);
-      try {
-        if (!(await claimAPlus(db, mint))) continue;
-      } catch (error) {
-        console.warn("[keel] a+ claim failed", error instanceof Error ? error.message : "error");
-        continue;
-      }
-      const message = aPlusTelegramMessage(
-        {
-          mint,
-          symbol: typeof row.symbol === "string" ? row.symbol : null,
-          name: typeof row.name === "string" ? row.name : null,
-          mcapUsd: finiteNum(row.last_mcap_usd),
-          liqUsd: finiteNum(row.last_liq_usd),
-        },
-        ev,
-      );
-      const outcome = await sendTelegramMessage(message, fetcher);
-      if (outcome.state === "sent") {
-        result.sent += 1;
-        await db.execute(sql`
-          UPDATE a_plus_evals SET alert_status = 'sent' WHERE mint = ${mint} AND alert_status = 'none'
-        `);
-      } else {
-        console.warn("[keel] a+ telegram", outcome.reason ?? outcome.state);
-        await db.execute(sql`
-          UPDATE a_plus_evals SET alert_status = 'pending' WHERE mint = ${mint} AND alert_status = 'none'
-        `);
-      }
-    }
+    // Owner request: only Multi Intel is pushed. A+ is still evaluated and stored.
+    result.note = "a+ evaluated; ntfy reserved for multi intel";
     return result;
   } catch (error) {
     console.error("[keel] a+", error);
     return { ...result, note: "a+ step failed" };
   }
-}
-
-async function sendAPlusNtfy(db: AppDb, qualified: { row: RawCandidate; ev: APlusEvaluation }[], fetcher: typeof fetch): Promise<number> {
-  const locked = qualified.filter(({ row }) => row.locked === true || row.locked === "t");
-  if (!locked.length) return 0;
-  const due = new Set(asRows<{ mint: string }>(await db.execute(sql`SELECT c.mint FROM conf80_locks c
-    WHERE c.mint IN (SELECT jsonb_array_elements_text(${JSON.stringify(locked.map((q) => q.row.mint))}::jsonb))
-      AND ${sql.raw(needsSendSql("c.mint", A_PLUS_KIND))}`)).map((r) => r.mint));
-  let sent = 0;
-  for (const { row, ev } of locked.slice(0, 10)) {
-    const mint = String(row.mint);
-    if (!due.has(mint) || !(await leaseSend(db, mint, A_PLUS_KIND))) continue;
-    const message = aPlusTelegramMessage({ mint, symbol: typeof row.symbol === "string" ? row.symbol : null,
-      mcapUsd: finiteNum(row.last_mcap_usd), liqUsd: finiteNum(row.last_liq_usd) }, ev);
-    const [title, ...body] = message.split("\n");
-    let ok = false;
-    let error: string | null = null;
-    try {
-      const res = await fetcher(NTFY_SERVER, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ topic: ntfyTopic(), title, message: body.filter((l) => !l.startsWith("🔗")).join("\n").trim(), priority: 4,
-          tags: ["zap"], click: gmgnUrl(mint), actions: [{ action: "view", label: "DexScreener", url: dexscreenerUrl(mint) }] }),
-        signal: AbortSignal.timeout(NTFY_TIMEOUT_MS),
-      });
-      ok = res.ok;
-      if (!ok) error = `HTTP ${res.status}`;
-    } catch (e) {
-      error = e instanceof Error ? e.message : "error";
-    }
-    await settleSend(db, mint, A_PLUS_KIND, ok, error);
-    await db.execute(sql`UPDATE a_plus_evals SET alert_status = ${ok ? "sent" : "pending"} WHERE mint = ${mint} AND alert_status IN ('none', 'pending')`);
-    if (ok) sent += 1;
-  }
-  return sent;
 }
 
 export function aPlusPathLabel(path: APlusPath | null | undefined): string {

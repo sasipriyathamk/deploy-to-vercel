@@ -110,10 +110,24 @@ async function remainingBudget(db: AppDb): Promise<number> {
   return HOURLY_CAP - used;
 }
 
+/** Prefer a user-edited smart/KOL/BC label over the GMGN display name. */
+export async function overlayWalletLabels(db: AppDb, lists: WalletLists): Promise<WalletLists> {
+  const addresses = [...lists.smart, ...lists.kol].map((w) => w.address);
+  if (!addresses.length) return lists;
+  const rows = asRows<{ address: string; label: string }>(await db.execute(sql`
+    SELECT address, label FROM smart_wallets
+    WHERE address IN (${sql.join(addresses.map((a) => sql`${a}`), sql`, `)})
+      AND label IS NOT NULL AND btrim(label) <> ''`));
+  if (!rows.length) return lists;
+  const names = new Map(rows.map((r) => [r.address, r.label.trim()]));
+  const apply = (w: TaggedWallet): TaggedWallet => names.has(w.address) ? { ...w, name: names.get(w.address)! } : w;
+  return { ...lists, smart: lists.smart.map(apply), kol: lists.kol.map(apply) };
+}
+
 export async function getTokenWallets(db: AppDb, mint: string): Promise<WalletLists> {
   const cached = await readCache(db, mint);
   const fresh = cached?.fetched_at && Date.now() - new Date(cached.fetched_at as string).getTime() < WALLET_LIST_CACHE_MS;
-  if (cached && fresh) return fromCache(mint, cached, true);
+  if (cached && fresh) return overlayWalletLabels(db, fromCache(mint, cached, true));
 
   const mcapRows = asRows<{ last_mcap_usd: unknown; entry_mcap_usd: unknown; first_alert_mcap_usd: unknown }>(
     await db.execute(sql`
@@ -121,7 +135,7 @@ export async function getTokenWallets(db: AppDb, mint: string): Promise<WalletLi
   );
   const m = mcapRows[0];
   if (m && exceedsMaxMcap(Number(m.last_mcap_usd), Number(m.entry_mcap_usd), Number(m.first_alert_mcap_usd))) {
-    return {
+    return overlayWalletLabels(db, {
       mint,
       source: WALLET_LIST_SOURCE,
       cached: Boolean(cached),
@@ -129,14 +143,14 @@ export async function getTokenWallets(db: AppDb, mint: string): Promise<WalletLi
       smart: cached ? asWallets(cached.smart) : [],
       kol: cached ? asWallets(cached.kol) : [],
       note: "Token is over the $50M market-cap cap.",
-    };
+    });
   }
 
   const key = process.env.GMGN_API_KEY?.trim();
   if (!key) {
-    return cached
+    return overlayWalletLabels(db, cached
       ? fromCache(mint, cached, true, "Showing last cached list (no GMGN key).")
-      : { mint, source: WALLET_LIST_SOURCE, cached: false, fetchedAt: null, smart: [], kol: [], note: "GMGN key is not configured." };
+      : { mint, source: WALLET_LIST_SOURCE, cached: false, fetchedAt: null, smart: [], kol: [], note: "GMGN key is not configured." });
   }
 
   const pausedUntil = Number(await getState(db, "paused_until"));
@@ -144,9 +158,9 @@ export async function getTokenWallets(db: AppDb, mint: string): Promise<WalletLi
   const budget = await remainingBudget(db);
   if (paused || budget < 2 + WALLET_LIST_RESERVE) {
     const reason = paused ? "GMGN is paused after a rate limit." : "GMGN hourly budget is reserved for scoring.";
-    return cached ? fromCache(mint, cached, true, `${reason} Showing last cached list.`) : {
+    return overlayWalletLabels(db, cached ? fromCache(mint, cached, true, `${reason} Showing last cached list.`) : {
       mint, source: WALLET_LIST_SOURCE, cached: false, fetchedAt: null, smart: [], kol: [], note: reason,
-    };
+    });
   }
 
   const query = (tag: string) => gmgnGet(db, key, "/v1/market/token_top_holders", {
@@ -187,7 +201,7 @@ export async function getTokenWallets(db: AppDb, mint: string): Promise<WalletLi
   if (fetchedAll) fetchedAt = await writeCache(db, mint, smart, kol);
   else if (fetchedOk) fetchedAt = new Date();
 
-  return {
+  return overlayWalletLabels(db, {
     mint,
     source: WALLET_LIST_SOURCE,
     cached: !fetchedOk,
@@ -195,5 +209,5 @@ export async function getTokenWallets(db: AppDb, mint: string): Promise<WalletLi
     smart,
     kol,
     note: notes.length ? notes.join(" ") : undefined,
-  };
+  });
 }

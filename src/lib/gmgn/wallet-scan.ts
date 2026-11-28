@@ -4,6 +4,8 @@ import { asRows } from "@/lib/db/rows";
 import { countProviderCalls } from "@/lib/db/repo";
 import { GmgnError, HOURLY_CAP, getState, gmgnGet, setState } from "@/lib/gmgn/step";
 import { getTokenWallets, parseWalletList, type TaggedWallet } from "@/lib/gmgn/wallets";
+import { HttpError } from "@/lib/http";
+import { normalizeAddress, requireLabel } from "@/lib/wallets/manage";
 
 /**
  * Hourly smart-wallet scan. Collects SM/KOL addresses from cached and a few fresh token holder
@@ -252,7 +254,7 @@ export async function listWallets(db: AppDb) {
     SELECT * FROM smart_wallets ORDER BY winrate_30d DESC NULLS LAST LIMIT 2000`));
   const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null);
   const wallets: WalletRow[] = rows.map((r) => ({
-    address: String(r.address), name: (r.name as string) ?? null, twitter: (r.twitter as string) ?? null,
+    address: String(r.address), name: (typeof r.label === "string" && r.label.trim() ? r.label.trim() : (r.name as string) ?? null), twitter: (r.twitter as string) ?? null,
     tags: Array.isArray(r.tags) ? (r.tags as string[]) : [], source: String(r.source),
     labels: Array.isArray(r.labels) && r.labels.length ? (r.labels as string[]) : [String(r.source)],
     seenTokens: Number(r.seen_token_count) || 0, lastSeen: iso(r.last_seen) ?? "",
@@ -269,3 +271,13 @@ export async function listWallets(db: AppDb) {
     : null;
   return { wallets, total: wallets.length, withStats: wallets.filter((w) => w.updatedAt && w.wr30 != null).length, lastScan: scanAt };
 }
+
+export async function renameSmartWallet(db: AppDb, input: { address?: unknown; name?: unknown; label?: unknown }) {
+  const address = normalizeAddress(input.address);
+  const label = requireLabel(input.name ?? input.label);
+  const rows = asRows<{ address: string }>(await db.execute(sql`
+    UPDATE smart_wallets SET label = ${label} WHERE address = ${address} RETURNING address`));
+  if (!rows.length) throw new HttpError(404, "Wallet not found.");
+  return { wallet: { address, name: label } };
+}
+

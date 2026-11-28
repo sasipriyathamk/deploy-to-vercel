@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Copy, Plus, Trash2 } from "lucide-react";
+import { Copy, Pencil, Plus, Trash2 } from "lucide-react";
 
 export type TrackedWallet = {
   address: string;
@@ -35,6 +35,10 @@ export function TrackedWallets() {
   const [address, setAddress] = useState("");
   const [label, setLabel] = useState("");
   const [copied, setCopied] = useState<string | null>(null);
+  const [dup, setDup] = useState<TrackedWallet | null>(null);
+  const [dupName, setDupName] = useState("");
+  const [editing, setEditing] = useState<string | null>(null);
+  const [editName, setEditName] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -65,19 +69,45 @@ export function TrackedWallets() {
     }
   };
 
+  const saveName = (walletAddress: string, name: string, key: string) => run(key, async () => {
+    if (!name.trim()) throw new Error("Name this wallet before adding it.");
+    const res = await fetch("/api/tracked-wallets", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ address: walletAddress, label: name.trim() }),
+    });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.error ?? "Couldn’t save the name.");
+    setDup(null);
+    setEditing(null);
+    setNote("Name updated.");
+    await load();
+  });
+
   const add = () => run("add", async () => {
+    if (!label.trim()) throw new Error("Name this wallet before adding it.");
     const res = await fetch("/api/tracked-wallets", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ address: address.trim(), label: label.trim() || undefined }),
+      body: JSON.stringify({ address: address.trim(), label: label.trim() }),
     });
     const body = await res.json();
+    if (res.status === 409 && body.existing && body.wallet) {
+      setDup(body.wallet as TrackedWallet);
+      setDupName(label.trim() || body.wallet.label || "");
+      setNote("This wallet is already tracked. Update its name if you want.");
+      return;
+    }
     if (!res.ok) throw new Error(body.error ?? "Couldn’t add this wallet.");
     const added = Number(body.added ?? (body.wallet ? 1 : 0));
     const skipped = Array.isArray(body.errors) ? body.errors.length : 0;
+    if (Array.isArray(body.existing) && body.existing[0]) {
+      setDup(body.existing[0] as TrackedWallet);
+      setDupName(label.trim() || body.existing[0].label || "");
+    }
     setAddress("");
     setLabel("");
-    if (skipped) setNote(`Added ${added}. ${skipped} skipped${body.errors?.[0]?.error ? ` (${body.errors[0].error})` : ""}.`);
+    if (skipped) setNote(`Added ${added}. ${skipped} already tracked — you can update the name below.`);
     else if (added > 1) setNote(`Added ${added} wallets, parked at the current tip.`);
     await load();
   });
@@ -141,14 +171,38 @@ export function TrackedWallets() {
           <input
             value={label}
             onChange={(e) => setLabel(e.target.value)}
-            placeholder="Label (optional, single add)"
-            aria-label="Wallet label"
+            placeholder="Name (required)"
+            aria-label="Wallet name"
+            required
           />
         </label>
-        <button className="k-btn k-track-add" type="submit" disabled={busy === "add" || !address.trim()}>
+        <button className="k-btn k-track-add" type="submit" disabled={busy === "add" || !address.trim() || !label.trim()}>
           <Plus size={14} /> {busy === "add" ? "Adding…" : "Add"}
         </button>
       </form>
+
+      {dup && (
+        <form
+          className="k-rename"
+          onSubmit={(e) => { e.preventDefault(); void saveName(dup.address, dupName, "dup"); }}
+        >
+          <span className="k-dim">Already tracking {dup.label || short(dup.address)}. New name:</span>
+          <label className="k-search k-track-lab">
+            <span className="sr-only">Update name</span>
+            <input
+              value={dupName}
+              onChange={(e) => setDupName(e.target.value)}
+              placeholder="Name"
+              aria-label="Update existing wallet name"
+              autoFocus
+            />
+          </label>
+          <button className="k-btn" type="submit" disabled={busy === "dup" || !dupName.trim()}>
+            {busy === "dup" ? "Saving…" : "Save name"}
+          </button>
+          <button className="k-btn k-icon" type="button" onClick={() => setDup(null)}>Cancel</button>
+        </form>
+      )}
 
       <ul className="k-wallets">
         {wallets.map((w) => (
@@ -167,7 +221,37 @@ export function TrackedWallets() {
                 {w.throttleCount ? ` · throttled ${w.throttleCount}×` : ""}
               </div>
             </div>
+            {editing === w.address ? (
+              <form
+                className="k-rename"
+                onSubmit={(e) => { e.preventDefault(); void saveName(w.address, editName, w.address); }}
+              >
+                <label className="k-search k-track-lab">
+                  <span className="sr-only">Wallet name</span>
+                  <input
+                    value={editName}
+                    onChange={(e) => setEditName(e.target.value)}
+                    placeholder="Name"
+                    aria-label="Wallet name"
+                    autoFocus
+                  />
+                </label>
+                <button className="k-btn" type="submit" disabled={busy === w.address || !editName.trim()}>
+                  {busy === w.address ? "Saving…" : "Save"}
+                </button>
+                <button className="k-btn k-icon" type="button" onClick={() => setEditing(null)}>Cancel</button>
+              </form>
+            ) : null}
             <div className="k-wallet-actions">
+              <button
+                type="button"
+                className="k-copy"
+                disabled={busy === w.address}
+                onClick={() => { setEditing(w.address); setEditName(w.label ?? ""); setDup(null); }}
+                aria-label={`Edit name for ${w.label || short(w.address)}`}
+              >
+                <Pencil size={14} />
+              </button>
               <button
                 type="button"
                 className={`k-chip ${w.enabled ? "only" : ""}`}

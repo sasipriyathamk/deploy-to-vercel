@@ -254,7 +254,7 @@ describe("A+ persistence and alert idempotency", () => {
   const okFetch: typeof fetch = async () =>
     new Response(JSON.stringify({ ok: true, result: { message_id: 44 } }), { status: 200 });
 
-  it("scenario 6+7: backfills historical locks with zero Telegram, then alerts a new qualifier once", async () => {
+  it("scenario 6+7: backfills historical locks, evaluates new qualifiers, and does not send A+ alerts", async () => {
     telegramEnv();
     await seedToken(oldMint, "OLD", 46.8);
     const fetchMock = vi.fn(okFetch);
@@ -276,13 +276,13 @@ describe("A+ persistence and alert idempotency", () => {
 
     await seedToken(newMint, "NEW", 20);
     const third = await runAPlusStep(db, { fetcher: fetchMock, now });
-    expect(third.sent).toBe(1);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const body = JSON.parse(String((fetchMock.mock.calls[0]?.[1] as RequestInit | undefined)?.body));
-    expect(body.text).toContain("⚡ A+ CATALYST · $NEW");
+    expect(third.qualified).toBeGreaterThanOrEqual(1);
+    expect(third.sent).toBe(0);
+    expect(third.note).toContain("multi intel");
+    expect(fetchMock).not.toHaveBeenCalled();
 
     const fourth = await runAPlusStep(db, { fetcher: fetchMock, now });
     expect(fourth.sent).toBe(0);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

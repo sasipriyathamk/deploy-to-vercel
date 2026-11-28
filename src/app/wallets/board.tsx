@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, Copy, ExternalLink, RefreshCw } from "lucide-react";
+import { ArrowDown, ArrowUp, Copy, ExternalLink, Pencil, RefreshCw } from "lucide-react";
 import { AppNav } from "@/components/app-nav";
 import { TrackedWallets } from "./tracked";
 import type { WalletRow } from "@/lib/gmgn/wallet-scan";
@@ -45,6 +45,10 @@ export function WalletBoard() {
   const [kind, setKind] = useState<"all" | "smart" | "kol" | "bc">("all");
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "wr30", dir: -1 });
   const [copied, setCopied] = useState<string | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editBusy, setEditBusy] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -103,6 +107,34 @@ export function WalletBoard() {
     setTimeout(() => setCopied(null), 1200);
   };
 
+  const startRename = (w: WalletRow) => {
+    setEditing(w.address);
+    setEditName(w.name ?? "");
+    setEditError(null);
+  };
+
+  const saveRename = async (address: string) => {
+    const name = editName.trim();
+    if (!name) { setEditError("Name this wallet."); return; }
+    setEditBusy(true);
+    setEditError(null);
+    try {
+      const res = await fetch("/api/wallets", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ address, name }),
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error ?? "Couldn’t save the name.");
+      setData((d) => d ? { ...d, wallets: d.wallets.map((w) => w.address === address ? { ...w, name } : w) } : d);
+      setEditing(null);
+    } catch (e) {
+      setEditError(e instanceof Error ? e.message : "Couldn’t save the name.");
+    } finally {
+      setEditBusy(false);
+    }
+  };
+
   const Th = ({ k, label }: { k: SortKey; label: string }) => (
     <th>
       <button className="k-th-btn" onClick={() => setSort((s) => ({ key: k, dir: s.key === k ? (s.dir === 1 ? -1 : 1) : -1 }))}>
@@ -119,7 +151,27 @@ export function WalletBoard() {
         {(["smart", "kol", "bc"] as const).filter((l) => labelsOf(w).includes(l)).map((l) => (
           <span key={l} className={`k-tag k-lab-${l}`} title={LABEL_TITLE[l]}>{l === "smart" ? "SM" : l === "kol" ? "KOL" : "BC"}</span>
         ))}
+        <button type="button" className="k-copy" onClick={() => startRename(w)} aria-label={`Edit name for ${w.name ?? short(w.address)}`}>
+          <Pencil size={12} />
+        </button>
       </div>
+      {editing === w.address && (
+        <form className="k-rename" onSubmit={(e) => { e.preventDefault(); void saveRename(w.address); }}>
+          <label className="k-search k-track-lab">
+            <span className="sr-only">Wallet name</span>
+            <input
+              value={editName}
+              onChange={(e) => setEditName(e.target.value)}
+              placeholder="Name"
+              aria-label="Wallet name"
+              autoFocus
+            />
+          </label>
+          <button className="k-btn" type="submit" disabled={editBusy || !editName.trim()}>{editBusy ? "Saving…" : "Save"}</button>
+          <button className="k-btn k-icon" type="button" onClick={() => setEditing(null)}>Cancel</button>
+          {editError && <div className="k-note" role="alert">{editError}</div>}
+        </form>
+      )}
       <div className="k-links">
         <span className="k-mono">{short(w.address)}</span>
         <button className="k-copy" onClick={() => copy(w.address)} aria-label="Copy address">

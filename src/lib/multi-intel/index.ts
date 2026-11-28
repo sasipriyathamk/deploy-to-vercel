@@ -8,9 +8,20 @@
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
 import { asNumber, asRows } from "@/lib/db/rows";
-import { compactUsd } from "@/lib/format";
 import { exceedsMaxMcap } from "@/lib/market-bands";
-import { NTFY_SERVER, NTFY_TIMEOUT_MS, dexscreenerUrl, gmgnUrl, ntfyTopic } from "@/lib/alerts/ntfy";
+import {
+  factsFromRow,
+  leaseSend,
+  multiIntelKind,
+  needsMultiIntelSendSql,
+  ntfyBody,
+  ntfyEnabled,
+  ntfyPayload,
+  ntfyTitle,
+  publishNtfy,
+  settleSend,
+  type NtfyFacts,
+} from "@/lib/alerts/ntfy";
 
 export const MULTI_INTEL_MIN_WALLETS = 2;
 /** A token stays out of the archive sweep this long after the latest tracked-wallet buy. */
@@ -145,37 +156,42 @@ export type MultiAlertFacts = {
   locked: boolean;
 };
 
-export function multiTitle(f: Pick<MultiAlertFacts, "symbol" | "mint" | "count">): string {
-  return `🧠 MULTI INTEL ×${f.count} · ${f.symbol ? `$${f.symbol}` : f.mint.slice(0, 6)}`;
-}
-
-const istTime = (iso: string | null) =>
-  iso ? new Date(iso).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit" }) + " IST" : "—";
-
-export function multiBody(f: MultiAlertFacts): string {
-  const lines = [
-    `${f.count} of your tracked wallets bought this${f.previous >= 2 ? ` (was ${f.previous})` : ""}: ${f.labels.join(", ")}`,
-    `MC ${compactUsd(f.mcapUsd)} · Liq ${compactUsd(f.liqUsd)} · Conf ${f.confidence == null ? "—" : Math.round(f.confidence)}${f.locked ? " · Conf80 locked" : ""}`,
-  ];
-  if (f.previous < 2) lines.push(`2nd wallet bought ${istTime(f.reachedAt)}`);
-  return lines.join("\n");
-}
-
-export function multiPayload(f: MultiAlertFacts, topic: string) {
+export function multiIntelFacts(f: MultiAlertFacts): NtfyFacts {
   return {
-    topic,
-    title: multiTitle(f),
-    message: multiBody(f),
-    priority: 4,
-    tags: ["brain", "busts_in_silhouette"],
-    click: gmgnUrl(f.mint),
-    actions: [{ action: "view", label: "DexScreener", url: dexscreenerUrl(f.mint) }],
+    mint: f.mint,
+    symbol: f.symbol,
+    name: f.name,
+    confidence: f.confidence,
+    mcapUsd: f.mcapUsd,
+    liqUsd: f.liqUsd,
+    keelIntel: f.count,
+    locked: f.locked,
   };
 }
 
+export function multiTitle(f: Pick<MultiAlertFacts, "symbol" | "mint" | "count" | "name" | "confidence" | "locked">): string {
+  return ntfyTitle("multi_intel", {
+    mint: f.mint,
+    symbol: f.symbol,
+    name: "name" in f ? f.name : null,
+    confidence: "confidence" in f ? f.confidence : null,
+    keelIntel: f.count,
+    locked: Boolean("locked" in f && f.locked),
+  });
+}
+
+export function multiBody(f: MultiAlertFacts): string {
+  return ntfyBody(multiIntelFacts(f));
+}
+
+export function multiPayload(f: MultiAlertFacts, topic: string) {
+  return ntfyPayload("multi_intel", multiIntelFacts(f), topic);
+}
+
 /**
- * Alert once when a token first reaches 2 wallets and again at each higher count. The claim is an atomic
- * UPDATE on notified_count, so two overlapping ticks cannot send the same count twice. Never throws.
+ * Alert when a token first reaches 2 wallets and again at each higher count.
+ * Each count is a lease on keel_notifications (kind multi:N), so a failed
+ * publish is retried and the same count is never sent twice. Never throws.
  */
 export async function flushMultiIntelAlerts(
   db: AppDb,
@@ -183,51 +199,63 @@ export async function flushMultiIntelAlerts(
 ): Promise<{ claimed: number; sent: number; skipped: number }> {
   const out = { claimed: 0, sent: 0, skipped: 0 };
   try {
+    if (!ntfyEnabled()) return out;
     const limit = Math.max(1, Math.min(20, options?.limit ?? 10));
-    const claimed = asRows<Record<string, unknown>>(await db.execute(sql`
-      WITH cte AS (
-        SELECT mint, notified_count FROM multi_intel
-        WHERE wallet_count >= ${MULTI_INTEL_MIN_WALLETS} AND wallet_count > notified_count
-        ORDER BY updated_at LIMIT ${limit} FOR UPDATE SKIP LOCKED
-      )
-      UPDATE multi_intel m SET notified_count = m.wallet_count, notified_at = now()
-      FROM cte WHERE m.mint = cte.mint
-      RETURNING m.mint, m.wallet_count, cte.notified_count AS previous, m.wallets, m.reached_at`));
-    out.claimed = claimed.length;
-    if (!claimed.length) return out;
-    const topic = ntfyTopic();
+    const due = asRows<Record<string, unknown>>(await db.execute(sql`
+      SELECT m.mint, m.wallet_count, t.symbol, t.name, t.confidence, t.last_mcap_usd, t.last_liq_usd,
+        t.last_buys_h1, t.last_sells_h1, t.last_vol_h1, t.gmgn,
+        w.symbol AS wf_symbol, w.name AS wf_name, w.sv_confidence, w.sv_safety, w.sv_momentum, w.sv_flow,
+        w.sv_mcap_usd, w.sv_liq_usd, c.mint AS lock_mint
+      FROM multi_intel m
+      JOIN tokens t ON t.mint = m.mint
+      LEFT JOIN conf80_locks c ON c.mint = m.mint
+      LEFT JOIN LATERAL (
+        SELECT symbol, name, sv_confidence, sv_safety, sv_momentum, sv_flow, sv_mcap_usd, sv_liq_usd
+        FROM wallet_follow_tokens wf WHERE wf.mint = t.mint
+        ORDER BY wf.keel_handoff_at DESC NULLS LAST LIMIT 1
+      ) w ON true
+      WHERE m.wallet_count >= ${MULTI_INTEL_MIN_WALLETS}
+        AND ${sql.raw(needsMultiIntelSendSql("m.mint", "m.wallet_count"))}
+      ORDER BY m.updated_at
+      LIMIT ${limit}`));
     const fetcher = options?.fetcher ?? fetch;
-    for (const c of claimed) {
-      const mint = String(c.mint);
-      const t = asRows<Record<string, unknown>>(await db.execute(sql`SELECT t.symbol, t.name, t.confidence, t.last_mcap_usd, t.last_liq_usd,
-        EXISTS (SELECT 1 FROM conf80_locks l WHERE l.mint = t.mint) AS locked FROM tokens t WHERE t.mint = ${mint}`))[0] ?? {};
-      const mcap = asNumber(t.last_mcap_usd);
-      if (!topic || exceedsMaxMcap(mcap)) { out.skipped += 1; continue; }
-      const detail = parseWallets(c.wallets);
-      const facts: MultiAlertFacts = {
-        mint,
-        symbol: (t.symbol as string | null) ?? null,
-        name: (t.name as string | null) ?? null,
-        count: asNumber(c.wallet_count) ?? detail.length,
-        previous: asNumber(c.previous) ?? 0,
-        labels: detail.map((w) => w.label),
-        reachedAt: iso(c.reached_at),
-        mcapUsd: mcap,
-        liqUsd: asNumber(t.last_liq_usd),
-        confidence: asNumber(t.confidence),
-        locked: t.locked === true || t.locked === "t",
+    for (const row of due) {
+      const mint = String(row.mint);
+      const count = asNumber(row.wallet_count) ?? 0;
+      if (count < MULTI_INTEL_MIN_WALLETS) continue;
+      const kind = multiIntelKind(count);
+      const facts: NtfyFacts = {
+        ...factsFromRow(row),
+        keelIntel: count,
+        locked: Boolean(row.lock_mint),
       };
+      if (exceedsMaxMcap(facts.mcapUsd)) {
+        await db.execute(sql`
+          INSERT INTO keel_notifications (mint, kind, status, attempts, sent_at, notified_at, last_error)
+          VALUES (${mint}, ${kind}, 'sent', 1, now(), now(), 'over_max_mcap')
+          ON CONFLICT (mint, kind) DO UPDATE SET status = 'sent', sent_at = now(), last_error = 'over_max_mcap'`);
+        await db.execute(sql`
+          UPDATE multi_intel SET notified_count = GREATEST(notified_count, ${count}), notified_at = now()
+          WHERE mint = ${mint}`);
+        out.skipped += 1;
+        continue;
+      }
+      let leased = false;
       try {
-        const res = await fetcher(NTFY_SERVER, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(multiPayload(facts, topic)),
-          signal: AbortSignal.timeout(NTFY_TIMEOUT_MS),
-        });
-        if (res.ok) out.sent += 1;
-        else console.warn("[keel] multi-intel ntfy rejected", res.status);
-      } catch {
-        console.warn("[keel] multi-intel ntfy failed");
+        leased = await leaseSend(db, mint, kind);
+      } catch (error) {
+        console.warn("[keel] multi-intel lease failed", error instanceof Error ? error.message : "error");
+      }
+      if (!leased) continue;
+      out.claimed += 1;
+      const result = await publishNtfy("multi_intel", facts, { fetcher });
+      if (!result.ok) console.warn("[keel] multi-intel ntfy failed", result.status);
+      await settleSend(db, mint, kind, result.ok, result.ok ? null : `HTTP ${result.status ?? "error"}`);
+      if (result.ok) {
+        out.sent += 1;
+        await db.execute(sql`
+          UPDATE multi_intel SET notified_count = GREATEST(notified_count, ${count}), notified_at = now()
+          WHERE mint = ${mint}`);
       }
     }
     return out;

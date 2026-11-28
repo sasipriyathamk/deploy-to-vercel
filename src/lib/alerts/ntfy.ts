@@ -15,8 +15,8 @@ const MC_WARN_USD = 60_000;
 const KOL_WARN = 4;
 const BUNDLER_WARN_PCT = 20;
 
-/** keel80 = legacy (pre-lock confidence crossing, no longer sent). conf80_lock = the Conf80 lock event. */
-export type NtfyKind = "sandwich" | "keel80" | "conf80_lock";
+/** keel80 = legacy. conf80_lock = Conf80 lock (recorded, no longer pushed). multi_intel = the only live ntfy. */
+export type NtfyKind = "sandwich" | "keel80" | "conf80_lock" | "a_plus" | "multi_intel";
 
 export type NtfyFacts = {
   mint: string;
@@ -37,6 +37,10 @@ export type NtfyFacts = {
   bundlerRate?: number | null;
   /** Lock tags (re-lock, holders unverified, pre-migration). */
   tags?: string[];
+  /** Distinct enabled tracked wallets that bought. Shown as "Keel Intel: N". */
+  keelIntel?: number | null;
+  /** When true, Multi Intel titles include LOCK like the lock alert. */
+  locked?: boolean;
 };
 
 function num(value: unknown): number | null {
@@ -75,10 +79,17 @@ function tokenLabel(facts: NtfyFacts): string {
   return name && name !== symbol ? `${ticker} (${name})` : ticker;
 }
 
+export function multiIntelKind(count: number): string {
+  return `multi:${Math.round(count)}`;
+}
+
 export function ntfyTitle(kind: NtfyKind, facts: NtfyFacts): string {
   const label = tokenLabel(facts);
   if (kind === "sandwich") return `🥪 SANDWICH · ${label}`;
   const conf = facts.confidence != null && Number.isFinite(facts.confidence) ? Math.round(facts.confidence) : "—";
+  if (kind === "multi_intel") {
+    return facts.locked ? `🔥 KEEL ${conf} LOCK · ${label}` : `🔥 KEEL ${conf} · ${label}`;
+  }
   return `🔥 KEEL ${conf} LOCK · ${label}`;
 }
 
@@ -98,6 +109,9 @@ export function ntfyBody(facts: NtfyFacts): string {
     `1h Buys/Sells ${fmtInt(facts.buysH1)}/${fmtInt(facts.sellsH1)} · 1h Chg ${signedPct(facts.changeH1)} · 1h Vol ${compactUsd(facts.volH1)}`,
     `Smart ${fmtInt(facts.smart)} · KOL ${fmtInt(facts.kol)}`,
   ];
+  if (facts.keelIntel != null && Number.isFinite(Number(facts.keelIntel))) {
+    lines.push(`Keel Intel: ${Math.max(0, Math.round(Number(facts.keelIntel)))}`);
+  }
   const warn = ntfyWarning(facts);
   if (warn) lines.push(warn);
   if (facts.tags?.length) lines.push(`🏷 ${facts.tags.join(" · ")}`);
@@ -158,6 +172,12 @@ const SENDING_LEASE = "2 minutes";
 /** SQL: this (mint, kind) still needs a send (no row, or failed with attempts left, or a stale 'sending'). */
 export function needsSendSql(mintCol: string, kind: string): string {
   return `NOT EXISTS (SELECT 1 FROM keel_notifications n WHERE n.mint = ${mintCol} AND n.kind = '${kind.replace(/'/g, "''")}'
+    AND (n.status = 'sent' OR n.attempts >= ${NTFY_MAX_ATTEMPTS} OR (n.status = 'sending' AND n.claimed_at > now() - interval '${SENDING_LEASE}')))`;
+}
+
+/** Same lease rule, with the kind taken from the current Multi Intel wallet count. */
+export function needsMultiIntelSendSql(mintCol: string, countCol: string): string {
+  return `NOT EXISTS (SELECT 1 FROM keel_notifications n WHERE n.mint = ${mintCol} AND n.kind = 'multi:' || ${countCol}::text
     AND (n.status = 'sent' OR n.attempts >= ${NTFY_MAX_ATTEMPTS} OR (n.status = 'sending' AND n.claimed_at > now() - interval '${SENDING_LEASE}')))`;
 }
 
@@ -275,22 +295,10 @@ async function deliver(
   return sent;
 }
 
-/** Send new sandwich handoffs and new Conf80 locks (retrying failed sends). Never throws. */
+/** Lock and sandwich ntfy are recorded but not pushed. Multi Intel is the only live topic. */
 export async function flushNtfyAlerts(
-  db: AppDb,
-  options?: { fetcher?: typeof fetch; limit?: number },
+  _db?: AppDb,
+  _options?: { fetcher?: typeof fetch; limit?: number },
 ): Promise<{ sandwich: number; keel80: number }> {
-  const result = { sandwich: 0, keel80: 0 };
-  if (!ntfyEnabled()) return result;
-  try {
-    const limit = Math.max(1, Math.min(20, options?.limit ?? NTFY_FLUSH_LIMIT));
-    const fetcher = options?.fetcher ?? fetch;
-    const [sandwiches, locks] = await Promise.all([sandwichCandidates(db, limit), lockCandidates(db, limit)]);
-    result.sandwich = await deliver(db, "sandwich", sandwiches, fetcher);
-    result.keel80 = await deliver(db, "conf80_lock", locks, fetcher);
-    return result;
-  } catch (error) {
-    console.warn("[keel] ntfy flush", error instanceof Error ? error.message : "error");
-    return result;
-  }
+  return { sandwich: 0, keel80: 0 };
 }

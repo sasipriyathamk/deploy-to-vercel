@@ -61,6 +61,14 @@ export function normalizeLabel(value: unknown, fallback: string): string {
   return label || fallback;
 }
 
+/** New tracked wallets, and name edits, must have a non-empty name. */
+export function requireLabel(value: unknown): string {
+  if (typeof value !== "string" || !value.trim()) {
+    throw new HttpError(400, "Name this wallet before adding it.");
+  }
+  return value.trim().slice(0, 64);
+}
+
 /** Split a paste of one or many addresses (newlines, commas, or spaces). */
 export function parseWalletInputs(input: { address?: unknown; addresses?: unknown }): string[] {
   const chunks: string[] = [];
@@ -89,12 +97,6 @@ export async function listTrackedWallets(db: AppDb) {
   return { wallets: rows, total: rows.length, enabled: rows.filter((w) => w.enabled).length };
 }
 
-async function defaultLabel(db: AppDb): Promise<string> {
-  const count = asRows<{ n: unknown }>(await db.execute(sql`SELECT count(*)::int AS n FROM wallets`));
-  const n = Number(count[0]?.n ?? 0) + 1;
-  return `Wallet ${n}`;
-}
-
 /** Latest signature on the wallet, or null if it has no history yet. */
 export async function tipSignature(db: AppDb, address: string): Promise<string | null> {
   const rows = await getSignatures(db, address, null, null, 1);
@@ -104,11 +106,15 @@ export async function tipSignature(db: AppDb, address: string): Promise<string |
 
 export async function addTrackedWallet(db: AppDb, input: { address?: unknown; label?: unknown }) {
   const address = normalizeAddress(input.address);
-  const existing = asRows<{ address: string }>(
-    await db.execute(sql`SELECT address FROM wallets WHERE address = ${address}`),
-  );
-  if (existing.length) throw new HttpError(409, "Already tracking this wallet.");
+  const existing = (await walletRows(db)).find((w) => String(w.address) === address);
+  if (existing) {
+    throw new HttpError(409, "Already tracking this wallet. You can update its name.", {
+      existing: true,
+      wallet: presentWallet(existing),
+    });
+  }
 
+  const label = requireLabel(input.label);
   let tip: string | null = null;
   try {
     tip = await tipSignature(db, address);
@@ -116,7 +122,6 @@ export async function addTrackedWallet(db: AppDb, input: { address?: unknown; la
     const detail = error instanceof Error ? error.message : "RPC error";
     throw new HttpError(502, `Couldn’t park this wallet at the chain tip (${detail}).`);
   }
-  const label = normalizeLabel(input.label, await defaultLabel(db));
   await db.execute(sql`
     INSERT INTO wallets (address, label, enabled, last_signature, resume_before, created_at)
     VALUES (${address}, ${label}, true, ${tip}, NULL, now())
@@ -135,12 +140,32 @@ export async function patchTrackedWallet(db: AppDb, input: { address?: unknown; 
     await db.execute(sql`UPDATE wallets SET enabled = ${input.enabled} WHERE address = ${address}`);
   }
   if (input.label !== undefined) {
-    const label = normalizeLabel(input.label, "");
-    if (!label) throw new HttpError(400, "Enter a label or leave it unchanged.");
+    const label = requireLabel(input.label);
     await db.execute(sql`UPDATE wallets SET label = ${label} WHERE address = ${address}`);
+    await relabelMultiIntel(db, address, label);
   }
   const row = (await walletRows(db)).find((w) => String(w.address) === address);
   return { wallet: row ? presentWallet(row) : null };
+}
+
+/** Keep Multi Intel board labels in sync when a tracked wallet is renamed. */
+export async function relabelMultiIntel(db: AppDb, address: string, label: string): Promise<void> {
+  await db.execute(sql`
+    UPDATE multi_intel SET
+      wallets = (
+        SELECT jsonb_agg(
+          CASE WHEN e->>'address' = ${address}
+            THEN e || jsonb_build_object('label', ${label}::text)
+            ELSE e
+          END
+        )
+        FROM jsonb_array_elements(wallets) e
+      ),
+      updated_at = now()
+    WHERE EXISTS (
+      SELECT 1 FROM jsonb_array_elements(wallets) e WHERE e->>'address' = ${address}
+    )
+  `);
 }
 
 export async function removeTrackedWallet(db: AppDb, addressRaw: unknown) {
@@ -156,25 +181,37 @@ export async function addTrackedWallets(db: AppDb, input: { address?: unknown; a
   const raw = parseWalletInputs(input);
   if (!raw.length) throw new HttpError(400, "Enter a Solana wallet address.");
   const added: ReturnType<typeof presentWallet>[] = [];
+  const existing: ReturnType<typeof presentWallet>[] = [];
   const errors: { address: string; error: string }[] = [];
   for (const item of raw) {
     try {
-      const result = await addTrackedWallet(db, { address: item, label: raw.length === 1 ? input.label : undefined });
+      const result = await addTrackedWallet(db, { address: item, label: raw.length === 1 ? input.label : input.label });
       if (result.wallet) added.push(result.wallet as ReturnType<typeof presentWallet>);
     } catch (error) {
       const message = error instanceof HttpError ? error.message : "Couldn’t add this wallet.";
+      if (error instanceof HttpError && error.status === 409 && error.extra?.wallet) {
+        existing.push(error.extra.wallet as ReturnType<typeof presentWallet>);
+      }
       errors.push({ address: item, error: message });
     }
   }
   if (!added.length) {
+    if (existing.length === 1 && raw.length === 1) {
+      throw new HttpError(409, "Already tracking this wallet. You can update its name.", {
+        existing: true,
+        wallet: existing[0],
+      });
+    }
     const first = errors[0]?.error ?? "Couldn’t add this wallet.";
     const status = first.includes("Already tracking") ? 409 : first.includes("park") ? 502 : 400;
-    throw new HttpError(status, errors.length === 1 ? first : `${errors.length} wallets couldn’t be added. ${first}`);
+    const extra = existing.length ? { existing: true, wallet: existing[0], wallets: existing } : undefined;
+    throw new HttpError(status, errors.length === 1 ? first : `${errors.length} wallets couldn’t be added. ${first}`, extra);
   }
   return {
     wallet: added[0] ?? null,
     wallets: added,
     added: added.length,
+    existing,
     errors,
     parked: added.filter((wallet) => wallet.parked).length,
   };

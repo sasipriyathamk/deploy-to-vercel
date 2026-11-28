@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isSolanaAddress, normalizeAddress, normalizeLabel, parseWalletInputs } from "@/lib/wallets/manage";
+import { isSolanaAddress, normalizeAddress, normalizeLabel, parseWalletInputs, requireLabel } from "@/lib/wallets/manage";
 import { HttpError } from "@/lib/http";
 
 describe("tracked wallet addresses", () => {
@@ -38,5 +38,21 @@ describe("parseWalletInputs", () => {
     expect(parseWalletInputs({ addresses: ["EErU3oNUb83n6MvXxYMB38JTWPXwsc7XUCGbqWREuRJa"] })).toEqual([
       "EErU3oNUb83n6MvXxYMB38JTWPXwsc7XUCGbqWREuRJa",
     ]);
+  });
+});
+
+describe("requireLabel", () => {
+  it("requires a non-empty name and trims it", () => {
+    expect(requireLabel("  Knee  ")).toBe("Knee");
+    expect(requireLabel("x".repeat(80)).length).toBe(64);
+    expect(() => requireLabel(undefined)).toThrow(HttpError);
+    expect(() => requireLabel("")).toThrow(HttpError);
+    expect(() => requireLabel("   ")).toThrow(HttpError);
+  });
+
+  it("does not fold Solana address case, only trims whitespace", () => {
+    const a = "8sZvekak69SRU6yFNJFhg56VTouYGYebd23BLXEXjdmv";
+    expect(normalizeAddress(`  ${a}  `)).toBe(a);
+    expect(normalizeAddress(a)).toBe(a);
   });
 });

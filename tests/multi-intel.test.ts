@@ -57,13 +57,17 @@ describe("Multi Intel", () => {
     const fetcher = vi.fn(async () => new Response("ok", { status: 200 }));
     process.env.NTFY_TOPIC = "test-topic";
     const first = await flushMultiIntelAlerts(db, { fetcher: fetcher as unknown as typeof fetch });
-    expect(first.claimed).toBe(2);             // T and BIG
-    expect(first.sent).toBe(1);                // BIG is over the max MC: marked, not pushed
+    expect(first.claimed).toBe(1);             // T leased; BIG is over the max MC: marked, not pushed
+    expect(first.sent).toBe(1);
     expect(first.skipped).toBe(1);
     const body = JSON.parse((fetcher.mock.calls[0] as unknown as [string, { body: string }])[1].body);
     expect(body.topic).toBe("test-topic");
-    expect(body.title).toBe(multiTitle({ symbol: "Mult", mint: T, count: 2 }));
-    expect(body.message).toContain("Wallet 1, Wallet 2");
+    expect(body.title).toBe(multiTitle({ symbol: "Mult", mint: T, count: 2, confidence: 70, name: null, locked: false }));
+    expect(body.title).toBe("🔥 KEEL 70 · $Mult");
+    expect(body.message).toContain("Keel Intel: 2");
+    expect(body.message).toContain("Conf 70");
+    expect(body.message).not.toContain("Wallet 1");
+    expect(body.click).toMatch(/^https:\/\/gmgn\.ai\/sol\/token\//);
     const again = await flushMultiIntelAlerts(db, { fetcher: fetcher as unknown as typeof fetch });
     expect(again.claimed).toBe(0);
     await ev(W(4), T, "buy", { ageMin: 1 });
@@ -71,8 +75,9 @@ describe("Multi Intel", () => {
     await flushMultiIntelAlerts(db, { fetcher: fetcher as unknown as typeof fetch });
     expect(fetcher).toHaveBeenCalledTimes(2);
     const second = JSON.parse((fetcher.mock.calls[1] as unknown as [string, { body: string }])[1].body);
-    expect(second.title).toContain("×3");
-    expect(second.message).toContain("(was 2)");
+    expect(second.message).toContain("Keel Intel: 3");
+    expect(second.message).not.toContain("(was 2)");
+    expect(second.message).not.toContain("Wallet");
     vi.stubGlobal("fetch", fetcher);
     await runMultiIntelStep(db);                // the per-tick step: nothing new, nothing sent
     vi.unstubAllGlobals();
@@ -80,9 +85,50 @@ describe("Multi Intel", () => {
     delete process.env.NTFY_TOPIC;
   });
 
-  it("body text names the wallets", () => {
-    expect(multiBody({ mint: T, symbol: "X", name: null, count: 2, previous: 0, labels: ["A", "B"], reachedAt: null, mcapUsd: 12_000, liqUsd: null, confidence: 71, locked: true }))
-      .toContain("2 of your tracked wallets bought this: A, B");
+  it("body uses the lock format plus Keel Intel: N, with no wallet names", () => {
+    const body = multiBody({ mint: T, symbol: "X", name: "Token X", count: 2, previous: 0, labels: ["A", "B"], reachedAt: null, mcapUsd: 12_000, liqUsd: null, confidence: 71, locked: true });
+    expect(body).toContain("Keel Intel: 2");
+    expect(body).toContain("Conf 71");
+    expect(body).toContain("MC $12.00k");
+    expect(body).toContain("Plan: TP +45% / SL −30%");
+    expect(body).not.toContain("A, B");
+    expect(body).not.toContain("Wallet");
+    expect(multiTitle({ mint: T, symbol: "X", name: "Token X", count: 2, confidence: 71, locked: true }))
+      .toBe("🔥 KEEL 71 LOCK · $X (Token X)");
+  });
+
+  it("retries a failed Multi Intel push and does not re-alert a previously sent count after a disable drops it", async () => {
+    process.env.NTFY_TOPIC = "test-topic";
+    const failMint = "Retry1111111111111111111111111111111111111pump";
+    await db.execute(sql`INSERT INTO tokens (mint, symbol, status, score, confidence, last_mcap_usd, last_checked_at)
+      VALUES (${failMint}, 'Rtry', 'watching', 50, 80, 15000, now())`);
+    await ev(W(1), failMint, "buy", { ageMin: 4 });
+    await ev(W(2), failMint, "buy", { ageMin: 3 });
+    await refreshMultiIntel(db);
+    const failing = vi.fn(async () => { throw new Error("network"); });
+    const first = await flushMultiIntelAlerts(db, { fetcher: failing as unknown as typeof fetch });
+    expect(first.claimed).toBe(1);
+    expect(first.sent).toBe(0);
+    const row = asRows<{ status: string; attempts: number; kind: string }>(
+      await db.execute(sql`SELECT status, attempts, kind FROM keel_notifications WHERE mint = ${failMint}`),
+    )[0];
+    expect(row).toMatchObject({ status: "failed", attempts: 1, kind: "multi:2" });
+    const ok = vi.fn(async () => new Response("ok", { status: 200 }));
+    const retry = await flushMultiIntelAlerts(db, { fetcher: ok as unknown as typeof fetch });
+    expect(retry.sent).toBe(1);
+    const sent = asRows<{ status: string }>(await db.execute(sql`SELECT status FROM keel_notifications WHERE mint = ${failMint} AND kind = 'multi:2'`))[0];
+    expect(sent.status).toBe("sent");
+    await db.execute(sql`UPDATE wallets SET enabled = false WHERE address = ${W(2)}`);
+    await refreshMultiIntel(db);
+    const afterDrop = asRows<{ wallet_count: number }>(await db.execute(sql`SELECT wallet_count FROM multi_intel WHERE mint = ${failMint}`))[0];
+    expect(afterDrop.wallet_count).toBeLessThan(2);
+    const quiet = vi.fn(async () => new Response("ok", { status: 200 }));
+    await db.execute(sql`UPDATE wallets SET enabled = true WHERE address = ${W(2)}`);
+    await refreshMultiIntel(db);
+    const again = await flushMultiIntelAlerts(db, { fetcher: quiet as unknown as typeof fetch });
+    expect(again.sent).toBe(0);
+    expect(quiet).not.toHaveBeenCalled();
+    delete process.env.NTFY_TOPIC;
   });
 
   it("is first in the priority refresh, the job queue, and held out of the archive sweep", async () => {

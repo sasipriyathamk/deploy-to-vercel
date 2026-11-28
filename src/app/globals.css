@@ -389,3 +389,6 @@ body { margin: 0; -webkit-font-smoothing: antialiased; }
 .k-multi-row { gap: 6px; flex-wrap: wrap; margin: 6px 0; }
 .k-chip.k-multi { font-weight: 600; }
 .k-multi-strip { margin: 6px 0; }
+
+.k-rename { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
+.k-rename input { min-width: 12rem; flex: 1 1 12rem; }

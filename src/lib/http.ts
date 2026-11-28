@@ -3,11 +3,13 @@ import { DatabaseNotConfigured, getDb, type AppDb } from "@/lib/db/index";
 
 export class HttpError extends Error {
   readonly status: number;
+  readonly extra?: Record<string, unknown>;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, extra?: Record<string, unknown>) {
     super(message);
     this.name = "HttpError";
     this.status = status;
+    this.extra = extra;
   }
 }
 
@@ -17,7 +19,7 @@ export async function withDb(run: (db: AppDb) => Promise<unknown>): Promise<Next
     return NextResponse.json(await run(db));
   } catch (error) {
     if (error instanceof HttpError) {
-      return NextResponse.json({ error: error.message }, { status: error.status });
+      return NextResponse.json({ error: error.message, ...(error.extra ?? {}) }, { status: error.status });
     }
     if (error instanceof DatabaseNotConfigured) {
       return NextResponse.json({ error: error.message }, { status: 503 });
