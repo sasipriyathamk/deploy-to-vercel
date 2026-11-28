@@ -94,7 +94,7 @@ async function batchTransactions(db: AppDb, signatures: string[]): Promise<Map<s
     jsonrpc: "2.0",
     id: i,
     method: "getTransaction",
-    params: [sig, { encoding: "jsonParsed", maxSupportedTransactionVersion: 0, commitment: "confirmed" }],
+    params: [sig, { encoding: "jsonParsed", maxSupportedTransactionVersion: 1, commitment: "confirmed" }],
   }));
   const body = await rpcRaw(db, payload, 12_000);
   const rows = Array.isArray(body) ? (body as Rec[]) : [];

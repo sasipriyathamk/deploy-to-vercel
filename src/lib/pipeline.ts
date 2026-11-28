@@ -562,7 +562,12 @@ async function runParseRpc(db: AppDb, signature: string): Promise<void> {
     const fallback = await eventFromFallbacks(db, signature, row.wallet, event);
     if (fallback) event = fallback;
   }
-  if (!event) throw new Error("RPC returned null for transaction");
+  if (!event) {
+    // The chain returned the transaction but it isn't a token trade for this wallet (e.g. a SOL transfer).
+    // Retrying can't change that, and each retry re-ran the 100-credit Enhanced Transactions fallback.
+    if (tx) return;
+    throw new Error("RPC returned null for transaction");
+  }
   await updateRawFromRpc(db, event);
   const watched = await watchedAddressSet(db);
   if (!event.err) await discover(db, event, watched);

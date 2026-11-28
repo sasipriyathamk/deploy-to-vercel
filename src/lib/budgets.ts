@@ -73,12 +73,12 @@ export function exceedsProviderBudget(used: unknown, budget: unknown): boolean {
 /** Parsed transaction config. Versioned v0 swaps fail closed without the version field. */
 export const PARSED_TX_CONFIG = {
   encoding: "jsonParsed",
-  maxSupportedTransactionVersion: 0,
+  maxSupportedTransactionVersion: 1,
   commitment: "confirmed",
 } as const;
 
 export const PARSED_TX_METHOD_CONFIG = {
-  maxSupportedTransactionVersion: 0,
+  maxSupportedTransactionVersion: 1,
   commitment: "confirmed",
 } as const;
 
