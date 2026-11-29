@@ -1,0 +1,71 @@
+import { PGlite } from "@electric-sql/pglite";
+import { drizzle } from "drizzle-orm/pglite";
+import { sql } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { applyMigrations } from "@/lib/db/migrate";
+import * as schema from "@/lib/db/schema";
+import { runGmgnStep } from "@/lib/gmgn/step";
+import { createdAtOf } from "@/lib/lifecycle/sync";
+import { classifyArchetype } from "@/lib/logic/lifecycle";
+
+describe("age fallback", () => {
+  it("uses GMGN createdAt, else DexScreener pair_created_at, else null", () => {
+    const now = new Date("2026-11-29T12:00:00Z");
+    const gm = createdAtOf({ createdAt: 1795860000 }, new Date("2020-01-01"));      // seconds
+    expect(gm!.toISOString()).toBe(new Date(1795860000 * 1000).toISOString());
+    expect(createdAtOf(null, new Date("2026-11-29T10:00:00Z"))!.toISOString()).toBe("2026-11-29T10:00:00.000Z");
+    expect(createdAtOf({}, "2026-11-29T10:00:00Z")).not.toBeNull();
+    expect(createdAtOf({ createdAt: null }, null)).toBeNull();
+    expect(classifyArchetype(createdAtOf(null, new Date("2026-11-29T10:00:00Z")), now).archetype).toBe("fresh");
+    expect(classifyArchetype(null, now).archetype).toBe("unknown");
+  });
+});
+
+describe("GMGN enrich queue order", () => {
+  const client = new PGlite();
+  const db = drizzle(client, { schema });
+  const asked: string[] = [];
+  const mint = (c: string) => c.repeat(4) + "3".repeat(36) + "pump";
+  const old = (m: number) => new Date(Date.now() - m * 60_000);
+  const tok = async (m: string, sym: string, conf: number, gmgn: boolean, gmgnAtMin: number | null, vol = 0) => {
+    await db.execute(sql`INSERT INTO tokens (mint, symbol, status, score, confidence, last_mcap_usd, last_vol_m5, last_vol_h1, gmgn, gmgn_at)
+      VALUES (${m}, ${sym}, 'watching', 50, ${conf}, 20000, ${vol}, ${vol}, ${gmgn ? JSON.stringify({ src: "info", at: 1 }) : null}::jsonb, ${gmgnAtMin == null ? null : old(gmgnAtMin)})`);
+  };
+  beforeAll(async () => {
+    await applyMigrations(db as never);
+    process.env.GMGN_API_KEY = "test";
+    vi.stubGlobal("fetch", async (input: string | URL | Request) => {
+      const url = new URL(String(input instanceof Request ? input.url : input));
+      if (url.pathname.endsWith("/market/rank")) return new Response(JSON.stringify({ code: 0, data: { rank: [] } }), { status: 200 });
+      asked.push(url.searchParams.get("address")!);
+      return new Response(JSON.stringify({ code: 0, data: { price: { price: "0.00002" }, circulating_supply: "1000000000", stat: { holder_count: 50 } } }), { status: 200 });
+    });
+  });
+  afterAll(async () => { vi.unstubAllGlobals(); delete process.env.GMGN_API_KEY; await client.close(); });
+
+  it("first fetches (never attempted) go before refreshes, highest conf first; below-70 without a spike stays out; caps unchanged", async () => {
+    const REF1 = mint("a"), REF2 = mint("b"), NEW72 = mint("c"), NEW71 = mint("d"), NEW50 = mint("e"), NEWSPIKE = mint("f");
+    await tok(REF1, "REF1", 95, true, 30);      // refresh, highest conf
+    await tok(REF2, "REF2", 90, true, 30);
+    await tok(NEW72, "NEW72", 72, false, null);  // never fetched
+    await tok(NEW71, "NEW71", 71, false, null);
+    await tok(NEW50, "NEW50", 50, false, null);  // below 70, no spike: not eligible
+    await tok(NEWSPIKE, "SPIKE", 40, false, null, 20_000); // below 70 but a volume spike: eligible
+    // m5 vol 20000 with h1 vol 20000: 20000*12 >= 3*20000 -> spike
+    const r = await runGmgnStep(db as never, Date.now() + 60_000);
+    expect(r.calls).toBeLessThanOrEqual(1 + 3);                       // one list pull + 3 enrich slots
+    // 3 slots: the two never-fetched conf 72 and 71 first, then the third never-fetched (the spike token), never a refresh
+    expect(asked).toEqual([NEW72, NEW71, NEWSPIKE]);
+    expect(asked).not.toContain(NEW50);
+    expect(asked).not.toContain(REF1);
+  }, 30_000);
+
+  it("once first fetches are done, refreshes resume highest conf first", async () => {
+    asked.length = 0;
+    await db.execute(sql`UPDATE tokens SET gmgn_at = ${old(30)} WHERE gmgn IS NOT NULL`);
+    await db.execute(sql`UPDATE tokens SET gmgn_at = now() WHERE symbol IN ('NEW72','NEW71','SPIKE')`);
+    await db.execute(sql`INSERT INTO gmgn_state (k, v) VALUES ('last_list_at', ${String(Date.now())}) ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v`);
+    await runGmgnStep(db as never, Date.now() + 60_000);
+    expect(asked.slice(0, 2)).toEqual([mint("a"), mint("b")]);
+  }, 30_000);
+});

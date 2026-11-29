@@ -30,14 +30,16 @@ function asBool(v: unknown): boolean | null {
   return null;
 }
 
-function createdAtOf(gmgn: unknown): Date | null {
-  if (!gmgn || typeof gmgn !== "object") return null;
-  const raw = (gmgn as { createdAt?: unknown }).createdAt;
+/** GMGN's creation time when present, else DexScreener's pair_created_at (so a token GMGN has not seen still gets an age). */
+export function createdAtOf(gmgn: unknown, pairCreatedAt?: unknown): Date | null {
+  const raw = gmgn && typeof gmgn === "object" ? (gmgn as { createdAt?: unknown }).createdAt : null;
   const n = typeof raw === "number" ? raw : raw != null ? Number(raw) : NaN;
-  if (!Number.isFinite(n) || n <= 0) return null;
-  const ms = n > 1e12 ? n : n * 1000;
-  const d = new Date(ms);
-  return Number.isNaN(d.getTime()) ? null : d;
+  if (Number.isFinite(n) && n > 0) {
+    const d = new Date(n > 1e12 ? n : n * 1000);
+    if (!Number.isNaN(d.getTime())) return d;
+  }
+  const pair = asDate(pairCreatedAt);
+  return pair && pair.getTime() > 0 ? pair : null;
 }
 
 function parseState(row: Record<string, unknown> | null): LifeState | null {
@@ -79,7 +81,7 @@ function parseState(row: Record<string, unknown> | null): LifeState | null {
 function obsFromRow(row: Record<string, unknown>, now: Date): LifeObs {
   return {
     now,
-    createdAt: createdAtOf(row.gmgn),
+    createdAt: createdAtOf(row.gmgn, row.pair_created_at),
     firstSeenAt: asDate(row.first_seen_at),
     lockedAt: asDate(row.locked_at),
     lockEntryMcap: num(row.lock_entry_mcap),
@@ -125,7 +127,7 @@ async function loadRow(db: AppDb, mint: string): Promise<Record<string, unknown>
   const rows = asRows<Record<string, unknown>>(await db.execute(sql`SELECT
       t.mint, t.symbol, t.confidence, t.first_seen_at, t.last_mcap_usd, t.ath_mcap_usd, t.ath_at,
       t.last_vol_h1, t.last_vol_h24, t.last_vol_m5, t.last_buys_m5, t.last_sells_m5,
-      t.last_buys_h1, t.last_sells_h1, t.sniper_buy_sol, t.sniper_still_holding, t.gmgn,
+      t.last_buys_h1, t.last_sells_h1, t.sniper_buy_sol, t.sniper_still_holding, t.gmgn, t.pair_created_at,
       t.last_liq_usd, t.last_price_usd, t.ath_price_usd, t.entry_at, t.entry_mcap_usd,
       t.first_alert_mcap_usd, t.venue, t.graduated, t.top_holder_pct, t.mint_revoked,
       t.freeze_revoked, t.rugcheck_normalised, t.score, t.score_pending, t.score_breakdown,
