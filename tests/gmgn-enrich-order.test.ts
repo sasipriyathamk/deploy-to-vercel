@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { applyMigrations } from "@/lib/db/migrate";
 import * as schema from "@/lib/db/schema";
 import { runGmgnStep } from "@/lib/gmgn/step";
-import { createdAtOf } from "@/lib/lifecycle/sync";
+import { createdAtOf, syncLifecycles } from "@/lib/lifecycle/sync";
 import { classifyArchetype } from "@/lib/logic/lifecycle";
 
 describe("age fallback", () => {
@@ -67,5 +67,23 @@ describe("GMGN enrich queue order", () => {
     await db.execute(sql`INSERT INTO gmgn_state (k, v) VALUES ('last_list_at', ${String(Date.now())}) ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v`);
     await runGmgnStep(db as never, Date.now() + 60_000);
     expect(asked.slice(0, 2)).toEqual([mint("a"), mint("b")]);
+  }, 30_000);
+});
+
+describe("unknown-age pass", () => {
+  it("resolves a stuck unknown archetype from pair_created_at without touching the score", async () => {
+    const client = new PGlite();
+    const db = drizzle(client, { schema });
+    await applyMigrations(db as never);
+    const m = "S".repeat(40) + "pump";
+    const created = new Date(Date.now() - 3 * 3_600_000);
+    await db.execute(sql`INSERT INTO tokens (mint, symbol, status, score, confidence, last_mcap_usd, pair_created_at) VALUES (${m}, 'STK', 'archived', 61, NULL, 20000, ${created})`);
+    await db.execute(sql`INSERT INTO token_lifecycle (mint, archetype) VALUES (${m}, 'unknown')`);
+    await syncLifecycles(db as never);
+    const lc = (await db.execute(sql`SELECT archetype FROM token_lifecycle WHERE mint = ${m}`)) as unknown as { rows: { archetype: string }[] };
+    const tk = (await db.execute(sql`SELECT score FROM tokens WHERE mint = ${m}`)) as unknown as { rows: { score: number }[] };
+    expect(lc.rows[0].archetype).toBe("fresh");
+    expect(Number(tk.rows[0].score)).toBe(61);
+    await client.close();
   }, 30_000);
 });

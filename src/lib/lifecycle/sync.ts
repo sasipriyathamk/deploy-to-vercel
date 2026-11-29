@@ -165,7 +165,7 @@ async function save(db: AppDb, mint: string, state: LifeState): Promise<void> {
       memory = EXCLUDED.memory, updated_at = now()`);
 }
 
-export async function syncTokenLifecycle(db: AppDb, mint: string): Promise<LifePublic | null> {
+export async function syncTokenLifecycle(db: AppDb, mint: string, opts: { rescore?: boolean } = {}): Promise<LifePublic | null> {
   const row = await loadRow(db, mint);
   if (!row) return null;
   const now = new Date();
@@ -180,7 +180,7 @@ export async function syncTokenLifecycle(db: AppDb, mint: string): Promise<LifeP
     lifecycleStage: state.lifecycleStage,
     locked: asDate(row.locked_at) != null,
   });
-  try { await maybeRescoreFromLifecycle(db, mint, row, state); } catch (error) {
+  if (opts.rescore !== false) try { await maybeRescoreFromLifecycle(db, mint, row, state); } catch (error) {
     console.warn("[keel] lifecycle rescore", mint, error instanceof Error ? error.message : "failed");
   }
   return toPublic(state);
@@ -246,6 +246,19 @@ export async function syncLifecycles(db: AppDb, limit = 200): Promise<{ synced: 
     } catch (error) {
       console.warn("[keel] lifecycle sync failed", row.mint, error instanceof Error ? error.message : "failed");
     }
+  }
+  // Tokens outside the 200 most recently checked never get re-synced, so an 'unknown' age stays stuck even when DexScreener
+  // has the pair creation time. Resolve those here, archetype only: no rescore, so scores are not touched by this pass.
+  try {
+    const stuck = asRows<{ mint: string }>(await db.execute(sql`
+      SELECT l.mint FROM token_lifecycle l JOIN tokens t ON t.mint = l.mint
+      WHERE l.archetype = 'unknown' AND t.pair_created_at IS NOT NULL
+      LIMIT 100`));
+    for (const row of stuck) {
+      try { await syncTokenLifecycle(db, row.mint, { rescore: false }); synced += 1; } catch { /* next tick */ }
+    }
+  } catch (error) {
+    console.warn("[keel] lifecycle unknown-age pass", error instanceof Error ? error.message : "failed");
   }
   return { synced };
 }
