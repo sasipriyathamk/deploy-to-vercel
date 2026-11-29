@@ -41,3 +41,21 @@ export function kickLive(request: Request): void {
     }
   });
 }
+
+/** Fire the Keelo paper trader (/api/cron/keelo) after a pipeline cron. Its lease allows one run per ~4.5 min. */
+export function kickKeelo(request: Request): void {
+  if (process.env.KEELO_DISABLED === "1") return;
+  const secret = process.env.CRON_SECRET?.trim();
+  const origin = new URL(request.url).origin;
+  after(async () => {
+    try {
+      await fetch(`${origin}/api/cron/keelo?background=1`, {
+        headers: secret ? { authorization: `Bearer ${secret}` } : {},
+        cache: "no-store",
+        signal: AbortSignal.timeout(8_000),
+      });
+    } catch {
+      // Next cron run kicks again.
+    }
+  });
+}
