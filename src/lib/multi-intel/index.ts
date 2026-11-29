@@ -24,7 +24,7 @@ import {
   type NtfyFacts,
 } from "@/lib/alerts/ntfy";
 import { captureIntelEntries, removeIntelFor } from "@/lib/intel/capture";
-import { evaluateGate, type GateResult } from "@/lib/intel/gate";
+import { evaluateGate, INTEL_MIN_CONF, INTEL_WATCH_MIN_CONF, type GateResult } from "@/lib/intel/gate";
 
 export const MULTI_INTEL_MIN_WALLETS = 2;
 /** A token stays out of the archive sweep this long after the latest tracked-wallet buy. */
@@ -194,7 +194,10 @@ export async function multiIntelMints(db: AppDb, limit = 30): Promise<string[]> 
   try {
     const rows = asRows<{ mint: string }>(await db.execute(sql`SELECT m.mint FROM multi_intel m JOIN tokens t ON t.mint = m.mint
       WHERE m.wallet_count >= ${MULTI_INTEL_MIN_WALLETS} AND t.status IN ('watching', 'candidate')
-      ORDER BY m.last_buy_at DESC NULLS LAST LIMIT ${limit}`));
+      ORDER BY (t.confidence >= ${INTEL_WATCH_MIN_CONF} AND t.confidence < ${INTEL_MIN_CONF}
+          AND NOT EXISTS (SELECT 1 FROM intel_entries e WHERE e.mint = m.mint)) DESC,
+        (NOT EXISTS (SELECT 1 FROM intel_entries e WHERE e.mint = m.mint)) DESC,
+        m.last_buy_at DESC NULLS LAST LIMIT ${limit}`));
     return rows.map((r) => r.mint);
   } catch {
     return [];
@@ -250,7 +253,7 @@ export function multiPayload(f: MultiAlertFacts, topic: string) {
 }
 
 /**
- * Alert when a token first passes the Keel Intel gate (2+ real buys, conf >= 70, fresh MC >= $11K) and again at each
+ * Alert when a token first passes the Keel Intel gate (2+ real buys, conf >= 77, fresh MC >= $11K) and again at each
  * higher count whose gate passes at that moment. A token that fails the gate waits; nothing is sent or marked.
  * Each count is a lease on keel_notifications (kind multi:N), so a failed
  * publish is retried and the same count is never sent twice. Never throws.

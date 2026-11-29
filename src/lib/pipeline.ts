@@ -1162,7 +1162,7 @@ async function refreshPricesFirst(db: AppDb, route: CronRoute, started: number):
     // Poll/recheck: Conf80 "ready, waiting for $11K" tokens every tick (one batched Dex call per 30),
     // so the lock fires on the first tick their MC crosses the minimum.
     // Multi Intel tokens (2+ tracked wallets bought) ride the same priority refresh, first.
-    const multi = await multiIntelMints(db, 30);
+    const multi = await multiIntelMints(db, 40);
     const mints = [...new Set([...multi, ...(await conf80ReadyMints(db))])].slice(0, 60);
     if (!mints.length) return { updated: 0, ready: 0 };
     const r = await refreshGains(db, { mints, deadline: Date.now() + 12_000, reserveMs: 4_000 });

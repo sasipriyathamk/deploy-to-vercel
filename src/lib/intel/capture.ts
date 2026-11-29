@@ -11,7 +11,7 @@ import { asDate, asJson, asNumber, asRows } from "@/lib/db/rows";
 import { getDexSnapshots } from "@/lib/market";
 import { fetchPoolOhlcv, peakSince } from "@/lib/live/ohlcv";
 import { supplyOf } from "@/lib/live/step";
-import { INTEL_GATE_FROM_MS, INTEL_MIN_CONF, INTEL_MIN_MCAP_USD, evaluateGate, type GateResult } from "./gate";
+import { INTEL_MIN_CONF, INTEL_MIN_MCAP_USD, evaluateGate, type GateResult } from "./gate";
 import type { IntelSnapshot } from "./types";
 
 const MIN = 60_000;
@@ -151,7 +151,7 @@ export type CaptureOptions = {
 };
 
 /**
- * Entry for a token that reached x2 before the gate existed: the first stored sample at/after x2 where Keel conf >= 70
+ * Entry for a token that reached x2 before the gate existed: the first stored sample at/after x2 where Keel conf >= INTEL_MIN_CONF
  * and the sampled MC >= $11K. Null when no stored sample ever passed (the token is then judged live like any other).
  */
 async function reconstructFromHistory(db: AppDb, mint: string, reachedMs: number): Promise<{ at: Date; conf: number; mcap: number } | null> {
@@ -171,7 +171,8 @@ async function reconstructFromHistory(db: AppDb, mint: string, reachedMs: number
  */
 export async function captureIntelEntries(db: AppDb, opts: CaptureOptions = {}): Promise<{ entries: number; events: number; pending: number }> {
   const nowMs = opts.nowMs ?? Date.now();
-  const gateFrom = opts.gateFromMs ?? INTEL_GATE_FROM_MS;
+  // History reconstruction is off by default: only tokens that pass the gate LIVE get an entry (no retroactive entries).
+  const gateFrom = opts.gateFromMs ?? 0;
   const out = { entries: 0, events: 0, pending: 0 };
   const missing = asRows<Record<string, unknown>>(await db.execute(sql`
     SELECT m.mint, m.wallets, m.wallet_count, m.reached_at FROM multi_intel m

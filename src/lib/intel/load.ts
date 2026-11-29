@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
 import { asBoolean, asDate, asJson, asNumber, asRows } from "@/lib/db/rows";
-import { evaluateGate } from "./gate";
+import { evaluateGate, isWatchConf } from "./gate";
 import { isDead } from "./stats";
 import type { IntelCard, IntelDetail, IntelEventRow, IntelLiveRow, IntelPending, IntelSnapshot, IntelWalletBuy } from "./types";
 
@@ -119,16 +119,16 @@ export async function loadIntelDetail(db: AppDb, mint: string): Promise<IntelDet
   };
 }
 
-/** Multi Intel tokens (2+ real buys) still waiting on conf >= 70 and a fresh MC >= $11K. Small and muted on the page. */
+/** Multi Intel tokens (2+ real buys) still waiting on conf >= 77 and a fresh MC >= $11K. Small and muted on the page. */
 export async function loadIntelPending(db: AppDb): Promise<IntelPending[]> {
   const rows = asRows<Record<string, unknown>>(await db.execute(sql`
-    SELECT m.mint, m.wallet_count, t.symbol, t.image_url, t.last_mcap_usd
+    SELECT m.mint, m.wallet_count, t.symbol, t.image_url, t.last_mcap_usd, t.last_checked_at
     FROM multi_intel m JOIN tokens t ON t.mint = m.mint
     WHERE m.wallet_count >= 2 AND NOT EXISTS (SELECT 1 FROM intel_entries e WHERE e.mint = m.mint)
-    ORDER BY m.updated_at DESC LIMIT 40`));
+    ORDER BY m.updated_at DESC LIMIT 60`));
   if (rows.length === 0) return [];
   const gate = await evaluateGate(db, rows.map((r) => String(r.mint)));
-  return rows.map((r) => {
+  const out = rows.map((r) => {
     const g = gate.get(String(r.mint));
     return {
       m: String(r.mint),
@@ -138,6 +138,10 @@ export async function loadIntelPending(db: AppDb): Promise<IntelPending[]> {
       cf: g?.conf ?? null,
       mc: g?.mcap ?? asNumber(r.last_mcap_usd),
       why: g && g.why.length ? g.why.join(" · ") : "checking",
+      w: isWatchConf(g?.conf),
+      ck: asDate(r.last_checked_at)?.getTime() ?? null,
     };
   });
+  // Watch list (conf 70-76) first, then by conf: those are the ones that can enter on the next re-score.
+  return out.sort((a, b) => Number(b.w) - Number(a.w) || (b.cf ?? -1) - (a.cf ?? -1));
 }

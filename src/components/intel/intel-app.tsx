@@ -13,10 +13,10 @@ function tone(v: number | null): string {
   return v == null ? "" : v > 0 ? " up" : v < 0 ? " dn" : "";
 }
 
-/** Keel conf colour: green 85+, teal 78-84, amber 70-77, red below the 70 gate (legacy rows only), grey when unknown. */
+/** Keel conf colour: green 85+, teal 78-84, amber 70-76 (entered under the old 70 rule), red below 70 (legacy only), grey when unknown. */
 export function confTone(v: number | null | undefined): string {
   if (v == null) return "c-na";
-  return v >= 85 ? "c-hi" : v >= 78 ? "c-good" : v >= 70 ? "c-ok" : "c-lo";
+  return v >= 85 ? "c-hi" : v >= 77 ? "c-good" : v >= 70 ? "c-ok" : "c-lo";
 }
 
 function ConfBadge({ v, label = "Keel conf" }: { v: number | null; label?: string }) {
@@ -51,6 +51,16 @@ function Logo({ src, sym }: { src: string | null; sym: string }) {
   if (!src || bad) return <span className="ki-logo ki-logo-fallback" aria-hidden="true">{sym.slice(0, 2).toUpperCase()}</span>;
   // eslint-disable-next-line @next/next/no-img-element
   return <img className="ki-logo" src={src} alt="" width={44} height={44} loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setBad(true)} />;
+}
+
+function PendRow({ p, now }: { p: IntelPending; now: number }) {
+  return (
+    <li>
+      <span className="ki-p-sym">{p.s}<em>×{p.n}</em></span>
+      <span className="ki-p-num">{p.cf != null ? Math.round(p.cf) : "—"} · {mc(p.mc)}</span>
+      <span className="ki-p-why">{p.why}{p.ck ? ` · scored ${ago(p.ck, now)} ago` : ""}</span>
+    </li>
+  );
 }
 
 function Card({ c, now, onOpen }: { c: IntelCard; now: number; onOpen: (m: string) => void }) {
@@ -156,7 +166,7 @@ function Sheet({ card, mint, now, onClose }: { card: IntelCard | undefined; mint
           <>
             <section>
               <h3>Frozen at entry <span className="ki-sub-t">{istStamp(Date.parse(d.entryAt))} IST · {d.entryCount} wallets</span></h3>
-              <p className="ki-gate">Entered when it first had 2+ real buys, Keel conf 70+ and a fresh MC of $11K+.</p>
+              <p className="ki-gate">Entered when it first had 2+ real buys, Keel conf 77+ and a fresh MC of $11K+.</p>
               {d.approx ? <p className="ki-note">≈ Approximate. {d.approxNote ?? "Reconstructed from the nearest stored sample."}</p> : <p className="ki-note ki-note-ok">Captured live when it became Keel Intel. Never overwritten.</p>}
               <div className="ki-grid">
                 {cell("Keel conf", n(s?.conf))}{cell("Safety", n(s?.safety))}{cell("Momentum", n(s?.momentum))}{cell("Flow", n(s?.flow))}
@@ -236,6 +246,8 @@ export function IntelApp({ cards, pending = [], now: serverNow, open }: { cards:
     return () => { alive = false; clearTimeout(first); clearInterval(poll); clearInterval(tick); document.removeEventListener("visibilitychange", vis); };
   }, []);
 
+  const watch = useMemo(() => pending.filter((p) => p.w), [pending]);
+  const rest = useMemo(() => pending.filter((p) => !p.w), [pending]);
   const merged = useMemo<IntelCard[]>(() => cards.map((c) => {
     const l = live.get(c.m);
     // Live fields only. Entry, score, flags never move.
@@ -303,23 +315,27 @@ export function IntelApp({ cards, pending = [], now: serverNow, open }: { cards:
         <div className="ki-live"><i className={failed ? "bad" : ""} />{failed ? "Live update failed, retrying" : `Live · updated ${secs}s ago`} · IST</div>
 
         {shown.length === 0 ? (
-          <p className="ki-empty">{merged.length === 0 ? "No Keel Intel yet. A token appears here when 2+ tracked wallets really bought it, Keel conf is 70+ and its fresh MC is $11K+." : `No token with ${min}+ wallets yet.`}</p>
+          <p className="ki-empty">{merged.length === 0 ? "No Keel Intel yet. A token appears here when 2+ tracked wallets really bought it, Keel conf is 77+ and its fresh MC is $11K+." : `No token with ${min}+ wallets yet.`}</p>
         ) : (
           <div className="ki-list">{shown.map((c) => <Card key={c.m} c={c} now={now} onOpen={openSheet} />)}</div>
         )}
         {pending.length > 0 ? (
-          <details className="ki-pend">
-            <summary>Waiting for the gate <b>{pending.length}</b></summary>
-            <p>2+ wallets really bought these, but Keel conf 70+ and fresh MC $11K+ are not both true yet. They enter the moment they are.</p>
-            <ul>
-              {pending.map((p) => (
-                <li key={p.m}>
-                  <span className="ki-p-sym">{p.s}<em>×{p.n}</em></span>
-                  <span className="ki-p-why">{p.why}</span>
-                  <span className="ki-p-num">{p.cf != null ? Math.round(p.cf) : "—"} · {mc(p.mc)}</span>
-                </li>
-              ))}
-            </ul>
+          <details className="ki-pend" open={watch.length > 0}>
+            <summary>Watch &amp; pending <b>{pending.length}</b></summary>
+            {watch.length > 0 ? (
+              <>
+                <h4 className="ki-pend-h">Watch 70-76 <b>{watch.length}</b></h4>
+                <p>2+ real buys, conf 70-76. Re-scored on every live tick. Enters and alerts the first time conf reaches 77 with a fresh MC of $11K+.</p>
+                <ul>{watch.map((p) => <PendRow key={p.m} p={p} now={now} />)}</ul>
+              </>
+            ) : null}
+            {rest.length > 0 ? (
+              <>
+                <h4 className="ki-pend-h">Below 70 <b>{rest.length}</b></h4>
+                <p>2+ real buys, but conf is under 70 (or the MC is not fresh yet). They move up to watch at 70.</p>
+                <ul>{rest.map((p) => <PendRow key={p.m} p={p} now={now} />)}</ul>
+              </>
+            ) : null}
           </details>
         ) : null}
       </div>

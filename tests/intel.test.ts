@@ -9,7 +9,7 @@ import { applyMigrations } from "@/lib/db/migrate";
 import * as schema from "@/lib/db/schema";
 import { asRows } from "@/lib/db/rows";
 import { flushMultiIntelAlerts, refreshMultiIntel, removeFakeMultiIntel, runMultiIntelStep } from "@/lib/multi-intel";
-import { gateVerdict } from "@/lib/intel/gate";
+import { gateVerdict, isWatchConf } from "@/lib/intel/gate";
 import { captureIntelEntries, refreshIntelLive } from "@/lib/intel/capture";
 import { cardFromRow, liveFromCards, loadIntelCards, loadIntelDetail, loadIntelPending } from "@/lib/intel/load";
 import { gainPct, intelStats, istMidnightMs, median, peakGainPct, statBlock } from "@/lib/intel/stats";
@@ -90,9 +90,12 @@ const PLAIN = "{TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA,11111111111111111111
 const min = (m: number) => new Date(Date.now() + m * 60_000);
 
 describe("Keel Intel gate (pure)", () => {
-  it("needs 2+ wallets, conf >= 70 and fresh MC >= $11K; missing data waits", () => {
-    expect(gateVerdict(70, 11_000).pass).toBe(true);
-    expect(gateVerdict(69.9, 50_000).why).toEqual(["conf 69.9 < 70"]);
+  it("needs 2+ wallets, conf >= 77 and fresh MC >= $11K; missing data waits", () => {
+    expect(gateVerdict(77, 11_000).pass).toBe(true);
+    expect(gateVerdict(76.9, 50_000).why).toEqual(["conf 76.9 < 77"]);
+    expect(gateVerdict(75, 50_000).pass).toBe(false);
+    expect(isWatchConf(70)).toBe(true); expect(isWatchConf(76.9)).toBe(true);
+    expect(isWatchConf(69.9)).toBe(false); expect(isWatchConf(77)).toBe(false); expect(isWatchConf(null)).toBe(false);
     expect(gateVerdict(90, 10_999).why).toEqual(["MC $10,999 < $11,000"]);
     expect(gateVerdict(null, 20_000).why).toEqual(["no Keel conf yet"]);
     expect(gateVerdict(80, null).why).toEqual(["no fresh MC"]);
@@ -190,13 +193,13 @@ describe("Keel Intel capture", () => {
     expect((await cap()).entries).toBe(0);
     expect(await entry(LC)).toBeUndefined();
     const pend = (await loadIntelPending(db)).find((p) => p.m === LC)!;
-    expect(pend.why).toMatch(/conf 60 < 70/);
+    expect(pend.why).toMatch(/conf 60 < 77/);
     expect(await loadIntelCards(db).then((c) => c.find((x) => x.m === LC))).toBeUndefined();
-    await setTok(LC, 75, 31_000);
+    await setTok(LC, 80, 31_000);
     expect((await cap()).entries).toBe(1);
     const e = (await entry(LC))!;
     expect(Number(e.entry_mcap_usd)).toBe(31_000);
-    expect((e.snapshot as Record<string, unknown>).conf).toBe(75);
+    expect((e.snapshot as Record<string, unknown>).conf).toBe(80);
     expect((await loadIntelPending(db)).find((p) => p.m === LC)).toBeUndefined();
   });
 
@@ -289,7 +292,7 @@ describe("Keel Intel capture", () => {
     await refreshMultiIntel(db);
     await captureIntelEntries(db, { gateFromMs: Date.now() + 1e9 });
     expect(await entry(OLD2)).toBeUndefined();
-    await setTok(OLD2, 72, 30_000);
+    await setTok(OLD2, 78, 30_000);
     await captureIntelEntries(db, { gateFromMs: Date.now() + 1e9 });
     const e = (await entry(OLD2))!;
     expect(e.source).toBe("live");
@@ -315,7 +318,7 @@ describe("Keel Intel capture", () => {
     expect((await sentKinds()).map(tag).sort()).toEqual(["P1:multi:2", "P3:multi:2"]);
     expect(posts.length - before).toBe(1);
     // P2 reaches the gate later: alerts once, then never again for x2.
-    await setTok(P2, 71, 20_000);
+    await setTok(P2, 77, 20_000);
     r = await flush();
     expect(r.sent).toBe(1);
     r = await flush();
@@ -323,20 +326,20 @@ describe("Keel Intel capture", () => {
     // P3 passes later but its x2 was already sent: nothing.
     await setTok(P3, 90, 20_000);
     expect((await flush()).sent).toBe(0);
-    // x3 for P1 while conf drops below 70: no alert and no marker; passes later: one alert.
+    // x3 for P1 while conf drops below 77: no alert and no marker; passes later: one alert.
     await setTok(P1, 65, 20_000);
     await buy(W(3), P1, min(-1));
     await refreshMultiIntel(db);
     expect((await flush()).sent).toBe(0);
     expect((await sentKinds()).some((x) => x.mint === P1 && x.kind === "multi:3")).toBe(false);
-    await setTok(P1, 76, 20_000);
+    await setTok(P1, 78, 20_000);
     expect((await flush()).sent).toBe(1);
     expect((await sentKinds()).filter((x) => x.mint === P1).map((x) => x.kind)).toEqual(["multi:2", "multi:3"]);
     delete process.env.NTFY_TOPIC;
   });
 
   it("live refresh: current MC moves, peak only ever rises, candle highs set the peak", async () => {
-    await tok(B, 70, 99_999);
+    await tok(B, 77, 99_999);
     await buy(W(1), B, min(-4)); await buy(W(2), B, min(-3));
     await tok(D, 80, 20_000);
     await buy(W(1), D, min(-30)); await buy(W(2), D, min(-25));
@@ -425,6 +428,30 @@ describe("Keel Intel capture", () => {
     for (const t of ["intel_entries", "intel_events", "intel_live"]) {
       expect(asRows(await db.execute(sql.raw(`SELECT 1 FROM ${t} WHERE mint = '${FAKE}'`)))).toHaveLength(0);
     }
+  });
+
+  it("watch list: conf 70-76 is flagged watch, 69 is not; entry and alert only at 77+, entry keeps the frozen conf", async () => {
+    await db.execute(sql`INSERT INTO keel_notifications (mint, kind, status, attempts, sent_at, notified_at)
+      SELECT mint, 'multi:' || wallet_count, 'sent', 1, now(), now() FROM multi_intel ON CONFLICT DO NOTHING`);
+    const WT = newTok("WT"), LO = newTok("LO");
+    await tok(WT, 72, 30_000); await tok(LO, 69, 30_000);
+    for (const m of [WT, LO]) { await buy(W(1), m, min(-9)); await buy(W(2), m, min(-8)); }
+    await refreshMultiIntel(db);
+    expect((await cap()).entries).toBe(0);
+    const pend = await loadIntelPending(db);
+    const wt = pend.find((p) => p.m === WT)!, lo = pend.find((p) => p.m === LO)!;
+    expect(wt.w).toBe(true); expect(wt.why).toMatch(/conf 72 < 77/); expect(wt.ck).not.toBeNull();
+    expect(lo.w).toBe(false);
+    expect(pend.findIndex((p) => p.m === WT)).toBeLessThan(pend.findIndex((p) => p.m === LO));
+    expect(await entry(WT)).toBeUndefined();
+    await setTok(WT, 78, 31_000);        // volume / momentum lifts the score
+    expect((await cap()).entries).toBeGreaterThanOrEqual(1);
+    expect((await entry(WT))!.source).toBe("live");
+    expect(((await entry(WT))!.snapshot as Record<string, unknown>).conf).toBe(78);
+    await setTok(WT, 60, 31_000);        // later drop: the frozen entry stays
+    await cap();
+    expect(((await entry(WT))!.snapshot as Record<string, unknown>).conf).toBe(78);
+    expect(await entry(LO)).toBeUndefined();
   });
 
   it("cardFromRow prefers the newer price source and treats a missing price as dead", () => {

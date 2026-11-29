@@ -65,4 +65,4 @@ export type IntelDetail = {
 };
 
 /** A Multi Intel token (2+ real buys) that has not passed the gate yet. Shown muted, not as an entry. */
-export type IntelPending = { m: string; s: string; img: string | null; n: number; cf: number | null; mc: number | null; why: string };
+export type IntelPending = { m: string; s: string; img: string | null; n: number; cf: number | null; mc: number | null; why: string; w: boolean; ck: number | null };
