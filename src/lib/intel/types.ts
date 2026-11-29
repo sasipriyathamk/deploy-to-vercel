@@ -51,6 +51,17 @@ export type IntelSnapshot = {
   /** the wallets that made it Multi Intel, first two */ wallets: { address: string; label: string; at: string | null }[];
 };
 
+/** Latest stored GMGN quality fields (read-only). Rates are 0-1. Null when GMGN has not fetched the token. */
+export type IntelQuality = {
+  at: number | null;
+  holders: number | null; holdersChgPct: number | null;
+  liq: number | null; liqChgPct: number | null;
+  buys1h: number | null; sells1h: number | null; buyPressure: number | null;
+  bundler: number | null; insider: number | null; devHold: number | null; top10: number | null; rug: number | null; botDegen: number | null;
+  sniper: number | null; smart: number | null; kol: number | null; serialDev: number | null;
+  mintRenounced: boolean | null; freezeRenounced: boolean | null;
+};
+
 export type IntelDetail = {
   m: string;
   entryAt: string;
@@ -60,6 +71,7 @@ export type IntelDetail = {
   approx: boolean;
   approxNote: string | null;
   snapshot: IntelSnapshot;
+  quality: IntelQuality | null;
   events: IntelEventRow[];
   wallets: IntelWalletBuy[];
   lock: { at: string; entryMcap: number | null; relock: boolean } | null;

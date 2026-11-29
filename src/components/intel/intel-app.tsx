@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ago, dexUrl, gmgnUrl, istStamp, istTime, mc, pct, plainPct, solscanTokenUrl, solscanTxUrl } from "@/lib/intel/format";
-import { gainPct, intelStats, peakGainPct, type IntelStatBlock } from "@/lib/intel/stats";
+import { drawdownPct, gainPct, intelStats, peakGainPct, type IntelStatBlock } from "@/lib/intel/stats";
 import { IntelTable } from "@/components/intel/intel-table";
 import type { IntelCard, IntelDetail, IntelLiveResponse, IntelPending } from "@/lib/intel/types";
 
@@ -144,6 +144,7 @@ function Sheet({ card, mint, now, onClose }: { card: IntelCard | undefined; mint
   const g = card ? gainPct(card.e, card.c, card.d) : null;
   const cell = (label: string, v: string) => <div key={label}><label>{label}</label><b>{v}</b></div>;
   const n = (v: number | null | undefined) => (v == null ? "—" : String(Math.round(v)));
+  const rate = (v: number | null | undefined) => (v == null ? "—" : `${Math.round(v * 100)}%`);
   return (
     <div className="ki-sheet-wrap" role="dialog" aria-modal="true" aria-label={`${card?.s ?? "Token"} detail`}>
       <div className="ki-scrim" onClick={onClose} />
@@ -198,12 +199,29 @@ function Sheet({ card, mint, now, onClose }: { card: IntelCard | undefined; mint
               </ul>
               <p className="ki-hint">Rename wallets on the <a href="/wallets">Wallets</a> page.</p>
             </section>
+            {d.quality ? (
+              <section>
+                <h3>Quality <span className="ki-sub-t">GMGN{d.quality.at ? ` · ${ago(d.quality.at, now)} ago` : ""} · read-only</span></h3>
+                <div className="ki-grid">
+                  {cell("Holders", d.quality.holders == null ? "—" : `${Math.round(d.quality.holders)}${d.quality.holdersChgPct == null ? "" : ` (${pct(d.quality.holdersChgPct)})`}`)}
+                  {cell("Liquidity", d.quality.liq == null ? "—" : `${mc(d.quality.liq)}${d.quality.liqChgPct == null ? "" : ` (${pct(d.quality.liqChgPct)})`}`)}
+                  {cell("1h buys / sells", `${n(d.quality.buys1h)} / ${n(d.quality.sells1h)}`)}
+                  {cell("Buy pressure", rate(d.quality.buyPressure))}
+                  {cell("Bundler", rate(d.quality.bundler))}{cell("Insider", rate(d.quality.insider))}{cell("Dev hold", rate(d.quality.devHold))}
+                  {cell("Top 10", rate(d.quality.top10))}{cell("Rug ratio", rate(d.quality.rug))}{cell("Bot / degen", rate(d.quality.botDegen))}
+                  {cell("Snipers", n(d.quality.sniper))}{cell("Smart / KOL", `${n(d.quality.smart)} / ${n(d.quality.kol)}`)}{cell("Serial dev", n(d.quality.serialDev))}
+                  {cell("Mint / freeze", `${d.quality.mintRenounced == null ? "—" : d.quality.mintRenounced ? "renounced" : "open"} / ${d.quality.freezeRenounced == null ? "—" : d.quality.freezeRenounced ? "renounced" : "open"}`)}
+                </div>
+              </section>
+            ) : null}
             <section>
               <h3>Live</h3>
               <div className="ki-grid">
                 <div className="ki-liveconf"><label>Keel conf now</label><b className={confTone(d.live.conf)}>{n(d.live.conf)}</b><small>entry {n(s?.conf)} stays frozen</small></div>
                 {cell("Current MC", mc(d.live.mcap))}{cell("Liquidity", mc(d.live.liq))}
                 {cell("Peak MC", mc(d.live.peakMcap))}{cell("Peak at", d.live.peakAt ? istStamp(Date.parse(d.live.peakAt)) : "—")}
+                {cell("From peak", card ? pct(drawdownPct(card.e, d.live.peakMcap, d.live.mcap, card.d)) : "—")}
+                {cell("Since peak", card && card.e != null && (d.live.peakMcap ?? 0) > card.e && d.live.peakAt ? `${ago(Date.parse(d.live.peakAt), now)} ago` : "at entry")}
                 {cell("Updated", d.live.at ? `${ago(Date.parse(d.live.at), now)} ago` : "—")}{cell("Conf80 lock", d.lock ? `${istStamp(Date.parse(d.lock.at))}${d.lock.relock ? " (re-lock)" : ""}` : "None")}
               </div>
             </section>

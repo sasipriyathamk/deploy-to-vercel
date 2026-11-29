@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
 
 type Ingest = {
   status: "ok" | "degraded" | "rate_limited" | "unknown";
@@ -36,10 +37,13 @@ function agoIst(iso: string | null): string {
 }
 
 export function HealthBanner() {
+  const pathname = usePathname();
+  const hidden = pathname?.startsWith("/intel") ?? false;
   const [ingest, setIngest] = useState<Ingest | null>(null);
   const [error, setError] = useState(false);
 
   useEffect(() => {
+    if (hidden) return;
     let alive = true;
     const load = async () => {
       try {
@@ -58,8 +62,9 @@ export function HealthBanner() {
       if (document.visibilityState === "visible") void load();
     }, 30_000);
     return () => { alive = false; clearInterval(id); };
-  }, []);
+  }, [hidden]);
 
+  if (hidden) return null;
   const status = error || !ingest ? "unknown" : ingest.status;
   return (
     <div className={`k-health ${status}`} role="status">

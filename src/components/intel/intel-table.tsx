@@ -2,10 +2,10 @@
 
 import { useMemo, useState } from "react";
 import { ago, gmgnUrl, istStamp, mc, pct } from "@/lib/intel/format";
-import { gainPct, peakGainPct } from "@/lib/intel/stats";
+import { drawdownPct, gainPct, peakGainPct } from "@/lib/intel/stats";
 import type { IntelCard } from "@/lib/intel/types";
 
-type Key = "sym" | "at" | "cf" | "e" | "c" | "g" | "pk" | "pp" | "n" | "lc" | "lk" | "age";
+type Key = "sym" | "at" | "cf" | "e" | "c" | "g" | "pk" | "pp" | "dd" | "sp" | "n" | "lc" | "lk" | "age";
 type Col = { key: Key; label: string; num: boolean };
 
 const COLS: Col[] = [
@@ -16,6 +16,8 @@ const COLS: Col[] = [
   { key: "g", label: "Gain", num: true },
   { key: "pk", label: "Peak MC", num: true },
   { key: "pp", label: "Peak %", num: true },
+  { key: "dd", label: "From peak", num: true },
+  { key: "sp", label: "Since peak", num: true },
   { key: "n", label: "Intel", num: true },
   { key: "lc", label: "Live conf", num: true },
   { key: "lk", label: "Lock", num: false },
@@ -26,6 +28,12 @@ const tone = (v: number | null) => (v == null ? "" : v > 0 ? "up" : v < 0 ? "dn"
 
 function peakMc(c: IntelCard): number | null {
   return c.e != null ? Math.max(c.e, c.pk ?? 0, c.c ?? 0) : c.pk;
+}
+
+/** Time since the peak MC, ms. Null when the token never traded above its entry (the peak is the entry itself) or the peak time is unknown. */
+export function sincePeakMs(c: IntelCard, now: number): number | null {
+  if (c.pt == null || c.e == null || !((c.pk ?? 0) > c.e)) return null;
+  return Math.max(0, now - c.pt);
 }
 
 /** The sortable value of a row for a column. Null sorts last in both directions. */
@@ -39,6 +47,8 @@ export function sortValue(c: IntelCard, key: Key, now: number): number | string 
     case "g": return gainPct(c.e, c.c, c.d);
     case "pk": return peakMc(c);
     case "pp": return peakGainPct(c.e, c.pk, c.c);
+    case "dd": return drawdownPct(c.e, c.pk, c.c, c.d);
+    case "sp": return sincePeakMs(c, now);
     case "n": return c.n1;
     case "lc": return c.lc;
     case "lk": return c.lk ? 1 : 0;
@@ -77,6 +87,8 @@ export function IntelTable({ rows, now, onOpen }: { rows: IntelCard[]; now: numb
           {sorted.map((c) => {
             const g = gainPct(c.e, c.c, c.d);
             const p = peakGainPct(c.e, c.pk, c.c);
+            const dd = drawdownPct(c.e, c.pk, c.c, c.d);
+            const sp = sincePeakMs(c, now);
             return (
               <tr key={c.m} className={c.d ? "kt-dead" : ""} tabIndex={0} onClick={() => onOpen(c.m)}
                 onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(c.m); } }}>
@@ -93,6 +105,8 @@ export function IntelTable({ rows, now, onOpen }: { rows: IntelCard[]; now: numb
                 <td className={`kt-num ${tone(g)}`}>{pct(g)}</td>
                 <td className="kt-num">{mc(peakMc(c))}</td>
                 <td className={`kt-num ${tone(p)}`}>{pct(p)}</td>
+                <td className={`kt-num ${tone(dd)}`}>{dd == null ? "—" : pct(dd)}</td>
+                <td className="kt-num">{sp == null ? "—" : ago(c.pt!, now)}</td>
                 <td className="kt-num">{c.n1}{c.n1 > c.n0 ? <small> ({c.n0})</small> : null}</td>
                 <td className="kt-num">{c.lc != null ? Math.round(c.lc) : "—"}</td>
                 <td>{c.lk ? <span className="ki-chip ki-chip-lock">Lock</span> : <span className="kt-mut">—</span>}</td>

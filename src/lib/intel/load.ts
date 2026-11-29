@@ -3,7 +3,7 @@ import type { AppDb } from "@/lib/db/index";
 import { asBoolean, asDate, asJson, asNumber, asRows } from "@/lib/db/rows";
 import { evaluateGate, isWatchConf } from "./gate";
 import { isDead } from "./stats";
-import type { IntelCard, IntelDetail, IntelEventRow, IntelLiveRow, IntelPending, IntelSnapshot, IntelWalletBuy } from "./types";
+import type { IntelCard, IntelDetail, IntelEventRow, IntelLiveRow, IntelPending, IntelQuality, IntelSnapshot, IntelWalletBuy } from "./types";
 
 const ms = (v: unknown): number | null => asDate(v)?.getTime() ?? null;
 const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
@@ -68,6 +68,27 @@ export function liveFromCards(cards: IntelCard[]): IntelLiveRow[] {
   return cards.map((c) => ({ m: c.m, lc: c.lc, c: c.c, pk: c.pk, pt: c.pt, lq: c.lq, ob: c.ob, n1: c.n1, d: c.d }));
 }
 
+const chg = (now: number | null, then: number | null | undefined): number | null =>
+  now != null && then != null && then > 0 ? (now / then - 1) * 100 : null;
+
+/** Stored GMGN fields for the detail sheet. Growth and change are vs the frozen entry snapshot. No API call. */
+export function qualityOf(g: Record<string, unknown> | null, entry: IntelSnapshot | null): IntelQuality | null {
+  if (!g || typeof g !== "object") return null;
+  const n = (k: string) => asNumber(g[k]);
+  const b = (k: string) => (typeof g[k] === "boolean" ? (g[k] as boolean) : null);
+  const holders = n("holderCount");
+  const liq = n("liqUsd");
+  return {
+    at: n("at"),
+    holders, holdersChgPct: chg(holders, entry?.holders),
+    liq, liqChgPct: chg(liq, entry?.liq),
+    buys1h: n("buys1h"), sells1h: n("sells1h"), buyPressure: n("buyPressure"),
+    bundler: n("bundlerRate"), insider: n("insiderRate"), devHold: n("devHoldRate"), top10: n("top10Rate"), rug: n("rugRatio"), botDegen: n("botDegenRate"),
+    sniper: n("sniperCount"), smart: n("smartDegen"), kol: n("renowned"), serialDev: n("creatorCreated"),
+    mintRenounced: b("mintRenounced"), freezeRenounced: b("freezeRenounced"),
+  };
+}
+
 export async function loadIntelDetail(db: AppDb, mint: string): Promise<IntelDetail | null> {
   const e = asRows<Record<string, unknown>>(await db.execute(sql`
     SELECT e.*, m.wallet_count FROM intel_entries e JOIN multi_intel m ON m.mint = e.mint
@@ -83,7 +104,7 @@ export async function loadIntelDetail(db: AppDb, mint: string): Promise<IntelDet
       ORDER BY r.wallet, COALESCE(r.block_time, r.ingested_at)`),
     db.execute(sql`SELECT locked_at, entry_mcap_usd, relock FROM conf80_locks WHERE mint = ${mint}`),
     db.execute(sql`SELECT mcap_usd, liq_usd, price_at, peak_mcap_usd, peak_at FROM intel_live WHERE mint = ${mint}`),
-    db.execute(sql`SELECT last_mcap_usd, last_liq_usd, price_at, confidence FROM tokens WHERE mint = ${mint}`),
+    db.execute(sql`SELECT last_mcap_usd, last_liq_usd, price_at, confidence, gmgn FROM tokens WHERE mint = ${mint}`),
   ]);
   const eventRows: IntelEventRow[] = asRows<Record<string, unknown>>(events).map((x) => ({
     count: asNumber(x.count) ?? 0,
@@ -114,6 +135,7 @@ export async function loadIntelDetail(db: AppDb, mint: string): Promise<IntelDet
     approx: asBoolean(e.approx) ?? false,
     approxNote: str(e.approx_note),
     snapshot: (asJson<IntelSnapshot>(e.snapshot) ?? ({} as IntelSnapshot)),
+    quality: qualityOf(asJson<Record<string, unknown>>(t.gmgn), asJson<IntelSnapshot>(e.snapshot)),
     events: eventRows,
     wallets,
     lock: lockRow ? { at: asDate(lockRow.locked_at)!.toISOString(), entryMcap: asNumber(lockRow.entry_mcap_usd), relock: Boolean(lockRow.relock) } : null,
@@ -121,10 +143,19 @@ export async function loadIntelDetail(db: AppDb, mint: string): Promise<IntelDet
   };
 }
 
+/** Display only: a known-but-old MC reads "MC $X stale 8m" instead of "no fresh MC". The gate itself is unchanged. */
+export function staleWhy(why: string[] | undefined, lastMc: number | null, at: number | null, now = Date.now()): string {
+  if (!why || why.length === 0) return "checking";
+  if (lastMc == null || !(lastMc > 0) || at == null) return why.join(" · ");
+  const mins = Math.max(1, Math.round((now - at) / 60_000));
+  const text = lastMc >= 1e4 ? `$${(lastMc / 1e3).toFixed(1)}K` : lastMc >= 1e3 ? `$${(lastMc / 1e3).toFixed(2)}K` : `$${Math.round(lastMc)}`;
+  return why.map((w) => (w === "no fresh MC" ? `MC ${text} stale ${mins}m` : w)).join(" · ");
+}
+
 /** Multi Intel tokens (2+ real buys) still waiting on conf >= 77 and a fresh MC >= $11K. Small and muted on the page. */
 export async function loadIntelPending(db: AppDb): Promise<IntelPending[]> {
   const rows = asRows<Record<string, unknown>>(await db.execute(sql`
-    SELECT m.mint, m.wallet_count, t.symbol, t.image_url, t.last_mcap_usd, t.last_checked_at
+    SELECT m.mint, m.wallet_count, t.symbol, t.image_url, t.last_mcap_usd, t.last_checked_at, GREATEST(t.last_checked_at, t.price_at) AS mc_at
     FROM multi_intel m JOIN tokens t ON t.mint = m.mint
     WHERE m.wallet_count >= 2 AND NOT EXISTS (SELECT 1 FROM intel_entries e WHERE e.mint = m.mint)
     ORDER BY m.updated_at DESC LIMIT 60`));
@@ -139,7 +170,7 @@ export async function loadIntelPending(db: AppDb): Promise<IntelPending[]> {
       n: asNumber(r.wallet_count) ?? 2,
       cf: g?.conf ?? null,
       mc: g?.mcap ?? asNumber(r.last_mcap_usd),
-      why: g && g.why.length ? g.why.join(" · ") : "checking",
+      why: staleWhy(g?.why, asNumber(r.last_mcap_usd), asDate(r.mc_at)?.getTime() ?? null),
       w: isWatchConf(g?.conf),
       ck: asDate(r.last_checked_at)?.getTime() ?? null,
     };

@@ -262,6 +262,20 @@ function num(value: unknown): number | null {
   return asNumber(value);
 }
 
+/** Pump.fun mints have a fixed 1B supply. */
+const PUMP_SUPPLY = 1_000_000_000;
+
+/** MC of the chosen pair, else the MC another pair of the token reports, else price x 1B for a pump.fun mint (pump.amm pairs often omit it). */
+function mcapOf(best: DexPair, pool: DexPair[], mint: string, price: number | null): number | null {
+  const own = num(best.marketCap) ?? num(best.fdv);
+  if (own != null && own > 0) return own;
+  for (const p of pool) {
+    const v = num(p.marketCap) ?? num(p.fdv);
+    if (v != null && v > 0) return v;
+  }
+  return price != null && price > 0 && mint.endsWith("pump") ? price * PUMP_SUPPLY : null;
+}
+
 export function snapshotFromPairs(mint: string, pairs: DexPair[]): MarketSnapshot {
   const related = pairs.filter(
     (pair) => pair.baseToken?.address === mint || pair.quoteToken?.address === mint,
@@ -276,7 +290,7 @@ export function snapshotFromPairs(mint: string, pairs: DexPair[]): MarketSnapsho
   const price = best.baseToken?.address === mint ? num(best.priceUsd) : null;
   return {
     priceUsd: price,
-    mcapUsd: num(best.marketCap) ?? num(best.fdv),
+    mcapUsd: mcapOf(best, pool, mint, price),
     liqUsd: num(best.liquidity?.usd),
     volM5: num(best.volume?.m5),
     volH1: num(best.volume?.h1),

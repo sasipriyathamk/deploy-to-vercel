@@ -15,6 +15,15 @@ export function peakGainPct(entry: number | null, peak: number | null, cur: numb
   return (best / entry - 1) * 100;
 }
 
+/** Drop from the peak MC to now, in % (0 or negative). Peak is never below entry or now. Null without an entry MC or a current MC. */
+export function drawdownPct(entry: number | null, peak: number | null, cur: number | null, dead = false): number | null {
+  if (entry == null || !(entry > 0)) return null;
+  if (dead) return -100;
+  if (cur == null || !(cur > 0)) return null;
+  const top = Math.max(entry, peak ?? 0, cur);
+  return (cur / top - 1) * 100;
+}
+
 export function median(values: number[]): number | null {
   if (values.length === 0) return null;
   const v = [...values].sort((a, b) => a - b);

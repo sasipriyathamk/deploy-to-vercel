@@ -222,7 +222,7 @@ describe("Keel Intel capture", () => {
     await buy(W(1), ST, min(-30)); await buy(W(2), ST, min(-29));
     await cap();
     expect(await entry(ST)).toBeUndefined();
-    expect((await loadIntelPending(db)).find((p) => p.m === ST)!.why).toMatch(/no fresh MC/);
+    expect((await loadIntelPending(db)).find((p) => p.m === ST)!.why).toMatch(/MC \$50\.0K stale \d+m/);
     await setTok(ST, 90, 50_000, 1);
     await cap();
     expect(await entry(ST)).toBeDefined();

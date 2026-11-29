@@ -1100,7 +1100,7 @@ export async function ingestBanner(db: AppDb) {
       AND created_at >= now() - interval '30 minutes'`),
     db.execute(sql`SELECT
       count(*) FILTER (WHERE status = 'pending')::int AS pending,
-      count(*) FILTER (WHERE status = 'pending' AND run_after <= now())::int AS overdue
+      count(*) FILTER (WHERE status = 'pending' AND run_after <= now() - interval '20 minutes')::int AS overdue
     FROM pipeline_jobs WHERE type = 'parse_rpc'`),
     db.execute(sql`SELECT max(last_polled_at) AS at FROM wallets`),
     db.execute(sql`SELECT max(ingested_at) AS at FROM raw_events`),
