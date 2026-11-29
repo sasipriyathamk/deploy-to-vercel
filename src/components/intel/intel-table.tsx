@@ -98,7 +98,7 @@ export function IntelTable({ rows, now, onOpen }: { rows: IntelCard[]; now: numb
               <tr key={c.m} className={c.d ? "kt-dead" : ""} tabIndex={0} onClick={() => onOpen(c.m)}
                 onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(c.m); } }}>
                 <th scope="row" className="kt-first">
-                  <span className="kt-sym">{c.s}</span>
+                  <span className="kt-sym">{c.s}</span>{c.lo ? <span className="ki-chip ki-chip-log" title="Entry MC above $600K: logged only, not in stats, no alerts">log only</span> : null}
                   <a className="ki-ic ki-ic-gmgn kt-ic" href={gmgnUrl(c.m)} target="_blank" rel="noopener noreferrer" aria-label={`${c.s} on GMGN`} title="GMGN" onClick={(e) => e.stopPropagation()}>
                     <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M7 4v3M7 17v3M17 7v3M17 14v4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /><rect x="5" y="7" width="4" height="10" rx="1.2" fill="currentColor" /><rect x="15" y="10" width="4" height="4" rx="1.2" fill="currentColor" /></svg>
                   </a>

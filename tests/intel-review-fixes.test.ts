@@ -6,7 +6,7 @@ import { sincePeakMs, sortCards } from "@/components/intel/intel-table";
 import type { IntelCard, IntelSnapshot } from "@/lib/intel/types";
 
 const card = (o: Partial<IntelCard>): IntelCard => ({
-  m: "M", s: "S", n: null, img: null, at: 0, n0: 2, n1: 2, e: 10_000, c: 10_000, pk: null, pt: null, lq: 5_000, cf: 80, ob: null, d: false, ap: false, lk: false, lc: null, ta: null, so: "multi", ...o,
+  m: "M", s: "S", n: null, img: null, at: 0, n0: 2, n1: 2, e: 10_000, c: 10_000, pk: null, pt: null, lq: 5_000, cf: 80, ob: null, d: false, ap: false, lk: false, lc: null, ta: null, so: "multi", lo: false, ...o,
 });
 
 describe("pair MC fallback", () => {

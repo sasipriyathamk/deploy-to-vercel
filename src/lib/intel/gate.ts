@@ -19,6 +19,14 @@ export const INTEL_WATCH_MIN_CONF = 70;
 export const isWatchConf = (conf: number | null | undefined): boolean => conf != null && Number.isFinite(conf) && conf >= INTEL_WATCH_MIN_CONF && conf < INTEL_MIN_CONF;
 export const INTEL_MIN_MCAP_USD = CONF80_MIN_MCAP_USD;
 /**
+ * CRY-53: the MC band is $11K to $600K AT ENTRY. A token whose frozen entry MC is above this is still logged as an entry
+ * (visible, marked "log only") but is left out of every win rate, stat and P&L number, and never sends an ntfy entry or
+ * upgrade alert. Exactly $600K is inside the band. The cap looks at the entry MC only: a later move above it changes nothing.
+ * It is derived from the frozen entry MC, so it also covers existing entries without touching the insert-only table.
+ */
+export const INTEL_MAX_MCAP_USD = 600_000;
+export const isLogOnly = (entryMcap: number | null | undefined): boolean => entryMcap != null && Number.isFinite(entryMcap) && entryMcap > INTEL_MAX_MCAP_USD;
+/**
  * Tokens that reached x2 before this moment were alerted under the old rule (no conf / MC filter). They are never
  * re-alerted; their Keel Intel entry is reconstructed from stored history. Anything later is gated live.
  */

@@ -46,17 +46,32 @@ export type IntelStatBlock = {
   avgPeak: number | null;
   medPeak: number | null;
   hit2x: number;
+  /** share of scored tokens whose peak reached 2x the entry MC (Hit 2x / scored) */ rate2x: number | null;
+  /** entries whose entry numbers are reconstructed from the nearest stored sample */ approx: number;
+  /** entries whose current MC was last observed more than STALE_MS ago (and are not dead) */ stale: number;
 };
 
-/** A token is a win when its current MC is above its entry MC. Dead or unpriced tokens are losses. */
-export function statBlock(cards: IntelCard[]): IntelStatBlock {
+/** A current MC older than this is flagged stale. The token still counts, at its last known MC. */
+export const STALE_MS = 60 * 60_000;
+
+/**
+ * WIN RATE = tokens whose current MC is above their entry MC / tokens that have an entry MC and a gain figure.
+ * Dead or unpriced tokens are losses (-100%). Hit 2x = the peak MC since entry reached 2x the entry MC.
+ * Entries above the $600K cap (card.lo) are log only: they are in no count at all, whatever block they are passed to.
+ */
+export function statBlock(all: IntelCard[], nowMs: number = Date.now()): IntelStatBlock {
+  const cards = all.filter((c) => !c.lo);
   const gains: number[] = [];
   const peaks: number[] = [];
   let wins = 0;
   let hit2x = 0;
   let dead = 0;
+  let approx = 0;
+  let stale = 0;
   for (const c of cards) {
     if (c.d) dead += 1;
+    if (c.ap) approx += 1;
+    if (!c.d && c.ob != null && nowMs - c.ob > STALE_MS) stale += 1;
     const g = gainPct(c.e, c.c, c.d);
     const p = peakGainPct(c.e, c.pk, c.c);
     if (g == null || p == null) continue;
@@ -77,10 +92,13 @@ export function statBlock(cards: IntelCard[]): IntelStatBlock {
     avgPeak: mean(peaks),
     medPeak: median(peaks),
     hit2x,
+    rate2x: scored ? (hit2x / scored) * 100 : null,
+    approx,
+    stale,
   };
 }
 
-export type IntelStats = { all: IntelStatBlock; h24: IntelStatBlock; today: IntelStatBlock };
+export type IntelStats = { all: IntelStatBlock; h24: IntelStatBlock; today: IntelStatBlock; /** entries above the $600K cap: logged, not counted */ logOnly: number };
 
 /** IST has no DST: midnight is a fixed +05:30 offset. */
 export function istMidnightMs(nowMs: number): number {
@@ -92,9 +110,10 @@ export function intelStats(cards: IntelCard[], nowMs: number): IntelStats {
   const day = nowMs - 24 * 3_600_000;
   const midnight = istMidnightMs(nowMs);
   return {
-    all: statBlock(cards),
-    h24: statBlock(cards.filter((c) => c.at >= day)),
-    today: statBlock(cards.filter((c) => c.at >= midnight)),
+    all: statBlock(cards, nowMs),
+    h24: statBlock(cards.filter((c) => c.at >= day), nowMs),
+    today: statBlock(cards.filter((c) => c.at >= midnight), nowMs),
+    logOnly: cards.filter((c) => c.lo).length,
   };
 }
 

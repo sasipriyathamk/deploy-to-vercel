@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
 import { asBoolean, asDate, asJson, asNumber, asRows } from "@/lib/db/rows";
-import { evaluateGate, isWatchConf } from "./gate";
+import { evaluateGate, isLogOnly, isWatchConf } from "./gate";
 import { isDead } from "./stats";
 import type { IntelCard, IntelDetail, IntelEventRow, IntelLiveRow, IntelPending, IntelQuality, IntelSnapshot, IntelWalletBuy } from "./types";
 
@@ -56,6 +56,7 @@ export function cardFromRow(r: Record<string, unknown>): IntelCard {
     lc: asNumber(r.live_conf),
     ta: ms(r.pair_created_at),
     so: r.entry_source === "lock" ? "lock" : "multi",
+    lo: isLogOnly(entry),
   };
 }
 

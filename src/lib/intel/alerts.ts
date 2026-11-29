@@ -13,6 +13,7 @@ import type { AppDb } from "@/lib/db/index";
 import { asNumber, asRows } from "@/lib/db/rows";
 import { exceedsMaxMcap } from "@/lib/market-bands";
 import { NTFY_MAX_ATTEMPTS, factsFromRow, ntfyEnabled, publishNtfy, type NtfyFacts } from "@/lib/alerts/ntfy";
+import { INTEL_MAX_MCAP_USD, isLogOnly } from "./gate";
 import { INTEL_TIERS, TIER_LABEL, TIER_RULE, tierOf, type IntelTier } from "./tier";
 
 type AlertRow = { mint: string; tier: number; status: string; attempts: number; fresh: boolean };
@@ -88,11 +89,20 @@ export async function flushIntelAlerts(db: AppDb, options?: { fetcher?: typeof f
       ORDER BY e.entry_at
       LIMIT 60`));
     for (const row of due) {
-      if (attempts >= limit) break;
-      attempts += 1;
       const mint = String(row.mint);
       const source = row.entry_source === "lock" ? "lock" : "multi";
       const wallets = Math.max(asNumber(row.wallet_count) ?? 0, source === "multi" ? asNumber(row.entry_count) ?? 0 : 0);
+      // CRY-53: entry MC above $600K is log only. Settle the entry row as covered (never sent, never retried) and move on.
+      if (isLogOnly(asNumber(row.entry_mcap_usd))) {
+        if (await leaseIntelAlert(db, mint, 0, "entry", wallets, source).catch(() => false)) {
+          await db.execute(sql`UPDATE intel_alerts SET status = 'covered', last_error = 'log_only_above_600k' WHERE mint = ${mint} AND tier = 0`);
+          await coverTiers(db, mint, INTEL_TIERS, wallets, source, "log_only_above_600k");
+          out.skipped += 1;
+        }
+        continue;
+      }
+      if (attempts >= limit) break;
+      attempts += 1;
       const base = factsFromRow(row);
       const facts: NtfyFacts = source === "lock"
         ? { ...base, confidence: asNumber(row.entry_conf) ?? base.confidence, keelIntel: wallets, lockConf: asNumber(row.entry_conf) ?? base.confidence }
@@ -132,6 +142,7 @@ export async function flushIntelAlerts(db: AppDb, options?: { fetcher?: typeof f
       JOIN tokens t ON t.mint = e.mint
       ${WF_JOIN}
       WHERE e.excluded_at IS NULL
+        AND NOT COALESCE(e.entry_mcap_usd > ${INTEL_MAX_MCAP_USD}, false)
         AND (EXISTS (SELECT 1 FROM intel_alerts a WHERE a.mint = e.mint AND a.tier = 0 AND a.status = 'sent') OR ${LEGACY_N} > 0)
       ORDER BY m.updated_at DESC
       LIMIT 80`));

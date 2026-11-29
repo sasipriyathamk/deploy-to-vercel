@@ -106,6 +106,7 @@ function Card({ c, now, onOpen }: { c: IntelCard; now: number; onOpen: (m: strin
           <span className={`ki-chip ki-chip-src ${c.so}`} title={c.so === "lock" ? "Entered on a high-conf Conf80 lock" : "Entered on 2+ tracked wallet buys"}>via {SOURCE_LABEL[c.so]}</span>
           {c.lk ? <span className="ki-chip ki-chip-lock">Lock</span> : null}
           {c.d ? <span className="ki-chip ki-chip-dead">Dead</span> : null}
+          {c.lo ? <span className="ki-chip ki-chip-log" title="Entry MC above $600K: logged only, not in stats, no alerts">Above $600K · log only</span> : null}
           {c.ap ? <span className="ki-chip ki-chip-ap" title="Entry numbers reconstructed from the nearest stored sample">≈ approx</span> : null}
         </span>
         <Links mint={c.m} />
@@ -129,8 +130,10 @@ function StatsTable({ s }: { s: { all: IntelStatBlock; h24: IntelStatBlock; toda
         {row("Median gain", (b) => ({ v: pct(b.medGain), t: b.medGain }))}
         {row("Avg peak", (b) => ({ v: pct(b.avgPeak), t: b.avgPeak }))}
         {row("Median peak", (b) => ({ v: pct(b.medPeak), t: b.medPeak }))}
-        {row("Hit 2×", (b) => ({ v: `${b.hit2x}` }))}
+        {row("Hit 2×", (b) => ({ v: `${b.hit2x}${b.rate2x == null ? "" : ` · ${plainPct(b.rate2x)}`}` }))}
         {row("Dead", (b) => ({ v: `${b.dead}` }))}
+        {row("Approx entry", (b) => ({ v: `${b.approx}` }))}
+        {row("Stale price", (b) => ({ v: `${b.stale}` }))}
       </tbody>
     </table>
   );
@@ -283,11 +286,12 @@ export function IntelApp({ cards, pending = [], now: serverNow, open }: { cards:
 
   const stats = useMemo(() => intelStats(merged, now), [merged, now]);
   const shown = useMemo(() => {
-    const list = merged.filter((c) => c.n1 >= min);
+    const list = merged.filter((c) => c.n1 >= min && !c.lo);
     const key = (c: IntelCard) => sort === "gain" ? gainPct(c.e, c.c, c.d) : sort === "peak" ? peakGainPct(c.e, c.pk, c.c) : c.at;
     return [...list].sort((a, b) => (key(b) ?? -Infinity) - (key(a) ?? -Infinity));
   }, [merged, sort, min]);
 
+  const logOnly = useMemo(() => merged.filter((c) => c.lo && c.n1 >= min).sort((a, b) => b.at - a.at), [merged, min]);
   const openSheet = useCallback((m: string) => { setSel(m); history.replaceState(null, "", `/intel?m=${m}`); }, []);
   const closeSheet = useCallback(() => { setSel(null); history.replaceState(null, "", "/intel"); }, []);
   useEffect(() => {
@@ -316,7 +320,7 @@ export function IntelApp({ cards, pending = [], now: serverNow, open }: { cards:
             <div className="ki-hero-main">
               <label>Win rate</label>
               <b className={a.winRate == null ? "" : a.winRate >= 50 ? " up" : " dn"}>{a.winRate == null ? "—" : plainPct(a.winRate)}</b>
-              <small>{a.wins} of {a.scored} above entry · dead counts as a loss</small>
+              <small>{a.wins} of {a.scored} above entry · dead counts as a loss{stats.logOnly > 0 ? ` · ${stats.logOnly} above $600K logged, not counted` : ""}</small>
               <div className="ki-bar" aria-hidden="true"><i style={{ width: `${a.winRate ?? 0}%` }} /></div>
             </div>
             <div><label>Tokens</label><b>{a.total}</b></div>
@@ -349,10 +353,17 @@ export function IntelApp({ cards, pending = [], now: serverNow, open }: { cards:
         <div className="ki-live"><i className={failed ? "bad" : ""} />{failed ? "Live update failed, retrying" : `Live · updated ${secs}s ago`} · IST</div>
 
         {shown.length === 0 ? (
-          <p className="ki-empty">{merged.length === 0 ? "No Keel Intel yet. A token appears here when 2+ tracked wallets really bought it, Keel conf is 77+ and its fresh MC is $11K+." : `No token with ${min}+ wallets yet.`}</p>
+          <p className="ki-empty">{merged.length === 0 ? "No Keel Intel yet. A token appears here when 2+ tracked wallets really bought it, Keel conf is 77+ and its fresh MC is $11K to $600K." : `No token with ${min}+ wallets yet.`}</p>
         ) : (
           view === "table" ? <IntelTable rows={shown} now={now} onOpen={openSheet} /> : <div className="ki-list">{shown.map((c) => <Card key={c.m} c={c} now={now} onOpen={openSheet} />)}</div>
         )}
+        {logOnly.length > 0 ? (
+          <details className="ki-pend ki-logonly">
+            <summary>Above $600K, log only <b>{logOnly.length}</b></summary>
+            <p>Entry MC above $600K. Logged for tracking only: left out of the win rate, stats and P&amp;L, and no alerts are sent.</p>
+            {view === "table" ? <IntelTable rows={logOnly} now={now} onOpen={openSheet} /> : <div className="ki-list">{logOnly.map((c) => <Card key={c.m} c={c} now={now} onOpen={openSheet} />)}</div>}
+          </details>
+        ) : null}
         {pending.length > 0 ? (
           <details className="ki-pend" open={watch.length > 0}>
             <summary>Watch &amp; pending <b>{pending.length}</b></summary>
