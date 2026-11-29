@@ -96,6 +96,7 @@ import { scoreLifeContext, loadScoreContexts } from "@/lib/lifecycle/sync";
 import { scoreToken, type ScoreBreakdown } from "@/lib/logic/score";
 import { missingMetadata } from "@/lib/logic/metadata";
 import { mergeVenue, venueFromPrograms } from "@/lib/logic/venue";
+import { MAIN_WALLET } from "@/lib/curve/watch";
 import {
   emptySnapshot,
   findExternalTrade,
@@ -275,6 +276,7 @@ function marketPatch(
     decimals: token.decimals,
     venue: venue.venue,
     graduated: venue.graduated,
+    dexId: snap.dexId && snap.dexId !== "geckoterminal" ? snap.dexId : undefined,
     pairCount: snap.pairCount || token.pairCount,
     lastBuyersEstimate: snap.buysM5 ?? token.lastBuyersEstimate,
     lastCheckedAt: now,
@@ -1105,6 +1107,8 @@ export async function runCron(db: AppDb, route: CronRoute) {
     }
     // Prices first, before queue work can eat the budget: Conf80-ready tokens every run, the whole watch list on gains.
     const prices = await refreshPricesFirst(db, route, started);
+    // The main wallet is also polled on gains and recheck (one signature call, cursor-deduped), so its buys land every few minutes, not every 10.
+    const mainPoll = route === "recheck" || route === "gains" ? await pollMainWallet(db) : null;
     if (route === "recheck") {
       const queue = await runRecheck(db, started);
       queue.heldLease = true;
@@ -1119,7 +1123,7 @@ export async function runCron(db: AppDb, route: CronRoute) {
       }
       const ntfy = await flushNtfyAlerts(db);
       const aplus = await runAPlusStep(db);
-      return { route, heldLease: true, polled: null, prices, multi, queue, conf80, lifecycle, ntfy, aplus };
+      return { route, heldLease: true, polled: null, mainPoll, prices, multi, queue, conf80, lifecycle, ntfy, aplus };
     }
     // Poll is capped at 20s so a backfill can't starve the steps below.
     const polled = route === "poll" ? await pollWallets(db, WALLET_POLL_LIMIT, { deadline: started + POLL_WALLET_BUDGET_MS }) : null;
@@ -1144,10 +1148,20 @@ export async function runCron(db: AppDb, route: CronRoute) {
     }
     const ntfy = await flushNtfyAlerts(db);
     const aplus = await runAPlusStep(db);
-    return { route, heldLease: true, prices, multi, polled, queue, gmgn, conf80, lifecycle, ntfy, aplus };
+    return { route, heldLease: true, prices, multi, polled, mainPoll, queue, gmgn, conf80, lifecycle, ntfy, aplus };
   } finally {
     await releaseDrainLease(db, holder);
     await markPipelineRun(db, route, "finish");
+  }
+}
+
+async function pollMainWallet(db: AppDb): Promise<{ signatures: number; queued: number } | null> {
+  try {
+    const r = await pollWallets(db, 1, { deadline: Date.now() + 8_000, only: [MAIN_WALLET] });
+    return { signatures: r.signatures, queued: r.queued };
+  } catch (error) {
+    console.warn(`[keel] main wallet poll failed ${error instanceof Error ? error.message.slice(0, 120) : "error"}`);
+    return null;
   }
 }
 
@@ -1520,12 +1534,12 @@ async function storePolledSignatures(
 export async function pollWallets(
   db: AppDb,
   walletLimit = WALLET_POLL_LIMIT,
-  options?: { deadline?: number; concurrency?: number },
+  options?: { deadline?: number; concurrency?: number; only?: string[] },
 ): Promise<{ wallets: number; signatures: number; queued: number; throttled: number; skipped: number; blocked: boolean }> {
   const deadline = options?.deadline ?? Date.now() + POLL_WALLET_BUDGET_MS;
   const concurrency = Math.max(1, options?.concurrency ?? WALLET_POLL_CONCURRENCY);
   await dropStaleParseRpc(db, STALE_PARSE_RPC_MINUTES);
-  const rows = await enabledWallets(db, walletLimit);
+  const rows = await enabledWallets(db, walletLimit, options?.only);
   let signatures = 0;
   let queued = 0;
   let throttled = 0;

@@ -281,7 +281,7 @@ export function IntelApp({ cards, pending = [], now: serverNow, open }: { cards:
             <h1>Keel Intel</h1>
             <p>Tokens bought by 2+ tracked wallets. Entry is frozen at alert.</p>
           </div>
-          <nav className="ki-nav" aria-label="Main"><Link href="/">Tokens</Link><a href="/locks">Locks</a><a href="/wallets">Wallets</a></nav>
+          <nav className="ki-nav" aria-label="Main"><Link href="/">Tokens</Link><a href="/locks">Locks</a><a href="/wallets">Wallets</a><Link href="/intel/curve">Curve Watch</Link></nav>
         </header>
 
         <section className="ki-stats" aria-label="Stats">

@@ -249,6 +249,7 @@ export type TokenPatch = Partial<{
   revivedAt: Date | null;
   sniperStillHolding: boolean | null;
   venue: string | null;
+  dexId: string | null;
   graduated: boolean;
   t5VolM5: number | null;
   weakSince: Date | null;
@@ -604,10 +605,11 @@ export async function sweepStaleJobs(db: AppDb): Promise<void> {
     WHERE status = 'running' AND locked_at < now() - interval '2 minutes'`);
 }
 
-export async function enabledWallets(db: AppDb, limit: number) {
+export async function enabledWallets(db: AppDb, limit: number, only?: string[]) {
+  const filter = only && only.length ? sql`AND address IN (${sql.join(only.map((a) => sql`${a}`), sql`, `)})` : sql``;
   const result = await db.execute(sql`SELECT address, label, last_signature, resume_before
     FROM wallets
-    WHERE enabled = true
+    WHERE enabled = true ${filter}
     ORDER BY last_polled_at ASC NULLS FIRST
     LIMIT ${limit}`);
   return asRows<{ address: string; label: string; last_signature: string | null; resume_before: string | null }>(result);

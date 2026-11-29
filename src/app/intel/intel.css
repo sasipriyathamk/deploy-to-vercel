@@ -158,3 +158,25 @@ html.ki-lock { overflow: hidden; }
 
 .ki-pend-h { margin: 12px 0 0; font-size: 0.8rem; color: var(--tx); display: flex; align-items: center; gap: 8px; }
 .ki-pend-h b { color: var(--amb); background: rgba(255,190,70,0.12); border-radius: 999px; padding: 1px 9px; font-size: 0.74rem; }
+
+/* Curve Watch (/intel/curve) */
+.ki-nav { flex-wrap: wrap; }
+.kc-sec { margin: 0 0 22px; }
+.kc-sec h2 { margin: 0 0 4px; font-size: 1.05rem; display: flex; align-items: center; gap: 8px; }
+.kc-sec h2 b { font-size: 0.76rem; color: var(--ac2); background: rgba(94,234,212,0.1); border-radius: 999px; padding: 1px 10px; }
+.kc-sec > p { margin: 0 0 10px; color: var(--mut); font-size: 0.78rem; }
+.kc-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.kc-row { background: linear-gradient(180deg, var(--s1), #0b0f15); border: 1px solid var(--line); border-radius: 16px; padding: 12px 14px; min-width: 0; }
+.kc-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.kc-sym { font-weight: 750; font-size: 1rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kc-sym em { font-style: normal; font-weight: 500; color: var(--mut); font-size: 0.78rem; margin-left: 8px; }
+.kc-conf { font-size: 1.15rem; min-width: 42px; text-align: center; padding: 4px 10px; border-radius: 10px; border: 1px solid currentColor; }
+.kc-conf.c-hi { color: #4ade80; } .kc-conf.c-good { color: #5eead4; } .kc-conf.c-ok { color: var(--amb); } .kc-conf.c-lo { color: var(--dn); } .kc-conf.c-na { color: var(--dim); }
+.kc-tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.kc-tag { font-size: 0.7rem; font-weight: 650; padding: 3px 9px; border-radius: 999px; background: #1a212c; color: var(--mut); }
+.kc-tag.m { background: rgba(139,123,255,0.16); color: #b4a9ff; } .kc-tag.w { background: rgba(94,234,212,0.14); color: #5eead4; } .kc-tag.l { background: rgba(251,191,36,0.14); color: var(--amb); }
+.kc-tag.s.on { color: var(--up); } .kc-tag.s.mig { color: var(--dim); }
+.kc-meta { display: flex; align-items: flex-end; gap: 16px; font-weight: 650; font-size: 0.86rem; }
+.kc-meta label { margin-bottom: 2px; }
+.kc-go { margin-left: auto; text-decoration: none; font-size: 0.78rem; color: var(--ac2); border: 1px solid var(--line); padding: 8px 12px; border-radius: 10px; min-height: 36px; display: inline-flex; align-items: center; }
+@media (min-width: 720px) { .kc-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
