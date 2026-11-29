@@ -23,8 +23,10 @@ export type CurveState = "meteora_dbc" | "pump_curve" | "launchlab" | "migrated"
 /** Current market state from the exchange id DexScreener reports. */
 export function curveStateOf(dexId: string | null | undefined, gmgnExchange?: string | null, graduated?: boolean | null): CurveState {
   const d = (dexId ?? "").toLowerCase();
+  const gx = (gmgnExchange ?? "").toLowerCase();
   if (d) {
-    if (d.includes("dbc")) return "meteora_dbc";
+    // A migrated token keeps its (empty) DBC pair on DexScreener: GMGN naming another pool means it has migrated.
+    if (d.includes("dbc")) return gx && gx !== "meteora_virtual_curve" ? "migrated" : "meteora_dbc";
     if (d === "pumpfun" || d === "pump.fun") return "pump_curve";
     if (d.includes("launchlab") || d.includes("raydium_launch")) return "launchlab";
     return "migrated";
@@ -54,7 +56,8 @@ export async function loadCurveWatch(db: AppDb): Promise<CurveRow[]> {
     SELECT t.mint, t.symbol, t.name, t.image_url, t.confidence, t.last_mcap_usd, t.last_liq_usd, t.dex_id, t.graduated, t.first_seen_at,
       t.gmgn->>'exchange' AS gx, (c.mint IS NOT NULL) AS locked
     FROM tokens t LEFT JOIN conf80_locks c ON c.mint = t.mint
-    WHERE (lower(coalesce(t.dex_id, '')) LIKE '%dbc%' OR (t.dex_id IS NULL AND t.gmgn->>'exchange' = 'meteora_virtual_curve'))
+    WHERE ((lower(coalesce(t.dex_id, '')) LIKE '%dbc%' AND coalesce(t.gmgn->>'exchange', 'meteora_virtual_curve') = 'meteora_virtual_curve')
+        OR (t.dex_id IS NULL AND t.gmgn->>'exchange' = 'meteora_virtual_curve'))
       AND (t.confidence >= ${CURVE_MIN_CONF} OR c.mint IS NOT NULL)`));
   const b = asRows<Record<string, unknown>>(await db.execute(sql`
     SELECT e.mint, min(COALESCE(e.block_time, e.ingested_at)) AS first_at, max(COALESCE(e.block_time, e.ingested_at)) AS last_at,

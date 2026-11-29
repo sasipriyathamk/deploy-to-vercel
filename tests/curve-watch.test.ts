@@ -17,6 +17,8 @@ describe("curveStateOf", () => {
   it("reads the exchange id: dbc and pumpfun are curves, anything else is migrated", () => {
     expect(curveStateOf("meteoradbc")).toBe("meteora_dbc");
     expect(curveStateOf("meteora")).toBe("migrated");
+    expect(curveStateOf("meteoradbc", "meteora_damm_v2")).toBe("migrated");   // DBC pair left behind after migration
+    expect(curveStateOf("meteoradbc", "meteora_virtual_curve")).toBe("meteora_dbc");
     expect(curveStateOf("pumpfun")).toBe("pump_curve");
     expect(curveStateOf("pumpswap")).toBe("migrated");
     expect(curveStateOf("raydium")).toBe("migrated");
@@ -73,7 +75,7 @@ describe("Curve Watch", () => {
     await tok(A2, "DBC70", 70, "meteoradbc");                       // conf too low, no lock
     await tok(A3, "DBCLK", 60, "meteoradbc");                       // locked
     await db.execute(sql`INSERT INTO conf80_locks (mint, symbol, locked_at, entry_confidence, entry_mcap_usd) VALUES (${A3}, 'DBCLK', now(), 80, 20000)`);
-    await tok(A4, "MIGR", 90, "meteora", 50_000, { launchpad: "meteora_virtual_curve", exchange: "meteora_damm_v2" }); // DBC-born but migrated
+    await tok(A4, "MIGR", 90, "meteoradbc", 50_000, { launchpad: "meteora_virtual_curve", exchange: "meteora_damm_v2" }); // DBC-born but migrated
     await tok(A5, "GMGNC", 78, null, 20_000, { launchpad: "meteora_virtual_curve", exchange: "meteora_virtual_curve" }); // no dex id yet: GMGN says on curve
     await tok(A6, "PUMPC", 90, "pumpfun");                          // pump curve is not Meteora
     const rows = await loadCurveWatch(db);
