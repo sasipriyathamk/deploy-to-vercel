@@ -20,7 +20,7 @@ function currentOf(r: Record<string, unknown>): { c: number | null; lq: number |
 const BOARD_SQL = sql`
   SELECT m.mint, m.wallet_count, e.entry_at, e.entry_count, e.entry_mcap_usd, e.approx,
     (e.snapshot->>'conf')::float8 AS conf,
-    t.symbol, t.name, t.image_url, t.last_mcap_usd AS tok_mcap, t.last_liq_usd AS tok_liq, t.price_at AS tok_at,
+    t.symbol, t.name, t.image_url, t.confidence AS live_conf, t.pair_created_at, t.last_mcap_usd AS tok_mcap, t.last_liq_usd AS tok_liq, t.price_at AS tok_at,
     l.mcap_usd AS live_mcap, l.liq_usd AS live_liq, l.price_at AS live_at, l.peak_mcap_usd, l.peak_at,
     (c.mint IS NOT NULL) AS locked
   FROM multi_intel m
@@ -53,6 +53,8 @@ export function cardFromRow(r: Record<string, unknown>): IntelCard {
     d: isDead(cur.c, cur.lq),
     ap: asBoolean(r.approx) ?? false,
     lk: asBoolean(r.locked) ?? false,
+    lc: asNumber(r.live_conf),
+    ta: ms(r.pair_created_at),
   };
 }
 
@@ -63,7 +65,7 @@ export async function loadIntelCards(db: AppDb): Promise<IntelCard[]> {
 
 /** Live-only fields for the poll. No names or images: the client already has them. */
 export function liveFromCards(cards: IntelCard[]): IntelLiveRow[] {
-  return cards.map((c) => ({ m: c.m, c: c.c, pk: c.pk, pt: c.pt, lq: c.lq, ob: c.ob, n1: c.n1, d: c.d }));
+  return cards.map((c) => ({ m: c.m, lc: c.lc, c: c.c, pk: c.pk, pt: c.pt, lq: c.lq, ob: c.ob, n1: c.n1, d: c.d }));
 }
 
 export async function loadIntelDetail(db: AppDb, mint: string): Promise<IntelDetail | null> {

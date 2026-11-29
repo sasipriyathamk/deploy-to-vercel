@@ -17,7 +17,7 @@ import { ago, istStamp, mc, pct } from "@/lib/intel/format";
 import type { IntelCard } from "@/lib/intel/types";
 
 const card = (o: Partial<IntelCard>): IntelCard => ({
-  m: "M", s: "S", n: null, img: null, at: 0, n0: 2, n1: 2, e: 10_000, c: 10_000, pk: null, pt: null, lq: 5_000, cf: 80, ob: null, d: false, ap: false, lk: false, ...o,
+  m: "M", s: "S", n: null, img: null, at: 0, n0: 2, n1: 2, e: 10_000, c: 10_000, pk: null, pt: null, lq: 5_000, cf: 80, ob: null, d: false, ap: false, lk: false, lc: null, ta: null, ...o,
 });
 
 describe("Keel Intel stats", () => {
@@ -377,7 +377,7 @@ describe("Keel Intel capture", () => {
     expect(gainPct(d.e, d.c, d.d)).toBe(-100);
     const lv = liveFromCards(cards).find((r) => r.m === D)!;
     expect(lv).toMatchObject({ d: true });
-    expect(Object.keys(lv).sort()).toEqual(["c", "d", "lq", "m", "n1", "ob", "pk", "pt"]);
+    expect(Object.keys(lv).sort()).toEqual(["c", "d", "lc", "lq", "m", "n1", "ob", "pk", "pt"]);
   });
 
   it("detail: frozen vs live conf, wallets with first real buy + tx, timeline, lock status", async () => {
@@ -537,5 +537,24 @@ describe("migration 0032 cleanup", () => {
     const normal = "Y".repeat(40) + "pump";
     await db.execute(sql`INSERT INTO tokens (mint, symbol, status, score, archive_reason, archived_at) VALUES (${normal}, 'YYY', 'archived', 50, 'stale', now())`);
     expect(await reviveCandidates(db, 50)).toContain(normal);
+  });
+});
+
+describe("Keel Intel table sort", () => {
+  it("sorts asc/desc, nulls always last, token by name, gain with dead as -100", async () => {
+    const { sortCards } = await import("@/components/intel/intel-table");
+    const rows = [
+      card({ m: "a", s: "Bee", e: 10_000, c: 20_000, cf: 80, lc: null, at: 3 }),
+      card({ m: "b", s: "Ant", e: 10_000, c: 5_000, cf: 90, lc: 70, at: 1 }),
+      card({ m: "c", s: "Cat", e: 10_000, c: null, d: true, cf: null, lc: 85, at: 2 }),
+    ];
+    const ids = (k: Parameters<typeof sortCards>[1], d: "asc" | "desc") => sortCards(rows, k, d, 100).map((r) => r.m).join("");
+    expect(ids("g", "desc")).toBe("abc");
+    expect(ids("g", "asc")).toBe("cba");
+    expect(ids("cf", "desc")).toBe("bac");
+    expect(ids("cf", "asc")).toBe("abc");        // null conf stays last
+    expect(ids("lc", "desc")).toBe("cba");
+    expect(ids("sym", "asc")).toBe("bac");
+    expect(ids("at", "desc")).toBe("acb");
   });
 });

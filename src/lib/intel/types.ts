@@ -19,9 +19,11 @@ export type IntelCard = {
   /** dead: no price, or the pool is drained */ d: boolean;
   /** entry numbers reconstructed from the nearest stored sample */ ap: boolean;
   /** has a Conf80 lock */ lk: boolean;
+  /** live Keel conf now (the frozen entry conf stays in cf) */ lc: number | null;
+  /** token age start: pair created, epoch ms */ ta: number | null;
 };
 
-export type IntelLiveRow = { m: string; c: number | null; pk: number | null; pt: number | null; lq: number | null; ob: number | null; n1: number; d: boolean };
+export type IntelLiveRow = { m: string; lc?: number | null; c: number | null; pk: number | null; pt: number | null; lq: number | null; ob: number | null; n1: number; d: boolean };
 export type IntelLiveResponse = { now: number; rows: IntelLiveRow[] };
 
 export type IntelWalletBuy = { address: string; label: string; at: string | null; sol: number | null; sig: string | null };

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ago, dexUrl, gmgnUrl, istStamp, istTime, mc, pct, plainPct, solscanTokenUrl, solscanTxUrl } from "@/lib/intel/format";
 import { gainPct, intelStats, peakGainPct, type IntelStatBlock } from "@/lib/intel/stats";
+import { IntelTable } from "@/components/intel/intel-table";
 import type { IntelCard, IntelDetail, IntelLiveResponse, IntelPending } from "@/lib/intel/types";
 
 type Sort = "new" | "gain" | "peak";
@@ -220,6 +221,7 @@ export function IntelApp({ cards, pending = [], now: serverNow, open }: { cards:
   const [failed, setFailed] = useState(false);
   const [sort, setSort] = useState<Sort>("new");
   const [min, setMin] = useState(2);
+  const [view, setView] = useState<"cards" | "table">("cards");
   const [sel, setSel] = useState<string | null>(open);
   const busy = useRef(false);
 
@@ -251,7 +253,7 @@ export function IntelApp({ cards, pending = [], now: serverNow, open }: { cards:
   const merged = useMemo<IntelCard[]>(() => cards.map((c) => {
     const l = live.get(c.m);
     // Live fields only. Entry, score, flags never move.
-    return l ? { ...c, c: l.c, pk: Math.max(c.pk ?? 0, l.pk ?? 0) || null, pt: l.pt ?? c.pt, lq: l.lq, ob: l.ob, n1: l.n1, d: l.d } : c;
+    return l ? { ...c, lc: l.lc !== undefined ? l.lc : c.lc, c: l.c, pk: Math.max(c.pk ?? 0, l.pk ?? 0) || null, pt: l.pt ?? c.pt, lq: l.lq, ob: l.ob, n1: l.n1, d: l.d } : c;
   }), [cards, live]);
 
   const stats = useMemo(() => intelStats(merged, now), [merged, now]);
@@ -301,11 +303,18 @@ export function IntelApp({ cards, pending = [], now: serverNow, open }: { cards:
         </section>
 
         <div className="ki-controls">
-          <div className="ki-seg" role="group" aria-label="Sort">
-            {(["new", "gain", "peak"] as const).map((k) => (
-              <button key={k} className={sort === k ? "on" : ""} aria-pressed={sort === k} onClick={() => setSort(k)}>{k === "new" ? "Newest" : k === "gain" ? "Gain" : "Peak"}</button>
+          <div className="ki-seg" role="group" aria-label="View">
+            {(["cards", "table"] as const).map((k) => (
+              <button key={k} className={view === k ? "on" : ""} aria-pressed={view === k} onClick={() => setView(k)}>{k === "cards" ? "Cards" : "Table"}</button>
             ))}
           </div>
+          {view === "cards" ? (
+            <div className="ki-seg" role="group" aria-label="Sort">
+              {(["new", "gain", "peak"] as const).map((k) => (
+                <button key={k} className={sort === k ? "on" : ""} aria-pressed={sort === k} onClick={() => setSort(k)}>{k === "new" ? "Newest" : k === "gain" ? "Gain" : "Peak"}</button>
+              ))}
+            </div>
+          ) : null}
           <div className="ki-seg" role="group" aria-label="Minimum wallets">
             {[2, 3, 4].map((k) => (
               <button key={k} className={min === k ? "on" : ""} aria-pressed={min === k} onClick={() => setMin(k)}>{k}+</button>
@@ -317,7 +326,7 @@ export function IntelApp({ cards, pending = [], now: serverNow, open }: { cards:
         {shown.length === 0 ? (
           <p className="ki-empty">{merged.length === 0 ? "No Keel Intel yet. A token appears here when 2+ tracked wallets really bought it, Keel conf is 77+ and its fresh MC is $11K+." : `No token with ${min}+ wallets yet.`}</p>
         ) : (
-          <div className="ki-list">{shown.map((c) => <Card key={c.m} c={c} now={now} onOpen={openSheet} />)}</div>
+          view === "table" ? <IntelTable rows={shown} now={now} onOpen={openSheet} /> : <div className="ki-list">{shown.map((c) => <Card key={c.m} c={c} now={now} onOpen={openSheet} />)}</div>
         )}
         {pending.length > 0 ? (
           <details className="ki-pend" open={watch.length > 0}>

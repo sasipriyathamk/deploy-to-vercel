@@ -180,3 +180,27 @@ html.ki-lock { overflow: hidden; }
 .kc-meta label { margin-bottom: 2px; }
 .kc-go { margin-left: auto; text-decoration: none; font-size: 0.78rem; color: var(--ac2); border: 1px solid var(--line); padding: 8px 12px; border-radius: 10px; min-height: 36px; display: inline-flex; align-items: center; }
 @media (min-width: 720px) { .kc-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Table view */
+.kt-scroll { overflow: auto; max-height: 72dvh; border: 1px solid var(--line); border-radius: 18px; background: linear-gradient(180deg, var(--s1), #0b0f15); -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+.kt { border-collapse: separate; border-spacing: 0; width: max-content; min-width: 100%; font-size: 0.82rem; }
+.kt th, .kt td { padding: 11px 12px; white-space: nowrap; text-align: left; border-bottom: 1px solid var(--line); background: transparent; }
+.kt .kt-num { text-align: right; }
+.kt thead th { position: sticky; top: 0; z-index: 2; background: #10151d; padding: 0; font-weight: 600; }
+.kt thead th button { appearance: none; border: 0; background: transparent; color: var(--mut); font: inherit; font-size: 0.66rem; letter-spacing: 0.08em; text-transform: uppercase; font-weight: 700; padding: 12px; width: 100%; min-height: 42px; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; justify-content: inherit; white-space: nowrap; }
+.kt thead th.kt-num button { justify-content: flex-end; }
+.kt thead th button i { font-style: normal; font-size: 0.6rem; color: var(--dim); }
+.kt thead th button i.on { color: var(--ac2); }
+.kt .kt-first { position: sticky; left: 0; z-index: 1; background: #0d1219; box-shadow: 1px 0 0 var(--line); }
+.kt thead th.kt-first { z-index: 3; background: #10151d; }
+.kt tbody tr { cursor: pointer; }
+.kt tbody tr:hover td, .kt tbody tr:focus-visible td { background: rgba(139,123,255,0.07); }
+.kt tbody tr:hover .kt-first, .kt tbody tr:focus-visible .kt-first { background: #151a2b; }
+.kt tbody tr:focus-visible { outline: none; }
+.kt-first { display: table-cell; font-weight: 750; }
+.kt-sym { margin-right: 8px; display: inline-block; max-width: 110px; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+.kt-ic { display: inline-flex !important; vertical-align: middle; width: 28px; height: 28px; }
+.kt-dead { opacity: 0.7; }
+.kt-mut { color: var(--dim); }
+.kt small { color: var(--mut); }
+.ki-root .kt .up { color: var(--up); } .ki-root .kt .dn { color: var(--dn); }
