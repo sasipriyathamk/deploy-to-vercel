@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { getDb } from "@/lib/db/index";
-import { loadCurveWatch, curveLabel, MAIN_WALLET, type CurveRow } from "@/lib/curve/watch";
+import { loadCurveWatch, MAIN_WALLET, type CurveRow } from "@/lib/curve/watch";
 import { gmgnUrl, istStamp, mc } from "@/lib/intel/format";
 import "../intel.css";
 
@@ -22,10 +22,11 @@ function Row({ r }: { r: CurveRow }) {
         {r.tags.includes("meteora77") ? <span className="kc-tag m">Meteora 77+</span> : null}
         {r.tags.includes("main") ? <span className="kc-tag w">Main wallet buy</span> : null}
         {r.locked ? <span className="kc-tag l">Conf80 lock</span> : null}
-        <span className={`kc-tag s ${r.state === "migrated" ? "mig" : "on"}`}>{r.tags.includes("main") && r.state === "migrated" ? "Migrated since buy" : curveLabel(r.state)}</span>
+        {r.state === "migrated" || r.state === "unknown" ? null : <span className="kc-tag s on">Not graduated</span>}
       </div>
       <div className="kc-meta">
-        <span><label>MC</label>{mc(r.mc)}</span>
+        {r.buyAt ? <span title="Approximate: the main wallet's own price per token x supply x SOL price"><label>MC at buy</label>{r.buyMc != null ? `≈ ${mc(r.buyMc)}` : "—"}</span> : r.seenMc != null ? <span><label>MC when seen</label>{mc(r.seenMc)}</span> : null}
+        <span><label>Now MC</label>{mc(r.mc)}</span>
         <span><label>{r.buyAt ? (r.buys > 1 ? `Buys (${r.buys})` : "Bought") : "Seen"}</label>{r.buyAt ? istStamp(r.lastBuyAt ?? r.buyAt) : r.seenAt ? istStamp(r.seenAt) : "—"}</span>
         <a className="kc-go" href={gmgnUrl(r.m)} target="_blank" rel="noopener noreferrer" aria-label={`${r.s} on GMGN`}>GMGN ↗</a>
       </div>

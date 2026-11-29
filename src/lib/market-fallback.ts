@@ -149,7 +149,8 @@ function mergeFrom(base: MarketSnapshot, j: JupRow, source: string): MarketSnaps
     pairCount: Math.max(1, base.pairCount),
     source,
     poolAddress: j.graduatedPool ?? base.poolAddress ?? null,
-    migrated: j.graduatedPool ? true : base.migrated ?? null,
+    // Jupiter shows no graduated pool for a token Dex still lists on a curve: it is still on the curve (clears a stale graduated flag).
+    migrated: j.graduatedPool ? true : isCurveDex(base.dexId) ? false : base.migrated ?? null,
     observedAt: j.at,
   };
 }

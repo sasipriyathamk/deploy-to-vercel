@@ -1,3 +1,4 @@
+import { buyMcapUsd } from "@/lib/curve/watch";
 import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
@@ -109,5 +110,20 @@ describe("Curve Watch", () => {
     await tok(BOTH, "BOTH", 85, "meteoradbc"); await ev(MAIN_WALLET, BOTH, [DBC]);
     const r = (await loadCurveWatch(db)).find((x) => x.s === "BOTH")!;
     expect(r.tags.sort()).toEqual(["main", "meteora77"]);
+  });
+});
+
+describe("Curve Watch CRY-50 additions", () => {
+  it("pump.fun pair left in DexScreener but GMGN already names another exchange = migrated", async () => {
+    const { curveStateOf } = await import("@/lib/curve/watch");
+    expect(curveStateOf("pumpfun", "pump_amm", true)).toBe("migrated");
+    expect(curveStateOf("pumpfun", "pump", false)).toBe("pump_curve");
+    expect(curveStateOf("pumpfun", null, true)).toBe("pump_curve");
+  });
+  it("MC at buy: NYX, 0.182 SOL for 1,069,178.8 tokens, 1B supply, SOL $69.7 = about $11.9K", () => {
+    const mc = buyMcapUsd("8GtGDshohaYFsUaZGeVAS2i7Zgm3W537DrGtoVAbVM6upump", 0.182030233, 1069178.804967, 69.71, null, null)!;
+    expect(mc).toBeGreaterThan(11_700);
+    expect(mc).toBeLessThan(12_000);
+    expect(buyMcapUsd("X", 1, 1, null, null, null)).toBeNull();
   });
 });

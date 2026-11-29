@@ -27,7 +27,8 @@ export function curveStateOf(dexId: string | null | undefined, gmgnExchange?: st
   if (d) {
     // A migrated token keeps its (empty) DBC pair on DexScreener: GMGN naming another pool means it has migrated.
     if (d.includes("dbc")) return gx && gx !== "meteora_virtual_curve" ? "migrated" : "meteora_dbc";
-    if (d === "pumpfun" || d === "pump.fun") return "pump_curve";
+    // Same for pump.fun: DexScreener can keep the curve pair after the PumpSwap pool exists. GMGN naming another exchange = migrated.
+    if (d === "pumpfun" || d === "pump.fun") return gx && gx !== "pump" ? "migrated" : "pump_curve";
     if (d.includes("launchlab") || d.includes("raydium_launch")) return "launchlab";
     return "migrated";
   }
@@ -44,6 +45,10 @@ export type CurveRow = {
   m: string; s: string; n: string | null; img: string | null;
   tags: CurveTag[]; locked: boolean;
   cf: number | null; mc: number | null; liq: number | null;
+  /** Approx MC when the main wallet bought (its own price per token x supply x SOL price now). Null when it cannot be derived. */
+  buyMc: number | null;
+  /** MC when Keel first saw the token. */
+  seenMc: number | null;
   state: CurveState;
   /** Set B: first / last curve buy by the main wallet and how many. Set A only: when Keel first saw the token. */
   buyAt: number | null; lastBuyAt: number | null; buys: number; sol: number | null; seenAt: number | null;
@@ -61,7 +66,7 @@ export async function loadCurveWatch(db: AppDb): Promise<CurveRow[]> {
       AND (t.confidence >= ${CURVE_MIN_CONF} OR c.mint IS NOT NULL)`));
   const b = asRows<Record<string, unknown>>(await db.execute(sql`
     SELECT e.mint, min(COALESCE(e.block_time, e.ingested_at)) AS first_at, max(COALESCE(e.block_time, e.ingested_at)) AS last_at,
-      count(*)::int AS n, sum(-e.sol_delta) AS sol
+      count(*)::int AS n, sum(-e.sol_delta) AS sol, sum(e.token_delta) AS tok
     FROM raw_events e
     WHERE e.wallet = ${MAIN_WALLET} AND e.side = 'buy' AND COALESCE(e.err, false) = false AND e.mint IS NOT NULL
       AND e.programs && ${PROGRAMS_SQL}
@@ -70,12 +75,13 @@ export async function loadCurveWatch(db: AppDb): Promise<CurveRow[]> {
   if (mints.length === 0) return [];
   const list = sql.join(mints.map((m) => sql`${m}`), sql`, `);
   const toks = asRows<Record<string, unknown>>(await db.execute(sql`
-    SELECT t.mint, t.symbol, t.name, t.image_url, t.confidence, t.last_mcap_usd, t.last_liq_usd, t.dex_id, t.graduated, t.first_seen_at,
+    SELECT t.mint, t.symbol, t.name, t.image_url, t.confidence, t.last_mcap_usd, t.last_liq_usd, t.last_price_usd, t.first_seen_mcap_usd, t.dex_id, t.graduated, t.first_seen_at,
       t.gmgn->>'exchange' AS gx, (c.mint IS NOT NULL) AS locked
     FROM tokens t LEFT JOIN conf80_locks c ON c.mint = t.mint WHERE t.mint IN (${list})`));
   const byMint = new Map(toks.map((r) => [String(r.mint), r]));
   const buys = new Map(b.map((r) => [String(r.mint), r]));
   const aSet = new Set(a.map((r) => String(r.mint)));
+  const sol = b.length ? await solUsdNow(db) : null;
   const rows: CurveRow[] = mints.map((m) => {
     const t = byMint.get(m);
     const buy = buys.get(m);
@@ -92,6 +98,8 @@ export async function loadCurveWatch(db: AppDb): Promise<CurveRow[]> {
       cf: asNumber(t?.confidence),
       mc: asNumber(t?.last_mcap_usd),
       liq: asNumber(t?.last_liq_usd),
+      buyMc: buy ? buyMcapUsd(m, asNumber(buy.sol), asNumber(buy.tok), sol, asNumber(t?.last_mcap_usd), asNumber(t?.last_price_usd)) : null,
+      seenMc: asNumber(t?.first_seen_mcap_usd),
       state: curveStateOf(t?.dex_id as string | null, t?.gx as string | null, t?.graduated as boolean | null),
       buyAt: asDate(buy?.first_at)?.getTime() ?? null,
       lastBuyAt: asDate(buy?.last_at)?.getTime() ?? null,
@@ -102,4 +110,22 @@ export async function loadCurveWatch(db: AppDb): Promise<CurveRow[]> {
   });
   // Newest activity first: the main wallet's last curve buy, else when Keel first saw the token.
   return rows.sort((x, y) => (y.lastBuyAt ?? y.seenAt ?? 0) - (x.lastBuyAt ?? x.seenAt ?? 0));
+}
+
+/** Pump.fun supply is a fixed 1B tokens. Otherwise derive supply from the token's own MC / price. */
+export function buyMcapUsd(mint: string, solSpent: number | null, tokens: number | null, solUsd: number | null, lastMcap: number | null, lastPrice: number | null): number | null {
+  if (!(solSpent && solSpent > 0) || !(tokens && tokens > 0) || !(solUsd && solUsd > 0)) return null;
+  const supply = mint.endsWith("pump") ? 1_000_000_000 : lastMcap && lastPrice && lastPrice > 0 ? lastMcap / lastPrice : null;
+  return supply ? (solSpent / tokens) * supply * solUsd : null;
+}
+
+async function solUsdNow(db: AppDb): Promise<number | null> {
+  try {
+    const { getDexSnapshots } = await import("@/lib/market");
+    const WSOL = "So11111111111111111111111111111111111111112";
+    const p = (await getDexSnapshots(db, [WSOL])).get(WSOL)?.priceUsd;
+    return p && p > 0 ? p : null;
+  } catch {
+    return null;
+  }
 }
