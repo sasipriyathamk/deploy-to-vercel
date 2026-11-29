@@ -29,7 +29,7 @@ describe("transfers are not buys: recount", () => {
     await applyMigrations(db);
     for (const i of [1, 2, 3, 4]) await db.execute(sql`INSERT INTO wallets (address, label) VALUES (${W(i)}, ${`Wallet ${i}`})`);
     for (const m of [FAKE, REAL, MIXED]) {
-      await db.execute(sql`INSERT INTO tokens (mint, symbol, status, score, confidence, last_mcap_usd, last_checked_at) VALUES (${m}, ${m.slice(0, 4)}, 'watching', 50, 70, 20000, now())`);
+      await db.execute(sql`INSERT INTO tokens (mint, symbol, status, score, confidence, last_mcap_usd, last_checked_at) VALUES (${m}, ${m.slice(0, 4)}, 'watching', 50, 80, 20000, now())`);
     }
     // Old parser: every incoming token was a buy.
     for (const i of [1, 2, 3]) await ev(W(i), FAKE, "buy", PLAIN);

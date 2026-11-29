@@ -30,7 +30,7 @@ describe("Multi Intel", () => {
     await applyMigrations(db);
     for (const i of [1, 2, 3, 4]) await db.execute(sql`INSERT INTO wallets (address, label) VALUES (${W(i)}, ${`Wallet ${i}`})`);
     for (const [mint, mc] of [[T, 20_000], [U, 8_000], [BIG, 900_000_000]] as const) {
-      await db.execute(sql`INSERT INTO tokens (mint, symbol, status, score, confidence, last_mcap_usd, last_checked_at) VALUES (${mint}, ${mint.slice(0, 4)}, 'watching', 50, 70, ${mc}, now())`);
+      await db.execute(sql`INSERT INTO tokens (mint, symbol, status, score, confidence, last_mcap_usd, last_checked_at) VALUES (${mint}, ${mint.slice(0, 4)}, 'watching', 50, 80, ${mc}, now())`);
     }
   }, 30_000);
   afterAll(async () => { await client.close(); });
@@ -62,10 +62,10 @@ describe("Multi Intel", () => {
     expect(first.skipped).toBe(1);
     const body = JSON.parse((fetcher.mock.calls[0] as unknown as [string, { body: string }])[1].body);
     expect(body.topic).toBe("test-topic");
-    expect(body.title).toBe(multiTitle({ symbol: "Mult", mint: T, count: 2, confidence: 70, name: null, locked: false }));
+    expect(body.title).toBe(multiTitle({ symbol: "Mult", mint: T, count: 2, confidence: 80, name: null, locked: false }));
     expect(body.title).toBe("🔥 KEEL · $Mult");
     expect(body.message).toContain("Keel Intel: 2");
-    expect(body.message).toContain("Conf 70");
+    expect(body.message).toContain("Conf 80");
     expect(body.message).not.toContain("Wallet 1");
     expect(body.click).toMatch(/^https:\/\/gmgn\.ai\/sol\/token\//);
     const again = await flushMultiIntelAlerts(db, { fetcher: fetcher as unknown as typeof fetch });
