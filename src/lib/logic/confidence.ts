@@ -68,8 +68,10 @@ export function publishReading(input: {
   current: number;
   pending: number | null;
   next: number;
+  /** The market data source or pool just changed. The old reading is stale, not a swing to be confirmed. */
+  force?: boolean;
 }): { value: number; pending: number | null } {
-  if (!input.established || !Number.isFinite(input.current)) {
+  if (input.force || !input.established || !Number.isFinite(input.current)) {
     return { value: input.next, pending: null };
   }
   return smoothReading(input.current, input.pending, input.next);

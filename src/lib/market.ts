@@ -140,7 +140,7 @@ function recall<T>(key: string, ttlMs: number): T | undefined {
   return hit.value as T;
 }
 
-async function cached<T>(db: AppDb, key: string, ttlMs: number): Promise<T | undefined> {
+export async function cacheGet<T>(db: AppDb, key: string, ttlMs: number): Promise<T | undefined> {
   const local = recall<T>(key, ttlMs);
   if (local !== undefined) return local;
   const stored = await readCache<T>(db, key, ttlMs);
@@ -149,7 +149,7 @@ async function cached<T>(db: AppDb, key: string, ttlMs: number): Promise<T | und
   return stored;
 }
 
-async function storeCache(db: AppDb, key: string, value: unknown): Promise<void> {
+export async function cachePut(db: AppDb, key: string, value: unknown): Promise<void> {
   remember(key, value);
   await writeCache(db, key, value);
 }
@@ -215,7 +215,7 @@ export async function providerFetch(db: AppDb, provider: ProviderName, url: stri
 
 type DexToken = { address?: string; name?: string; symbol?: string };
 
-type DexPair = {
+export type DexPair = {
   dexId?: string;
   baseToken?: DexToken;
   quoteToken?: DexToken;
@@ -368,25 +368,40 @@ export async function getDexSnapshots(db: AppDb, mints: string[], options?: {fre
   const out = new Map<string, MarketSnapshot>();
   const missing: string[] = [];
   for (const mint of unique) {
-    const hit = await cached<MarketSnapshot>(db, `dex:${mint}`, 90_000);
+    const hit = await cacheGet<MarketSnapshot>(db, `dex:${mint}`, 90_000);
     if (hit?.observedAt && (!options?.freshAfter || new Date(hit.observedAt)>=options.freshAfter)) out.set(mint, hit);
     else missing.push(mint);
   }
   if (missing.length === 0) return out;
-  const response = await providerFetch(
-    db,
-    "dexscreener",
-    `https://api.dexscreener.com/tokens/v1/solana/${missing.join(",")}`,
-  );
-  if (!response.ok) throw new Error(`DexScreener HTTP ${response.status}`);
-  const body = (await response.json()) as unknown;
-  if (!Array.isArray(body)) throw new Error("DexScreener returned an unexpected payload");
-  const pairs = body as DexPair[];
-  for (const mint of missing) {
-    const snap = { ...snapshotFromPairs(mint, pairs), observedAt: new Date().toISOString() };
-    out.set(mint, snap);
-    await storeCache(db, `dex:${mint}`, snap);
+  const { reconcileSnapshots } = await import("@/lib/market-fallback");
+  const fresh = new Map<string, MarketSnapshot>();
+  let dexError: unknown = null;
+  try {
+    const response = await providerFetch(
+      db,
+      "dexscreener",
+      `https://api.dexscreener.com/tokens/v1/solana/${missing.join(",")}`,
+    );
+    if (!response.ok) throw new Error(`DexScreener HTTP ${response.status}`);
+    const body = (await response.json()) as unknown;
+    if (!Array.isArray(body)) throw new Error("DexScreener returned an unexpected payload");
+    const pairs = body as DexPair[];
+    for (const mint of missing) fresh.set(mint, { ...snapshotFromPairs(mint, pairs), observedAt: new Date().toISOString() });
+  } catch (error) {
+    dexError = error; // Dex down, 429 or bad payload: the fallback chain below takes over
   }
+  // Second opinion for empty, curve-pair, diverging or partly null Dex answers (Jupiter, then stored GMGN). Never throws.
+  await reconcileSnapshots(db, fresh, missing, dexError != null);
+  let usable = 0;
+  for (const mint of missing) {
+    const snap = fresh.get(mint);
+    if (!snap) continue;
+    if (dexError != null && snap.source === "dexscreener") continue; // nothing replaced the failed Dex read
+    out.set(mint, snap);
+    usable += 1;
+    await cachePut(db, `dex:${mint}`, snap);
+  }
+  if (dexError != null && usable === 0) throw dexError;
   return out;
 }
 
@@ -400,7 +415,7 @@ export async function getJupiterPrices(
   const out = new Map<string, { priceUsd: number; liquidity: number | null; observedAt?: string }>();
   const missing: string[] = [];
   for (const mint of unique) {
-    const hit = await cached<{ priceUsd: number; liquidity: number | null; observedAt?: string }>(db, `jup:${mint}`, 90_000);
+    const hit = await cacheGet<{ priceUsd: number; liquidity: number | null; observedAt?: string }>(db, `jup:${mint}`, 90_000);
     if (hit?.observedAt) out.set(mint, hit);
     else missing.push(mint);
   }
@@ -418,7 +433,7 @@ export async function getJupiterPrices(
     const value = price == null ? null : { priceUsd: price, liquidity: num(row?.liquidity), observedAt: new Date().toISOString() };
     if (value) {
       out.set(mint, value);
-      await storeCache(db, `jup:${mint}`, value);
+      await cachePut(db, `jup:${mint}`, value);
     }
   }
   return out;
@@ -655,10 +670,10 @@ const RUG_SUMMARY_TTL_MS = 5 * 60_000;
  * (score only) unless `fullOnly`. `fullOnly` is the holder re-fetch for Conf80 tokens waiting on holder data.
  */
 export async function loadRug(db: AppDb, mint: string, options?: { fullOnly?: boolean }): Promise<RugReport | null> {
-  const hit = await cached<RugReport>(db, `rug:v4:${mint}`, RUG_FULL_TTL_MS);
+  const hit = await cacheGet<RugReport>(db, `rug:v4:${mint}`, RUG_FULL_TTL_MS);
   if (hit && hit.topHolderPct != null) return hit;
   if (!options?.fullOnly) {
-    const summary = await cached<RugReport>(db, `rug:sum:${mint}`, RUG_SUMMARY_TTL_MS);
+    const summary = await cacheGet<RugReport>(db, `rug:sum:${mint}`, RUG_SUMMARY_TTL_MS);
     if (summary && summary.normalised != null) return summary;
   }
   // During an upstream hang, every timeout burns seconds of the shared queue budget: skip, the next recheck retries.
@@ -673,7 +688,7 @@ export async function loadRug(db: AppDb, mint: string, options?: { fullOnly?: bo
   if (full?.status === 404) return null;
   if (full?.ok) {
     const report = parseRugReport(await full.json());
-    await storeCache(db, report.full ? `rug:v4:${mint}` : `rug:sum:${mint}`, report);
+    await cachePut(db, report.full ? `rug:v4:${mint}` : `rug:sum:${mint}`, report);
     return report;
   }
   if (options?.fullOnly) return null;
@@ -681,12 +696,12 @@ export async function loadRug(db: AppDb, mint: string, options?: { fullOnly?: bo
   if (summary.status === 404) return null;
   if (!summary.ok) throw new Error(`RugCheck HTTP ${summary.status}`);
   const report = parseRugReport(await summary.json());
-  await storeCache(db, `rug:sum:${mint}`, report);
+  await cachePut(db, `rug:sum:${mint}`, report);
   return report;
 }
 
 export async function loadGecko(db: AppDb, mint: string): Promise<MarketSnapshot | null> {
-  const hit = await cached<MarketSnapshot>(db, `gecko:${mint}`, 3 * 60_000);
+  const hit = await cacheGet<MarketSnapshot>(db, `gecko:${mint}`, 3 * 60_000);
   if (hit?.observedAt) return hit;
   const response = await providerFetch(
     db,
@@ -726,7 +741,7 @@ export async function loadGecko(db: AppDb, mint: string): Promise<MarketSnapshot
     priceChangeH1: null,
     pairCreatedAt: null,
   };
-  await storeCache(db, `gecko:${mint}`, snap);
+  await cachePut(db, `gecko:${mint}`, snap);
   return snap;
 }
 
@@ -763,7 +778,7 @@ function pumpFrontendEnabled(): boolean {
 }
 
 export async function lookupPublicMetadata(db: AppDb, mint: string): Promise<PublicTokenMeta | null> {
-  const hit = await cached<PublicTokenMeta>(db, `meta:${mint}`, 10 * 60_000);
+  const hit = await cacheGet<PublicTokenMeta>(db, `meta:${mint}`, 10 * 60_000);
   if (hit) return hit;
   // pump.fun's frontend API answers 404 to every call from Vercel (154/154 in 24h), so it is
   // off unless PUMP_FRONTEND_ENABLED=1. Jupiter's free token search fills name/symbol/icon/price.
@@ -779,7 +794,7 @@ export async function lookupPublicMetadata(db: AppDb, mint: string): Promise<Pub
   const merged = mergeMeta(mergeMeta(pump, jup), gmgn);
   if (!merged) return null;
   const stamped = { ...merged, observedAt: new Date().toISOString() };
-  await storeCache(db, `meta:${mint}`, stamped);
+  await cachePut(db, `meta:${mint}`, stamped);
   return stamped;
 }
 
@@ -869,7 +884,7 @@ export async function tokenBalance(db: AppDb, wallet: string, mint: string): Pro
 
 /** On-chain mint/freeze authority (Helius RPC when keyed). Null authority = renounced. */
 export async function mintAuthorities(db: AppDb, mint: string): Promise<{ mintRevoked: boolean | null; freezeRevoked: boolean | null }> {
-  const hit = await cached<{ mintRevoked: boolean | null; freezeRevoked: boolean | null }>(db, `auth:${mint}`, 30 * 60_000);
+  const hit = await cacheGet<{ mintRevoked: boolean | null; freezeRevoked: boolean | null }>(db, `auth:${mint}`, 30 * 60_000);
   if (hit) return hit;
   const result = await rpc<{ value?: { data?: { parsed?: { info?: { mintAuthority?: string | null; freezeAuthority?: string | null } } } } | null } | null>(
     db,
@@ -879,6 +894,6 @@ export async function mintAuthorities(db: AppDb, mint: string): Promise<{ mintRe
   const info = result?.value?.data?.parsed?.info;
   if (!info) return { mintRevoked: null, freezeRevoked: null };
   const out = { mintRevoked: info.mintAuthority == null, freezeRevoked: info.freezeAuthority == null };
-  await storeCache(db, `auth:${mint}`, out);
+  await cachePut(db, `auth:${mint}`, out);
   return out;
 }

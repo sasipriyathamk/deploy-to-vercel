@@ -105,7 +105,7 @@ export async function loadIntelDetail(db: AppDb, mint: string): Promise<IntelDet
       ORDER BY r.wallet, COALESCE(r.block_time, r.ingested_at)`),
     db.execute(sql`SELECT locked_at, entry_mcap_usd, relock FROM conf80_locks WHERE mint = ${mint}`),
     db.execute(sql`SELECT mcap_usd, liq_usd, price_at, peak_mcap_usd, peak_at FROM intel_live WHERE mint = ${mint}`),
-    db.execute(sql`SELECT last_mcap_usd, last_liq_usd, price_at, confidence, gmgn FROM tokens WHERE mint = ${mint}`),
+    db.execute(sql`SELECT last_mcap_usd, last_liq_usd, price_at, confidence, gmgn, market_source FROM tokens WHERE mint = ${mint}`),
   ]);
   const eventRows: IntelEventRow[] = asRows<Record<string, unknown>>(events).map((x) => ({
     count: asNumber(x.count) ?? 0,
@@ -141,7 +141,7 @@ export async function loadIntelDetail(db: AppDb, mint: string): Promise<IntelDet
     events: eventRows,
     wallets,
     lock: lockRow ? { at: asDate(lockRow.locked_at)!.toISOString(), entryMcap: asNumber(lockRow.entry_mcap_usd), relock: Boolean(lockRow.relock) } : null,
-    live: { mcap: cur.c, liq: cur.lq, at: cur.ob ? new Date(cur.ob).toISOString() : null, peakMcap: asNumber(l.peak_mcap_usd), peakAt: asDate(l.peak_at)?.toISOString() ?? null, conf: asNumber(t.confidence) },
+    live: { mcap: cur.c, liq: cur.lq, at: cur.ob ? new Date(cur.ob).toISOString() : null, peakMcap: asNumber(l.peak_mcap_usd), peakAt: asDate(l.peak_at)?.toISOString() ?? null, conf: asNumber(t.confidence), source: str(t.market_source) },
   };
 }
 

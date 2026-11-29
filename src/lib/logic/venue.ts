@@ -28,13 +28,20 @@ export function venueFromPrograms(programs: string[], source?: string | null): V
   return { venue: null, graduated: false };
 }
 
+/** Names we use for non-exchange sources. They are not a pool, so they say nothing about the venue. */
+const NOT_A_VENUE = new Set(["geckoterminal", "jupiter_lite", "gmgn", "unavailable", "none"]);
+
 export function venueFromDex(dexId: string | null): VenueGuess | null {
   if (!dexId) return null;
   const id = dexId.toLowerCase();
+  if (NOT_A_VENUE.has(id)) return null;
   if (id.includes("pump") && (id.includes("swap") || id.includes("amm"))) {
     return { venue: "pump.amm", graduated: true };
   }
   if (id.includes("pump")) return { venue: "pump.fun", graduated: false };
+  // Meteora's virtual curve (meteoradbc) and LaunchLab are bonding curves, not graduated pools.
+  if (id.includes("dbc")) return { venue: "dbc", graduated: false };
+  if (id.includes("launchlab") || id.includes("raydium_launch")) return { venue: "launchlab", graduated: false };
   if (id.includes("raydium")) return { venue: "raydium", graduated: true };
   if (id.includes("meteora")) return { venue: "meteora", graduated: true };
   if (id.includes("orca") || id.includes("whirlpool")) return { venue: "orca", graduated: true };
@@ -42,10 +49,16 @@ export function venueFromDex(dexId: string | null): VenueGuess | null {
   return { venue: dexId, graduated: true };
 }
 
-/** A later bonding-curve quote does not demote a token that already graduated. */
-export function mergeVenue(prevVenue: string | null, prevGraduated: boolean, dexId: string | null): VenueGuess {
+/**
+ * A later bonding-curve quote does not demote a token that already graduated (DexScreener can flip back to a dead
+ * curve pair after migration). Independent evidence overrides that: `migrated` true = a fallback source says the token
+ * left its curve, false = it confirms the token is still on the curve (clears a wrongly set flag).
+ */
+export function mergeVenue(prevVenue: string | null, prevGraduated: boolean, dexId: string | null, migrated?: boolean | null): VenueGuess {
   const mapped = venueFromDex(dexId);
-  if (!mapped) return { venue: prevVenue, graduated: prevGraduated };
+  if (migrated === false && mapped && !mapped.graduated) return { venue: mapped.venue, graduated: false };
+  if (!mapped) return { venue: prevVenue, graduated: migrated === true ? true : prevGraduated };
+  if (migrated === true && !mapped.graduated) return { venue: prevVenue, graduated: true };
   if (prevGraduated && !mapped.graduated) return { venue: prevVenue, graduated: true };
   return { venue: mapped.venue, graduated: prevGraduated || mapped.graduated };
 }

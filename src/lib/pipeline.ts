@@ -96,6 +96,7 @@ import { scoreLifeContext, loadScoreContexts } from "@/lib/lifecycle/sync";
 import { scoreToken, type ScoreBreakdown } from "@/lib/logic/score";
 import { missingMetadata } from "@/lib/logic/metadata";
 import { mergeVenue, venueFromPrograms } from "@/lib/logic/venue";
+import { PSEUDO_DEX } from "@/lib/market-fallback";
 import { MAIN_WALLET } from "@/lib/curve/watch";
 import {
   emptySnapshot,
@@ -198,8 +199,8 @@ function scoreFrom(
     rugInsider: rug?.insiderNetwork,
     entryAt,
     now,
-    venue: mergeVenue(token.venue, token.graduated, snap.dexId).venue,
-    graduated: mergeVenue(token.venue, token.graduated, snap.dexId).graduated,
+    venue: mergeVenue(token.venue, token.graduated, snap.dexId, snap.migrated).venue,
+    graduated: mergeVenue(token.venue, token.graduated, snap.dexId, snap.migrated).graduated,
     lastPriceUsd: positive(snap.priceUsd),
     athPriceUsd: athPrice,
     mcUsd: positive(snap.mcapUsd) ?? token.lastMcapUsd,
@@ -210,6 +211,22 @@ function scoreFrom(
   });
 }
 
+const sourceFamily = (src: string | null | undefined): string => (!src || src === "dexscreener" || src === "dex+jupiter" ? "dex" : src);
+
+/** Only a real read gets a source tag. "none" and "unavailable" are not a source. */
+function marketSourceOf(snap: MarketSnapshot): string | undefined {
+  if (snap.pairCount === 0 && snap.priceUsd == null && snap.mcapUsd == null) return undefined;
+  return snap.source && snap.source !== "none" && snap.source !== "unavailable" ? snap.source : undefined;
+}
+
+/** True when this reading comes from a different source or exchange than the last one, so the smoother must not hold it back. */
+export function marketSwitched(token: Pick<TokenRecord, "marketSource" | "dexId">, snap: MarketSnapshot): boolean {
+  const src = marketSourceOf(snap);
+  if (src && sourceFamily(token.marketSource) !== sourceFamily(src)) return true;
+  const dex = snap.dexId && !PSEUDO_DEX.has(snap.dexId) ? snap.dexId : null;
+  return Boolean(token.dexId && dex && token.dexId !== dex);
+}
+
 function marketPatch(
   token: TokenRecord,
   snap: MarketSnapshot,
@@ -217,7 +234,8 @@ function marketPatch(
   now: Date,
   options: { keepPerformance: boolean; alert?: FirstAlertFields | null; stage?: CheckpointStage },
 ): TokenPatch {
-  const venue = mergeVenue(token.venue, token.graduated, snap.dexId);
+  const venue = mergeVenue(token.venue, token.graduated, snap.dexId, snap.migrated);
+  const switched = marketSwitched(token, snap);
   const alert = alertFields(token, options.alert ?? null);
   const anchor = performanceAnchor({
     entryAt: token.entryAt,
@@ -234,6 +252,7 @@ function marketPatch(
     current: token.score,
     pending: token.scorePending,
     next: score.total,
+    force: switched,
   });
   const observedPrice = positive(snap.priceUsd);
   const observedMcap = positive(snap.mcapUsd);
@@ -268,6 +287,7 @@ function marketPatch(
     current: token.confidence ?? confidence.confidence,
     pending: token.confidencePending,
     next: confidence.confidence,
+    force: switched,
   });
   const commitConfidence = token.confidence == null || publishedConfidence.pending == null;
   const freshAlert = !token.firstAlertAt && alert.firstAlertAt ? alert : null;
@@ -276,7 +296,8 @@ function marketPatch(
     decimals: token.decimals,
     venue: venue.venue,
     graduated: venue.graduated,
-    dexId: snap.dexId && snap.dexId !== "geckoterminal" ? snap.dexId : undefined,
+    dexId: snap.dexId && !PSEUDO_DEX.has(snap.dexId) ? snap.dexId : undefined,
+    marketSource: marketSourceOf(snap),
     pairCount: snap.pairCount || token.pairCount,
     lastBuyersEstimate: snap.buysM5 ?? token.lastBuyersEstimate,
     lastCheckedAt: now,

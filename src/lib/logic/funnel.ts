@@ -26,6 +26,8 @@ export type MarketSnapshot = {
   pairCreatedAt?: string | null;
   /** DexScreener pairAddress of the chosen (deepest-liquidity) pool; used to read GeckoTerminal candles. */
   poolAddress?: string | null;
+  /** True when a fallback source shows the token has left its curve, false when it confirms it is still on it, null = unknown. */
+  migrated?: boolean | null;
 };
 
 export type FunnelFlags = Record<string, string | number | boolean | null>;

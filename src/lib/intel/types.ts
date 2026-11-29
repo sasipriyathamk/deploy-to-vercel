@@ -77,7 +77,7 @@ export type IntelDetail = {
   events: IntelEventRow[];
   wallets: IntelWalletBuy[];
   lock: { at: string; entryMcap: number | null; relock: boolean } | null;
-  live: { mcap: number | null; liq: number | null; at: string | null; peakMcap: number | null; peakAt: string | null; conf: number | null };
+  live: { mcap: number | null; liq: number | null; at: string | null; peakMcap: number | null; peakAt: string | null; conf: number | null; source: string | null };
 };
 
 /** A Multi Intel token (2+ real buys) that has not passed the gate yet. Shown muted, not as an entry. */

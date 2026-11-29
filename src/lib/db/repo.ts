@@ -67,6 +67,8 @@ export type TokenRecord = {
   revivedAt: Date | null;
   sniperStillHolding: boolean | null;
   venue: string | null;
+  dexId: string | null;
+  marketSource: string | null;
   graduated: boolean;
   t5VolM5: number | null;
   weakSince: Date | null;
@@ -147,6 +149,8 @@ export function mapToken(row: TokenRow | Record<string, unknown>): TokenRecord {
     revivedAt: asDate(source.revivedAt ?? source.revived_at),
     sniperStillHolding: asBoolean(source.sniperStillHolding ?? source.sniper_still_holding),
     venue: (source.venue as string | null) ?? null,
+    dexId: (source.dexId as string | null) ?? (source.dex_id as string | null) ?? null,
+    marketSource: (source.marketSource as string | null) ?? (source.market_source as string | null) ?? null,
     graduated: Boolean(source.graduated),
     t5VolM5: asNumber(source.t5VolM5 ?? source.t5_vol_m5),
     weakSince: asDate(source.weakSince ?? source.weak_since),
@@ -250,6 +254,7 @@ export type TokenPatch = Partial<{
   sniperStillHolding: boolean | null;
   venue: string | null;
   dexId: string | null;
+  marketSource: string | null;
   graduated: boolean;
   t5VolM5: number | null;
   weakSince: Date | null;

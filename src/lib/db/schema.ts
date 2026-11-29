@@ -97,6 +97,7 @@ export const tokens = pgTable(
     sniperStillHolding: boolean("sniper_still_holding"),
     venue: text("venue"),
     dexId: text("dex_id"),
+    marketSource: text("market_source"),
     graduated: boolean("graduated").notNull().default(false),
     t5VolM5: doublePrecision("t5_vol_m5"),
     weakSince: timestamp("weak_since", { withTimezone: true, mode: "date" }),

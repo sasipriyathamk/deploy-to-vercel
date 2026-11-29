@@ -16,6 +16,10 @@ function tone(v: number | null): string {
 }
 
 /** Keel conf colour: green 85+, teal 78-84, amber 70-76 (entered under the old 70 rule), red below 70 (legacy only), grey when unknown. */
+/** Subtle tag for the data source behind the live numbers. Plain DexScreener shows nothing. */
+const marketSourceNote = (s: string | null): string =>
+  !s || s === "dexscreener" ? "" : ` · via ${({ dex_pair: "DexScreener (live pool)", jupiter: "Jupiter", gmgn: "GMGN", "dex+jupiter": "DexScreener + Jupiter" } as Record<string, string>)[s] ?? s}`;
+
 export function confTone(v: number | null | undefined): string {
   if (v == null) return "c-na";
   return v >= 85 ? "c-hi" : v >= 77 ? "c-good" : v >= 70 ? "c-ok" : "c-lo";
@@ -225,7 +229,7 @@ function Sheet({ card, mint, now, onClose }: { card: IntelCard | undefined; mint
                 {cell("Peak MC", mc(d.live.peakMcap))}{cell("Peak at", d.live.peakAt ? istStamp(Date.parse(d.live.peakAt)) : "—")}
                 {cell("From peak", card ? pct(drawdownPct(card.e, d.live.peakMcap, d.live.mcap, card.d)) : "—")}
                 {cell("Since peak", card && card.e != null && (d.live.peakMcap ?? 0) > card.e && d.live.peakAt ? `${ago(Date.parse(d.live.peakAt), now)} ago` : "at entry")}
-                {cell("Updated", d.live.at ? `${ago(Date.parse(d.live.at), now)} ago` : "—")}{cell("Conf80 lock", d.lock ? `${istStamp(Date.parse(d.lock.at))}${d.lock.relock ? " (re-lock)" : ""}` : "None")}
+                {cell("Updated", d.live.at ? `${ago(Date.parse(d.live.at), now)} ago${marketSourceNote(d.live.source)}` : "—")}{cell("Conf80 lock", d.lock ? `${istStamp(Date.parse(d.lock.at))}${d.lock.relock ? " (re-lock)" : ""}` : "None")}
               </div>
             </section>
           </>
