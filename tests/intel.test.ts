@@ -17,7 +17,7 @@ import { ago, istStamp, mc, pct } from "@/lib/intel/format";
 import type { IntelCard } from "@/lib/intel/types";
 
 const card = (o: Partial<IntelCard>): IntelCard => ({
-  m: "M", s: "S", n: null, img: null, at: 0, n0: 2, n1: 2, e: 10_000, c: 10_000, pk: null, pt: null, lq: 5_000, cf: 80, ob: null, d: false, ap: false, lk: false, lc: null, ta: null, ...o,
+  m: "M", s: "S", n: null, img: null, at: 0, n0: 2, n1: 2, e: 10_000, c: 10_000, pk: null, pt: null, lq: 5_000, cf: 80, ob: null, d: false, ap: false, lk: false, lc: null, ta: null, so: "multi", ...o,
 });
 
 describe("Keel Intel stats", () => {
@@ -299,12 +299,12 @@ describe("Keel Intel capture", () => {
     expect(Math.abs(new Date(e.entry_at as string).getTime() - Date.now())).toBeLessThan(10_000);
   });
 
-  it("alerts follow the gate: send only when it passes, never retroactively, x3 only if the gate passes then", async () => {
+  it("alerts follow the gate: one entry alert per token ever, then one upgrade per tier, upward only, regardless of conf", async () => {
     // Everything already Multi Intel was alerted under the old rule and is pre-marked: it must never re-alert.
     await db.execute(sql`INSERT INTO keel_notifications (mint, kind, status, attempts, sent_at, notified_at)
       SELECT mint, 'multi:' || wallet_count, 'sent', 1, now(), now() FROM multi_intel ON CONFLICT DO NOTHING`);
     process.env.NTFY_TOPIC = "keel-test";
-    const sentKinds = async () => asRows<{ mint: string; kind: string; status: string }>(await db.execute(sql`SELECT mint, kind, status FROM keel_notifications WHERE mint IN (${P1}, ${P2}, ${P3}) ORDER BY mint, kind`));
+    const rowsOf = async (m: string) => asRows<{ tier: number; status: string; kind: string }>(await db.execute(sql`SELECT tier, status, kind FROM intel_alerts WHERE mint = ${m} ORDER BY tier`));
     const flush = () => flushMultiIntelAlerts(db, { fetcher: fakeFetch as typeof fetch });
     await tok(P1, 80, 20_000); await tok(P2, 60, 20_000); await tok(P3, 50, 20_000);
     for (const m of [P1, P2, P3]) { await buy(W(1), m, min(-9)); await buy(W(2), m, min(-8)); }
@@ -314,27 +314,28 @@ describe("Keel Intel capture", () => {
     const before = posts.length;
     let r = await flush();
     expect(r.sent).toBe(1);
-    const tag = (x: { mint: string; kind: string }) => `${x.mint === P1 ? "P1" : x.mint === P2 ? "P2" : "P3"}:${x.kind}`;
-    expect((await sentKinds()).map(tag).sort()).toEqual(["P1:multi:2", "P3:multi:2"]);
+    expect((await rowsOf(P1)).map((x) => `${x.tier}:${x.status}`)).toEqual(["0:sent", "2:covered"]);   // entry sent, tier 2 reached at entry
+    expect(await rowsOf(P2)).toEqual([]);
     expect(posts.length - before).toBe(1);
-    // P2 reaches the gate later: alerts once, then never again for x2.
+    // P2 reaches the gate later: alerts once, then never again.
     await setTok(P2, 77, 20_000);
     r = await flush();
     expect(r.sent).toBe(1);
     r = await flush();
     expect(r.sent).toBe(0);
-    // P3 passes later but its x2 was already sent: nothing.
+    // P3 passes later but was already alerted (legacy multi:2): nothing.
     await setTok(P3, 90, 20_000);
     expect((await flush()).sent).toBe(0);
-    // x3 for P1 while conf drops below 77: no alert and no marker; passes later: one alert.
+    // 3rd wallet on P1 while conf drops below 77: an upgrade (Very Good) still goes out, exactly once.
     await setTok(P1, 65, 20_000);
     await buy(W(3), P1, min(-1));
     await refreshMultiIntel(db);
-    expect((await flush()).sent).toBe(0);
-    expect((await sentKinds()).some((x) => x.mint === P1 && x.kind === "multi:3")).toBe(false);
-    await setTok(P1, 78, 20_000);
+    const b3 = posts.length;
     expect((await flush()).sent).toBe(1);
-    expect((await sentKinds()).filter((x) => x.mint === P1).map((x) => x.kind)).toEqual(["multi:2", "multi:3"]);
+    expect((await flush()).sent).toBe(0);
+    expect(posts.length - b3).toBe(1);
+    expect(JSON.parse(posts[posts.length - 1]!.body).title).toContain("Keel Intel updated · Very Good");
+    expect((await rowsOf(P1)).map((x) => `${x.tier}:${x.status}`)).toEqual(["0:sent", "2:covered", "3:sent"]);
     delete process.env.NTFY_TOPIC;
   });
 

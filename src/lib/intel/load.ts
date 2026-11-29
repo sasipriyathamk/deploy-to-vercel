@@ -18,17 +18,17 @@ function currentOf(r: Record<string, unknown>): { c: number | null; lq: number |
 }
 
 const BOARD_SQL = sql`
-  SELECT m.mint, m.wallet_count, e.entry_at, e.entry_count, e.entry_mcap_usd, e.approx,
+  SELECT e.mint, COALESCE(m.wallet_count, 0) AS wallet_count, e.entry_at, e.entry_count, e.entry_source, e.entry_mcap_usd, e.approx,
     (e.snapshot->>'conf')::float8 AS conf,
     t.symbol, t.name, t.image_url, t.confidence AS live_conf, t.pair_created_at, t.last_mcap_usd AS tok_mcap, t.last_liq_usd AS tok_liq, t.price_at AS tok_at,
     l.mcap_usd AS live_mcap, l.liq_usd AS live_liq, l.price_at AS live_at, l.peak_mcap_usd, l.peak_at,
     (c.mint IS NOT NULL) AS locked
-  FROM multi_intel m
-  JOIN intel_entries e ON e.mint = m.mint AND e.excluded_at IS NULL
-  LEFT JOIN tokens t ON t.mint = m.mint
-  LEFT JOIN intel_live l ON l.mint = m.mint
-  LEFT JOIN conf80_locks c ON c.mint = m.mint
-  WHERE m.wallet_count >= 2
+  FROM intel_entries e
+  LEFT JOIN multi_intel m ON m.mint = e.mint
+  LEFT JOIN tokens t ON t.mint = e.mint
+  LEFT JOIN intel_live l ON l.mint = e.mint
+  LEFT JOIN conf80_locks c ON c.mint = e.mint
+  WHERE e.excluded_at IS NULL AND (e.entry_source = 'lock' OR m.wallet_count >= 2)
   ORDER BY e.entry_at DESC`;
 
 export function cardFromRow(r: Record<string, unknown>): IntelCard {
@@ -55,6 +55,7 @@ export function cardFromRow(r: Record<string, unknown>): IntelCard {
     lk: asBoolean(r.locked) ?? false,
     lc: asNumber(r.live_conf),
     ta: ms(r.pair_created_at),
+    so: r.entry_source === "lock" ? "lock" : "multi",
   };
 }
 
@@ -91,8 +92,8 @@ export function qualityOf(g: Record<string, unknown> | null, entry: IntelSnapsho
 
 export async function loadIntelDetail(db: AppDb, mint: string): Promise<IntelDetail | null> {
   const e = asRows<Record<string, unknown>>(await db.execute(sql`
-    SELECT e.*, m.wallet_count FROM intel_entries e JOIN multi_intel m ON m.mint = e.mint
-    WHERE e.mint = ${mint} AND e.excluded_at IS NULL AND m.wallet_count >= 2`))[0];
+    SELECT e.*, COALESCE(m.wallet_count, 0) AS wallet_count FROM intel_entries e LEFT JOIN multi_intel m ON m.mint = e.mint
+    WHERE e.mint = ${mint} AND e.excluded_at IS NULL AND (e.entry_source = 'lock' OR m.wallet_count >= 2)`))[0];
   if (!e) return null;
   const [events, buys, lock, live, tok] = await Promise.all([
     db.execute(sql`SELECT count, at, mcap_usd, approx, label FROM intel_events WHERE mint = ${mint} ORDER BY count`),
@@ -130,6 +131,7 @@ export async function loadIntelDetail(db: AppDb, mint: string): Promise<IntelDet
     m: mint,
     entryAt: asDate(e.entry_at)!.toISOString(),
     entryCount: asNumber(e.entry_count) ?? 2,
+    entrySource: e.entry_source === "lock" ? "lock" : "multi",
     entryMcap: asNumber(e.entry_mcap_usd),
     source: e.source === "backfill" ? "backfill" : "live",
     approx: asBoolean(e.approx) ?? false,

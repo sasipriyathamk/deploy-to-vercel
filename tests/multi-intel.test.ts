@@ -109,14 +109,14 @@ describe("Multi Intel", () => {
     const first = await flushMultiIntelAlerts(db, { fetcher: failing as unknown as typeof fetch });
     expect(first.claimed).toBe(1);
     expect(first.sent).toBe(0);
-    const row = asRows<{ status: string; attempts: number; kind: string }>(
-      await db.execute(sql`SELECT status, attempts, kind FROM keel_notifications WHERE mint = ${failMint}`),
+    const row = asRows<{ status: string; attempts: number; kind: string; tier: number }>(
+      await db.execute(sql`SELECT status, attempts, kind, tier FROM intel_alerts WHERE mint = ${failMint} AND tier = 0`),
     )[0];
-    expect(row).toMatchObject({ status: "failed", attempts: 1, kind: "multi:2" });
+    expect(row).toMatchObject({ status: "failed", attempts: 1, kind: "entry", tier: 0 });
     const ok = vi.fn(async () => new Response("ok", { status: 200 }));
     const retry = await flushMultiIntelAlerts(db, { fetcher: ok as unknown as typeof fetch });
     expect(retry.sent).toBe(1);
-    const sent = asRows<{ status: string }>(await db.execute(sql`SELECT status FROM keel_notifications WHERE mint = ${failMint} AND kind = 'multi:2'`))[0];
+    const sent = asRows<{ status: string }>(await db.execute(sql`SELECT status FROM intel_alerts WHERE mint = ${failMint} AND tier = 0`))[0];
     expect(sent.status).toBe("sent");
     await db.execute(sql`UPDATE wallets SET enabled = false WHERE address = ${W(2)}`);
     await refreshMultiIntel(db);

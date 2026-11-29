@@ -9,21 +9,9 @@
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
 import { asNumber, asRows } from "@/lib/db/rows";
-import { exceedsMaxMcap } from "@/lib/market-bands";
-import {
-  factsFromRow,
-  leaseSend,
-  multiIntelKind,
-  needsMultiIntelSendSql,
-  ntfyBody,
-  ntfyEnabled,
-  ntfyPayload,
-  ntfyTitle,
-  publishNtfy,
-  settleSend,
-  type NtfyFacts,
-} from "@/lib/alerts/ntfy";
-import { captureIntelEntries, removeIntelFor } from "@/lib/intel/capture";
+import { ntfyBody, ntfyPayload, ntfyTitle, type NtfyFacts } from "@/lib/alerts/ntfy";
+import { captureIntelEntries, captureLockEntries, removeIntelFor } from "@/lib/intel/capture";
+import { flushIntelAlerts } from "@/lib/intel/alerts";
 import { evaluateGate, INTEL_MIN_CONF, INTEL_WATCH_MIN_CONF, type GateResult } from "@/lib/intel/gate";
 
 export const MULTI_INTEL_MIN_WALLETS = 2;
@@ -253,86 +241,27 @@ export function multiPayload(f: MultiAlertFacts, topic: string) {
 }
 
 /**
- * Alert when a token first passes the Keel Intel gate (2+ real buys, conf >= 77, fresh MC >= $11K) and again at each
- * higher count whose gate passes at that moment. A token that fails the gate waits; nothing is sent or marked.
- * Each count is a lease on keel_notifications (kind multi:N), so a failed
- * publish is retried and the same count is never sent twice. Never throws.
+ * Keel Intel alerts (entry + tier upgrades). See intel/alerts.ts: one entry alert per token ever, then at most one
+ * "Keel Intel updated" per tier, deduped in the DB on intel_alerts (mint, tier). Entries are frozen first (unless the
+ * caller already did, `capture: false`). A token that fails the gate waits: nothing is sent or marked. Never throws.
  */
 export async function flushMultiIntelAlerts(
   db: AppDb,
-  options?: { fetcher?: typeof fetch; limit?: number; gate?: Map<string, GateResult> },
-): Promise<{ claimed: number; sent: number; skipped: number }> {
-  const out = { claimed: 0, sent: 0, skipped: 0 };
+  options?: { fetcher?: typeof fetch; limit?: number; gate?: Map<string, GateResult>; capture?: boolean },
+): Promise<{ claimed: number; sent: number; skipped: number; upgrades: number }> {
   try {
-    if (!ntfyEnabled()) return out;
-    const limit = Math.max(1, Math.min(20, options?.limit ?? 10));
-    const due = asRows<Record<string, unknown>>(await db.execute(sql`
-      SELECT m.mint, m.wallet_count, t.symbol, t.name, t.confidence, t.last_mcap_usd, t.last_liq_usd,
-        t.last_buys_h1, t.last_sells_h1, t.last_vol_h1, t.gmgn,
-        w.symbol AS wf_symbol, w.name AS wf_name, w.sv_confidence, w.sv_safety, w.sv_momentum, w.sv_flow,
-        w.sv_mcap_usd, w.sv_liq_usd, c.mint AS lock_mint
-      FROM multi_intel m
-      JOIN tokens t ON t.mint = m.mint
-      LEFT JOIN conf80_locks c ON c.mint = m.mint
-      LEFT JOIN LATERAL (
-        SELECT symbol, name, sv_confidence, sv_safety, sv_momentum, sv_flow, sv_mcap_usd, sv_liq_usd
-        FROM wallet_follow_tokens wf WHERE wf.mint = t.mint
-        ORDER BY wf.keel_handoff_at DESC NULLS LAST LIMIT 1
-      ) w ON true
-      WHERE m.wallet_count >= ${MULTI_INTEL_MIN_WALLETS}
-        AND NOT EXISTS (SELECT 1 FROM intel_entries x WHERE x.mint = m.mint AND x.excluded_at IS NOT NULL)
-        AND ${sql.raw(needsMultiIntelSendSql("m.mint", "m.wallet_count"))}
-      ORDER BY m.updated_at
-      LIMIT 80`));
-    const gate = options?.gate ?? (await evaluateGate(db, due.map((r) => String(r.mint))));
-    const fetcher = options?.fetcher ?? fetch;
-    let attempts = 0;
-    for (const row of due) {
-      if (attempts >= limit) break;
-      if (!gate.get(String(row.mint))?.pass) continue;
-      attempts += 1;
-      const mint = String(row.mint);
-      const count = asNumber(row.wallet_count) ?? 0;
-      if (count < MULTI_INTEL_MIN_WALLETS) continue;
-      const kind = multiIntelKind(count);
-      const facts: NtfyFacts = {
-        ...factsFromRow(row),
-        keelIntel: count,
-        locked: Boolean(row.lock_mint),
-      };
-      if (exceedsMaxMcap(facts.mcapUsd)) {
-        await db.execute(sql`
-          INSERT INTO keel_notifications (mint, kind, status, attempts, sent_at, notified_at, last_error)
-          VALUES (${mint}, ${kind}, 'sent', 1, now(), now(), 'over_max_mcap')
-          ON CONFLICT (mint, kind) DO UPDATE SET status = 'sent', sent_at = now(), last_error = 'over_max_mcap'`);
-        await db.execute(sql`
-          UPDATE multi_intel SET notified_count = GREATEST(notified_count, ${count}), notified_at = now()
-          WHERE mint = ${mint}`);
-        out.skipped += 1;
-        continue;
-      }
-      let leased = false;
+    if (options?.capture !== false) {
       try {
-        leased = await leaseSend(db, mint, kind);
+        await captureIntelEntries(db, { gate: options?.gate });
+        await captureLockEntries(db);
       } catch (error) {
-        console.warn("[keel] multi-intel lease failed", error instanceof Error ? error.message : "error");
-      }
-      if (!leased) continue;
-      out.claimed += 1;
-      const result = await publishNtfy("multi_intel", facts, { fetcher });
-      if (!result.ok) console.warn("[keel] multi-intel ntfy failed", result.status);
-      await settleSend(db, mint, kind, result.ok, result.ok ? null : `HTTP ${result.status ?? "error"}`);
-      if (result.ok) {
-        out.sent += 1;
-        await db.execute(sql`
-          UPDATE multi_intel SET notified_count = GREATEST(notified_count, ${count}), notified_at = now()
-          WHERE mint = ${mint}`);
+        console.warn("[keel] intel capture", error instanceof Error ? error.message.slice(0, 120) : "error");
       }
     }
-    return out;
+    return await flushIntelAlerts(db, { fetcher: options?.fetcher, limit: options?.limit });
   } catch (error) {
     console.warn("[keel] multi-intel alerts", error instanceof Error ? error.message.slice(0, 120) : "error");
-    return out;
+    return { claimed: 0, sent: 0, skipped: 0, upgrades: 0 };
   }
 }
 
@@ -346,10 +275,11 @@ export async function runMultiIntelStep(db: AppDb): Promise<{ touched: number; s
     try {
       gate = await evaluateGate(db);
       await captureIntelEntries(db, { gate });
+      await captureLockEntries(db);
     } catch (error) {
       console.warn("[keel] intel capture", error instanceof Error ? error.message.slice(0, 120) : "error");
     }
-    const { sent } = await flushMultiIntelAlerts(db, { gate });
+    const { sent } = await flushMultiIntelAlerts(db, { gate, capture: false });
     return { touched, sent };
   } catch (error) {
     console.warn("[keel] multi-intel", error instanceof Error ? error.message.slice(0, 120) : "error");

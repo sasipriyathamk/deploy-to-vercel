@@ -3,9 +3,10 @@
 import { useMemo, useState } from "react";
 import { ago, gmgnUrl, istStamp, mc, pct } from "@/lib/intel/format";
 import { drawdownPct, gainPct, peakGainPct } from "@/lib/intel/stats";
+import { SOURCE_LABEL, tierLabel, tierOf } from "@/lib/intel/tier";
 import type { IntelCard } from "@/lib/intel/types";
 
-type Key = "sym" | "at" | "cf" | "e" | "c" | "g" | "pk" | "pp" | "dd" | "sp" | "n" | "lc" | "lk" | "age";
+type Key = "sym" | "at" | "cf" | "e" | "c" | "g" | "pk" | "pp" | "dd" | "sp" | "n" | "tier" | "so" | "lc" | "lk" | "age";
 type Col = { key: Key; label: string; num: boolean };
 
 const COLS: Col[] = [
@@ -19,6 +20,8 @@ const COLS: Col[] = [
   { key: "dd", label: "From peak", num: true },
   { key: "sp", label: "Since peak", num: true },
   { key: "n", label: "Intel", num: true },
+  { key: "tier", label: "Tier", num: true },
+  { key: "so", label: "Source", num: false },
   { key: "lc", label: "Live conf", num: true },
   { key: "lk", label: "Lock", num: false },
   { key: "age", label: "Age", num: true },
@@ -50,6 +53,8 @@ export function sortValue(c: IntelCard, key: Key, now: number): number | string 
     case "dd": return drawdownPct(c.e, c.pk, c.c, c.d);
     case "sp": return sincePeakMs(c, now);
     case "n": return c.n1;
+    case "tier": return tierOf(c.n1);
+    case "so": return c.so;
     case "lc": return c.lc;
     case "lk": return c.lk ? 1 : 0;
     case "age": return c.ta != null ? Math.max(0, now - c.ta) : null;
@@ -108,6 +113,8 @@ export function IntelTable({ rows, now, onOpen }: { rows: IntelCard[]; now: numb
                 <td className={`kt-num ${tone(dd)}`}>{dd == null ? "—" : pct(dd)}</td>
                 <td className="kt-num">{sp == null ? "—" : ago(c.pt!, now)}</td>
                 <td className="kt-num">{c.n1}{c.n1 > c.n0 ? <small> ({c.n0})</small> : null}</td>
+                <td className="kt-num">{tierOf(c.n1) ? <span className={`ki-chip ki-chip-tier t${tierOf(c.n1)}`}>{tierLabel(c.n1)}</span> : <span className="kt-mut">—</span>}</td>
+                <td><span className={`ki-chip ki-chip-src ${c.so}`}>{SOURCE_LABEL[c.so]}</span></td>
                 <td className="kt-num">{c.lc != null ? Math.round(c.lc) : "—"}</td>
                 <td>{c.lk ? <span className="ki-chip ki-chip-lock">Lock</span> : <span className="kt-mut">—</span>}</td>
                 <td className="kt-num">{c.ta != null ? ago(c.ta, now) : "—"}</td>

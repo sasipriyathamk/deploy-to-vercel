@@ -21,6 +21,7 @@ export type IntelCard = {
   /** has a Conf80 lock */ lk: boolean;
   /** live Keel conf now (the frozen entry conf stays in cf) */ lc: number | null;
   /** token age start: pair created, epoch ms */ ta: number | null;
+  /** how it entered: 2+ wallet buys, or a high-conf lock */ so: "multi" | "lock";
 };
 
 export type IntelLiveRow = { m: string; lc?: number | null; c: number | null; pk: number | null; pt: number | null; lq: number | null; ob: number | null; n1: number; d: boolean };
@@ -66,6 +67,7 @@ export type IntelDetail = {
   m: string;
   entryAt: string;
   entryCount: number;
+  entrySource: "multi" | "lock";
   entryMcap: number | null;
   source: "live" | "backfill";
   approx: boolean;

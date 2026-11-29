@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ago, dexUrl, gmgnUrl, istStamp, istTime, mc, pct, plainPct, solscanTokenUrl, solscanTxUrl } from "@/lib/intel/format";
 import { drawdownPct, gainPct, intelStats, peakGainPct, type IntelStatBlock } from "@/lib/intel/stats";
 import { IntelTable } from "@/components/intel/intel-table";
+import { SOURCE_LABEL, tierLabel, tierOf } from "@/lib/intel/tier";
 import type { IntelCard, IntelDetail, IntelLiveResponse, IntelPending } from "@/lib/intel/types";
 
 type Sort = "new" | "gain" | "peak";
@@ -97,6 +98,8 @@ function Card({ c, now, onOpen }: { c: IntelCard; now: number; onOpen: (m: strin
       </div>
       <div className="ki-foot">
         <span className="ki-chips">
+          {tierOf(c.n1) ? <span className={`ki-chip ki-chip-tier t${tierOf(c.n1)}`} title={`${c.n1} tracked wallets bought`}>{tierLabel(c.n1)}</span> : null}
+          <span className={`ki-chip ki-chip-src ${c.so}`} title={c.so === "lock" ? "Entered on a high-conf Conf80 lock" : "Entered on 2+ tracked wallet buys"}>via {SOURCE_LABEL[c.so]}</span>
           {c.lk ? <span className="ki-chip ki-chip-lock">Lock</span> : null}
           {c.d ? <span className="ki-chip ki-chip-dead">Dead</span> : null}
           {c.ap ? <span className="ki-chip ki-chip-ap" title="Entry numbers reconstructed from the nearest stored sample">≈ approx</span> : null}
@@ -167,8 +170,8 @@ function Sheet({ card, mint, now, onClose }: { card: IntelCard | undefined; mint
         {err ? <p className="ki-empty">Couldn’t load this token. Close and try again.</p> : !d ? <div className="ki-skel" aria-busy="true" /> : (
           <>
             <section>
-              <h3>Frozen at entry <span className="ki-sub-t">{istStamp(Date.parse(d.entryAt))} IST · {d.entryCount} wallets</span></h3>
-              <p className="ki-gate">Entered when it first had 2+ real buys, Keel conf 77+ and a fresh MC of $11K+.</p>
+              <h3>Frozen at entry <span className="ki-sub-t">{istStamp(Date.parse(d.entryAt))} IST · {d.entryCount} wallets · via {SOURCE_LABEL[d.entrySource]}</span></h3>
+              <p className="ki-gate">{d.entrySource === "lock" ? "Entered on a Conf80 lock with conf 85+ and MC of $11K+. Wallet buys are not needed." : "Entered when it first had 2+ real buys, Keel conf 77+ and a fresh MC of $11K+."} Tier now: {tierLabel(card?.n1) ?? "none yet"}.</p>
               {d.approx ? <p className="ki-note">≈ Approximate. {d.approxNote ?? "Reconstructed from the nearest stored sample."}</p> : <p className="ki-note ki-note-ok">Captured live when it became Keel Intel. Never overwritten.</p>}
               <div className="ki-grid">
                 {cell("Keel conf", n(s?.conf))}{cell("Safety", n(s?.safety))}{cell("Momentum", n(s?.momentum))}{cell("Flow", n(s?.flow))}
@@ -181,7 +184,7 @@ function Sheet({ card, mint, now, onClose }: { card: IntelCard | undefined; mint
               <ol className="ki-tl">
                 {[
                   ...d.events.map((e) => ({ t: Date.parse(e.at), key: `e${e.count}`, tag: `×${e.count}`, mcap: e.mcap, approx: e.approx, note: e.label, entry: false })),
-                  { t: Date.parse(d.entryAt), key: "entry", tag: "Entry", mcap: d.entryMcap, approx: d.approx, note: `gate passed · conf ${n(s?.conf)}`, entry: true },
+                  { t: Date.parse(d.entryAt), key: "entry", tag: "Entry", mcap: d.entryMcap, approx: d.approx, note: d.entrySource === "lock" ? `lock · conf ${n(s?.conf)}` : `gate passed · conf ${n(s?.conf)}`, entry: true },
                 ].sort((a, b) => a.t - b.t || Number(a.entry) - Number(b.entry)).map((x) => (
                   <li key={x.key} className={x.entry ? "ki-tl-entry" : ""}><b>{x.tag}</b><span>{istStamp(x.t)}</span><em>{x.approx ? "≈ " : ""}{mc(x.mcap)}{x.note ? ` · ${x.note}` : ""}</em></li>
                 ))}

@@ -58,3 +58,19 @@ export async function evaluateGate(db: AppDb, mints?: string[]): Promise<Map<str
   }
   return out;
 }
+
+/**
+ * Second entry path (CRY-48): a Conf80 lock whose frozen conf is >= INTEL_LOCK_MIN_CONF enters Keel Intel and alerts once,
+ * with or without 2 wallet buys. The $11K MC floor is the same one the lock itself enforces. Chosen from lock history:
+ * 85 keeps the 2x rate at ~24% (12% at 81) for ~14 new alerts a day (~110 a day at 81).
+ */
+export const INTEL_LOCK_MIN_CONF = 85;
+/** Only locks made from this moment on enter this way (no retroactive entries or alerts). Set to the deploy time. */
+export const INTEL_LOCK_FROM_MS = Date.parse("2026-11-29T16:20:00+05:30");
+/** Tests (and an emergency override) can move the start with INTEL_LOCK_FROM_MS=<epoch ms>. */
+export function lockFromMs(): number {
+  const v = Number(process.env.INTEL_LOCK_FROM_MS);
+  return process.env.INTEL_LOCK_FROM_MS?.trim() && Number.isFinite(v) ? v : INTEL_LOCK_FROM_MS;
+}
+/** A lock noticed later than this after it happened is not alerted (an outage must not replay old locks). */
+export const INTEL_LOCK_MAX_AGE_MIN = 60;

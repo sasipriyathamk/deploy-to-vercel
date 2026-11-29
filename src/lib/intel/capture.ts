@@ -11,7 +11,7 @@ import { asDate, asJson, asNumber, asRows } from "@/lib/db/rows";
 import { getDexSnapshots } from "@/lib/market";
 import { fetchPoolOhlcv, peakSince } from "@/lib/live/ohlcv";
 import { supplyOf } from "@/lib/live/step";
-import { INTEL_MIN_CONF, INTEL_MIN_MCAP_USD, evaluateGate, type GateResult } from "./gate";
+import { INTEL_LOCK_MAX_AGE_MIN, INTEL_LOCK_MIN_CONF, INTEL_MIN_CONF, INTEL_MIN_MCAP_USD, evaluateGate, lockFromMs, type GateResult } from "./gate";
 import type { IntelSnapshot } from "./types";
 
 const MIN = 60_000;
@@ -241,13 +241,60 @@ export async function captureIntelEntries(db: AppDb, opts: CaptureOptions = {}):
   return out;
 }
 
-/** Fake Multi Intel (re-read as transfers) leaves no Keel Intel trace either. */
+/**
+ * Second entry path: a Conf80 lock with frozen conf >= INTEL_LOCK_MIN_CONF and MC >= $11K enters Keel Intel on its own
+ * (entry_source 'lock'), even with fewer than 2 wallet buys. Only locks made from INTEL_LOCK_FROM_MS onward and within
+ * INTEL_LOCK_MAX_AGE_MIN of now (no retroactive entries). A token that already has an entry (any source, excluded or
+ * not) or was ever announced never enters twice: the multi path just tags it. Insert-only. Never sends anything.
+ */
+export async function captureLockEntries(db: AppDb, opts: { nowMs?: number; fromMs?: number } = {}): Promise<{ entries: number }> {
+  const nowMs = opts.nowMs ?? Date.now();
+  const fromMs = opts.fromMs ?? lockFromMs();
+  const rows = asRows<Record<string, unknown>>(await db.execute(sql`
+    SELECT c.mint, c.locked_at, c.entry_confidence, c.entry_mcap_usd, c.entry_price_usd, m.wallets, m.wallet_count
+    FROM conf80_locks c
+    LEFT JOIN multi_intel m ON m.mint = c.mint AND m.wallet_count >= 2
+    WHERE c.locked_at >= ${new Date(fromMs)}
+      AND c.locked_at > ${new Date(nowMs - INTEL_LOCK_MAX_AGE_MIN * MIN)}
+      AND c.entry_confidence >= ${INTEL_LOCK_MIN_CONF}
+      AND c.entry_mcap_usd >= ${INTEL_MIN_MCAP_USD}
+      AND NOT EXISTS (SELECT 1 FROM intel_entries e WHERE e.mint = c.mint)
+      AND NOT EXISTS (SELECT 1 FROM intel_alerts a WHERE a.mint = c.mint AND a.tier = 0)
+      AND NOT EXISTS (SELECT 1 FROM keel_notifications k WHERE k.mint = c.mint AND k.kind LIKE 'multi:%' AND k.status = 'sent')
+    ORDER BY c.locked_at LIMIT 40`));
+  let entries = 0;
+  for (const row of rows) {
+    const mint = String(row.mint);
+    const lockedAt = asDate(row.locked_at);
+    if (!lockedAt) continue;
+    const conf = asNumber(row.entry_confidence);
+    const mcap = asNumber(row.entry_mcap_usd);
+    const count = Math.max(0, asNumber(row.wallet_count) ?? 0);
+    const wallets = walletsOf(row.wallets);
+    const sample = await sampleAround(db, mint, lockedAt.getTime());
+    const price = asNumber(row.entry_price_usd) ?? sample.price;
+    // The lock's own numbers are the frozen ones: they are what the alert shows.
+    const frozen: Sample = { ...sample, conf, mcap, price };
+    const approx = sample.src === "current" || sample.lagSec == null || Math.abs(sample.lagSec) * 1000 > EXACT_LAG_MS
+      || (sample.scoreLagSec != null && Math.abs(sample.scoreLagSec) * 1000 > MAX_LAG_MS);
+    const snapshot: IntelSnapshot = { ...frozen, wallets: wallets.slice(0, count) };
+    const res = asRows<{ mint: string }>(await db.execute(sql`
+      INSERT INTO intel_entries (mint, entry_at, entry_count, entry_mcap_usd, entry_price_usd, snapshot, source, approx, approx_note, entry_source)
+      VALUES (${mint}, ${lockedAt}, ${count}, ${mcap}, ${price}, ${JSON.stringify(snapshot)}::jsonb, 'live', ${approx},
+        ${approx ? approxNote(sample.src, sample.lagSec, "live", sample.scoreLagSec) : null}, 'lock')
+      ON CONFLICT (mint) DO NOTHING RETURNING mint`));
+    entries += res.length;
+  }
+  return { entries };
+}
+
+/** Fake Multi Intel (re-read as transfers) leaves no Keel Intel trace either. Lock-source entries are not Multi Intel, so they stay. */
 export async function removeIntelFor(db: AppDb, mints: string[]): Promise<number> {
   if (mints.length === 0) return 0;
   const list = sql.join(mints.map((m) => sql`${m}`), sql`, `);
   await db.execute(sql`DELETE FROM intel_events WHERE mint IN (${list})`);
   await db.execute(sql`DELETE FROM intel_live WHERE mint IN (${list})`);
-  const res = asRows<{ mint: string }>(await db.execute(sql`DELETE FROM intel_entries WHERE mint IN (${list}) RETURNING mint`));
+  const res = asRows<{ mint: string }>(await db.execute(sql`DELETE FROM intel_entries WHERE mint IN (${list}) AND entry_source <> 'lock' RETURNING mint`));
   return res.length;
 }
 
@@ -266,11 +313,11 @@ async function trackedMints(db: AppDb): Promise<Tracked[]> {
   const rows = asRows<Record<string, unknown>>(await db.execute(sql`
     SELECT e.mint, e.entry_at, e.entry_mcap_usd, l.next_candle_at, l.candle_at, l.price_usd, l.mcap_usd, l.peak_mcap_usd,
       COALESCE(l.pool_address, p.pool_address, e.snapshot->>'poolAddress') AS pool
-    FROM multi_intel m
-    JOIN intel_entries e ON e.mint = m.mint AND e.excluded_at IS NULL
+    FROM intel_entries e
+    LEFT JOIN multi_intel m ON m.mint = e.mint
     LEFT JOIN intel_live l ON l.mint = e.mint
     LEFT JOIN price_tracker p ON p.mint = e.mint
-    WHERE m.wallet_count >= 2
+    WHERE e.excluded_at IS NULL AND (e.entry_source = 'lock' OR m.wallet_count >= 2)
     ORDER BY e.entry_at DESC`));
   return rows.map((r) => ({
     mint: String(r.mint),

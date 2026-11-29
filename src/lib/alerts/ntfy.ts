@@ -16,7 +16,7 @@ const KOL_WARN = 4;
 const BUNDLER_WARN_PCT = 20;
 
 /** keel80 = legacy. conf80_lock = Conf80 lock (recorded, no longer pushed). multi_intel = the only live ntfy. */
-export type NtfyKind = "sandwich" | "keel80" | "conf80_lock" | "a_plus" | "multi_intel";
+export type NtfyKind = "sandwich" | "keel80" | "conf80_lock" | "a_plus" | "multi_intel" | "intel_lock" | "intel_update";
 
 export type NtfyFacts = {
   mint: string;
@@ -41,6 +41,11 @@ export type NtfyFacts = {
   keelIntel?: number | null;
   /** When true, Multi Intel titles include LOCK like the lock alert. */
   locked?: boolean;
+  /** Keel Intel lock entry: the conf the lock froze. */
+  lockConf?: number | null;
+  /** Keel Intel upgrade tier label (Good / Very Good / Strong candidate) and its wallet rule (3+ wallets). */
+  tier?: string | null;
+  tierRule?: string | null;
 };
 
 function num(value: unknown): number | null {
@@ -88,6 +93,11 @@ export function ntfyTitle(kind: NtfyKind, facts: NtfyFacts): string {
   if (kind === "sandwich") return `🥪 SANDWICH · ${label}`;
   const conf = facts.confidence != null && Number.isFinite(facts.confidence) ? Math.round(facts.confidence) : "—";
   if (kind === "multi_intel") return `🔥 KEEL · ${label}`;
+  if (kind === "intel_lock") {
+    const lc = facts.lockConf != null && Number.isFinite(facts.lockConf) ? Math.round(facts.lockConf) : conf;
+    return `🔥 KEEL · ${label} · LOCK conf ${lc}`;
+  }
+  if (kind === "intel_update") return `🔥 Keel Intel updated · ${facts.tier ?? "Good"} · ${label}`;
   return `🔥 KEEL ${conf} LOCK · ${label}`;
 }
 
@@ -101,12 +111,15 @@ export function ntfyWarning(facts: NtfyFacts): string | null {
 }
 
 export function ntfyBody(facts: NtfyFacts): string {
-  const lines = [
+  const lines: string[] = [];
+  if (facts.lockConf != null && Number.isFinite(facts.lockConf)) lines.push(`LOCK conf ${fmtInt(facts.lockConf)} · MC ${compactUsd(facts.mcapUsd)}`);
+  if (facts.tier) lines.push(`Keel Intel updated: ${facts.tier}${facts.tierRule ? ` (${facts.tierRule})` : ""}`);
+  lines.push(
     `Conf ${fmtInt(facts.confidence)} | Safety ${fmtInt(facts.safety)} · Momentum ${fmtInt(facts.momentum)} · Flow ${fmtInt(facts.flow)}`,
     `MC ${compactUsd(facts.mcapUsd)} · Liq ${compactUsd(facts.liqUsd)}`,
     `1h Buys/Sells ${fmtInt(facts.buysH1)}/${fmtInt(facts.sellsH1)} · 1h Chg ${signedPct(facts.changeH1)} · 1h Vol ${compactUsd(facts.volH1)}`,
     `Smart ${fmtInt(facts.smart)} · KOL ${fmtInt(facts.kol)}`,
-  ];
+  );
   if (facts.keelIntel != null && Number.isFinite(Number(facts.keelIntel))) {
     lines.push(`Keel Intel: ${Math.max(0, Math.round(Number(facts.keelIntel)))}`);
   }
