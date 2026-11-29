@@ -15,7 +15,7 @@ import { MAX_MCAP_USD, exceedsMaxMcap } from "@/lib/market-bands";
 
 const HOST = "https://openapi.gmgn.ai";
 const LIST_EVERY_MS = 50_000;
-const ENRICH_PER_RUN = 3;
+const ENRICH_PER_RUN = 6;
 export const HOURLY_CAP = 140;
 const GAP_MS = 1_100;
 const HISTORY_EVERY_MIN = 5;

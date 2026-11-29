@@ -53,11 +53,11 @@ describe("GMGN enrich queue order", () => {
     await tok(NEWSPIKE, "SPIKE", 40, false, null, 20_000); // below 70 but a volume spike: eligible
     // m5 vol 20000 with h1 vol 20000: 20000*12 >= 3*20000 -> spike
     const r = await runGmgnStep(db as never, Date.now() + 60_000);
-    expect(r.calls).toBeLessThanOrEqual(1 + 3);                       // one list pull + 3 enrich slots
+    expect(r.calls).toBeLessThanOrEqual(1 + 6);                       // one list pull + 6 enrich slots
     // 3 slots: the two never-fetched conf 72 and 71 first, then the third never-fetched (the spike token), never a refresh
-    expect(asked).toEqual([NEW72, NEW71, NEWSPIKE]);
+    expect(asked.slice(0, 3)).toEqual([NEW72, NEW71, NEWSPIKE]);
+    expect(asked.slice(3)).toEqual([REF1, REF2]);   // refreshes only after every first fetch
     expect(asked).not.toContain(NEW50);
-    expect(asked).not.toContain(REF1);
   }, 30_000);
 
   it("once first fetches are done, refreshes resume highest conf first", async () => {
