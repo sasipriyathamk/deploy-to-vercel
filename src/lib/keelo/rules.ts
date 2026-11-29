@@ -144,7 +144,9 @@ export function firstLook(c: Candidate, m: Market, nowMs: number): FirstLook {
   if (!isFresh(m, nowMs)) return { action: "wait", reason: "no fresh price yet" };
   if (m.mcap != null && m.mcap > KEELO.bandMax) return { action: "skip", reason: `MC now ${k(m.mcap)}, above $600K` };
   if (m.liq != null && m.liq < KEELO.deadLiqUsd) return { action: "skip", reason: "liquidity gone" };
+  if (m.mcap != null && m.mcap < KEELO.bandMin) return { action: "skip", reason: `MC now ${k(m.mcap)}, under $11K` };
   const x = m.mcap != null && c.entryMcap ? m.mcap / c.entryMcap : null;
+  if (x != null && x < KEELO.breakdownX) return { action: "skip", reason: `already down ${r0((1 - x) * 100)}% since the Intel entry` };
   if (g.tier === "A") {
     const fresh = nowMs - c.entryAtMs <= KEELO.immediateMaxAgeMin * 60_000;
     const liqOk = m.liq == null || m.liq >= KEELO.minLiqUsd;
@@ -187,6 +189,7 @@ export function watchStep(w: WatchState, m: Market, nowMs: number): WatchStep {
   if (m.mcap != null && m.mcap > KEELO.bandMax) return { action: "expire", reason: "MC went above $600K" };
   if (p <= w.refPrice * KEELO.breakdownX) return { action: "broke_down", reason: `fell ${r0((1 - p / w.refPrice) * 100)}% below the watch price` };
   const low = Math.min(w.low, p);
+  if (m.mcap != null && m.mcap < KEELO.bandMin) return { action: "wait", reason: "MC under $11K" };
   const liqOk = m.liq == null || (m.liq >= KEELO.minLiqUsd && (w.refLiq == null || m.liq >= w.refLiq * 0.7));
   if (!liqOk) return { action: "wait", reason: "liquidity too thin or draining" };
   const dipped = low <= w.refPrice * (1 - KEELO.pullback);
@@ -306,7 +309,7 @@ export const RULES_TEXT: { h: string; lines: string[] }[] = [
       "A (hot): same, but the 1h candle is +300% or more on a token under 1h old. These were both the runners and the rugs, so only $30.",
       "B: momentum 40+, under 24h old, entry MC under $250K. Goes on the watchlist, $25 when it triggers.",
       "C: everything else still in band (entry MC $250K+, or older tokens with momentum 40+). Watchlist only, $10.",
-      "Skipped: token 24h+ old with momentum under 40, safety under 45, GMGN honeypot, no MC, or liquidity gone.",
+      "Skipped: token 24h+ old with momentum under 40, safety under 45, GMGN honeypot, no MC, liquidity gone, MC now under $11K, or already down 40%+ since the Intel entry.",
       "Smart money, KOL counts and buy/sell pressure are not used to buy (they did not predict winners). Tracked-wallet selling or holding is never used.",
     ],
   },
