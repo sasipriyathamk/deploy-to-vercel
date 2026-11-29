@@ -47,7 +47,8 @@ export async function evaluateGate(db: AppDb, mints?: string[]): Promise<Map<str
   const rows = asRows<Record<string, unknown>>(await db.execute(sql`
     SELECT m.mint, m.wallet_count, t.confidence, ${sql.raw(CONF80_EFF_MCAP_SQL)} AS eff_mcap
     FROM multi_intel m JOIN tokens t ON t.mint = m.mint
-    WHERE m.wallet_count >= ${INTEL_MIN_WALLETS} ${filter}`));
+    WHERE m.wallet_count >= ${INTEL_MIN_WALLETS} ${filter}
+      AND NOT EXISTS (SELECT 1 FROM intel_entries x WHERE x.mint = m.mint AND x.excluded_at IS NOT NULL)`));
   const out = new Map<string, GateResult>();
   for (const r of rows) {
     const count = asNumber(r.wallet_count) ?? 0;

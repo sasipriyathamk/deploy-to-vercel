@@ -24,7 +24,7 @@ const BOARD_SQL = sql`
     l.mcap_usd AS live_mcap, l.liq_usd AS live_liq, l.price_at AS live_at, l.peak_mcap_usd, l.peak_at,
     (c.mint IS NOT NULL) AS locked
   FROM multi_intel m
-  JOIN intel_entries e ON e.mint = m.mint
+  JOIN intel_entries e ON e.mint = m.mint AND e.excluded_at IS NULL
   LEFT JOIN tokens t ON t.mint = m.mint
   LEFT JOIN intel_live l ON l.mint = m.mint
   LEFT JOIN conf80_locks c ON c.mint = m.mint
@@ -69,7 +69,7 @@ export function liveFromCards(cards: IntelCard[]): IntelLiveRow[] {
 export async function loadIntelDetail(db: AppDb, mint: string): Promise<IntelDetail | null> {
   const e = asRows<Record<string, unknown>>(await db.execute(sql`
     SELECT e.*, m.wallet_count FROM intel_entries e JOIN multi_intel m ON m.mint = e.mint
-    WHERE e.mint = ${mint} AND m.wallet_count >= 2`))[0];
+    WHERE e.mint = ${mint} AND e.excluded_at IS NULL AND m.wallet_count >= 2`))[0];
   if (!e) return null;
   const [events, buys, lock, live, tok] = await Promise.all([
     db.execute(sql`SELECT count, at, mcap_usd, approx, label FROM intel_events WHERE mint = ${mint} ORDER BY count`),

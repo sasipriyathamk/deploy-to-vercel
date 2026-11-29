@@ -280,6 +280,7 @@ export async function flushMultiIntelAlerts(
         ORDER BY wf.keel_handoff_at DESC NULLS LAST LIMIT 1
       ) w ON true
       WHERE m.wallet_count >= ${MULTI_INTEL_MIN_WALLETS}
+        AND NOT EXISTS (SELECT 1 FROM intel_entries x WHERE x.mint = m.mint AND x.excluded_at IS NOT NULL)
         AND ${sql.raw(needsMultiIntelSendSql("m.mint", "m.wallet_count"))}
       ORDER BY m.updated_at
       LIMIT 80`));

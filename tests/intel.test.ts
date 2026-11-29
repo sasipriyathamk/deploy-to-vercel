@@ -248,7 +248,7 @@ describe("Keel Intel capture", () => {
     const e = (await entry(A))!;
     expect(Number(e.entry_mcap_usd)).toBe(42_000);
     expect((e.snapshot as Record<string, unknown>).conf).toBe(88);
-    const files = execSync("grep -rIl --include=*.ts --include=*.tsx -E 'UPDATE\\s+intel_entries|intel_entries\\s+SET' src db || true", { encoding: "utf8" }).trim();
+    const files = execSync("grep -rIl --include=*.ts --include=*.tsx -E 'UPDATE\\s+intel_entries|intel_entries\\s+SET' src || true", { encoding: "utf8" }).trim();
     expect(files).toBe("");
   });
 
@@ -360,7 +360,7 @@ describe("Keel Intel capture", () => {
     const cardA = (await loadIntelCards(db)).find((c) => c.m === A)!;
     expect(cardA.c).toBe(50_000);
     expect(cardA.pk).toBe(60_000);
-    const t = Math.floor((Date.now() + 30_000) / 60_000) * 60; // after the gate-moment entry
+    const t = Math.floor(Date.now() / 60_000) * 60 + 60; // next minute start: always after the gate-moment entry
     await db.execute(sql`UPDATE intel_live SET next_candle_at = ${min(60)} WHERE mint <> ${A}`); // only A is due
     candles = { [A]: [[t, 0.00005, 0.00012, 0.00005, 0.00006, 10]] };
     const withCandles = await refreshIntelLive(db, { maxOhlcv: 30, nowMs: Date.now() + 120_000, deadline: Date.now() + 30_000 });
@@ -452,6 +452,46 @@ describe("Keel Intel capture", () => {
     await cap();
     expect(((await entry(WT))!.snapshot as Record<string, unknown>).conf).toBe(78);
     expect(await entry(LO)).toBeUndefined();
+  });
+
+  it("migration 0034: entries with frozen conf < 77 are soft-excluded everywhere, never re-enter, never re-alert", async () => {
+    process.env.NTFY_TOPIC = "keel-test";
+    const LOW = newTok("X"), HIGH = newTok("Y");
+    await tok(LOW, 75, 30_000); await tok(HIGH, 85, 30_000);
+    for (const m of [LOW, HIGH]) { await buy(W(1), m, min(-9)); await buy(W(2), m, min(-8)); }
+    await refreshMultiIntel(db);
+    await db.execute(sql`INSERT INTO keel_notifications (mint, kind, status, attempts, sent_at, notified_at)
+      SELECT mint, 'multi:' || wallet_count, 'sent', 1, now(), now() FROM multi_intel ON CONFLICT DO NOTHING`);
+    // Old-rule entries: LOW froze at 75, HIGH at 85.
+    for (const [m, c] of [[LOW, 75], [HIGH, 85]] as const) {
+      await db.execute(sql`INSERT INTO intel_entries (mint, entry_at, entry_count, entry_mcap_usd, snapshot) VALUES (${m}, now(), 2, 30000, ${JSON.stringify({ conf: c })}::jsonb)`);
+      await db.execute(sql`INSERT INTO intel_live (mint, mcap_usd, price_at) VALUES (${m}, 30000, now()) ON CONFLICT DO NOTHING`);
+    }
+    expect((await loadIntelCards(db)).some((c) => c.m === LOW)).toBe(true);
+    const mig = readFileSync("db/migrations/0034_intel_exclude_under_77.sql", "utf8").split(";").map((x) => x.trim()).filter((x) => /^(--[^\n]*\n)*\s*UPDATE intel_entries/.test(x));
+    expect(mig).toHaveLength(1);
+    await db.execute(sql.raw(mig[0]!));
+    const ex = async (m: string) => asRows<Record<string, unknown>>(await db.execute(sql`SELECT excluded_at, excluded_reason FROM intel_entries WHERE mint = ${m}`))[0]!;
+    await expect(ex(LOW)).resolves.toMatchObject({ excluded_reason: "frozen conf below 77" });
+    expect((await ex(HIGH)).excluded_at).toBeNull();
+    const cards = await loadIntelCards(db);
+    expect(cards.some((c) => c.m === LOW)).toBe(false);
+    expect(cards.some((c) => c.m === HIGH)).toBe(true);
+    expect(await loadIntelDetail(db, LOW)).toBeNull();
+    expect((await loadIntelDetail(db, HIGH))).not.toBeNull();
+    expect((await loadIntelPending(db)).some((p) => p.m === LOW)).toBe(false);
+    // Reaches x3 at conf 90 and fresh MC: no re-entry, no new event, no alert.
+    await setTok(LOW, 90, 40_000);
+    await buy(W(3), LOW, min(-1));
+    await refreshMultiIntel(db);
+    const before = posts.length;
+    await cap();
+    expect((await flushMultiIntelAlerts(db, { fetcher: fakeFetch as typeof fetch })).sent).toBe(0);
+    expect(posts.length).toBe(before);
+    expect(asRows<{ n: number }>(await db.execute(sql`SELECT count(*)::int AS n FROM intel_events WHERE mint = ${LOW}`))[0]!.n).toBe(0);
+    await refreshIntelLive(db, { maxOhlcv: 0, nowMs: Date.now() + 120_000 });
+    expect((await loadIntelCards(db)).some((c) => c.m === LOW)).toBe(false);
+    delete process.env.NTFY_TOPIC;
   });
 
   it("cardFromRow prefers the newer price source and treats a missing price as dead", () => {

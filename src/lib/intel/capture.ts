@@ -1,6 +1,6 @@
 /**
  * Keel Intel capture. Three jobs, none of which ever sends anything:
- *  1. Freeze an entry snapshot the first time a token is Multi Intel (intel_entries). The row is never updated:
+ *  1. Freeze an entry snapshot the first time a token is Multi Intel (intel_entries). The row is never updated (the one exception is migration 0034's soft-exclude of entries under conf 77):
  *     it is insert-only (ON CONFLICT DO NOTHING) and tests fail if any source file issues an UPDATE on it.
  *  2. Record each later wallet-count increase as an event (x3 at time T with the MC then).
  *  3. Keep live fields moving (price, current MC, monotonic peak since entry). Entry and score never change.
@@ -217,7 +217,7 @@ export async function captureIntelEntries(db: AppDb, opts: CaptureOptions = {}):
   const grown = asRows<Record<string, unknown>>(await db.execute(sql`
     SELECT m.mint, m.wallets, m.wallet_count,
       COALESCE((SELECT max(v.count) FROM intel_events v WHERE v.mint = m.mint), 1) AS recorded
-    FROM multi_intel m JOIN intel_entries e ON e.mint = m.mint
+    FROM multi_intel m JOIN intel_entries e ON e.mint = m.mint AND e.excluded_at IS NULL
     WHERE m.wallet_count >= 2 AND m.wallet_count > COALESCE((SELECT max(v.count) FROM intel_events v WHERE v.mint = m.mint), 1)
     LIMIT 100`));
   for (const row of grown) {
@@ -267,7 +267,7 @@ async function trackedMints(db: AppDb): Promise<Tracked[]> {
     SELECT e.mint, e.entry_at, e.entry_mcap_usd, l.next_candle_at, l.candle_at, l.price_usd, l.mcap_usd, l.peak_mcap_usd,
       COALESCE(l.pool_address, p.pool_address, e.snapshot->>'poolAddress') AS pool
     FROM multi_intel m
-    JOIN intel_entries e ON e.mint = m.mint
+    JOIN intel_entries e ON e.mint = m.mint AND e.excluded_at IS NULL
     LEFT JOIN intel_live l ON l.mint = e.mint
     LEFT JOIN price_tracker p ON p.mint = e.mint
     WHERE m.wallet_count >= 2
