@@ -113,6 +113,9 @@ async function gmgnLists(db: AppDb, run: SourcesRun): Promise<Candidate[][]> {
     run.fetched.gmgn_rank_5m = error instanceof Error ? error.message.slice(0, 60) : "error";
     if (String(run.fetched.gmgn_rank_5m).includes("429")) return out;
   }
+  // token_signal types 4/12/20 came back as an empty list on our key in every live run (30 Nov), so it is off by default
+  // to save the GMGN budget. SOURCES_GMGN_SIGNALS=1 turns it back on.
+  if (process.env.SOURCES_GMGN_SIGNALS !== "1") return out;
   try {
     run.gmgnCalls += 1;
     // One group, no server-side MC filter (with mc_min/mc_max GMGN returned an empty list); the prefilter applies the band.
