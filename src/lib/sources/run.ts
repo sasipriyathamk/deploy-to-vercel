@@ -12,7 +12,7 @@ import { getState, setState } from "@/lib/gmgn/step";
 import { metricsFromRank, snapshot } from "@/lib/gmgn/scores";
 import { planDiscovery } from "@/lib/logic/junk";
 import {
-  SIGNAL_TYPES, SOURCES_CFG, allowance, mergeCandidates, parseDexList, parseGmgnRank, parseGmgnSignals, prefilter, rankNew,
+  SIGNAL_TYPES, SOURCES_CFG, unwrapGmgn, allowance, mergeCandidates, parseDexList, parseGmgnRank, parseGmgnSignals, prefilter, rankNew,
   type Candidate, type SkipReason, type SourceLabel,
 } from "@/lib/sources/plan";
 
@@ -74,6 +74,13 @@ async function gmgnCall(db: AppDb, key: string, method: "GET" | "POST", path: st
   }
 }
 
+/** Tiny shape summary for an unexpected payload (keys and lengths only, no values). */
+function shapeOf(v: unknown, depth = 0): string {
+  if (Array.isArray(v)) return `[${v.length}${v.length && depth < 2 ? ` of ${shapeOf(v[0], depth + 1)}` : ""}]`;
+  if (v && typeof v === "object") return `{${Object.keys(v).slice(0, 12).map((k) => (depth < 2 ? `${k}:${shapeOf((v as Record<string, unknown>)[k], depth + 1)}` : k)).join(",")}}`.slice(0, 300);
+  return typeof v;
+}
+
 async function dexList(db: AppDb, path: string, label: SourceLabel, run: SourcesRun): Promise<Candidate[]> {
   try {
     run.dexCalls += 1;
@@ -109,8 +116,10 @@ async function gmgnLists(db: AppDb, run: SourcesRun): Promise<Candidate[][]> {
   try {
     run.gmgnCalls += 1;
     const groups = SIGNAL_TYPES.map((t) => ({ signal_type: [t], mc_min: SOURCES_CFG.minMcapUsd, mc_max: SOURCES_CFG.maxMcapUsd }));
-    const sig = parseGmgnSignals(await gmgnCall(db, key, "POST", "/v1/market/token_signal", {}, { chain: "sol", groups }));
+    const body = await gmgnCall(db, key, "POST", "/v1/market/token_signal", {}, { chain: "sol", groups });
+    const sig = parseGmgnSignals(body);
     run.fetched.gmgn_signal = sig.length;
+    if (sig.length === 0) run.notes.push(`gmgn signal shape: ${shapeOf(unwrapGmgn(body))}`);
     out.push(sig);
   } catch (error) {
     run.fetched.gmgn_signal = error instanceof Error ? error.message.slice(0, 60) : "error";
