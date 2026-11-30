@@ -115,7 +115,8 @@ async function gmgnLists(db: AppDb, run: SourcesRun): Promise<Candidate[][]> {
   }
   try {
     run.gmgnCalls += 1;
-    const groups = SIGNAL_TYPES.map((t) => ({ signal_type: [t], mc_min: SOURCES_CFG.minMcapUsd, mc_max: SOURCES_CFG.maxMcapUsd }));
+    // One group, no server-side MC filter (with mc_min/mc_max GMGN returned an empty list); the prefilter applies the band.
+    const groups = [{ signal_type: SIGNAL_TYPES }];
     const body = await gmgnCall(db, key, "POST", "/v1/market/token_signal", {}, { chain: "sol", groups });
     const sig = parseGmgnSignals(body);
     run.fetched.gmgn_signal = sig.length;
