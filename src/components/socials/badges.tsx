@@ -1,3 +1,5 @@
+"use client";
+
 /** Small display-only badges: Dex paid, CTO, and an X handle link. */
 export function SocialBadges({
   paid,
