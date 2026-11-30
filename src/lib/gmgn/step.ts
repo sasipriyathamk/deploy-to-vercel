@@ -22,6 +22,7 @@ const HISTORY_EVERY_MIN = 5;
 const ENRICH_TTL_MIN = 10;
 /** Watch refresh: locked / in-band Intel tokens keep a fresh score row for 24h even after they drop off GMGN's rank list. */
 const WATCH_PER_RUN = 4;
+const WATCH_GAP_MS = 2_000;
 /** Extra hourly headroom only the watch refresh may use, so it never eats capture / wallet-scan / enrich budget. */
 export const WATCH_EXTRA_CAP = 90;
 const WATCH_YOUNG_MIN = 15; // first 6h after lock/entry
@@ -155,8 +156,8 @@ async function watchPass(db: AppDb, key: string, deadline: number, slots: number
   const out = { calls: 0, history: 0, watched: 0 };
   if (slots <= 0) return out;
   for (const row of await watchDue(db, slots)) {
-    if (deadline - Date.now() < 11_000) break;
-    if (out.calls > 0 || gapFirst) await sleep(GAP_MS);
+    if (deadline - Date.now() < 9_000) break;
+    if (out.calls > 0 || gapFirst) await sleep(WATCH_GAP_MS);
     out.calls += 1;
     let info: Record<string, unknown>;
     try {

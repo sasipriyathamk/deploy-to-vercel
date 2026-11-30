@@ -1130,8 +1130,6 @@ export async function runCron(db: AppDb, route: CronRoute) {
     const prices = await refreshPricesFirst(db, route, started);
     // The main wallet is also polled on gains and recheck (one signature call, cursor-deduped), so its buys land every few minutes, not every 10.
     const mainPoll = route === "recheck" || route === "gains" ? await pollMainWallet(db) : null;
-    // Locked / Intel tokens keep fresh GMGN score rows even off the rank list (poll does this inside runGmgnStep).
-    if (route === "recheck" || route === "gains") await runGmgnWatch(db, started + 30_000);
     if (route === "recheck") {
       const queue = await runRecheck(db, started);
       queue.heldLease = true;
@@ -1146,7 +1144,9 @@ export async function runCron(db: AppDb, route: CronRoute) {
       }
       const ntfy = await flushNtfyAlerts(db);
       const aplus = await runAPlusStep(db);
-      return { route, heldLease: true, polled: null, mainPoll, prices, multi, queue, conf80, lifecycle, ntfy, aplus };
+      // Locked / Intel tokens keep fresh GMGN score rows even off the rank list. Runs last, away from the cron-kick burst.
+      const watch = await runGmgnWatch(db, started + 58_000);
+      return { route, heldLease: true, polled: null, mainPoll, prices, multi, queue, conf80, lifecycle, ntfy, aplus, watch };
     }
     // Poll is capped at 20s so a backfill can't starve the steps below.
     const polled = route === "poll" ? await pollWallets(db, WALLET_POLL_LIMIT, { deadline: started + POLL_WALLET_BUDGET_MS }) : null;
@@ -1171,7 +1171,8 @@ export async function runCron(db: AppDb, route: CronRoute) {
     }
     const ntfy = await flushNtfyAlerts(db);
     const aplus = await runAPlusStep(db);
-    return { route, heldLease: true, prices, multi, polled, mainPoll, queue, gmgn, conf80, lifecycle, ntfy, aplus };
+    const watch = route === "gains" ? await runGmgnWatch(db, started + 58_000) : null;
+    return { route, heldLease: true, prices, multi, polled, mainPoll, queue, gmgn, conf80, lifecycle, ntfy, aplus, watch };
   } finally {
     await releaseDrainLease(db, holder);
     await markPipelineRun(db, route, "finish");
