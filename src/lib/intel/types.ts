@@ -23,6 +23,8 @@ export type IntelCard = {
   /** token age start: pair created, epoch ms */ ta: number | null;
   /** how it entered: 2+ wallet buys, or a high-conf lock */ so: "multi" | "lock";
   /** entry MC above $600K: logged only, not in any stat, no alerts */ lo: boolean;
+  /** CRY-59: extra discovery sources that listed it (first = the one that brought it into Keel, when not a wallet) */ ds?: string[];
+  /** CRY-59: the extra source that brought it into Keel; null/absent = a tracked wallet */ dsf?: string | null;
 };
 
 export type IntelLiveRow = { m: string; lc?: number | null; c: number | null; pk: number | null; pt: number | null; lq: number | null; ob: number | null; n1: number; d: boolean };

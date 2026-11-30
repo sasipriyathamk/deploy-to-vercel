@@ -1,0 +1,19 @@
+import { after } from "next/server";
+
+/** Fire /api/cron/sources after a pipeline cron (fire-and-forget; its own lease limits it to one run per ~10 min). */
+export function kickSources(request: Request): void {
+  if (process.env.SOURCES_DISABLED === "1") return;
+  const secret = process.env.CRON_SECRET?.trim();
+  const origin = new URL(request.url).origin;
+  after(async () => {
+    try {
+      await fetch(`${origin}/api/cron/sources?background=1`, {
+        headers: secret ? { authorization: `Bearer ${secret}` } : {},
+        cache: "no-store",
+        signal: AbortSignal.timeout(8_000),
+      });
+    } catch {
+      // Next cron run kicks again.
+    }
+  });
+}

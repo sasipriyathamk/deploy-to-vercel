@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { SOURCE_TEXT, isSourceLabel, sourceLabelsOf } from "@/lib/sources/labels";
 import { AppNav } from "@/components/app-nav";
 import { LifePills, LifeThesis } from "@/components/lifecycle-pills";
 import { getDb } from "@/lib/db/index";
@@ -193,6 +194,8 @@ export default async function TokenDetail({ params }: { params: Promise<Params> 
         <dl className="k-grid">
           <div><dt>Wallet</dt><dd>{r.sourceLabel || (typeof found.raw.sniper_wallet === "string" ? shortAddress(found.raw.sniper_wallet) : "—")}</dd></div>
           <div><dt>Address</dt><dd className="k-mono">{typeof found.raw.sniper_wallet === "string" ? found.raw.sniper_wallet : "—"}</dd></div>
+          <div><dt>Brought in by</dt><dd>{isSourceLabel(found.raw.discovery_source) ? SOURCE_TEXT[found.raw.discovery_source] : typeof found.raw.sniper_wallet === "string" ? "Tracked wallet" : "—"}</dd></div>
+          <div><dt>Listed by</dt><dd>{sourceLabelsOf(found.raw.discovery_sources).length ? sourceLabelsOf(found.raw.discovery_sources).map((x) => <span key={x} className={`k-pill k-src${x === found.raw.discovery_source ? " k-src-first" : ""}`} style={{ marginRight: 4 }}>{SOURCE_TEXT[x]}</span>) : "No extra source"}</dd></div>
         </dl>
 
         <h3>Two-sided flow</h3>

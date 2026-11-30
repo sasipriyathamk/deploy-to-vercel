@@ -201,6 +201,8 @@ body { margin: 0; -webkit-font-smoothing: antialiased; }
 .k-pill.TAKE_PARTIAL, .k-pill.partial { background: #f8efd9; color: var(--amber); }
 .k-pill.EXIT, .k-pill.closed { background: #fbe3e3; color: var(--loss); }
 .k-pill.aplus, .k-tag.aplus { background: #ede4ff; color: #5b3cc4; text-transform: uppercase; }
+.k-pill.k-src { background: #e3eefc; color: #1f5fae; text-transform: none; }
+.k-pill.k-src.k-src-first { background: #1f5fae; color: #fff; }
 .k-ov-band.aplus.on { background: #ede4ff; border-color: #cbbef0; color: #5b3cc4; }
 .k-aplus-reasons { margin: 6px 0 0; padding: 0 0 0 18px; font-size: 0.82rem; color: var(--muted); }
 .k-aplus-reasons li { margin: 2px 0; }

@@ -95,6 +95,7 @@ html.ki-lock { overflow: hidden; }
 .ki-chip-src { color: #9fb0c8; }
 .ki-chip-src.lock { color: var(--amb); border-color: rgba(251,191,36,0.35); background: rgba(251,191,36,0.08); }
 .ki-chip-src.multi { color: var(--ac2); border-color: rgba(94,234,212,0.3); background: rgba(94,234,212,0.07); }
+.ki-chip-ext { color: #93c5fd; border-color: rgba(147,197,253,0.35); background: rgba(147,197,253,0.08); margin-left: 4px; }
 .ki-chip-tier { font-weight: 750; }
 .ki-chip-tier.t2 { color: #5eead4; border-color: rgba(94,234,212,0.4); background: rgba(94,234,212,0.09); }
 .ki-chip-tier.t3 { color: #34d399; border-color: rgba(52,211,153,0.5); background: rgba(52,211,153,0.13); }

@@ -1,3 +1,4 @@
+import { isSourceLabel, sourceLabelsOf } from "@/lib/sources/labels";
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
 import { asBoolean, asDate, asJson, asNumber, asRows } from "@/lib/db/rows";
@@ -20,7 +21,7 @@ function currentOf(r: Record<string, unknown>): { c: number | null; lq: number |
 const BOARD_SQL = sql`
   SELECT e.mint, COALESCE(m.wallet_count, 0) AS wallet_count, e.entry_at, e.entry_count, e.entry_source, e.entry_mcap_usd, e.approx,
     (e.snapshot->>'conf')::float8 AS conf,
-    t.symbol, t.name, t.image_url, t.confidence AS live_conf, t.pair_created_at, t.last_mcap_usd AS tok_mcap, t.last_liq_usd AS tok_liq, t.price_at AS tok_at,
+    t.symbol, t.name, t.image_url, t.confidence AS live_conf, t.pair_created_at, t.last_mcap_usd AS tok_mcap, t.last_liq_usd AS tok_liq, t.price_at AS tok_at, t.discovery_source, t.discovery_sources,
     l.mcap_usd AS live_mcap, l.liq_usd AS live_liq, l.price_at AS live_at, l.peak_mcap_usd, l.peak_at,
     (c.mint IS NOT NULL) AS locked
   FROM intel_entries e
@@ -57,6 +58,8 @@ export function cardFromRow(r: Record<string, unknown>): IntelCard {
     ta: ms(r.pair_created_at),
     so: r.entry_source === "lock" ? "lock" : "multi",
     lo: isLogOnly(entry),
+    ds: sourceLabelsOf(r.discovery_sources),
+    dsf: isSourceLabel(r.discovery_source) ? r.discovery_source : null,
   };
 }
 

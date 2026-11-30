@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { ago, gmgnUrl, istStamp, mc, pct } from "@/lib/intel/format";
 import { drawdownPct, gainPct, peakGainPct } from "@/lib/intel/stats";
 import { SOURCE_LABEL, tierLabel, tierOf } from "@/lib/intel/tier";
+import { SOURCE_SHORT, SOURCE_TEXT, type SourceLabel } from "@/lib/sources/labels";
 import type { IntelCard } from "@/lib/intel/types";
 
 type Key = "sym" | "at" | "cf" | "e" | "c" | "g" | "pk" | "pp" | "dd" | "sp" | "n" | "tier" | "so" | "lc" | "lk" | "age";
@@ -114,7 +115,7 @@ export function IntelTable({ rows, now, onOpen }: { rows: IntelCard[]; now: numb
                 <td className="kt-num">{sp == null ? "—" : ago(c.pt!, now)}</td>
                 <td className="kt-num">{c.n1}{c.n1 > c.n0 ? <small> ({c.n0})</small> : null}</td>
                 <td className="kt-num">{tierOf(c.n1) ? <span className={`ki-chip ki-chip-tier t${tierOf(c.n1)}`}>{tierLabel(c.n1)}</span> : <span className="kt-mut">—</span>}</td>
-                <td><span className={`ki-chip ki-chip-src ${c.so}`}>{SOURCE_LABEL[c.so]}</span></td>
+                <td><span className={`ki-chip ki-chip-src ${c.so}`}>{SOURCE_LABEL[c.so]}</span>{c.ds?.length ? <span className="ki-chip ki-chip-ext" title={`${c.dsf ? `Brought into Keel by ${SOURCE_TEXT[c.dsf as SourceLabel] ?? c.dsf}` : "Brought into Keel by a tracked wallet"}. Listed by: ${c.ds.map((x) => SOURCE_TEXT[x as SourceLabel] ?? x).join(", ")}`}>{SOURCE_SHORT[(c.dsf ?? c.ds[0]) as SourceLabel] ?? c.ds[0]}{c.ds.length > 1 ? ` +${c.ds.length - 1}` : ""}</span> : null}</td>
                 <td className="kt-num">{c.lc != null ? Math.round(c.lc) : "—"}</td>
                 <td>{c.lk ? <span className="ki-chip ki-chip-lock">Lock</span> : <span className="kt-mut">—</span>}</td>
                 <td className="kt-num">{c.ta != null ? ago(c.ta, now) : "—"}</td>

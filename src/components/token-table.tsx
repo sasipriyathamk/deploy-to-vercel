@@ -10,8 +10,9 @@ import { MCAP_BANDS, type McapBand } from "@/lib/market-bands";
 import type { TokenTable as TableData } from "@/lib/tokens/table";
 import { AppNav } from "@/components/app-nav";
 import { LifePills, LifeThesis } from "@/components/lifecycle-pills";
+import { SOURCE_SHORT, SOURCE_TEXT } from "@/lib/sources/labels";
 import {
-  BAD_LABELS, BAND_LABELS, DEFAULT_FILTERS, GOOD_LABELS, LABEL_KEYS, LABEL_TEXT, LOCK_MC_BANDS, SORT_LABEL,
+  BAD_LABELS, BAND_LABELS, DEFAULT_FILTERS, GOOD_LABELS, LABEL_KEYS, LABEL_TEXT, SOURCE_FILTER_LABELS, LOCK_MC_BANDS, SORT_LABEL,
   ARCHETYPE_FILTERS, STAGE_FILTERS, alertStatusOf, entryLockMc, filterRows, fmtMinutes, inLockMcBand, lockMcBandCounts, lockOverviewOf, parseAmount, sortRows,
   type ArchetypeFilter, type Filters, type LabelKey, type LockMcBandKey, type LookupResponse, type SortKey, type StageFilter, type StatusFilter, type TokenRow,
 } from "@/lib/tokens/view";
@@ -400,7 +401,7 @@ function Content({ d }: { d: TableData }) {
 
 
   const cycle = (k: LabelKey) => {
-    const good = GOOD_LABELS.includes(k) || BAND_LABELS.includes(k);
+    const good = GOOD_LABELS.includes(k) || BAND_LABELS.includes(k) || SOURCE_FILTER_LABELS.includes(k);
     const order: (undefined | "only" | "hide")[] = good ? [undefined, "only", "hide"] : [undefined, "hide", "only"];
     setLabels((s) => ({ ...s, [k]: order[(order.indexOf(s[k]) + 1) % 3] }));
   };
@@ -542,7 +543,7 @@ function Content({ d }: { d: TableData }) {
             </div>
           </div>
           <div className="k-chips" role="group" aria-label="Labels">
-            {[...GOOD_LABELS, ...BAND_LABELS, ...BAD_LABELS].map((k) => (
+            {[...GOOD_LABELS, ...BAND_LABELS, ...BAD_LABELS, ...SOURCE_FILTER_LABELS].map((k) => (
               <button key={k} className={`k-chip ${labels[k] ?? ""}`} onClick={() => cycle(k)} title="Click to cycle: only / hide / off">
                 {labels[k] === "only" ? "✓ " : labels[k] === "hide" ? "✕ " : ""}{LABEL_TEXT[k]}
               </button>
@@ -648,6 +649,15 @@ function RangeField({ label, unit, v, set, bad }: { label: string; unit: string;
 }
 
 
+/** CRY-59: extra discovery sources. The first source that brought the token in is bold; "+n" for the rest. */
+function SourcePills({ r }: { r: TokenRow }) {
+  const srcs = r.sources ?? [];
+  if (!srcs.length) return null;
+  const first = r.discoveredBy && srcs.includes(r.discoveredBy) ? r.discoveredBy : srcs[0];
+  const title = `${r.discoveredBy ? `Brought in by ${SOURCE_TEXT[r.discoveredBy]}` : "Brought in by a tracked wallet"}. Listed by: ${srcs.map((s) => SOURCE_TEXT[s]).join(", ")}`;
+  return <span className={`k-pill k-src${r.discoveredBy ? " k-src-first" : ""}`} title={title}>{SOURCE_SHORT[first]}{srcs.length > 1 ? ` +${srcs.length - 1}` : ""}</span>;
+}
+
 function TokenCell({ r, actions = true, pills = true }: { r: TokenRow; actions?: boolean; pills?: boolean }) {
   const [copied, setCopied] = useState(false);
   const copy = () => {
@@ -661,6 +671,7 @@ function TokenCell({ r, actions = true, pills = true }: { r: TokenRow; actions?:
           <a href={`/tokens/${r.mint}`} className="k-sym-link"><b>{r.symbol ?? shortAddress(r.mint)}</b></a>
           {r.aPlus?.qualified ? <span className="k-pill aplus" title="A+ Catalyst">A+</span> : null}
           {r.sourceLabel ? <span className="k-pill" title="From wallet-follow survivors">{r.sourceLabel}</span> : null}
+          <SourcePills r={r} />
           {actions && <a href={gmgnUrl(r.mint)} target="_blank" rel="noreferrer" className="k-gmgn" title="Open on GMGN"><img src="/gmgn.svg" alt="GMGN" /></a>}
           {actions && <button className="k-copy" onClick={copy} aria-label="Copy address">{copied ? <span className="k-dim">✓</span> : <Copy size={12} />}</button>}
         </div>

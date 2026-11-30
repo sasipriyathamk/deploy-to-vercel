@@ -1,3 +1,4 @@
+import type { SourceLabel } from "@/lib/sources/labels";
 /**
  * Client-safe row shape + filter/sort logic for the main token table and the lookup card.
  * Pure functions only (no DB), so the same rules run in the browser and in tests.
@@ -59,6 +60,9 @@ export type TokenRow = {
   lock: LockInfo | null;
   /** "Sandwich" when handed off from the wallet-follow survivors. */
   sourceLabel?: string | null;
+  /** CRY-59: extra source that first brought the token into Keel (null = a tracked wallet), and every source that listed it. */
+  discoveredBy?: SourceLabel | null;
+  sources?: SourceLabel[];
   lifecycle?: LifePublic | null;
   /** first_alert_at, when a token was first flagged — not a lock. */
   alertedAt?: string | null;
@@ -103,16 +107,21 @@ export function drawdownFrom(cur: number | null | undefined, peak: number | null
 export const LABEL_KEYS = [
   "locked", "sm", "kol", "renounced",
   "late", "conviction", "rug", "bot", "honeypot", "dev", "top10", "serial", "mintOpen", "sandwich",
+  "src_wallet", "src_any", "src_gmgn_smart", "src_gmgn_kol", "src_dex_trending", "src_gmgn_trending", "src_dex_boost", "src_dex_paid",
 ] as const;
 export type LabelKey = (typeof LABEL_KEYS)[number];
 export const GOOD_LABELS: LabelKey[] = ["locked", "sm", "kol", "renounced", "sandwich"];
 export const BAND_LABELS: LabelKey[] = ["late", "conviction"];
+/** CRY-59 discovery source filters (neutral: click cycles only / hide / off). */
+export const SOURCE_FILTER_LABELS: LabelKey[] = ["src_wallet", "src_any", "src_gmgn_smart", "src_gmgn_kol", "src_dex_trending", "src_gmgn_trending", "src_dex_boost", "src_dex_paid"];
 export const BAD_LABELS: LabelKey[] = ["rug", "bot", "honeypot", "dev", "top10", "serial", "mintOpen"];
 export const LABEL_TEXT: Record<LabelKey, string> = {
   locked: "Conf80 locked", sm: "Smart money", kol: "KOL", renounced: "Mint+Freeze ✓",
   late: "Late $200k–$500k", conviction: "Conviction $500k–$50M",
   rug: "Rug", bot: "Bundler/bot", honeypot: "Honeypot", dev: "Dev/insider", top10: "Top10 >35%",
   serial: "Serial dev", mintOpen: "Mint/freeze open", sandwich: "Sandwich (wallet-follow)",
+  src_wallet: "Src: wallet", src_any: "Src: any extra", src_gmgn_smart: "Src: GMGN smart", src_gmgn_kol: "Src: GMGN KOL",
+  src_dex_trending: "Src: Dex trending", src_gmgn_trending: "Src: GMGN trending", src_dex_boost: "Src: Dex boost", src_dex_paid: "Src: Dex paid",
 };
 
 /** Same thresholds as tagsFor(), as filterable keys. */
@@ -123,6 +132,9 @@ export function labelsOf(r: TokenRow): Set<LabelKey> {
   if (r.late) s.add("late");
   if (r.conviction) s.add("conviction");
   if (r.sourceLabel === "Sandwich") s.add("sandwich");
+  if (!r.discoveredBy) s.add("src_wallet");
+  if (r.sources?.length) s.add("src_any");
+  for (const src of r.sources ?? []) s.add(`src_${src}` as LabelKey);
   if (!m) return s;
   if (m.smartDegen) s.add("sm");
   if (m.renowned) s.add("kol");

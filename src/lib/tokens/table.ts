@@ -1,3 +1,4 @@
+import { isSourceLabel, sourceLabelsOf } from "@/lib/sources/labels";
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
 import { asRows } from "@/lib/db/rows";
@@ -103,6 +104,8 @@ export function rowFromToken(t: Record<string, unknown>, lock: Conf80Row | null,
     gmgn: slimGmgn(g),
     lock: lock ? lockInfo(lock) : null,
     sourceLabel: (t.source_label as string | null) ?? null,
+    discoveredBy: isSourceLabel(t.discovery_source) ? t.discovery_source : null,
+    sources: sourceLabelsOf(t.discovery_sources),
     lifecycle: null,
     alertedAt: iso(t.first_alert_at),
     aPlus: evaluateAPlusCatalyst(aPlusInputFromSources(t)),
@@ -114,7 +117,7 @@ export const TOKEN_COLUMNS = `t.mint, t.symbol, t.name, t.image_url, t.status, t
   t.first_alert_mcap_usd, t.entry_mcap_usd, t.confidence, t.confidence_reasons, t.gain_pct, t.ath_gain_pct, t.ath_mcap_usd,
   t.promotion_hits, t.source_label, t.last_vol_h24, t.last_buys_h1, t.last_sells_h1, t.last_sells_m5,
   t.sniper_buy_sol, t.sniper_still_holding, t.sniper_wallet, t.ath_at, t.price_at, t.last_checked_at,
-  t.pair_created_at, t.last_price_change_h1, t.top10_pct, t.gmgn - 'src' - 'at' AS gmgn`;
+  t.pair_created_at, t.last_price_change_h1, t.top10_pct, t.discovery_source, t.discovery_sources, t.gmgn - 'src' - 'at' AS gmgn`;
 
 /** Confidence reading closest to 1h ago (within 24h), per mint. */
 async function confidenceAgo(db: AppDb, mint?: string): Promise<Map<string, number>> {
