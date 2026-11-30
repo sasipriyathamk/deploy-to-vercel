@@ -139,7 +139,45 @@ export async function walletReview(db: AppDb, win: ReviewWindow): Promise<{ wind
   return { window: win, wallets: summarize(list, toks), asOf: Date.now() };
 }
 
-export async function walletTokens(db: AppDb, wallet: string, win: ReviewWindow, page = 0, pageSize = 50) {
+export const TOKEN_SORTS = ["time", "symbol", "route", "conf", "ref", "peak", "now", "rug", "keelo", "notes"] as const;
+export type TokenSort = (typeof TOKEN_SORTS)[number];
+export const tokenSortOf = (v: unknown): TokenSort => (TOKEN_SORTS as readonly string[]).includes(String(v)) ? (v as TokenSort) : "time";
+const ROUTE_RANK: Record<PulledToken["path"], number> = { keel: 0, multi: 1, lock: 2, intel: 3 };
+
+/** Pure, stable sort; missing values always last whichever direction. Exported for tests. */
+export function sortTokens(list: PulledToken[], key: TokenSort, dir: "asc" | "desc", notes?: Map<string, number>): PulledToken[] {
+  const val = (t: PulledToken): number | string | null => {
+    switch (key) {
+      case "time": return t.boughtAt;
+      case "symbol": return t.symbol.toLowerCase();
+      case "route": return ROUTE_RANK[t.path];
+      case "conf": return t.conf;
+      case "ref": return t.refMcap;
+      case "peak": return t.peakX;
+      case "now": return t.nowX;
+      case "rug": return t.rug ? 1 : 0;
+      case "keelo": return t.keelo ? t.keelo.pnl : null;
+      case "notes": return notes?.get(t.mint) ?? 0;
+    }
+  };
+  const m = dir === "asc" ? 1 : -1;
+  return list.map((t, i) => ({ t, i, v: val(t) })).sort((a, b) => {
+    if (a.v == null && b.v == null) return a.i - b.i;
+    if (a.v == null) return 1;
+    if (b.v == null) return -1;
+    const c = typeof a.v === "string" ? a.v.localeCompare(String(b.v)) : (a.v as number) - (b.v as number);
+    return c !== 0 ? c * m : a.i - b.i;
+  }).map((x) => x.t);
+}
+
+export async function walletTokens(db: AppDb, wallet: string, win: ReviewWindow, page = 0, pageSize = 50, sort: TokenSort = "time", dir: "asc" | "desc" = "desc") {
   const all = await cached(`w:${wallet}:${win}`, () => pulled(db, win, wallet));
-  return { total: all.length, page, pageSize, tokens: all.slice(page * pageSize, (page + 1) * pageSize) };
+  let notes: Map<string, number> | undefined;
+  if (sort === "notes") {
+    const { noteCounts } = await import("@/lib/notes");
+    const c = await noteCounts(db, "token", all.map((t) => t.mint));
+    notes = new Map([...c].map(([k, v]) => [k, v.n]));
+  }
+  const sorted = sortTokens(all, sort, dir, notes);
+  return { total: all.length, page, pageSize, sort, dir, tokens: sorted.slice(page * pageSize, (page + 1) * pageSize) };
 }

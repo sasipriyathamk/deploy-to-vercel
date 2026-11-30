@@ -1,6 +1,7 @@
 "use client";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { keelWrite } from "@/lib/write-client";
 
 /** Soft on/off using the existing tracked-wallet PATCH (enabled flag). Reversible: nothing is deleted, history stays. */
 export function WalletToggle({ address, label, enabled }: { address: string; label: string; enabled: boolean }) {
@@ -15,7 +16,7 @@ export function WalletToggle({ address, label, enabled }: { address: string; lab
     setBusy(true);
     setErr(null);
     try {
-      const res = await fetch("/api/tracked-wallets", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ address, enabled: !enabled }) });
+      const res = await keelWrite("/api/tracked-wallets", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ address, enabled: !enabled }) });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(body.error ?? "Couldn’t update this wallet.");
       router.refresh();

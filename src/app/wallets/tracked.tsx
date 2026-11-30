@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { keelWrite } from "@/lib/write-client";
 import { Copy, Pencil, Plus, Trash2 } from "lucide-react";
 
 export type TrackedWallet = {
@@ -82,7 +83,7 @@ export function TrackedWallets() {
 
   const saveName = (walletAddress: string, name: string, key: string) => run(key, async () => {
     if (!name.trim()) throw new Error("Name this wallet before adding it.");
-    const res = await fetch("/api/tracked-wallets", {
+    const res = await keelWrite("/api/tracked-wallets", {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ address: walletAddress, label: name.trim() }),
@@ -101,7 +102,7 @@ export function TrackedWallets() {
 
   const add = () => run("add", async () => {
     setResults(null);
-    const res = await fetch("/api/tracked-wallets", {
+    const res = await keelWrite("/api/tracked-wallets", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ address: address.trim(), label: label.trim() || undefined }),
@@ -139,7 +140,7 @@ export function TrackedWallets() {
   });
 
   const toggle = (w: TrackedWallet) => run(w.address, async () => {
-    const res = await fetch("/api/tracked-wallets", {
+    const res = await keelWrite("/api/tracked-wallets", {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ address: w.address, enabled: !w.enabled }),
@@ -151,7 +152,7 @@ export function TrackedWallets() {
 
   const remove = (w: TrackedWallet) => run(w.address, async () => {
     if (!window.confirm(`Remove ${w.label || short(w.address)} from Keel? It will stop being polled.`)) return;
-    const res = await fetch(`/api/tracked-wallets?address=${encodeURIComponent(w.address)}`, { method: "DELETE" });
+    const res = await keelWrite(`/api/tracked-wallets?address=${encodeURIComponent(w.address)}`, { method: "DELETE" });
     const body = await res.json();
     if (!res.ok) throw new Error(body.error ?? "Couldn’t remove this wallet.");
     await load();

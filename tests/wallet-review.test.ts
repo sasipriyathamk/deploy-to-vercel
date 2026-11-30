@@ -18,3 +18,14 @@ describe("wallet review outcomes", () => {
     expect(s).toMatchObject({ tokens: 2, first: 1, hit2x: 2, hit5x: 1, rugged: 1, medPeakX: 4.25 });
   });
 });
+
+import { sortTokens } from "@/lib/wallets/review";
+describe("wallet token sort", () => {
+  it("sorts by peak desc/asc with missing values last, notes from a map", () => {
+    const t = (mint: string, ath: number | null, first: number | null = 20_000) => tokenFromRow(row({ mint, ath_mcap_usd: ath, first_seen_mcap_usd: first, last_mcap_usd: 20_000 }));
+    const list = [t("A", 40_000), t("B", 100_000), t("C", null, null), t("D", 60_000)];
+    expect(sortTokens(list, "peak", "desc").map((x) => x.mint)).toEqual(["B", "D", "A", "C"]);
+    expect(sortTokens(list, "peak", "asc").map((x) => x.mint)).toEqual(["A", "D", "B", "C"]);
+    expect(sortTokens(list, "notes", "desc", new Map([["D", 3], ["A", 1]])).map((x) => x.mint)).toEqual(["D", "A", "B", "C"]);
+  });
+});

@@ -1,5 +1,5 @@
 import { withDb } from "@/lib/http";
-import { walletReview, walletTokens, windowOf } from "@/lib/wallets/review";
+import { tokenSortOf, walletReview, walletTokens, windowOf } from "@/lib/wallets/review";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -10,5 +10,5 @@ export async function GET(request: Request) {
   const win = windowOf(u.searchParams.get("window"));
   const wallet = u.searchParams.get("wallet");
   const page = Math.max(0, Number(u.searchParams.get("page")) || 0);
-  return withDb((db) => (wallet ? walletTokens(db, wallet, win, page) : walletReview(db, win)));
+  return withDb((db) => (wallet ? walletTokens(db, wallet, win, page, 50, tokenSortOf(u.searchParams.get("ts")), u.searchParams.get("td") === "asc" ? "asc" : "desc") : walletReview(db, win)));
 }

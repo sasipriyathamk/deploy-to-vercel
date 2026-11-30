@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { getDb } from "@/lib/db/index";
 import { asDate, asNumber } from "@/lib/db/rows";
 import { HISTORY_PAGE, tokenDossier } from "@/lib/wallets/token-view";
+import { NotesPanel } from "@/components/notes/notes-panel";
 import "../../../../intel/intel.css";
 import "../../../../keelo/keelo.css";
 import "../../review.css";
@@ -66,6 +67,8 @@ export default async function TokenReview({ params, searchParams }: { params: Pr
             <div><label>Now</label><b className={o.nowX != null && o.nowX < 1 ? "dn" : "up"}>{xx(o.nowX)}</b>{o.rug ? <small className="dn" style={{ display: "block" }}>rugged</small> : null}</div>
           </div>
         </section>
+
+        <NotesPanel type="token" target={mint} />
 
         <section className="ko-sec"><h2>Status</h2>
           <KV rows={[
