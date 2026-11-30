@@ -30,7 +30,7 @@ export const SOURCES_CFG = {
   /** Keel's pipeline is built for young tokens; a months-old boosted coin only burns budget. */
   maxAgeHours: 72,
   /** Leave this many GMGN calls/hour for scoring and enrichment: skip GMGN source pulls when the last hour already used more. */
-  gmgnMaxUsedPerHour: 100,
+  gmgnMaxUsedPerHour: 120,
   /** If this many conf >= 70 tokens still wait for their first GMGN fetch, only GMGN-sourced mints (which arrive pre-scored) are added. */
   gmgnBacklogThrottle: 40,
   /** If the job queue is this deep, add nothing this run. */
