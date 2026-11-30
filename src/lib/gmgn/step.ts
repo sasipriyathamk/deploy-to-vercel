@@ -21,11 +21,11 @@ const GAP_MS = 1_100;
 const HISTORY_EVERY_MIN = 5;
 const ENRICH_TTL_MIN = 10;
 /** Watch refresh: locked / in-band Intel tokens keep a fresh score row for 24h even after they drop off GMGN's rank list. */
-const WATCH_PER_RUN = 3;
+const WATCH_PER_RUN = 4;
 /** Extra hourly headroom only the watch refresh may use, so it never eats capture / wallet-scan / enrich budget. */
-export const WATCH_EXTRA_CAP = 60;
+export const WATCH_EXTRA_CAP = 90;
 const WATCH_YOUNG_MIN = 15; // first 6h after lock/entry
-const WATCH_OLD_MIN = 30; // 6h-24h
+const WATCH_OLD_MIN = 30; // 6h-24h (60 min once MC is under $5K)
 
 /** Locked or in-band Intel tokens within 24h whose newest score row is older than their cadence. Oldest-due first. */
 export async function watchDue(db: AppDb, limit: number): Promise<{ mint: string; mint_revoked: boolean | null; freeze_revoked: boolean | null }[]> {
@@ -39,15 +39,15 @@ export async function watchDue(db: AppDb, limit: number): Promise<{ mint: string
         WHERE entry_at > now() - interval '24 hours' AND excluded_at IS NULL AND COALESCE(entry_mcap_usd, 0) <= ${MAX_MCAP_USD}::float8
       ) x GROUP BY mint
     ), s AS (
-      SELECT w.mint, w.since, t.mint_revoked, t.freeze_revoked, t.gmgn_at,
+      SELECT w.mint, w.since, t.last_mcap_usd, t.mint_revoked, t.freeze_revoked, t.gmgn_at,
         (SELECT MAX(h.observed_at) FROM token_score_history h WHERE h.mint = w.mint) AS last_obs
       FROM w JOIN tokens t ON t.mint = w.mint
       WHERE t.last_mcap_usd IS NULL OR t.last_mcap_usd <= ${MAX_MCAP_USD}
     )
     SELECT mint, mint_revoked, freeze_revoked FROM s
-    WHERE (last_obs IS NULL OR last_obs < now() - (CASE WHEN since > now() - interval '6 hours' THEN ${WATCH_YOUNG_MIN}::int ELSE ${WATCH_OLD_MIN}::int END) * interval '1 minute' + interval '1 minute')
+    WHERE (last_obs IS NULL OR last_obs < now() - (CASE WHEN since > now() - interval '6 hours' THEN ${WATCH_YOUNG_MIN}::int WHEN COALESCE(last_mcap_usd, 0) < 5000 THEN 60 ELSE ${WATCH_OLD_MIN}::int END) * interval '1 minute' + interval '1 minute')
       AND (gmgn_at IS NULL OR gmgn_at < now() - interval '8 minutes')
-    ORDER BY last_obs ASC NULLS FIRST, since DESC
+    ORDER BY (since > now() - interval '6 hours') DESC, last_obs ASC NULLS FIRST, since DESC
     LIMIT ${limit}`));
 }
 
@@ -150,6 +150,48 @@ async function persist(db: AppDb, writes: Write[]): Promise<number> {
   return hist.length;
 }
 
+/** One watch batch. A token GMGN rejects backs off via gmgn_at (8 min); a 429 propagates so the caller pauses all GMGN. */
+async function watchPass(db: AppDb, key: string, deadline: number, slots: number, gapFirst: boolean) {
+  const out = { calls: 0, history: 0, watched: 0 };
+  if (slots <= 0) return out;
+  for (const row of await watchDue(db, slots)) {
+    if (deadline - Date.now() < 11_000) break;
+    if (out.calls > 0 || gapFirst) await sleep(GAP_MS);
+    out.calls += 1;
+    let info: Record<string, unknown>;
+    try {
+      info = await gmgnGet(db, key, "/v1/token/info", { chain: "sol", address: row.mint });
+    } catch (error) {
+      if (error instanceof GmgnError && error.status === 429) throw error;
+      await db.execute(sql`UPDATE tokens SET gmgn_at = now() WHERE mint = ${row.mint}`);
+      continue;
+    }
+    const snap = snapshot(metricsFromInfo(info, { mintRevoked: row.mint_revoked, freezeRevoked: row.freeze_revoked }));
+    out.history += await persist(db, [{ mint: row.mint, snap: { ...snap, src: "watch" }, history: true }]);
+    out.watched += 1;
+  }
+  return out;
+}
+
+/** Watch refresh alone, for the recheck / gains crons (same drain lease as poll, so never concurrent). Never throws. */
+export async function runGmgnWatch(db: AppDb, deadline: number): Promise<{ calls: number; watched: number; note?: string }> {
+  const key = process.env.GMGN_API_KEY?.trim();
+  if (!key) return { calls: 0, watched: 0, note: "no key" };
+  try {
+    const pausedUntil = Number(await getState(db, "paused_until"));
+    if (Number.isFinite(pausedUntil) && pausedUntil > Date.now()) return { calls: 0, watched: 0, note: "paused (429)" };
+    const room = HOURLY_CAP + WATCH_EXTRA_CAP - (await countProviderCalls(db, "gmgn", new Date(Date.now() - 3_600_000)));
+    const w = await watchPass(db, key, deadline, Math.min(WATCH_PER_RUN, room), false);
+    return { calls: w.calls, watched: w.watched };
+  } catch (error) {
+    if (error instanceof GmgnError && error.status === 429 && error.resetAt) {
+      await setState(db, "paused_until", String(Math.max(error.resetAt, Date.now() + 5_000))).catch(() => undefined);
+      return { calls: 0, watched: 0, note: "429, paused" };
+    }
+    return { calls: 0, watched: 0, note: "watch failed" };
+  }
+}
+
 export type GmgnStepResult = { calls: number; listed: number; enriched: number; history: number; watched?: number; note?: string };
 
 export async function runGmgnStep(db: AppDb, deadline: number): Promise<GmgnStepResult> {
@@ -184,26 +226,10 @@ export async function runGmgnStep(db: AppDb, deadline: number): Promise<GmgnStep
       }
     }
 
-    // 1b) Watch refresh for locked / Intel tokens (own headroom on top of HOURLY_CAP). A token GMGN rejects backs off via gmgn_at.
-    const watchSlots = Math.min(WATCH_PER_RUN, budget + WATCH_EXTRA_CAP);
-    if (watchSlots > 0 && timeLeft() > 12_000) {
-      for (const row of await watchDue(db, watchSlots)) {
-        if (timeLeft() < 11_000) break;
-        if (result.calls > 0) await sleep(GAP_MS);
-        result.calls += 1;
-        budget -= 1;
-        let info: Record<string, unknown>;
-        try {
-          info = await gmgnGet(db, key, "/v1/token/info", { chain: "sol", address: row.mint });
-        } catch (error) {
-          if (error instanceof GmgnError && error.status === 429) throw error;
-          await db.execute(sql`UPDATE tokens SET gmgn_at = now() WHERE mint = ${row.mint}`);
-          continue;
-        }
-        const snap = snapshot(metricsFromInfo(info, { mintRevoked: row.mint_revoked, freezeRevoked: row.freeze_revoked }));
-        result.history += await persist(db, [{ mint: row.mint, snap: { ...snap, src: "watch" }, history: true }]);
-        result.watched = (result.watched ?? 0) + 1;
-      }
+    // 1b) Watch refresh for locked / Intel tokens (own headroom on top of HOURLY_CAP).
+    if (timeLeft() > 12_000) {
+      const w = await watchPass(db, key, deadline, Math.min(WATCH_PER_RUN, budget + WATCH_EXTRA_CAP), result.calls > 0);
+      result.calls += w.calls; result.history += w.history; result.watched = w.watched; budget -= w.calls;
     }
 
     // 2) Per-token enrich, only near the lock or on a volume spike. First fetches (never attempted) go before refreshes,

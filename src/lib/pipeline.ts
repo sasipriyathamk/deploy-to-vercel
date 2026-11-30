@@ -76,7 +76,7 @@ import {
 import { planDiscovery } from "@/lib/logic/junk";
 import { tradeFollowup } from "@/lib/logic/trade-touch";
 import { runConf80Step } from "@/lib/conf80/book";
-import { runGmgnStep } from "@/lib/gmgn/step";
+import { runGmgnStep, runGmgnWatch } from "@/lib/gmgn/step";
 import {
   applyExternalTrade,
   coerceWebhookBody,
@@ -1130,6 +1130,8 @@ export async function runCron(db: AppDb, route: CronRoute) {
     const prices = await refreshPricesFirst(db, route, started);
     // The main wallet is also polled on gains and recheck (one signature call, cursor-deduped), so its buys land every few minutes, not every 10.
     const mainPoll = route === "recheck" || route === "gains" ? await pollMainWallet(db) : null;
+    // Locked / Intel tokens keep fresh GMGN score rows even off the rank list (poll does this inside runGmgnStep).
+    if (route === "recheck" || route === "gains") await runGmgnWatch(db, started + 30_000);
     if (route === "recheck") {
       const queue = await runRecheck(db, started);
       queue.heldLease = true;
