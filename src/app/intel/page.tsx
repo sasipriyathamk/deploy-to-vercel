@@ -1,6 +1,7 @@
 import { IntelApp } from "@/components/intel/intel-app";
 import { getDb } from "@/lib/db/index";
 import { loadIntelCards, loadIntelPending } from "@/lib/intel/load";
+import { attachSocials } from "@/lib/socials/store";
 import "./intel.css";
 
 export const dynamic = "force-dynamic";
@@ -10,7 +11,8 @@ export const viewport = { themeColor: "#07090d", width: "device-width", initialS
 
 export default async function IntelPage({ searchParams }: { searchParams: Promise<{ m?: string }> }) {
   const [{ m }, db] = await Promise.all([searchParams, getDb()]);
-  const [cards, pending] = await Promise.all([loadIntelCards(db), loadIntelPending(db)]);
+  const [rawCards, pending] = await Promise.all([loadIntelCards(db), loadIntelPending(db)]);
+  const cards = await attachSocials(db, rawCards);
   // Server render time, so the first paint's "ago" labels match the client's first render.
   // eslint-disable-next-line react-hooks/purity
   const now = Date.now();

@@ -3,6 +3,7 @@ import { getDb } from "@/lib/db/index";
 import { WINDOWS, tokenSortOf, walletReview, walletTokens, windowOf, type TokenSort, type PulledToken, type WalletSummary } from "@/lib/wallets/review";
 import { WalletToggle } from "./toggle";
 import { NotesPanel } from "@/components/notes/notes-panel";
+import { SocialBadges } from "@/components/socials/badges";
 import { noteCounts, type NoteCount } from "@/lib/notes";
 import "../../intel/intel.css";
 import "../../keelo/keelo.css";
@@ -94,7 +95,7 @@ export default async function WalletReviewPage({ searchParams }: { searchParams:
               })}</tr></thead>
                 <tbody>{detail.tokens.map((t) => (
                   <tr key={t.mint} className={t.rug ? "wr-rug" : ""}>
-                    <td><Link href={`/wallets/review/token/${t.mint}?${new URLSearchParams({ from: sel.address, w: win })}`}>${t.symbol}</Link>{t.first ? <span className="ko-tag">first</span> : null}<NoteBadge c={tNotes.get(t.mint)} /></td>
+                    <td><Link href={`/wallets/review/token/${t.mint}?${new URLSearchParams({ from: sel.address, w: win })}`}>${t.symbol}</Link>{t.first ? <span className="ko-tag">first</span> : null}<NoteBadge c={tNotes.get(t.mint)} /><SocialBadges paid={t.paid} cto={t.cto} twitterUrl={t.x} /></td>
                     <td>{ist(t.boughtAt)}</td>
                     <td>{PATH[t.path]}{t.logOnly ? " · log only" : ""}{t.multi >= 2 ? ` · x${t.multi}` : ""}</td>
                     <td>{t.conf == null ? "—" : Math.round(t.conf)}</td>

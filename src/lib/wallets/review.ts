@@ -11,6 +11,7 @@
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
 import { asDate, asNumber, asRows } from "@/lib/db/rows";
+import { attachSocials } from "@/lib/socials/store";
 import { isLogOnly } from "@/lib/intel/gate";
 
 export type ReviewWindow = "24h" | "7d" | "all";
@@ -25,6 +26,7 @@ export type PulledToken = {
   path: "lock" | "intel" | "multi" | "keel"; conf: number | null; intel: boolean; logOnly: boolean; locked: boolean; multi: number;
   refMcap: number | null; refKind: "intel" | "first_seen" | "buy" | null; peakX: number | null; nowX: number | null; nowMcap: number | null; rug: boolean;
   keelo: { pnl: number; status: string; cost: number } | null;
+  paid?: boolean; cto?: boolean; x?: string | null;
 };
 
 export type WalletSummary = {
@@ -179,5 +181,6 @@ export async function walletTokens(db: AppDb, wallet: string, win: ReviewWindow,
     notes = new Map([...c].map(([k, v]) => [k, v.n]));
   }
   const sorted = sortTokens(all, sort, dir, notes);
-  return { total: all.length, page, pageSize, sort, dir, tokens: sorted.slice(page * pageSize, (page + 1) * pageSize) };
+  const pageTokens = sorted.slice(page * pageSize, (page + 1) * pageSize);
+  return { total: all.length, page, pageSize, sort, dir, tokens: await attachSocials(db, pageTokens) };
 }

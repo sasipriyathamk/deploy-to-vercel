@@ -4,6 +4,7 @@ import { getDb } from "@/lib/db/index";
 import { asDate, asNumber } from "@/lib/db/rows";
 import { HISTORY_PAGE, tokenDossier } from "@/lib/wallets/token-view";
 import { NotesPanel } from "@/components/notes/notes-panel";
+import { SocialBadges } from "@/components/socials/badges";
 import "../../../../intel/intel.css";
 import "../../../../keelo/keelo.css";
 import "../../review.css";
@@ -48,7 +49,7 @@ export default async function TokenReview({ params, searchParams }: { params: Pr
         <header className="ki-head">
           <div>
             <h1>${String(t.symbol ?? mint.slice(0, 5))}</h1>
-            <p>{String(t.name ?? "")} · <span className="wr-addr">{mint}</span></p>
+            <p>{String(t.name ?? "")} · <span className="wr-addr">{mint}</span> <SocialBadges paid={d.socials?.dexPaid} cto={d.socials?.cto} twitterUrl={d.socials?.twitterUrl} /></p>
           </div>
           <nav className="ki-nav"><Link href={back}>← Wallet review</Link><a href={`/tokens/${mint}`}>Keel token page</a><a href={`https://dexscreener.com/solana/${mint}`} target="_blank" rel="noreferrer">Dex</a><a href={`https://gmgn.ai/sol/token/${mint}`} target="_blank" rel="noreferrer">GMGN</a></nav>
         </header>
@@ -69,6 +70,31 @@ export default async function TokenReview({ params, searchParams }: { params: Pr
         </section>
 
         <NotesPanel type="token" target={mint} />
+
+
+        <section className="ko-sec"><h2>CTO, Dex paid and socials {d.socials?.fetchedAt ? `(${ist(d.socials.fetchedAt)}, ${ago(d.socials.fetchedAt)})` : ""}</h2>
+          {d.socials ? <div>
+            <KV rows={[
+              ["Dex paid", d.socials.dexPaid ? "Yes — a profile, ad, boost or community takeover was paid for" : "No paid DexScreener order found"],
+              ["Community takeover", d.socials.cto ? `Yes${d.socials.ctoAtIst ? ` · ${d.socials.ctoAtIst}` : ""}` : "No"],
+              ["X / Twitter", d.socials.twitterUrl ? <a href={d.socials.twitterUrl} target="_blank" rel="noreferrer">@{d.socials.twitterHandle ?? "link"}</a> : "—"],
+              ["Telegram", d.socials.telegram ? <a href={d.socials.telegram} target="_blank" rel="noreferrer">{d.socials.telegram}</a> : "—"],
+              ["Website", d.socials.website ? <a href={d.socials.website} target="_blank" rel="noreferrer">{d.socials.website}</a> : "—"],
+              ["Source of each", d.socials.sources && Object.keys(d.socials.sources).length ? Object.entries(d.socials.sources).map(([k, v]) => `${k}: ${v}`).join(" · ") : "—"],
+              ["Paying wallet", "Not published on DexScreener's free APIs. Orders have a payment time but no transaction or wallet, and are often paid by card off-chain."],
+              ["X profile stats", "The handle is stored here. Follower counts and account age are not in the app (that would need the paid X API)."],
+            ]} />
+            {d.socials.orders.length || d.socials.boosts.length ? (
+              <div className="ko-scroll" style={{ marginTop: 12 }}>
+                <table className="ko-t"><thead><tr><th>Kind</th><th>Type / id</th><th>Status / amount</th><th>Paid (IST)</th></tr></thead>
+                  <tbody>
+                    {d.socials.orders.map((o, i) => <tr key={`o${i}`}><td>Order</td><td>{o.type}</td><td>{o.status ?? "—"}</td><td>{o.paidAtIst ?? "—"}</td></tr>)}
+                    {d.socials.boosts.map((b, i) => <tr key={`b${i}`}><td>Boost</td><td>{b.id ?? "—"}</td><td>{b.amount == null ? "—" : b.amount}</td><td>{b.paidAtIst ?? "—"}</td></tr>)}
+                  </tbody></table>
+              </div>
+            ) : <div className="ko-scroll"><div className="ko-empty">No Dex orders stored yet.</div></div>}
+          </div> : <div className="ko-scroll"><div className="ko-empty">No CTO or socials fetched yet. They refresh for Intel, locks, Keelo and conf 60+ tokens about every hour.</div></div>}
+        </section>
 
         <section className="ko-sec"><h2>Status</h2>
           <KV rows={[

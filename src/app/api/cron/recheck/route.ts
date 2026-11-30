@@ -2,6 +2,7 @@ import { cronAuthorized, runCronMaybeInBackground, unauthorized } from "@/lib/ht
 import { runCron } from "@/lib/pipeline";
 import { kickCapture, kickKeelo, kickLive } from "@/lib/capture/kick";
 import { kickSources } from "@/lib/sources/kick";
+import { kickSocials } from "@/lib/socials/kick";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -13,5 +14,6 @@ export async function GET(request: Request) {
   kickLive(request);
   kickKeelo(request);
   kickSources(request);
+  kickSocials(request);
   return runCronMaybeInBackground(request, (db) => runCron(db, "recheck"));
 }

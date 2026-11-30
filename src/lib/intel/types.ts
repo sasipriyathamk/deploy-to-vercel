@@ -25,6 +25,9 @@ export type IntelCard = {
   /** entry MC above $600K: logged only, not in any stat, no alerts */ lo: boolean;
   /** CRY-59: extra discovery sources that listed it (first = the one that brought it into Keel, when not a wallet) */ ds?: string[];
   /** CRY-59: the extra source that brought it into Keel; null/absent = a tracked wallet */ dsf?: string | null;
+  /** display-only Dex paid / CTO / X (from token_socials; not used in scoring) */ paid?: boolean;
+  cto?: boolean;
+  x?: string | null;
 };
 
 export type IntelLiveRow = { m: string; lc?: number | null; c: number | null; pk: number | null; pt: number | null; lq: number | null; ob: number | null; n1: number; d: boolean };

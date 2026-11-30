@@ -7,6 +7,7 @@ import { drawdownPct, gainPct, intelStats, peakGainPct, type IntelStatBlock } fr
 import { IntelTable } from "@/components/intel/intel-table";
 import { SOURCE_LABEL, tierLabel, tierOf } from "@/lib/intel/tier";
 import { SOURCE_SHORT, SOURCE_TEXT, type SourceLabel } from "@/lib/sources/labels";
+import { SocialBadges } from "@/components/socials/badges";
 import type { IntelCard, IntelDetail, IntelLiveResponse, IntelPending } from "@/lib/intel/types";
 
 type Sort = "new" | "gain" | "peak";
@@ -106,6 +107,7 @@ function Card({ c, now, onOpen }: { c: IntelCard; now: number; onOpen: (m: strin
           {tierOf(c.n1) ? <span className={`ki-chip ki-chip-tier t${tierOf(c.n1)}`} title={`${c.n1} tracked wallets bought`}>{tierLabel(c.n1)}</span> : null}
           <span className={`ki-chip ki-chip-src ${c.so}`} title={c.so === "lock" ? "Entered on a high-conf Conf80 lock" : "Entered on 2+ tracked wallet buys"}>via {SOURCE_LABEL[c.so]}</span>
           {c.ds?.length ? <span className="ki-chip ki-chip-ext" title={`${c.dsf ? `Brought into Keel by ${SOURCE_TEXT[c.dsf as SourceLabel] ?? c.dsf}` : "Brought into Keel by a tracked wallet"}. Listed by: ${c.ds.map((x) => SOURCE_TEXT[x as SourceLabel] ?? x).join(", ")}`}>{SOURCE_SHORT[(c.dsf ?? c.ds[0]) as SourceLabel] ?? c.ds[0]}{c.ds.length > 1 ? ` +${c.ds.length - 1}` : ""}</span> : null}
+          <SocialBadges paid={c.paid} cto={c.cto} twitterUrl={c.x} />
           {c.lk ? <span className="ki-chip ki-chip-lock">Lock</span> : null}
           {c.d ? <span className="ki-chip ki-chip-dead">Dead</span> : null}
           {c.lo ? <span className="ki-chip ki-chip-log" title="Entry MC above $600K: logged only, not in stats, no alerts">Above $600K · log only</span> : null}

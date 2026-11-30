@@ -215,3 +215,9 @@ html.ki-lock { overflow: hidden; }
 .kt-mut { color: var(--dim); }
 .kt small { color: var(--mut); }
 .ki-root .kt .up { color: var(--up); } .ki-root .kt .dn { color: var(--dn); }
+
+.ki-chip-paid { color: #fbbf24; border-color: rgba(251,191,36,0.4); background: rgba(251,191,36,0.1); }
+.ki-chip-cto { color: #c4b5fd; border-color: rgba(196,181,253,0.4); background: rgba(196,181,253,0.1); }
+.sx-badges { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px; margin-left: 4px; vertical-align: middle; }
+.sx-x { width: 22px; height: 22px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; background: #171d28; border: 1px solid #242d3b; color: #e7e9ee; text-decoration: none; }
+.sx-x:hover { background: #202838; color: #fff; }

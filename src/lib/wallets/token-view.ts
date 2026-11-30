@@ -4,6 +4,8 @@ import type { AppDb } from "@/lib/db/index";
 import { asDate, asJson, asNumber, asRows } from "@/lib/db/rows";
 import { getDexSnapshots } from "@/lib/market";
 import { tokenFromRow, type PulledToken } from "./review";
+import { ensureTokenSocials } from "@/lib/socials/run";
+import { loadSocial, type TokenSocialRow } from "@/lib/socials/store";
 
 export const HISTORY_PAGE = 50;
 
@@ -38,6 +40,8 @@ export async function tokenDossier(db: AppDb, mint: string, page = 0) {
   } catch {
     live = null; // fallback chain failed: the page shows the last stored market values instead
   }
+  try { await ensureTokenSocials(db, mint); } catch { /* display-only refresh; page still renders stored data */ }
+  const socials: TokenSocialRow | null = await loadSocial(db, mint);
   const outcome: PulledToken = tokenFromRow({ ...asRows<Record<string, unknown>>(outR)[0], ...(live?.mcap != null ? { live_mcap: live.mcap, live_liq: live.liq, live_at: new Date(live.at ?? Date.now()) } : {}) });
   const intel = asRows<Record<string, unknown>>(intelR)[0] ?? null;
   return {
@@ -52,5 +56,6 @@ export async function tokenDossier(db: AppDb, mint: string, page = 0) {
     historyTotal: asNumber(asRows<Record<string, unknown>>(histN)[0]?.n) ?? 0,
     gmgn: asJson<Record<string, unknown>>(tok.gmgn) ?? null,
     gmgnAt: asDate(tok.gmgn_at)?.getTime() ?? null,
+    socials,
   };
 }
