@@ -72,7 +72,7 @@ export default async function WalletReviewPage({ searchParams }: { searchParams:
               <table className="ko-t"><thead><tr><th>Token</th><th>Bought (IST)</th><th>How it entered</th><th>Conf</th><th>Ref MC</th><th>Peak</th><th>Now</th><th>Rug</th><th>Keelo</th></tr></thead>
                 <tbody>{detail.tokens.map((t) => (
                   <tr key={t.mint} className={t.rug ? "wr-rug" : ""}>
-                    <td><a href={`https://dexscreener.com/solana/${t.mint}`} target="_blank" rel="noreferrer">${t.symbol}</a>{t.first ? <span className="ko-tag">first</span> : null}</td>
+                    <td><Link href={`/wallets/review/token/${t.mint}?${new URLSearchParams({ from: sel.address, w: win })}`}>${t.symbol}</Link>{t.first ? <span className="ko-tag">first</span> : null}</td>
                     <td>{ist(t.boughtAt)}</td>
                     <td>{PATH[t.path]}{t.logOnly ? " · log only" : ""}{t.multi >= 2 ? ` · x${t.multi}` : ""}</td>
                     <td>{t.conf == null ? "—" : Math.round(t.conf)}</td>
@@ -106,7 +106,7 @@ export default async function WalletReviewPage({ searchParams }: { searchParams:
                   <td>{ist(w.lastBuyAt)}</td>
                 </tr>))}</tbody></table>
           </div>
-          <p className="wr-note">Tap a wallet to see its tokens. Ref MC = Keel Intel entry MC, else the token&apos;s first-seen MC. Peak = Intel peak since entry, else ATH since first seen. Rugged = now under 0.5x of ref MC, or liquidity under $500. A token bought by several wallets counts for each. Disable = soft off (stops polling, keeps history, reversible).</p>
+          <p className="wr-note">Tap a wallet to see its tokens, then a token for its full data. Ref MC = Keel Intel entry MC, else the token&apos;s first-seen MC. Peak = Intel peak since entry, else ATH since first seen. Rugged = now under 0.5x of ref MC, or liquidity under $500. A token bought by several wallets counts for each. Disable = soft off (stops polling, keeps history, reversible).</p>
         </section>
       </div>
     </main>
