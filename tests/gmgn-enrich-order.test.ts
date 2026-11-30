@@ -87,3 +87,33 @@ describe("unknown-age pass", () => {
     await client.close();
   }, 30_000);
 });
+
+describe("GMGN watch refresh for locked tokens", () => {
+  it("writes a 'watch' score row for a locked token off the rank list (any status/conf), skips fresh and >24h ones", async () => {
+    const client = new PGlite();
+    const db = drizzle(client, { schema });
+    await applyMigrations(db as never);
+    const asked: string[] = [];
+    process.env.GMGN_API_KEY = "test";
+    vi.stubGlobal("fetch", async (input: string | URL | Request) => {
+      const url = new URL(String(input instanceof Request ? input.url : input));
+      if (url.pathname.endsWith("/market/rank")) return new Response(JSON.stringify({ code: 0, data: { rank: [] } }), { status: 200 });
+      asked.push(url.searchParams.get("address")!);
+      return new Response(JSON.stringify({ code: 0, data: { price: { price: "0.00001" }, circulating_supply: "1000000000", stat: { holder_count: 80 } } }), { status: 200 });
+    });
+    const m = (c: string) => c.repeat(40) + "pump";
+    const STALE = m("W"), FRESH = m("X"), OLD = m("Y");
+    for (const [mint, lockedH] of [[STALE, 3], [FRESH, 2], [OLD, 30]] as const) {
+      await db.execute(sql`INSERT INTO tokens (mint, symbol, status, score, confidence, last_mcap_usd, gmgn_at) VALUES (${mint}, 'T', 'archived', 40, 55, 9000, now() - interval '1 hour')`);
+      await db.execute(sql`INSERT INTO conf80_locks (mint, symbol, locked_at, entry_confidence) VALUES (${mint}, 'T', now() - (${lockedH} * interval '1 hour'), 87)`);
+      await db.execute(sql`INSERT INTO token_score_history (mint, source, observed_at) VALUES (${mint}, 'rank', now() - interval '3 hours')`);
+    }
+    await db.execute(sql`INSERT INTO token_score_history (mint, source, observed_at) VALUES (${FRESH}, 'rank', now() - interval '5 minutes')`);
+    const r = await runGmgnStep(db as never, Date.now() + 60_000);
+    expect(r.watched).toBe(1);
+    expect(asked).toEqual([STALE]);
+    const rows = (await db.execute(sql`SELECT source, holder_count FROM token_score_history WHERE mint = ${STALE} ORDER BY observed_at DESC LIMIT 1`)) as unknown as { rows: { source: string; holder_count: number }[] };
+    expect(rows.rows[0]).toMatchObject({ source: "watch", holder_count: 80 });
+    vi.unstubAllGlobals(); delete process.env.GMGN_API_KEY; await client.close();
+  }, 30_000);
+});

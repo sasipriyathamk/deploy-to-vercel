@@ -4,7 +4,7 @@
  */
 
 export type GmgnMetrics = {
-  src: "rank" | "info";
+  src: "rank" | "info" | "watch";
   priceUsd: number | null;
   mcapUsd: number | null;
   liqUsd: number | null;
