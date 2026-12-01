@@ -8,14 +8,14 @@ import { asRows } from "@/lib/db/rows";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+export const maxDuration = 120;
 
-/** One live run at a time: claim pipeline_runs('live') unless a run started < 60s ago is still unfinished. */
+/** One live run at a time: claim pipeline_runs('live') unless a run started < 150s ago is still unfinished. */
 async function tryLiveLease(db: AppDb): Promise<boolean> {
   const rows = asRows<{ route: string }>(await db.execute(sql`INSERT INTO pipeline_runs (route, started_at, finished_at)
     VALUES ('live', now(), NULL)
     ON CONFLICT (route) DO UPDATE SET started_at = now(), finished_at = NULL
-    WHERE pipeline_runs.finished_at IS NOT NULL OR pipeline_runs.started_at < now() - interval '60 seconds'
+    WHERE pipeline_runs.finished_at IS NOT NULL OR pipeline_runs.started_at < now() - interval '150 seconds'
     RETURNING route`));
   return rows.length > 0;
 }
@@ -31,10 +31,10 @@ export async function GET(request: Request) {
     const started = Date.now();
     try {
       const raced = await withCronDeadline(async () => {
-        // Cap intel + live under the hard deadline so finally can mark the run finished
-        // before Vercel kills the isolate at 60s (the old 15s + 45s split used the whole window).
-        const intel = await refreshIntelLive(db, { maxOhlcv: 5, deadline: started + 12_000 }).catch(() => null);
-        const live = await runLiveStep(db, { maxOhlcv: 12, deadline: Math.min(started + 48_000, Date.now() + 35_000) });
+        // Cap intel + live under the 100s hard deadline so finally can mark the run finished
+        // before Vercel kills the isolate at 120s.
+        const intel = await refreshIntelLive(db, { maxOhlcv: 5, deadline: started + 20_000 }).catch(() => null);
+        const live = await runLiveStep(db, { maxOhlcv: 12, deadline: Math.min(started + 90_000, Date.now() + 80_000) });
         return { ...live, intel };
       });
       if (raced.timedOut) {

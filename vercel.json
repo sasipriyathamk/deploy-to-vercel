@@ -1,20 +1,21 @@
 {
+  "regions": ["iad1"],
   "crons": [
     {
       "path": "/api/cron/poll",
-      "schedule": "30 3 * * *"
+      "schedule": "2,12,22,32,42,52 * * * *"
     },
     {
       "path": "/api/cron/recheck",
-      "schedule": "0 4 * * *"
+      "schedule": "5,20,35,50 * * * *"
     },
     {
       "path": "/api/cron/gains",
-      "schedule": "30 4 * * *"
+      "schedule": "10,25,40,55 * * * *"
     },
     {
       "path": "/api/cron/archive",
-      "schedule": "0 5 * * *"
+      "schedule": "17 */6 * * *"
     }
   ]
 }

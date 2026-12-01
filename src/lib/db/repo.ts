@@ -751,7 +751,7 @@ export async function tryDrainLease(db: AppDb, holder: string): Promise<boolean>
       AND (
         holder IS NULL
         OR locked_at IS NULL
-        OR locked_at < now() - interval '90 seconds'
+        OR locked_at < now() - interval '150 seconds'
       )
     RETURNING holder`);
   return asRows<{ holder: string }>(result)[0]?.holder === holder;

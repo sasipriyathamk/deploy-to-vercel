@@ -2,7 +2,7 @@ import { after } from "next/server";
 
 /**
  * Fire the capture worker as its own function invocation after a pipeline cron, so capture
- * never eats the pipeline's 60s budget. Fire-and-forget; capture has its own lease.
+ * never eats the pipeline's 120s budget. Fire-and-forget; capture has its own lease.
  */
 export function kickCapture(request: Request): void {
   if (process.env.CAPTURE_DISABLED === "1") return;
@@ -24,7 +24,7 @@ export function kickCapture(request: Request): void {
 /**
  * Fire live prices + OHLCV candle peaks (/api/cron/live) as their own invocation after every pipeline cron.
  * The tick used to run this only when it had < 38s elapsed, so a 47s poll starved candle reads.
- * The live route holds a 60s lease, so overlapping kicks are no-ops.
+ * The live route holds a 150s lease, so overlapping kicks are no-ops.
  */
 export function kickLive(request: Request): void {
   const secret = process.env.CRON_SECRET?.trim();

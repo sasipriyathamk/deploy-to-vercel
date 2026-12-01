@@ -22,9 +22,9 @@
 #   IST 05:47, 11:47, 17:47, 23:47
 #   GET /api/cron/archive — archive thin markets and revive liquid ones.
 #
-# vercel.json stays once a day (Hobby limit) as a fallback, UTC:
-# poll 03:30, recheck 04:00, gains 04:30, archive 05:00
-# (IST 09:00, 09:30, 10:00, 10:30).
+# vercel.json now uses the same Pro-native cadence as a fallback (Hobby was daily):
+# poll every 10 min at UTC 02/12/22/32/42/52, recheck every 15 min at 05/20/35/50,
+# gains every 15 min at 10/25/40/55, archive every 6 hours at :17.
 #
 # Schedules run from the default branch only. workflow_dispatch can run one route
 # from this branch. Per-token Archive and Revive stay manual.

@@ -947,7 +947,7 @@ export type QueueRun = {
   archive?: { archived: number; revived: number; promoted: number };
 };
 
-export const QUEUE_RUN_BUDGET_MS = 45_000;
+export const QUEUE_RUN_BUDGET_MS = 80_000;
 const CLAIM_HEADROOM_MS = 2_000;
 const PARSE_CONCURRENCY = 4;
 
@@ -1138,7 +1138,7 @@ export async function runCron(db: AppDb, route: CronRoute) {
       const queue = await runRecheck(db, started);
       queue.heldLease = true;
       const multi = await runMultiIntelStep(db);
-      const conf80 = await runConf80Step(db, started + 44_000);
+      const conf80 = await runConf80Step(db, started + 90_000);
       let lifecycle: { synced: number } | null = null;
       try {
         const { syncLifecycles } = await import("@/lib/lifecycle/sync");
@@ -1149,7 +1149,7 @@ export async function runCron(db: AppDb, route: CronRoute) {
       const ntfy = await flushNtfyAlerts(db);
       const aplus = await runAPlusStep(db);
       // Locked / Intel tokens keep fresh GMGN score rows even off the rank list. Runs last, away from the cron-kick burst.
-      const watch = await runGmgnWatch(db, started + 48_000);
+      const watch = await runGmgnWatch(db, started + 95_000);
       return { route, heldLease: true, polled: null, mainPoll, prices, multi, queue, conf80, lifecycle, ntfy, aplus, watch };
     }
     // Poll is capped at 20s so a backfill can't starve the steps below.
@@ -1163,7 +1163,7 @@ export async function runCron(db: AppDb, route: CronRoute) {
     const multi = route === "poll" || route === "gains" ? await runMultiIntelStep(db) : null;
     // Live prices + OHLCV peaks run in their own invocation (/api/cron/live, kicked by every cron route), so a
     // long tick can no longer starve candle reads. Additive: lock/refresh Conf 80+ stats. Never throws.
-    const conf80 = route === "poll" || route === "gains" ? await runConf80Step(db, started + 44_000) : null;
+    const conf80 = route === "poll" || route === "gains" ? await runConf80Step(db, started + 90_000) : null;
     let lifecycle: { synced: number } | null = null;
     if (route === "poll" || route === "gains") {
       try {
@@ -1175,7 +1175,7 @@ export async function runCron(db: AppDb, route: CronRoute) {
     }
     const ntfy = await flushNtfyAlerts(db);
     const aplus = await runAPlusStep(db);
-    const watch = route === "gains" ? await runGmgnWatch(db, started + 48_000) : null;
+    const watch = route === "gains" ? await runGmgnWatch(db, started + 95_000) : null;
     return { route, heldLease: true, prices, multi, polled, mainPoll, queue, gmgn, conf80, lifecycle, ntfy, aplus, watch };
     });
     if (raced.timedOut) {
@@ -1204,7 +1204,7 @@ async function refreshPricesFirst(db: AppDb, route: CronRoute, started: number):
   try {
     if (route === "gains") {
       // Whole watch list (Conf80-ready first), ~10 batched Dex calls; leaves the rest of the run for the queue.
-      const r = await refreshGains(db, { limit: 450, deadline: started + 32_000, reserveMs: 4_000 });
+      const r = await refreshGains(db, { limit: 450, deadline: started + 40_000, reserveMs: 4_000 });
       return { updated: r.updated };
     }
     // Poll/recheck: Conf80 "ready, waiting for $11K" tokens every tick (one batched Dex call per 30),
@@ -1221,13 +1221,13 @@ async function refreshPricesFirst(db: AppDb, route: CronRoute, started: number):
   }
 }
 
-const RECHECK_QUEUE_BUDGET_MS = 35_000;
-const RECHECK_DEADLINE_MS = 50_000;
+const RECHECK_QUEUE_BUDGET_MS = 70_000;
+const RECHECK_DEADLINE_MS = 100_000;
 
 /**
- * Recheck stays inside 50s: priority drain first (capped at 35s), then the shadow
- * verdict batch only with the time left. Each model attempt is capped at 15s and
- * by that same deadline. At most two judgements.
+ * Recheck stays inside the 100s hard deadline: priority drain first (capped at 70s),
+ * then the shadow verdict batch only with the time left. Each model attempt is
+ * capped at 15s and by that same deadline. At most two judgements.
  */
 export async function runRecheck(
   db: AppDb,

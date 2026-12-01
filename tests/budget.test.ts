@@ -16,11 +16,11 @@ describe("provider budget comparisons", () => {
 });
 
 describe("queue time budget", () => {
-  it("gives a poll the rest of a 50s run instead of a 12s nibble", () => {
-    expect(queueBudgetMs(0)).toBe(45_000);
-    expect(queueBudgetMs(2_000)).toBe(43_000);
-    expect(queueBudgetMs(12_000)).toBe(33_000);
-    expect(queueBudgetMs(45_000)).toBe(0);
-    expect(queueBudgetMs(70_000)).toBe(0);
+  it("gives a poll the rest of an 80s queue budget instead of a 12s nibble", () => {
+    expect(queueBudgetMs(0)).toBe(80_000);
+    expect(queueBudgetMs(2_000)).toBe(78_000);
+    expect(queueBudgetMs(12_000)).toBe(68_000);
+    expect(queueBudgetMs(80_000)).toBe(0);
+    expect(queueBudgetMs(90_000)).toBe(0);
   });
 });
