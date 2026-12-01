@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
 import { asDate, asJson, asNumber, asRows } from "@/lib/db/rows";
 import { KEELO, stopPrice, tp2For } from "./rules";
+import { WIN_RATE_LOSS_X } from "@/lib/intel/stats";
 
 export type KeeloPos = {
   id: number; mint: string; symbol: string; tier: string; reason: string; status: string; closeReason: string | null;
@@ -68,13 +69,14 @@ export async function loadKeelo(db: AppDb): Promise<KeeloView> {
   const closed = positions.filter((p) => p.status !== "open");
   const openValue = open.reduce((a, p) => a + p.openValue, 0);
   const equity = cash + openValue;
-  const wins = positions.filter((p) => p.pnl > 0).length;
+  const wins = positions.filter((p) => p.peakX >= 2).length;
+  const resolved = positions.filter((p) => p.peakX >= 2 || p.status !== "open" || (p.nowX != null && p.nowX <= WIN_RATE_LOSS_X)).length;
   const hit2x = positions.filter((p) => p.peakX >= 2).length;
   const r = asRows<Record<string, unknown>>(runR)[0];
   return {
     bankroll: KEELO.bankroll, cash, openValue, equity, pnl: equity - KEELO.bankroll, realized: closed.reduce((a, p) => a + p.pnl, 0),
     positions, open, closed, trades, watching: wl.filter((w) => w.status === "watching"), recent: wl.filter((w) => w.status !== "watching"),
-    winRate: positions.length ? (wins / positions.length) * 100 : null, wins, hit2x, total: positions.length,
+    winRate: resolved ? (wins / resolved) * 100 : null, wins, hit2x, total: positions.length,
     lastRun: r ? { at: ms(r.started_at) ?? 0, summary: asJson<Record<string, unknown>>(r.summary) ?? {}, error: (r.error as string) ?? null } : null,
   };
 }

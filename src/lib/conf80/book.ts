@@ -4,6 +4,8 @@ import { asRows } from "@/lib/db/rows";
 import type { GmgnMetrics } from "@/lib/gmgn/scores";
 import { CONF80_MCAP_FRESH_MIN, CONF80_MIN_MCAP_USD, MAX_MCAP_USD, MCAP_BANDS, exceedsMaxMcap, mcapFlags } from "@/lib/market-bands";
 import { CONF80_LOCK_VETO_SQL, INSIDER_COUNT_NEEDS_SHARE } from "@/lib/logic/lock-vetoes";
+import { isBelowDeadMc } from "@/lib/logic/lifecycle";
+import { winRateOutcome } from "@/lib/intel/stats";
 
 function num(value: unknown): number | null {
   if (value == null) return null;
@@ -62,6 +64,21 @@ END`;
 const FRESH_SQL = `(t.gmgn ? 'safety' AND (t.gmgn->>'at')::bigint >= (extract(epoch from now()) * 1000 - 900000))`;
 /** First GMGN snapshot taken within 15 min of the lock, for locks made before data arrived. */
 const ENTRY_WINDOW_SQL = `(t.gmgn ? 'safety' AND to_timestamp((t.gmgn->>'at')::bigint / 1000.0) BETWEEN c.locked_at - interval '15 minutes' AND c.locked_at + interval '15 minutes')`;
+
+
+/** First time a lock's after-entry peak hits 2× the frozen entry, stamp it. Never cleared. */
+async function stampConf80Hit2x(db: AppDb): Promise<void> {
+  await db.execute(sql`
+    UPDATE conf80_locks
+    SET hit_2x_at = COALESCE(hit_2x_at, peak_at, last_updated_at, now())
+    WHERE hit_2x_at IS NULL
+      AND (
+        (entry_mcap_usd IS NOT NULL AND entry_mcap_usd > 0
+          AND GREATEST(COALESCE(peak_mcap_usd, 0), COALESCE(cur_mcap_usd, 0)) >= 2 * entry_mcap_usd)
+        OR (entry_price_usd IS NOT NULL AND entry_price_usd > 0
+          AND GREATEST(COALESCE(peak_price_usd, 0), COALESCE(cur_price_usd, 0)) >= 2 * entry_price_usd)
+      )`);
+}
 
 /** Refresh locks from tokens already in the DB. No external API calls. Never throws. */
 export async function runConf80Step(db: AppDb, deadline = Date.now() + 15_000): Promise<{ locked: number; updated: number; holders?: number; note?: string }> {
@@ -221,6 +238,7 @@ export async function syncConf80(db: AppDb): Promise<{ locked: number; updated: 
       SELECT COUNT(*)::int AS n FROM upd
     `)),
   );
+  await stampConf80Hit2x(db);
   return { locked: inserted.length, updated: num(updated[0]?.n) ?? 0, ready: ready.length };
 }
 
@@ -295,6 +313,7 @@ export async function refreshLockStats(db: AppDb, mints: string[]): Promise<numb
       RETURNING c.mint
     )
     SELECT COUNT(*)::int AS n FROM upd`)));
+  await stampConf80Hit2x(db);
   return num(rows[0]?.n) ?? 0;
 }
 
@@ -413,7 +432,17 @@ export async function conf80Summary(db: AppDb): Promise<Conf80Summary> {
   const gains = firsts.map((r) => r.gainPct).filter((n): n is number => n != null);
   const peaks = firsts.map((r) => r.peakGainPct).filter((n): n is number => n != null);
   const count = firsts.length;
-  const inProfit = gains.filter((n) => n > 0).length;
+  let inProfit = 0;
+  let resolved = 0;
+  for (const r of firsts) {
+    const stopped = isBelowDeadMc(r.curMcapUsd);
+    const peakMc = r.peakMcapUsd ?? (r.entryMcapUsd != null && r.peakGainPct != null ? r.entryMcapUsd * (1 + r.peakGainPct / 100) : null);
+    const outcome = winRateOutcome({ entry: r.entryMcapUsd, peak: peakMc, current: r.curMcapUsd, stopped, hit2x: (r.peakGainPct ?? -1) >= 100 });
+    if (outcome === "win" || outcome === "loss") {
+      resolved += 1;
+      if (outcome === "win") inProfit += 1;
+    }
+  }
   const hits = HIT_LEVELS.map(({ label, min }) => {
     const hitCount = peaks.filter((n) => n >= min).length;
     return { label, count: hitCount, pct: count ? (hitCount / count) * 100 : 0 };
@@ -422,7 +451,7 @@ export async function conf80Summary(db: AppDb): Promise<Conf80Summary> {
     count,
     relocks: all.length - firsts.length,
     inProfit,
-    inProfitPct: count ? (inProfit / count) * 100 : 0,
+    inProfitPct: resolved ? (inProfit / resolved) * 100 : 0,
     hits,
     now: {
       max: gains.length ? Math.max(...gains) : null,

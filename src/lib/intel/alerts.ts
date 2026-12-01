@@ -13,7 +13,7 @@ import type { AppDb } from "@/lib/db/index";
 import { asNumber, asRows } from "@/lib/db/rows";
 import { exceedsMaxMcap } from "@/lib/market-bands";
 import { NTFY_MAX_ATTEMPTS, factsFromRow, ntfyEnabled, publishNtfy, type NtfyFacts } from "@/lib/alerts/ntfy";
-import { INTEL_MAX_MCAP_USD, isLogOnly } from "./gate";
+import { INTEL_FROZEN_CONF_OK, INTEL_MAX_MCAP_USD, isLogOnly } from "./gate";
 import { INTEL_TIERS, TIER_LABEL, TIER_RULE, tierOf, type IntelTier } from "./tier";
 
 type AlertRow = { mint: string; tier: number; status: string; attempts: number; fresh: boolean };
@@ -81,7 +81,7 @@ export async function flushIntelAlerts(db: AppDb, options?: { fetcher?: typeof f
       LEFT JOIN multi_intel m ON m.mint = e.mint
       LEFT JOIN conf80_locks c ON c.mint = e.mint
       ${WF_JOIN}
-      WHERE e.excluded_at IS NULL
+      WHERE e.excluded_at IS NULL AND ${INTEL_FROZEN_CONF_OK}
         AND NOT EXISTS (SELECT 1 FROM intel_alerts a WHERE a.mint = e.mint AND a.tier = 0
           AND (a.status IN ('sent', 'covered') OR a.attempts >= ${NTFY_MAX_ATTEMPTS}
             OR (a.status = 'sending' AND a.claimed_at > now() - interval '2 minutes')))
@@ -141,7 +141,7 @@ export async function flushIntelAlerts(db: AppDb, options?: { fetcher?: typeof f
       JOIN multi_intel m ON m.mint = e.mint AND m.wallet_count >= 2
       JOIN tokens t ON t.mint = e.mint
       ${WF_JOIN}
-      WHERE e.excluded_at IS NULL
+      WHERE e.excluded_at IS NULL AND ${INTEL_FROZEN_CONF_OK}
         AND NOT COALESCE(e.entry_mcap_usd > ${INTEL_MAX_MCAP_USD}, false)
         AND (EXISTS (SELECT 1 FROM intel_alerts a WHERE a.mint = e.mint AND a.tier = 0 AND a.status = 'sent') OR ${LEGACY_N} > 0)
       ORDER BY m.updated_at DESC

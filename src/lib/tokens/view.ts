@@ -6,6 +6,7 @@ import type { SourceLabel } from "@/lib/sources/labels";
 import type { APlusEvaluation } from "@/lib/logic/a-plus-catalyst";
 import type { GmgnMetrics } from "@/lib/gmgn/scores";
 import { isBelowDeadMc, type LifePublic } from "@/lib/logic/lifecycle";
+import { winRateOutcome } from "@/lib/intel/stats";
 import { mcapBand, type McapBand } from "@/lib/market-bands";
 
 export { LATE_MCAP_USD, CONVICTION_MIN_MCAP_USD, MAX_MCAP_USD, MCAP_BANDS, mcapBand, type McapBand } from "@/lib/market-bands";
@@ -383,7 +384,7 @@ export function lockOverviewOf(rows: TokenRow[]): LockOverview {
     revival: { locks: 0, hit2x: 0 },
     unknown: { locks: 0, hit2x: 0 },
   };
-  let inProfit = 0, hit2x = 0;
+  let inProfit = 0, hit2x = 0, resolved = 0;
   const peaks: number[] = [];
   const times: number[] = [];
   for (const r of locked) {
@@ -395,8 +396,17 @@ export function lockOverviewOf(rows: TokenRow[]): LockOverview {
     const peakPct = r.lock?.peakGainPct ?? r.peakGainPct;
     const gain = r.lock?.gainPct ?? r.gainPct;
     const dead = r.lifecycle?.lifecycleStage === "dead" || isBelowDeadMc(r.mcapUsd);
-    // Honest trader winrate: every locked token stays in the denominator; dead is always a loss.
-    if (!dead && gain != null && gain > 0) inProfit += 1;
+    // 2× since entry is a sticky win (including a later rug). Still-watched tokens that
+    // have not hit 2× are left out of the win-rate denominator; they become a loss only
+    // once Keel stops watching them without a 2×. Peak is the after-entry lock peak, never pre-entry ATH.
+    const entry = entryLockMc(r);
+    const peakMc = entry != null && entry > 0 && peakPct != null && Number.isFinite(peakPct) ? entry * (1 + peakPct / 100) : null;
+    const curMc = r.mcapUsd ?? (entry != null && entry > 0 && gain != null && Number.isFinite(gain) ? entry * (1 + gain / 100) : null);
+    const outcome = winRateOutcome({ entry, peak: peakMc, current: curMc, stopped: dead });
+    if (outcome === "win" || outcome === "loss") {
+      resolved += 1;
+      if (outcome === "win") inProfit += 1;
+    }
     const is2x = peakPct != null && peakPct >= 100;
     if (is2x) {
       hit2x += 1;
@@ -416,7 +426,7 @@ export function lockOverviewOf(rows: TokenRow[]): LockOverview {
     cooling: stages.cooling,
     dead: stages.dead,
     inProfit,
-    inProfitPct: n ? (inProfit / n) * 100 : 0,
+    inProfitPct: resolved ? (inProfit / resolved) * 100 : 0,
     hit2x,
     hit2xPct: n ? (hit2x / n) * 100 : 0,
     medianPeakPct: median(peaks),

@@ -32,14 +32,14 @@ describe("the $600K entry cap (pure)", () => {
   });
   it("log-only entries are in no stat block, win rate, hit rate or count; a card that crossed 600K after entry still is", () => {
     const counted = [
-      card({ m: "a", e: 20_000, c: 40_000, pk: 60_000 }),                       // win, hit 2x
-      card({ m: "b", e: 20_000, c: 10_000 }),                                    // loss
-      card({ m: "c", e: 500_000, c: 900_000, pk: 950_000 }),                     // crossed 600K after entry: counts, win
+      card({ m: "a", e: 20_000, c: 40_000, pk: 60_000 }),                       // sticky win, hit 2x
+      card({ m: "b", e: 20_000, c: 10_000 }),                                    // still watched, no 2x: pending, not a loss
+      card({ m: "c", e: 500_000, c: 900_000, pk: 950_000 }),                     // crossed 600K after entry: counts; 1.9x, still watched: pending
     ];
     const logged = [card({ m: "x", e: 700_000, c: 2_000_000, pk: 2_500_000, lo: true }), card({ m: "y", e: 1_000_000, c: 1, d: true, lo: true })];
     const b = statBlock([...counted, ...logged]);
-    expect(b).toMatchObject({ total: 3, scored: 3, wins: 2, hit2x: 1, dead: 0 });
-    expect(b.winRate).toBeCloseTo(66.667, 2);
+    expect(b).toMatchObject({ total: 3, scored: 1, wins: 1, hit2x: 1, dead: 0 });
+    expect(b.winRate).toBe(100);
     expect(statBlock(counted)).toEqual(b);
     const s = intelStats([...counted, ...logged].map((c) => ({ ...c, at: 1_000 })), 1_000);
     expect(s.logOnly).toBe(2);

@@ -1,6 +1,6 @@
 /**
  * Keel Intel capture. Three jobs, none of which ever sends anything:
- *  1. Freeze an entry snapshot the first time a token is Multi Intel (intel_entries). The row is never updated (the one exception is migration 0034's soft-exclude of entries under conf 77):
+ *  1. Freeze an entry snapshot the first time a token is Multi Intel (intel_entries). The row is never updated (the one exception is migration 0034's soft-exclude of entries under conf 77). Entries whose frozen conf is below the current INTEL_MIN_CONF stay in the table and are filtered out of lists, counts and win rate:
  *     it is insert-only (ON CONFLICT DO NOTHING) and tests fail if any source file issues an UPDATE on it.
  *  2. Record each later wallet-count increase as an event (x3 at time T with the MC then).
  *  3. Keep live fields moving (price, current MC, monotonic peak since entry). Entry and score never change.
@@ -332,6 +332,36 @@ async function trackedMints(db: AppDb): Promise<Tracked[]> {
   }));
 }
 
+
+/** Stamp a sticky 2× hit from the after-entry peak (and after-entry token MC). Never clears. Also raises a lagging peak. */
+export async function stampIntelHit2x(db: AppDb): Promise<void> {
+  await db.execute(sql`
+    UPDATE intel_live l
+    SET
+      peak_mcap_usd = GREATEST(
+        COALESCE(l.peak_mcap_usd, 0),
+        COALESCE(l.mcap_usd, 0),
+        CASE WHEN t.price_at IS NOT NULL AND t.price_at >= e.entry_at THEN COALESCE(t.last_mcap_usd, 0) ELSE 0 END
+      ),
+      hit_2x_at = COALESCE(l.hit_2x_at, l.peak_at, l.price_at, t.price_at, now())
+    FROM intel_entries e
+    LEFT JOIN tokens t ON t.mint = e.mint
+    WHERE e.mint = l.mint
+      AND e.entry_mcap_usd IS NOT NULL AND e.entry_mcap_usd > 0
+      AND GREATEST(
+        COALESCE(l.peak_mcap_usd, 0),
+        COALESCE(l.mcap_usd, 0),
+        CASE WHEN t.price_at IS NOT NULL AND t.price_at >= e.entry_at THEN COALESCE(t.last_mcap_usd, 0) ELSE 0 END
+      ) >= 2 * e.entry_mcap_usd
+      AND (
+        l.hit_2x_at IS NULL
+        OR COALESCE(l.peak_mcap_usd, 0) < GREATEST(
+          COALESCE(l.mcap_usd, 0),
+          CASE WHEN t.price_at IS NOT NULL AND t.price_at >= e.entry_at THEN COALESCE(t.last_mcap_usd, 0) ELSE 0 END
+        )
+      )`);
+}
+
 export async function refreshIntelLive(db: AppDb, opts: IntelLiveOptions = {}): Promise<{ priced: number; candles: number; rateLimited: boolean; dexLimited: boolean }> {
   const now = opts.nowMs ?? Date.now();
   const deadline = opts.deadline ?? now + 25_000;
@@ -417,5 +447,6 @@ export async function refreshIntelLive(db: AppDb, opts: IntelLiveOptions = {}): 
       }
     }
   }
+  await stampIntelHit2x(db);
   return out;
 }

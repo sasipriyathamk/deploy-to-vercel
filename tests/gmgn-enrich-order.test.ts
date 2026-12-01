@@ -43,27 +43,30 @@ describe("GMGN enrich queue order", () => {
   });
   afterAll(async () => { vi.unstubAllGlobals(); delete process.env.GMGN_API_KEY; await client.close(); });
 
-  it("first fetches (never attempted) go before refreshes, highest conf first; below-70 without a spike stays out; caps unchanged", async () => {
-    const REF1 = mint("a"), REF2 = mint("b"), NEW72 = mint("c"), NEW71 = mint("d"), NEW50 = mint("e"), NEWSPIKE = mint("f");
+  it("stale locked/Intel (>12h) go before never-fetched, then refreshes; below-70 without a spike stays out; caps unchanged", async () => {
+    const REF1 = mint("a"), REF2 = mint("b"), NEW72 = mint("c"), NEW71 = mint("d"), NEW50 = mint("e"), NEWSPIKE = mint("f"), STALE = mint("g");
     await tok(REF1, "REF1", 95, true, 30);      // refresh, highest conf
     await tok(REF2, "REF2", 90, true, 30);
     await tok(NEW72, "NEW72", 72, false, null);  // never fetched
     await tok(NEW71, "NEW71", 71, false, null);
     await tok(NEW50, "NEW50", 50, false, null);  // below 70, no spike: not eligible
     await tok(NEWSPIKE, "SPIKE", 40, false, null, 20_000); // below 70 but a volume spike: eligible
+    await tok(STALE, "STALE", 70, true, 13 * 60); // locked, gmgn 13h stale; recent score row so watch skips it
+    await db.execute(sql`INSERT INTO conf80_locks (mint, symbol, locked_at, entry_confidence) VALUES (${STALE}, 'STALE', now() - interval '30 hours', 80)`);
+    await db.execute(sql`INSERT INTO token_score_history (mint, source, observed_at) VALUES (${STALE}, 'rank', now() - interval '5 minutes')`);
     // m5 vol 20000 with h1 vol 20000: 20000*12 >= 3*20000 -> spike
     const r = await runGmgnStep(db as never, Date.now() + 60_000);
     expect(r.calls).toBeLessThanOrEqual(1 + 6);                       // one list pull + 6 enrich slots
-    // 3 slots: the two never-fetched conf 72 and 71 first, then the third never-fetched (the spike token), never a refresh
-    expect(asked.slice(0, 3)).toEqual([NEW72, NEW71, NEWSPIKE]);
-    expect(asked.slice(3)).toEqual([REF1, REF2]);   // refreshes only after every first fetch
+    expect(asked[0]).toBe(STALE);                                      // stale locked/Intel first
+    expect(asked.slice(1, 4)).toEqual([NEW72, NEW71, NEWSPIKE]);       // then never-fetched
+    expect(asked.slice(4)).toEqual([REF1, REF2]);                      // then higher-conf refreshes
     expect(asked).not.toContain(NEW50);
   }, 30_000);
 
   it("once first fetches are done, refreshes resume highest conf first", async () => {
     asked.length = 0;
     await db.execute(sql`UPDATE tokens SET gmgn_at = ${old(30)} WHERE gmgn IS NOT NULL`);
-    await db.execute(sql`UPDATE tokens SET gmgn_at = now() WHERE symbol IN ('NEW72','NEW71','SPIKE')`);
+    await db.execute(sql`UPDATE tokens SET gmgn_at = now() WHERE symbol IN ('NEW72','NEW71','SPIKE','STALE')`);
     await db.execute(sql`INSERT INTO gmgn_state (k, v) VALUES ('last_list_at', ${String(Date.now())}) ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v`);
     await runGmgnStep(db as never, Date.now() + 60_000);
     expect(asked.slice(0, 2)).toEqual([mint("a"), mint("b")]);
@@ -89,7 +92,7 @@ describe("unknown-age pass", () => {
 });
 
 describe("GMGN watch refresh for locked tokens", () => {
-  it("writes a 'watch' score row for a locked token off the rank list (any status/conf), skips fresh and >24h ones", async () => {
+  it("writes a 'watch' score row for a locked token off the rank list; under-24h first, still-watching past 24h next, skips fresh and archived >24h", async () => {
     const client = new PGlite();
     const db = drizzle(client, { schema });
     await applyMigrations(db as never);
@@ -102,16 +105,19 @@ describe("GMGN watch refresh for locked tokens", () => {
       return new Response(JSON.stringify({ code: 0, data: { price: { price: "0.00001" }, circulating_supply: "1000000000", stat: { holder_count: 80 } } }), { status: 200 });
     });
     const m = (c: string) => c.repeat(40) + "pump";
-    const STALE = m("W"), FRESH = m("X"), OLD = m("Y");
+    const STALE = m("W"), FRESH = m("X"), OLD = m("Y"), KEPT = m("Z");
     for (const [mint, lockedH] of [[STALE, 3], [FRESH, 2], [OLD, 30]] as const) {
       await db.execute(sql`INSERT INTO tokens (mint, symbol, status, score, confidence, last_mcap_usd, gmgn_at) VALUES (${mint}, 'T', 'archived', 40, 55, 9000, now() - interval '1 hour')`);
       await db.execute(sql`INSERT INTO conf80_locks (mint, symbol, locked_at, entry_confidence) VALUES (${mint}, 'T', now() - (${lockedH} * interval '1 hour'), 87)`);
       await db.execute(sql`INSERT INTO token_score_history (mint, source, observed_at) VALUES (${mint}, 'rank', now() - interval '3 hours')`);
     }
+    await db.execute(sql`INSERT INTO tokens (mint, symbol, status, score, confidence, last_mcap_usd, gmgn_at) VALUES (${KEPT}, 'K', 'watching', 40, 55, 9000, now() - interval '2 hours')`);
+    await db.execute(sql`INSERT INTO conf80_locks (mint, symbol, locked_at, entry_confidence) VALUES (${KEPT}, 'K', now() - interval '30 hours', 80)`);
+    await db.execute(sql`INSERT INTO token_score_history (mint, source, observed_at) VALUES (${KEPT}, 'rank', now() - interval '2 hours')`);
     await db.execute(sql`INSERT INTO token_score_history (mint, source, observed_at) VALUES (${FRESH}, 'rank', now() - interval '5 minutes')`);
     const r = await runGmgnStep(db as never, Date.now() + 60_000);
-    expect(r.watched).toBe(1);
-    expect(asked).toEqual([STALE]);
+    expect(r.watched).toBe(2);
+    expect(asked).toEqual([STALE, KEPT]);
     const rows = (await db.execute(sql`SELECT source, holder_count FROM token_score_history WHERE mint = ${STALE} ORDER BY observed_at DESC LIMIT 1`)) as unknown as { rows: { source: string; holder_count: number }[] };
     expect(rows.rows[0]).toMatchObject({ source: "watch", holder_count: 80 });
     vi.unstubAllGlobals(); delete process.env.GMGN_API_KEY; await client.close();

@@ -12,7 +12,7 @@ import { flushMultiIntelAlerts, refreshMultiIntel, removeFakeMultiIntel, runMult
 import { gateVerdict, isWatchConf } from "@/lib/intel/gate";
 import { captureIntelEntries, refreshIntelLive } from "@/lib/intel/capture";
 import { cardFromRow, liveFromCards, loadIntelCards, loadIntelDetail, loadIntelPending } from "@/lib/intel/load";
-import { gainPct, intelStats, istMidnightMs, median, peakGainPct, statBlock } from "@/lib/intel/stats";
+import { gainPct, intelStats, istMidnightMs, median, peakGainPct, statBlock, winRateOutcome } from "@/lib/intel/stats";
 import { ago, istStamp, mc, pct } from "@/lib/intel/format";
 import type { IntelCard } from "@/lib/intel/types";
 
@@ -38,7 +38,7 @@ describe("Keel Intel stats", () => {
     expect(median([3, 1, 2])).toBe(2);
     expect(median([4, 1, 3, 2])).toBe(2.5);
   });
-  it("win rate: above entry wins, flat and below lose, dead loses; unscored are excluded", () => {
+  it("win rate: 2x is a sticky win, still-watched non-2x are pending, dead without 2x loses; unscored are excluded", () => {
     const b = statBlock([
       card({ m: "a", c: 20_000, pk: 30_000 }),
       card({ m: "b", c: 10_000 }),
@@ -47,9 +47,9 @@ describe("Keel Intel stats", () => {
       card({ m: "e", e: null, c: 9 }),
     ]);
     expect(b.total).toBe(5);
-    expect(b.scored).toBe(4);
-    expect(b.wins).toBe(1);
-    expect(b.winRate).toBe(25);
+    expect(b.scored).toBe(3); // a and c are wins; d is a loss; b is still watched (pending); e has no entry
+    expect(b.wins).toBe(2);
+    expect(b.winRate).toBeCloseTo(66.667, 2);
     expect(b.dead).toBe(1);
     expect(b.hit2x).toBe(2);
     expect(b.avgGain).toBeCloseTo((100 + 0 - 50 - 100) / 4);
@@ -60,6 +60,31 @@ describe("Keel Intel stats", () => {
   it("empty set has null rates, not NaN or 0%", () => {
     const b = statBlock([]);
     expect(b).toMatchObject({ total: 0, scored: 0, winRate: null, avgGain: null, medGain: null, avgPeak: null, medPeak: null, hit2x: 0 });
+  });
+  it("sticky 2x: dump, 1.9x, pre-entry ATH, rug after 2x, missing data", () => {
+    // Hit 2x then now -18.8% (Nelson-like) or even -80%: still a win.
+    expect(winRateOutcome({ entry: 10_000, peak: 352_600, current: 8_120, stopped: false })).toBe("win");
+    expect(winRateOutcome({ entry: 10_000, peak: 30_000, current: 2_000, stopped: false })).toBe("win");
+    // 1.9x then dump, still watching but above -85%: pending. Dead without 2x: loss.
+    expect(winRateOutcome({ entry: 10_000, peak: 19_000, current: 3_000, stopped: false })).toBe("pending");
+    expect(winRateOutcome({ entry: 10_000, peak: 19_000, current: 3_000, stopped: true })).toBe("loss");
+    // Still watched, never hit 2x, now at or below -85% vs entry: loss. Just above stays pending.
+    expect(winRateOutcome({ entry: 10_000, peak: 12_000, current: 1_500, stopped: false })).toBe("loss");
+    expect(winRateOutcome({ entry: 10_000, peak: 12_000, current: 1_501, stopped: false })).toBe("pending");
+    // Later 2x after a -85% print flips to a sticky win.
+    expect(winRateOutcome({ entry: 10_000, peak: 20_000, current: 1_000, stopped: false })).toBe("win");
+    // Pre-entry ATH must not count: only the after-entry peak is passed in.
+    expect(winRateOutcome({ entry: 10_000, peak: 12_000, current: 11_000, stopped: false })).toBe("pending");
+    // Rug after 2x stays a win; rug before 2x is a loss.
+    expect(winRateOutcome({ entry: 10_000, peak: 25_000, current: null, stopped: true })).toBe("win");
+    expect(winRateOutcome({ entry: 10_000, peak: 12_000, current: null, stopped: true })).toBe("loss");
+    // Missing data: no entry is unscored; still watching with no current is pending; dead with no figures is a loss.
+    expect(winRateOutcome({ entry: null, peak: 20_000, current: 20_000, stopped: false })).toBe("unscored");
+    expect(winRateOutcome({ entry: 10_000, peak: null, current: null, stopped: false })).toBe("pending");
+    expect(winRateOutcome({ entry: 10_000, peak: null, current: null, stopped: true })).toBe("loss");
+    const nelson = statBlock([card({ m: "nelson", e: 10_000, c: 8_120, pk: 352_600 })]);
+    expect(nelson).toMatchObject({ scored: 1, wins: 1, hit2x: 1 });
+    expect(nelson.winRate).toBe(100);
   });
   it("All / 24h / Today windows (Today = since IST midnight)", () => {
     const now = Date.parse("2026-11-29T10:00:00Z"); // 15:30 IST on the 29th
@@ -90,12 +115,12 @@ const PLAIN = "{TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA,11111111111111111111
 const min = (m: number) => new Date(Date.now() + m * 60_000);
 
 describe("Keel Intel gate (pure)", () => {
-  it("needs 2+ wallets, conf >= 77 and fresh MC >= $11K; missing data waits", () => {
-    expect(gateVerdict(77, 11_000).pass).toBe(true);
-    expect(gateVerdict(76.9, 50_000).why).toEqual(["conf 76.9 < 77"]);
+  it("needs 2+ wallets, conf >= 80 and fresh MC >= $11K; missing data waits", () => {
+    expect(gateVerdict(80, 11_000).pass).toBe(true);
+    expect(gateVerdict(79.9, 50_000).why).toEqual(["conf 79.9 < 80"]);
     expect(gateVerdict(75, 50_000).pass).toBe(false);
-    expect(isWatchConf(70)).toBe(true); expect(isWatchConf(76.9)).toBe(true);
-    expect(isWatchConf(69.9)).toBe(false); expect(isWatchConf(77)).toBe(false); expect(isWatchConf(null)).toBe(false);
+    expect(isWatchConf(70)).toBe(true); expect(isWatchConf(79.9)).toBe(true);
+    expect(isWatchConf(69.9)).toBe(false); expect(isWatchConf(80)).toBe(false); expect(isWatchConf(null)).toBe(false);
     expect(gateVerdict(90, 10_999).why).toEqual(["MC $10,999 < $11,000"]);
     expect(gateVerdict(null, 20_000).why).toEqual(["no Keel conf yet"]);
     expect(gateVerdict(80, null).why).toEqual(["no fresh MC"]);
@@ -193,7 +218,7 @@ describe("Keel Intel capture", () => {
     expect((await cap()).entries).toBe(0);
     expect(await entry(LC)).toBeUndefined();
     const pend = (await loadIntelPending(db)).find((p) => p.m === LC)!;
-    expect(pend.why).toMatch(/conf 60 < 77/);
+    expect(pend.why).toMatch(/conf 60 < 80/);
     expect(await loadIntelCards(db).then((c) => c.find((x) => x.m === LC))).toBeUndefined();
     await setTok(LC, 80, 31_000);
     expect((await cap()).entries).toBe(1);
@@ -266,13 +291,13 @@ describe("Keel Intel capture", () => {
     expect(card).toMatchObject({ n0: 2, n1: 3, e: 42_000, cf: 88 });
   });
 
-  it("legacy token (x2 before the gate): entry is the first stored sample with conf >= 70 and MC >= $11K, flagged approximate", async () => {
+  it("legacy token (x2 before the gate): entry is the first stored sample with conf >= 80 and MC >= $11K, flagged approximate", async () => {
     await tok(OLD, 55, 6_000);
     const t0 = Date.now() - 5 * 3_600_000;
     await buy(W(1), OLD, new Date(t0)); await buy(W(2), OLD, new Date(t0 + 60_000));
     await hist(OLD, new Date(t0 + 10 * 60_000), 60, 20_000);   // conf too low
     await hist(OLD, new Date(t0 + 20 * 60_000), 75, 8_000);    // MC too low
-    await hist(OLD, new Date(t0 + 30 * 60_000), 78, 15_000);   // first pass
+    await hist(OLD, new Date(t0 + 30 * 60_000), 80, 15_000);   // first pass
     await hist(OLD, new Date(t0 + 40 * 60_000), 90, 60_000);
     await refreshMultiIntel(db);
     await captureIntelEntries(db, { gateFromMs: Date.now() + 1e9 });
@@ -281,7 +306,7 @@ describe("Keel Intel capture", () => {
     expect(e.approx).toBe(true);
     expect(new Date(e.entry_at as string).getTime()).toBe(t0 + 30 * 60_000);
     expect(Number(e.entry_mcap_usd)).toBe(15_000);
-    expect((e.snapshot as Record<string, unknown>).conf).toBe(78);
+    expect((e.snapshot as Record<string, unknown>).conf).toBe(80);
   });
 
   it("legacy token that never passed in history and fails now stays pending; one that passes now enters live", async () => {
@@ -292,7 +317,7 @@ describe("Keel Intel capture", () => {
     await refreshMultiIntel(db);
     await captureIntelEntries(db, { gateFromMs: Date.now() + 1e9 });
     expect(await entry(OLD2)).toBeUndefined();
-    await setTok(OLD2, 78, 30_000);
+    await setTok(OLD2, 80, 30_000);
     await captureIntelEntries(db, { gateFromMs: Date.now() + 1e9 });
     const e = (await entry(OLD2))!;
     expect(e.source).toBe("live");
@@ -318,7 +343,7 @@ describe("Keel Intel capture", () => {
     expect(await rowsOf(P2)).toEqual([]);
     expect(posts.length - before).toBe(1);
     // P2 reaches the gate later: alerts once, then never again.
-    await setTok(P2, 77, 20_000);
+    await setTok(P2, 80, 20_000);
     r = await flush();
     expect(r.sent).toBe(1);
     r = await flush();
@@ -326,7 +351,7 @@ describe("Keel Intel capture", () => {
     // P3 passes later but was already alerted (legacy multi:2): nothing.
     await setTok(P3, 90, 20_000);
     expect((await flush()).sent).toBe(0);
-    // 3rd wallet on P1 while conf drops below 77: an upgrade (Very Good) still goes out, exactly once.
+    // 3rd wallet on P1 while conf drops below 80: an upgrade (Very Good) still goes out, exactly once.
     await setTok(P1, 65, 20_000);
     await buy(W(3), P1, min(-1));
     await refreshMultiIntel(db);
@@ -340,7 +365,7 @@ describe("Keel Intel capture", () => {
   });
 
   it("live refresh: current MC moves, peak only ever rises, candle highs set the peak", async () => {
-    await tok(B, 77, 99_999);
+    await tok(B, 80, 99_999);
     await buy(W(1), B, min(-4)); await buy(W(2), B, min(-3));
     await tok(D, 80, 20_000);
     await buy(W(1), D, min(-30)); await buy(W(2), D, min(-25));
@@ -431,7 +456,7 @@ describe("Keel Intel capture", () => {
     }
   });
 
-  it("watch list: conf 70-76 is flagged watch, 69 is not; entry and alert only at 77+, entry keeps the frozen conf", async () => {
+  it("watch list: conf 70-79 is flagged watch, 69 is not; entry and alert only at 80+, entry keeps the frozen conf", async () => {
     await db.execute(sql`INSERT INTO keel_notifications (mint, kind, status, attempts, sent_at, notified_at)
       SELECT mint, 'multi:' || wallet_count, 'sent', 1, now(), now() FROM multi_intel ON CONFLICT DO NOTHING`);
     const WT = newTok("WT"), LO = newTok("LO");
@@ -441,17 +466,19 @@ describe("Keel Intel capture", () => {
     expect((await cap()).entries).toBe(0);
     const pend = await loadIntelPending(db);
     const wt = pend.find((p) => p.m === WT)!, lo = pend.find((p) => p.m === LO)!;
-    expect(wt.w).toBe(true); expect(wt.why).toMatch(/conf 72 < 77/); expect(wt.ck).not.toBeNull();
+    expect(wt.w).toBe(true); expect(wt.why).toMatch(/conf 72 < 80/); expect(wt.ck).not.toBeNull();
     expect(lo.w).toBe(false);
     expect(pend.findIndex((p) => p.m === WT)).toBeLessThan(pend.findIndex((p) => p.m === LO));
     expect(await entry(WT)).toBeUndefined();
-    await setTok(WT, 78, 31_000);        // volume / momentum lifts the score
+    await setTok(WT, 79, 31_000);        // still under the 80 floor
+    expect((await cap()).entries).toBe(0);
+    await setTok(WT, 80, 31_000);        // volume / momentum lifts the score
     expect((await cap()).entries).toBeGreaterThanOrEqual(1);
     expect((await entry(WT))!.source).toBe("live");
-    expect(((await entry(WT))!.snapshot as Record<string, unknown>).conf).toBe(78);
+    expect(((await entry(WT))!.snapshot as Record<string, unknown>).conf).toBe(80);
     await setTok(WT, 60, 31_000);        // later drop: the frozen entry stays
     await cap();
-    expect(((await entry(WT))!.snapshot as Record<string, unknown>).conf).toBe(78);
+    expect(((await entry(WT))!.snapshot as Record<string, unknown>).conf).toBe(80);
     expect(await entry(LO)).toBeUndefined();
   });
 
@@ -468,7 +495,10 @@ describe("Keel Intel capture", () => {
       await db.execute(sql`INSERT INTO intel_entries (mint, entry_at, entry_count, entry_mcap_usd, snapshot) VALUES (${m}, now(), 2, 30000, ${JSON.stringify({ conf: c })}::jsonb)`);
       await db.execute(sql`INSERT INTO intel_live (mint, mcap_usd, price_at) VALUES (${m}, 30000, now()) ON CONFLICT DO NOTHING`);
     }
-    expect((await loadIntelCards(db)).some((c) => c.m === LOW)).toBe(true);
+    // Conf 75 is already below the current 80 floor, so the list filter hides LOW before the migration runs.
+    expect((await loadIntelCards(db)).some((c) => c.m === LOW)).toBe(false);
+    expect((await loadIntelCards(db)).some((c) => c.m === HIGH)).toBe(true);
+    expect(await entry(LOW)).toBeDefined();
     const mig = readFileSync("db/migrations/0034_intel_exclude_under_77.sql", "utf8").split(";").map((x) => x.trim()).filter((x) => /^(--[^\n]*\n)*\s*UPDATE intel_entries/.test(x));
     expect(mig).toHaveLength(1);
     await db.execute(sql.raw(mig[0]!));
@@ -493,6 +523,28 @@ describe("Keel Intel capture", () => {
     await refreshIntelLive(db, { maxOhlcv: 0, nowMs: Date.now() + 120_000 });
     expect((await loadIntelCards(db)).some((c) => c.m === LOW)).toBe(false);
     delete process.env.NTFY_TOPIC;
+  });
+
+  it("existing entries with frozen conf below 80 stay in the table but are left out of lists, detail and win rate", async () => {
+    const LOW = newTok("G"), HIGH = newTok("H");
+    await tok(LOW, 79, 30_000); await tok(HIGH, 85, 30_000);
+    for (const m of [LOW, HIGH]) { await buy(W(1), m, min(-9)); await buy(W(2), m, min(-8)); }
+    await refreshMultiIntel(db);
+    for (const [m, c] of [[LOW, 79], [HIGH, 85]] as const) {
+      await db.execute(sql`INSERT INTO intel_entries (mint, entry_at, entry_count, entry_mcap_usd, snapshot) VALUES (${m}, now(), 2, 30000, ${JSON.stringify({ conf: c })}::jsonb)`);
+      await db.execute(sql`INSERT INTO intel_live (mint, mcap_usd, peak_mcap_usd, price_at) VALUES (${m}, 60000, 60000, now()) ON CONFLICT DO NOTHING`);
+    }
+    expect(await entry(LOW)).toBeDefined();
+    expect((await entry(LOW))!.excluded_at).toBeNull();
+    const cards = await loadIntelCards(db);
+    expect(cards.some((c) => c.m === LOW)).toBe(false);
+    expect(cards.some((c) => c.m === HIGH)).toBe(true);
+    expect(await loadIntelDetail(db, LOW)).toBeNull();
+    expect(await loadIntelDetail(db, HIGH)).not.toBeNull();
+    const scored = statBlock(cards);
+    expect(cards.filter((c) => c.m === LOW)).toHaveLength(0);
+    expect(scored.total).toBe(cards.filter((c) => !c.lo).length);
+    expect(scored.wins).toBeGreaterThanOrEqual(1);
   });
 
   it("cardFromRow prefers the newer price source and treats a missing price as dead", () => {

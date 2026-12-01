@@ -10,6 +10,7 @@ import { asDate, asJson, asNumber, asRows } from "@/lib/db/rows";
 import { getDexSnapshots } from "@/lib/market";
 import { supplyOf } from "@/lib/live/step";
 import { NTFY_SERVER, ntfyTopic } from "@/lib/alerts/ntfy";
+import { INTEL_FROZEN_CONF_OK } from "@/lib/intel/gate";
 import {
   KEELO, affordable, classify, exitStep, firstLook, targetFor, watchStep,
   type Candidate, type Market, type Sell, type Tier,
@@ -155,7 +156,7 @@ export async function runKeelo(db: AppDb, opts: { nowMs?: number; prices?: Price
       FROM intel_entries e
       LEFT JOIN multi_intel m ON m.mint = e.mint
       LEFT JOIN tokens t ON t.mint = e.mint
-      WHERE e.excluded_at IS NULL AND (e.entry_source = 'lock' OR m.wallet_count >= 2)
+      WHERE e.excluded_at IS NULL AND ${INTEL_FROZEN_CONF_OK} AND (e.entry_source = 'lock' OR m.wallet_count >= 2)
         AND e.entry_at > ${new Date(nowMs - KEELO.lookbackMin * 60_000)}
         AND NOT EXISTS (SELECT 1 FROM keelo_watchlist w WHERE w.mint = e.mint)
         AND NOT EXISTS (SELECT 1 FROM keelo_positions p WHERE p.mint = e.mint)

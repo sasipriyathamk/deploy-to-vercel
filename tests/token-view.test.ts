@@ -150,8 +150,8 @@ describe("entry MC band filters and live Conf80 stats", () => {
 
     const under80 = lockOverviewOf(rows.filter((r) => r.lock && inLockMcBand(entryLockMc(r), "under80")));
     expect(under80.total).toBe(2);
-    expect(under80.inProfit).toBe(1);
-    expect(under80.inProfitPct).toBe(50);
+    expect(under80.inProfit).toBe(1); // b hit 2x (sticky); a is still watched under 2x, left out of the rate
+    expect(under80.inProfitPct).toBe(100);
     expect(under80.hit2x).toBe(1);
     expect(under80.hit2xPct).toBe(50);
 
@@ -176,25 +176,25 @@ describe("honest trader winrate and life filters", () => {
     archetype: arch, archetypeLabel: arch, lifecycleStage: stage, stageLabel: stage, timeToPeakMinutes: 30, waveCount: 1, ...extras,
   } as TokenRow["lifecycle"]);
 
-  it("counts every locked token including dead/failed ones, and treats dead as a strict loss", () => {
+  it("counts every locked token including dead/failed ones; a rug after 2x stays a win", () => {
     const rows = [
       row({ mint: "win", lock: lockOf(20_000, 40, 120), mcapUsd: 28_000, lifecycle: life("active", "fresh") }),
       row({ mint: "red", lock: lockOf(20_000, -30, 10), mcapUsd: 14_000, lifecycle: life("cooling", "young") }),
       row({ mint: "dead-red", lock: lockOf(25_000, -80, 5), mcapUsd: 3_000, lifecycle: life("dead", "revival") }),
-      // Stale green gain after death must not count as a win, and stays in the denominator.
+      // Hit 2x then died: sticky win, even if a stale current gain is still on the row.
       row({ mint: "dead-green", lock: lockOf(18_000, 50, 120), mcapUsd: 2_500, lifecycle: life("dead", "fresh") }),
     ];
     const ov = lockOverviewOf(rows);
     expect(ov.total).toBe(4);
     expect(ov.dead).toBe(2);
-    expect(ov.inProfit).toBe(1);
-    expect(ov.inProfitPct).toBe(25);
+    expect(ov.inProfit).toBe(2); // win + dead-green; red is still watched (pending); dead-red never hit 2x
+    expect(ov.inProfitPct).toBeCloseTo(66.667, 2);
     expect(ov.hit2x).toBe(2); // peak 2x still counts on the same locked set
     expect(ov.archetypes.find((a) => a.key === "fresh")).toMatchObject({ locks: 2, hit2x: 2 });
 
     const under50 = lockOverviewOf(rows.filter((r) => r.lock && inLockMcBand(entryLockMc(r), "under50")));
     expect(under50.total).toBe(4);
-    expect(under50.inProfit).toBe(1);
+    expect(under50.inProfit).toBe(2);
   });
 
   it("filters by archetype and lifecycle stage and composes with Conf80 locked + MC band + search", () => {
@@ -228,23 +228,23 @@ describe("first-lock overview (re-locks excluded, A+ at lock)", () => {
     const ov = lockOverviewOf(rows);
     expect(ov.total).toBe(2);
     expect(ov.relocks).toBe(1);
-    expect(ov.inProfit).toBe(1);
-    expect(ov.inProfitPct).toBe(50);
+    expect(ov.inProfit).toBe(0); // both first locks are still watched and never hit 2x
+    expect(ov.inProfitPct).toBe(0);
     expect(ov.hit2x).toBe(0);
     expect(ov.medianPeakPct).toBe(45);
     expect(lockMcBandCounts(rows).all).toBe(2);
     expect(lockMcBandCounts(rows).under50).toBe(2);
   });
 
-  it("A+ only (at lock) does not count a later A+, and default winrate uses current MC vs entry", () => {
+  it("A+ only (at lock) does not count a later A+, and default winrate is sticky 2x after entry", () => {
     const rows = [
       row({ mint: "at-lock-red", lock: lockOf(20_000, -10, 22.5, { aPlusAtLock: true }) }),
       row({ mint: "later-green", lock: lockOf(20_000, 30, 40, { aPlusAtLock: false }) }),
     ] as TokenRow[];
     const all = lockOverviewOf(rows);
     expect(all.total).toBe(2);
-    expect(all.inProfit).toBe(1);
-    expect(all.inProfitPct).toBe(50);
+    expect(all.inProfit).toBe(0); // neither hit 2x; both still watched, so not losses yet
+    expect(all.inProfitPct).toBe(0);
     const aplus = lockOverviewOf(rows.filter((r) => r.lock?.aPlusAtLock));
     expect(aplus.total).toBe(1);
     expect(aplus.inProfit).toBe(0);

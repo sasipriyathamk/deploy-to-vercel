@@ -182,7 +182,7 @@ function Sheet({ card, mint, now, onClose }: { card: IntelCard | undefined; mint
           <>
             <section>
               <h3>Frozen at entry <span className="ki-sub-t">{istStamp(Date.parse(d.entryAt))} IST · {d.entryCount} wallets · via {SOURCE_LABEL[d.entrySource]}</span></h3>
-              <p className="ki-gate">{d.entrySource === "lock" ? "Entered on a Conf80 lock with conf 85+ and MC of $11K+. Wallet buys are not needed." : "Entered when it first had 2+ real buys, Keel conf 77+ and a fresh MC of $11K+."} Tier now: {tierLabel(card?.n1) ?? "none yet"}.</p>
+              <p className="ki-gate">{d.entrySource === "lock" ? "Entered on a Conf80 lock with conf 85+ and MC of $11K+. Wallet buys are not needed." : "Entered when it first had 2+ real buys, Keel conf 80+ and a fresh MC of $11K+."} Tier now: {tierLabel(card?.n1) ?? "none yet"}.</p>
               {d.approx ? <p className="ki-note">≈ Approximate. {d.approxNote ?? "Reconstructed from the nearest stored sample."}</p> : <p className="ki-note ki-note-ok">Captured live when it became Keel Intel. Never overwritten.</p>}
               <div className="ki-grid">
                 {cell("Keel conf", n(s?.conf))}{cell("Safety", n(s?.safety))}{cell("Momentum", n(s?.momentum))}{cell("Flow", n(s?.flow))}
@@ -357,7 +357,7 @@ export function IntelApp({ cards, pending = [], now: serverNow, open }: { cards:
         <div className="ki-live"><i className={failed ? "bad" : ""} />{failed ? "Live update failed, retrying" : `Live · updated ${secs}s ago`} · IST</div>
 
         {shown.length === 0 ? (
-          <p className="ki-empty">{merged.length === 0 ? "No Keel Intel yet. A token appears here when 2+ tracked wallets really bought it, Keel conf is 77+ and its fresh MC is $11K to $600K." : `No token with ${min}+ wallets yet.`}</p>
+          <p className="ki-empty">{merged.length === 0 ? "No Keel Intel yet. A token appears here when 2+ tracked wallets really bought it, Keel conf is 80+ and its fresh MC is $11K to $600K." : `No token with ${min}+ wallets yet.`}</p>
         ) : (
           view === "table" ? <IntelTable rows={shown} now={now} onOpen={openSheet} /> : <div className="ki-list">{shown.map((c) => <Card key={c.m} c={c} now={now} onOpen={openSheet} />)}</div>
         )}
@@ -373,8 +373,8 @@ export function IntelApp({ cards, pending = [], now: serverNow, open }: { cards:
             <summary>Watch &amp; pending <b>{pending.length}</b></summary>
             {watch.length > 0 ? (
               <>
-                <h4 className="ki-pend-h">Watch 70-76 <b>{watch.length}</b></h4>
-                <p>2+ real buys, conf 70-76. Re-scored on every live tick. Enters and alerts the first time conf reaches 77 with a fresh MC of $11K+.</p>
+                <h4 className="ki-pend-h">Watch 70-79 <b>{watch.length}</b></h4>
+                <p>2+ real buys, conf 70-79. Re-scored on every live tick. Enters and alerts the first time conf reaches 80 with a fresh MC of $11K+.</p>
                 <ul>{watch.map((p) => <PendRow key={p.m} p={p} now={now} />)}</ul>
               </>
             ) : null}

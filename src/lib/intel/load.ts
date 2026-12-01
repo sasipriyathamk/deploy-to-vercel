@@ -2,7 +2,7 @@ import { isSourceLabel, sourceLabelsOf } from "@/lib/sources/labels";
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
 import { asBoolean, asDate, asJson, asNumber, asRows } from "@/lib/db/rows";
-import { evaluateGate, isLogOnly, isWatchConf } from "./gate";
+import { evaluateGate, INTEL_FROZEN_CONF_OK, isLogOnly, isWatchConf } from "./gate";
 import { isDead } from "./stats";
 import type { IntelCard, IntelDetail, IntelEventRow, IntelLiveRow, IntelPending, IntelQuality, IntelSnapshot, IntelWalletBuy } from "./types";
 
@@ -22,20 +22,24 @@ const BOARD_SQL = sql`
   SELECT e.mint, COALESCE(m.wallet_count, 0) AS wallet_count, e.entry_at, e.entry_count, e.entry_source, e.entry_mcap_usd, e.approx,
     (e.snapshot->>'conf')::float8 AS conf,
     t.symbol, t.name, t.image_url, t.confidence AS live_conf, t.pair_created_at, t.last_mcap_usd AS tok_mcap, t.last_liq_usd AS tok_liq, t.price_at AS tok_at, t.discovery_source, t.discovery_sources,
-    l.mcap_usd AS live_mcap, l.liq_usd AS live_liq, l.price_at AS live_at, l.peak_mcap_usd, l.peak_at,
+    l.mcap_usd AS live_mcap, l.liq_usd AS live_liq, l.price_at AS live_at, l.peak_mcap_usd, l.peak_at, l.hit_2x_at,
     (c.mint IS NOT NULL) AS locked
   FROM intel_entries e
   LEFT JOIN multi_intel m ON m.mint = e.mint
   LEFT JOIN tokens t ON t.mint = e.mint
   LEFT JOIN intel_live l ON l.mint = e.mint
   LEFT JOIN conf80_locks c ON c.mint = e.mint
-  WHERE e.excluded_at IS NULL AND (e.entry_source = 'lock' OR m.wallet_count >= 2)
+  WHERE e.excluded_at IS NULL AND ${INTEL_FROZEN_CONF_OK} AND (e.entry_source = 'lock' OR m.wallet_count >= 2)
   ORDER BY e.entry_at DESC`;
 
 export function cardFromRow(r: Record<string, unknown>): IntelCard {
   const cur = currentOf(r);
   const entry = asNumber(r.entry_mcap_usd);
   const peak = asNumber(r.peak_mcap_usd);
+  const hit2x = r.hit_2x_at != null;
+  // Floor the after-entry peak at 2× entry when the sticky flag is set, so a later
+  // refresh cannot drop the card back below the 2× win line.
+  const pk = entry != null && entry > 0 && hit2x ? Math.max(peak ?? 0, cur.c ?? 0, entry * 2) : peak;
   return {
     m: String(r.mint),
     s: str(r.symbol) ?? String(r.mint).slice(0, 5),
@@ -46,7 +50,7 @@ export function cardFromRow(r: Record<string, unknown>): IntelCard {
     n1: asNumber(r.wallet_count) ?? 2,
     e: entry,
     c: cur.c,
-    pk: peak,
+    pk,
     pt: ms(r.peak_at),
     lq: cur.lq,
     cf: asNumber(r.conf),
@@ -97,7 +101,7 @@ export function qualityOf(g: Record<string, unknown> | null, entry: IntelSnapsho
 export async function loadIntelDetail(db: AppDb, mint: string): Promise<IntelDetail | null> {
   const e = asRows<Record<string, unknown>>(await db.execute(sql`
     SELECT e.*, COALESCE(m.wallet_count, 0) AS wallet_count FROM intel_entries e LEFT JOIN multi_intel m ON m.mint = e.mint
-    WHERE e.mint = ${mint} AND e.excluded_at IS NULL AND (e.entry_source = 'lock' OR m.wallet_count >= 2)`))[0];
+    WHERE e.mint = ${mint} AND e.excluded_at IS NULL AND ${INTEL_FROZEN_CONF_OK} AND (e.entry_source = 'lock' OR m.wallet_count >= 2)`))[0];
   if (!e) return null;
   const [events, buys, lock, live, tok] = await Promise.all([
     db.execute(sql`SELECT count, at, mcap_usd, approx, label FROM intel_events WHERE mint = ${mint} ORDER BY count`),
@@ -158,7 +162,7 @@ export function staleWhy(why: string[] | undefined, lastMc: number | null, at: n
   return why.map((w) => (w === "no fresh MC" ? `MC ${text} stale ${mins}m` : w)).join(" · ");
 }
 
-/** Multi Intel tokens (2+ real buys) still waiting on conf >= 77 and a fresh MC >= $11K. Small and muted on the page. */
+/** Multi Intel tokens (2+ real buys) still waiting on conf >= 80 and a fresh MC >= $11K. Small and muted on the page. */
 export async function loadIntelPending(db: AppDb): Promise<IntelPending[]> {
   const rows = asRows<Record<string, unknown>>(await db.execute(sql`
     SELECT m.mint, m.wallet_count, t.symbol, t.image_url, t.last_mcap_usd, t.last_checked_at, GREATEST(t.last_checked_at, t.price_at) AS mc_at
@@ -181,6 +185,6 @@ export async function loadIntelPending(db: AppDb): Promise<IntelPending[]> {
       ck: asDate(r.last_checked_at)?.getTime() ?? null,
     };
   });
-  // Watch list (conf 70-76) first, then by conf: those are the ones that can enter on the next re-score.
+  // Watch list (conf 70-79) first, then by conf: those are the ones that can enter on the next re-score.
   return out.sort((a, b) => Number(b.w) - Number(a.w) || (b.cf ?? -1) - (a.cf ?? -1));
 }

@@ -1,7 +1,7 @@
 /**
  * The Keel Intel gate. A Multi Intel token becomes a Keel Intel entry, and sends its ntfy, only when ALL hold:
  *   1. 2+ distinct enabled tracked wallets really bought it (multi_intel.wallet_count >= 2),
- *   2. Keel conf >= 77,
+ *   2. Keel conf >= 80,
  *   3. fresh market cap >= $11K, with the same freshness rule the Conf80 lock uses (observed within CONF80_MCAP_FRESH_MIN).
  * A token that reaches x2 but fails 2 or 3 waits. The first moment all three hold is the entry. A later count
  * increase (x3, x4) alerts only if the gate passes at that moment.
@@ -13,8 +13,10 @@ import { CONF80_EFF_MCAP_SQL } from "@/lib/conf80/book";
 import { CONF80_MIN_MCAP_USD } from "@/lib/market-bands";
 
 export const INTEL_MIN_WALLETS = 2;
-export const INTEL_MIN_CONF = 77;
-/** 2+ real buys with conf in [70, 77) sit on the watch list: re-scored on the live cadence, enter the first time conf >= 77. */
+export const INTEL_MIN_CONF = 80;
+/** 2+ real buys with conf in [70, 80) sit on the watch list: re-scored on the live cadence, enter the first time conf >= 80. */
+/** Frozen entry conf meets the current Intel floor. Legacy rows below it stay in intel_entries and are filtered out of lists, counts and win rate. */
+export const INTEL_FROZEN_CONF_OK = sql`(e.snapshot->>'conf')::float8 >= ${INTEL_MIN_CONF}`;
 export const INTEL_WATCH_MIN_CONF = 70;
 export const isWatchConf = (conf: number | null | undefined): boolean => conf != null && Number.isFinite(conf) && conf >= INTEL_WATCH_MIN_CONF && conf < INTEL_MIN_CONF;
 export const INTEL_MIN_MCAP_USD = CONF80_MIN_MCAP_USD;

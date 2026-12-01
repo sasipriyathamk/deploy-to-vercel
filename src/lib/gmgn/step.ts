@@ -20,35 +20,48 @@ export const HOURLY_CAP = 140;
 const GAP_MS = 1_100;
 const HISTORY_EVERY_MIN = 5;
 const ENRICH_TTL_MIN = 10;
-/** Watch refresh: locked / in-band Intel tokens keep a fresh score row for 24h even after they drop off GMGN's rank list. */
+/** Watch refresh: locked / in-band Intel tokens keep a fresh score even after they drop off GMGN's rank list. Tokens under 24h stay on the 15/30 min cadence; still-watching ones past 24h refresh every 45 min, after the newer ones, within WATCH_EXTRA_CAP. */
 const WATCH_PER_RUN = 4;
 const WATCH_GAP_MS = 2_000;
 /** Extra hourly headroom only the watch refresh may use, so it never eats capture / wallet-scan / enrich budget. */
 export const WATCH_EXTRA_CAP = 90;
 const WATCH_YOUNG_MIN = 15; // first 6h after lock/entry
 const WATCH_OLD_MIN = 30; // 6h-24h (60 min once MC is under $5K)
+const WATCH_STALE_MIN = 45; // still watching, past 24h
 
-/** Locked or in-band Intel tokens within 24h whose newest score row is older than their cadence. Oldest-due first. */
+/** Locked or in-band Intel tokens whose newest score row is older than their cadence. Under-24h first, then still-watching past 24h. Oldest-due first. */
 export async function watchDue(db: AppDb, limit: number): Promise<{ mint: string; mint_revoked: boolean | null; freeze_revoked: boolean | null }[]> {
   if (limit <= 0) return [];
   return asRows(await db.execute(sql`
     WITH w AS (
       SELECT mint, MIN(t) AS since FROM (
-        SELECT mint, locked_at AS t FROM conf80_locks WHERE locked_at > now() - interval '24 hours'
+        SELECT l.mint, l.locked_at AS t
+        FROM conf80_locks l
+        JOIN tokens tok ON tok.mint = l.mint
+        WHERE l.locked_at > now() - interval '24 hours' OR tok.status = 'watching'
         UNION ALL
-        SELECT mint, entry_at FROM intel_entries
-        WHERE entry_at > now() - interval '24 hours' AND excluded_at IS NULL AND COALESCE(entry_mcap_usd, 0) <= ${MAX_MCAP_USD}::float8
+        SELECT e.mint, e.entry_at
+        FROM intel_entries e
+        JOIN tokens tok ON tok.mint = e.mint
+        WHERE e.excluded_at IS NULL AND COALESCE(e.entry_mcap_usd, 0) <= ${MAX_MCAP_USD}::float8
+          AND (e.entry_at > now() - interval '24 hours' OR tok.status = 'watching')
       ) x GROUP BY mint
     ), s AS (
-      SELECT w.mint, w.since, t.last_mcap_usd, t.mint_revoked, t.freeze_revoked, t.gmgn_at,
+      SELECT w.mint, w.since, t.last_mcap_usd, t.mint_revoked, t.freeze_revoked, t.gmgn_at, t.status,
         (SELECT MAX(h.observed_at) FROM token_score_history h WHERE h.mint = w.mint) AS last_obs
       FROM w JOIN tokens t ON t.mint = w.mint
-      WHERE t.last_mcap_usd IS NULL OR t.last_mcap_usd <= ${MAX_MCAP_USD}
+      WHERE (t.last_mcap_usd IS NULL OR t.last_mcap_usd <= ${MAX_MCAP_USD})
+        AND (w.since > now() - interval '24 hours' OR t.status = 'watching')
     )
     SELECT mint, mint_revoked, freeze_revoked FROM s
-    WHERE (last_obs IS NULL OR last_obs < now() - (CASE WHEN since > now() - interval '6 hours' THEN ${WATCH_YOUNG_MIN}::int WHEN COALESCE(last_mcap_usd, 0) < 5000 THEN 60 ELSE ${WATCH_OLD_MIN}::int END) * interval '1 minute' + interval '1 minute')
+    WHERE (last_obs IS NULL OR last_obs < now() - (CASE
+        WHEN since > now() - interval '6 hours' THEN ${WATCH_YOUNG_MIN}::int
+        WHEN since > now() - interval '24 hours' AND COALESCE(last_mcap_usd, 0) < 5000 THEN 60
+        WHEN since > now() - interval '24 hours' THEN ${WATCH_OLD_MIN}::int
+        ELSE ${WATCH_STALE_MIN}::int
+      END) * interval '1 minute' + interval '1 minute')
       AND (gmgn_at IS NULL OR gmgn_at < now() - interval '8 minutes')
-    ORDER BY (since > now() - interval '6 hours') DESC, last_obs ASC NULLS FIRST, since DESC
+    ORDER BY (since > now() - interval '24 hours') DESC, (since > now() - interval '6 hours') DESC, last_obs ASC NULLS FIRST, since DESC
     LIMIT ${limit}`));
 }
 
@@ -233,9 +246,9 @@ export async function runGmgnStep(db: AppDb, deadline: number): Promise<GmgnStep
       result.calls += w.calls; result.history += w.history; result.watched = w.watched; budget -= w.calls;
     }
 
-    // 2) Per-token enrich, only near the lock or on a volume spike. First fetches (never attempted) go before refreshes,
-    //    highest conf first, so a refresh of an already-enriched token can never starve a token GMGN has not seen. Tokens waiting to lock (conf80_ready) go first so
-    //    GMGN safety lands before the lock; a lock without it shows "safety pending" on /locks.
+    // 2) Per-token enrich, only near the lock or on a volume spike. Locked / Intel tokens with gmgn_at older than 12h
+    //    go first (oldest first) so a stale safety score cannot starve behind higher-conf refreshes. Then never-fetched,
+    //    then the rest (ready-to-lock, new lock missing safety, highest conf, oldest gmgn_at).
     const slots = Math.min(ENRICH_PER_RUN, budget);
     if (slots > 0 && timeLeft() > 12_000) {
       const due = asRows<{ mint: string; mint_revoked: boolean | null; freeze_revoked: boolean | null }>(await db.execute(sql`
@@ -247,9 +260,14 @@ export async function runGmgnStep(db: AppDb, deadline: number): Promise<GmgnStep
           AND (t.gmgn_at IS NULL OR t.gmgn_at < now() - (${ENRICH_TTL_MIN} * interval '1 minute'))
           AND (t.confidence >= 70
                OR (COALESCE(t.last_vol_m5, 0) >= 3000 AND COALESCE(t.last_vol_m5, 0) * 12 >= 3 * GREATEST(COALESCE(t.last_vol_h1, 0), 1)))
-        ORDER BY (c.mint IS NULL AND EXISTS (SELECT 1 FROM conf80_ready r WHERE r.mint = t.mint AND r.locked_at IS NULL AND r.passing)) DESC,
+        ORDER BY ((c.mint IS NOT NULL OR EXISTS (SELECT 1 FROM intel_entries i WHERE i.mint = t.mint AND i.excluded_at IS NULL))
+            AND t.gmgn_at IS NOT NULL AND t.gmgn_at < now() - interval '12 hours') DESC,
+          CASE WHEN ((c.mint IS NOT NULL OR EXISTS (SELECT 1 FROM intel_entries i WHERE i.mint = t.mint AND i.excluded_at IS NULL))
+            AND t.gmgn_at IS NOT NULL AND t.gmgn_at < now() - interval '12 hours') THEN t.gmgn_at END ASC NULLS LAST,
+          (t.gmgn_at IS NULL) DESC,
+          (c.mint IS NULL AND EXISTS (SELECT 1 FROM conf80_ready r WHERE r.mint = t.mint AND r.locked_at IS NULL AND r.passing)) DESC,
           (c.entry_safety IS NULL AND c.locked_at > now() - interval '30 minutes') DESC NULLS LAST,
-          (t.gmgn_at IS NULL) DESC, t.confidence DESC NULLS LAST, t.gmgn_at ASC NULLS FIRST
+          t.confidence DESC NULLS LAST, t.gmgn_at ASC NULLS FIRST
         LIMIT ${slots}`));
       for (const row of due) {
         if (timeLeft() < 10_000) break;
