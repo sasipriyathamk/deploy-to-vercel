@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { allowance, mergeCandidates, parseDexList, parseGmgnRank, parseGmgnSignals, prefilter, rankNew, signalToRankRow } from "@/lib/sources/plan";
 import { metricsFromRank } from "@/lib/gmgn/scores";
 import { sourceLabelsOf } from "@/lib/sources/labels";
+import { sourcesIngestEnabled, WALLET_ORIGIN_SQL } from "@/lib/sources/enabled";
 
 const A = "BP8ePiAxbcf4j1c6SzSZ1yZj1suKLSv5UQLstK1Hpump";
 const B = "DtcicPCKTKeAh7TDEzTym3hXeoHAoMiBdYJhMYxZpump";
@@ -47,5 +48,31 @@ describe("extra sources", () => {
     ]);
     expect(ranked[0].mint).toBe(B);
     expect(sourceLabelsOf("{dex_boost,gmgn_smart,bogus}")).toEqual(["gmgn_smart", "dex_boost"]);
+  });
+});
+
+describe("sources ingest switch", () => {
+  const prevEnabled = process.env.SOURCES_ENABLED;
+  afterEach(() => {
+    if (prevEnabled == null) delete process.env.SOURCES_ENABLED;
+    else process.env.SOURCES_ENABLED = prevEnabled;
+  });
+
+  it("is off by default so Keel only ingests from tracked wallets", () => {
+    delete process.env.SOURCES_ENABLED;
+    expect(sourcesIngestEnabled()).toBe(false);
+  });
+
+  it("turns back on only when SOURCES_ENABLED=1", () => {
+    process.env.SOURCES_ENABLED = "1";
+    expect(sourcesIngestEnabled()).toBe(true);
+    process.env.SOURCES_ENABLED = "true";
+    expect(sourcesIngestEnabled()).toBe(false);
+  });
+
+  it("hides source-only tokens unless a tracked wallet bought them", () => {
+    expect(WALLET_ORIGIN_SQL).toContain("discovery_source IS NULL");
+    expect(WALLET_ORIGIN_SQL).toContain("raw_events");
+    expect(WALLET_ORIGIN_SQL).toContain("wallets");
   });
 });

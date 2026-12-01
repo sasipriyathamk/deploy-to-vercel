@@ -1,8 +1,9 @@
 import { after } from "next/server";
+import { sourcesIngestEnabled } from "@/lib/sources/enabled";
 
 /** Fire /api/cron/sources after a pipeline cron (fire-and-forget; its own lease limits it to one run per ~10 min). */
 export function kickSources(request: Request): void {
-  if (process.env.SOURCES_DISABLED === "1") return;
+  if (!sourcesIngestEnabled()) return;
   const secret = process.env.CRON_SECRET?.trim();
   const origin = new URL(request.url).origin;
   after(async () => {

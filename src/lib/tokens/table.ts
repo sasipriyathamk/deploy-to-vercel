@@ -1,4 +1,5 @@
 import { isSourceLabel, sourceLabelsOf } from "@/lib/sources/labels";
+import { WALLET_ORIGIN_SQL } from "@/lib/sources/enabled";
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
 import { asRows } from "@/lib/db/rows";
@@ -148,7 +149,8 @@ export async function tokenTable(db: AppDb): Promise<TokenTable> {
   const locks = new Map(summary.rows.map((r) => [r.mint, r]));
   const [raw, ago] = await Promise.all([
     db.execute(sql.raw(`SELECT ${TOKEN_COLUMNS} FROM tokens t
-      WHERE t.confidence IS NOT NULL OR EXISTS (SELECT 1 FROM conf80_locks c WHERE c.mint = t.mint)`)),
+      WHERE (t.confidence IS NOT NULL OR EXISTS (SELECT 1 FROM conf80_locks c WHERE c.mint = t.mint))
+        AND ${WALLET_ORIGIN_SQL}`)),
     confidenceAgo(db),
   ]);
   const rows = asRows<Record<string, unknown>>(raw).map((t) =>

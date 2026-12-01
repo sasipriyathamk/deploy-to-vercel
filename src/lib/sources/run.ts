@@ -15,6 +15,7 @@ import {
   SIGNAL_TYPES, SOURCES_CFG, unwrapGmgn, allowance, mergeCandidates, parseDexList, parseGmgnRank, parseGmgnSignals, prefilter, rankNew,
   type Candidate, type SkipReason, type SourceLabel,
 } from "@/lib/sources/plan";
+import { sourcesIngestEnabled } from "@/lib/sources/enabled";
 
 const GMGN_HOST = "https://openapi.gmgn.ai";
 
@@ -148,7 +149,7 @@ async function recordLabels(db: AppDb, rows: { mint: string; sources: SourceLabe
 export async function runSources(db: AppDb, opts: { force?: boolean } = {}): Promise<SourcesRun> {
   const started = Date.now();
   const run: SourcesRun = { fetched: {}, candidates: 0, known: 0, labelled: 0, inserted: 0, insertedMints: [], skippedNew: {}, gmgnCalls: 0, dexCalls: 0, ms: 0, notes: [] };
-  if (process.env.SOURCES_DISABLED === "1") return { ...run, skipped: "disabled" };
+  if (!sourcesIngestEnabled()) return { ...run, skipped: "disabled" };
   const everyMin = envInt("SOURCES_EVERY_MIN", SOURCES_CFG.everyMin);
   if (!opts.force && !(await tryLease(db, everyMin))) return { ...run, skipped: "lease held or ran < interval ago" };
   try {

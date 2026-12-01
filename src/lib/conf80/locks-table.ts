@@ -1,4 +1,5 @@
 import { sql } from "drizzle-orm";
+import { WALLET_ORIGIN_SQL } from "@/lib/sources/enabled";
 import type { AppDb } from "@/lib/db/index";
 import { asRows } from "@/lib/db/rows";
 import { parseWallets } from "@/lib/multi-intel";
@@ -92,6 +93,7 @@ export async function loadLockTable(db: AppDb): Promise<LockTableRow[]> {
     LEFT JOIN LATERAL (SELECT fields, keel_state FROM capture_snapshots x WHERE x.mint = c.mint AND x.kind = 'lock' ORDER BY x.id LIMIT 1) s ON true
     LEFT JOIN a_plus_evals a ON a.mint = c.mint
     LEFT JOIN multi_intel mi ON mi.mint = c.mint AND mi.wallet_count >= 2
+    WHERE ${sql.raw(WALLET_ORIGIN_SQL)}
     ORDER BY c.locked_at DESC`));
   return rows.map((r) => {
     const snap = num(r.sm_snap) ?? num(r.sm_frozen);

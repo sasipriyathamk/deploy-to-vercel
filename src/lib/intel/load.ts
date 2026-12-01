@@ -1,4 +1,5 @@
 import { isSourceLabel, sourceLabelsOf } from "@/lib/sources/labels";
+import { WALLET_ORIGIN_SQL } from "@/lib/sources/enabled";
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
 import { asBoolean, asDate, asJson, asNumber, asRows } from "@/lib/db/rows";
@@ -30,6 +31,7 @@ const BOARD_SQL = sql`
   LEFT JOIN intel_live l ON l.mint = e.mint
   LEFT JOIN conf80_locks c ON c.mint = e.mint
   WHERE e.excluded_at IS NULL AND ${INTEL_FROZEN_CONF_OK} AND (e.entry_source = 'lock' OR m.wallet_count >= 2)
+    AND ${sql.raw(WALLET_ORIGIN_SQL)}
   ORDER BY e.entry_at DESC`;
 
 export function cardFromRow(r: Record<string, unknown>): IntelCard {
