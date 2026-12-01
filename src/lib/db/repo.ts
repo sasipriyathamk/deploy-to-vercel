@@ -654,10 +654,26 @@ export async function countPendingParseRpc(db: AppDb): Promise<number> {
 }
 
 export async function dropStaleParseRpc(db: AppDb, olderThanMinutes = 30): Promise<number> {
+  // Only drop jobs that were actually attempted. A 30-minute pending job with 0
+  // attempts means the drain never reached it (hung cron / lease). Failing those
+  // silently leaves raw_events as side=unknown and Multi Intel misses buys.
   const result = await db.execute(sql`UPDATE pipeline_jobs
     SET status = 'failed', last_error = 'stale_parse_rpc', locked_at = NULL
-    WHERE type = 'parse_rpc' AND status = 'pending'
+    WHERE type = 'parse_rpc' AND status = 'pending' AND attempts > 0
       AND created_at < now() - (${olderThanMinutes} * interval '1 minute')
+    RETURNING id`);
+  return asRows(result).length;
+}
+
+export async function requeueStaleParseRpc(db: AppDb, limit = 40): Promise<number> {
+  const result = await db.execute(sql`UPDATE pipeline_jobs
+    SET status = 'pending', last_error = NULL, locked_at = NULL, attempts = 0, run_after = now()
+    WHERE id IN (
+      SELECT id FROM pipeline_jobs
+      WHERE type = 'parse_rpc' AND status = 'failed' AND last_error = 'stale_parse_rpc'
+      ORDER BY created_at ASC
+      LIMIT ${limit}
+    )
     RETURNING id`);
   return asRows(result).length;
 }

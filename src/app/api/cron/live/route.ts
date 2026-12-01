@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { cronAuthorized, runCronMaybeInBackground, unauthorized } from "@/lib/http";
 import { runLiveStep } from "@/lib/live/step";
 import { refreshIntelLive } from "@/lib/intel/capture";
+import { CRON_HARD_DEADLINE_MS, withCronDeadline } from "@/lib/logic/cron-deadline";
 import type { AppDb } from "@/lib/db/index";
 import { asRows } from "@/lib/db/rows";
 
@@ -27,11 +28,20 @@ export async function GET(request: Request) {
   if (!cronAuthorized(request)) return unauthorized();
   return runCronMaybeInBackground(request, async (db) => {
     if (!(await tryLiveLease(db))) return { skipped: "another live run is active" };
+    const started = Date.now();
     try {
-      // Keel Intel first: prices + a few candle reads for the peak since entry (never throws into the live step).
-      const intel = await refreshIntelLive(db, { maxOhlcv: 5, deadline: Date.now() + 15_000 }).catch(() => null);
-      const live = await runLiveStep(db, { maxOhlcv: 12, deadline: Date.now() + 45_000 });
-      return { ...live, intel };
+      const raced = await withCronDeadline(async () => {
+        // Cap intel + live under the hard deadline so finally can mark the run finished
+        // before Vercel kills the isolate at 60s (the old 15s + 45s split used the whole window).
+        const intel = await refreshIntelLive(db, { maxOhlcv: 5, deadline: started + 12_000 }).catch(() => null);
+        const live = await runLiveStep(db, { maxOhlcv: 12, deadline: Math.min(started + 48_000, Date.now() + 35_000) });
+        return { ...live, intel };
+      });
+      if (raced.timedOut) {
+        console.warn(`[keel] live hit ${CRON_HARD_DEADLINE_MS}ms hard deadline; marking finish`);
+        return { skipped: "deadline", timedOut: true };
+      }
+      return raced.value;
     } finally {
       await db.execute(sql`UPDATE pipeline_runs SET finished_at = now() WHERE route = 'live'`);
     }

@@ -28,6 +28,7 @@ import {
   markWalletPolled,
   countPendingParseRpc,
   dropStaleParseRpc,
+  requeueStaleParseRpc,
   pendingCountsByType,
   pruneStorage,
   releaseDrainLease,
@@ -91,6 +92,7 @@ import {
 } from "@/lib/logic/parse";
 import { hasStoredSocials } from "@/lib/logic/quality";
 import { PARSE_RPC_CEILING, POLL_WALLET_BUDGET_MS, SIGS_PER_WALLET, STALE_PARSE_RPC_MINUTES, WALLET_POLL_CONCURRENCY, WALLET_POLL_LIMIT, parseRpcRoom, poolMap, signaturePageSize, planWalletPoll, shouldStartWallet } from "@/lib/logic/poll-guard";
+import { CRON_HARD_DEADLINE_MS, withCronDeadline } from "@/lib/logic/cron-deadline";
 import { newSignatures } from "@/lib/logic/dedupe";
 import { scoreLifeContext, loadScoreContexts } from "@/lib/lifecycle/sync";
 import { scoreToken, type ScoreBreakdown } from "@/lib/logic/score";
@@ -1060,6 +1062,7 @@ export async function processQueue(db: AppDb, limit = 12, budgetMs = 8_000): Pro
   const byType: Record<string, TypeTally> = {};
   await sweepStaleJobs(db);
   await requeueVersionedParseFailures(db);
+  await requeueStaleParseRpc(db, 40);
   await backfillOrphanMints(db, 40);
   await rescueStuckSeenTokens(db, 40);
   while (Date.now() + CLAIM_HEADROOM_MS < deadline) {
@@ -1123,6 +1126,7 @@ export async function runCron(db: AppDb, route: CronRoute) {
     return { route, heldLease: false, polled: null, queue };
   }
   try {
+    const raced = await withCronDeadline(async () => {
     try { await loadScoreContexts(db); } catch (error) {
       console.warn("[keel] score context", error instanceof Error ? error.message : "load failed");
     }
@@ -1134,7 +1138,7 @@ export async function runCron(db: AppDb, route: CronRoute) {
       const queue = await runRecheck(db, started);
       queue.heldLease = true;
       const multi = await runMultiIntelStep(db);
-      const conf80 = await runConf80Step(db, started + 52_000);
+      const conf80 = await runConf80Step(db, started + 44_000);
       let lifecycle: { synced: number } | null = null;
       try {
         const { syncLifecycles } = await import("@/lib/lifecycle/sync");
@@ -1145,7 +1149,7 @@ export async function runCron(db: AppDb, route: CronRoute) {
       const ntfy = await flushNtfyAlerts(db);
       const aplus = await runAPlusStep(db);
       // Locked / Intel tokens keep fresh GMGN score rows even off the rank list. Runs last, away from the cron-kick burst.
-      const watch = await runGmgnWatch(db, started + 58_000);
+      const watch = await runGmgnWatch(db, started + 48_000);
       return { route, heldLease: true, polled: null, mainPoll, prices, multi, queue, conf80, lifecycle, ntfy, aplus, watch };
     }
     // Poll is capped at 20s so a backfill can't starve the steps below.
@@ -1159,7 +1163,7 @@ export async function runCron(db: AppDb, route: CronRoute) {
     const multi = route === "poll" || route === "gains" ? await runMultiIntelStep(db) : null;
     // Live prices + OHLCV peaks run in their own invocation (/api/cron/live, kicked by every cron route), so a
     // long tick can no longer starve candle reads. Additive: lock/refresh Conf 80+ stats. Never throws.
-    const conf80 = route === "poll" || route === "gains" ? await runConf80Step(db, started + 52_000) : null;
+    const conf80 = route === "poll" || route === "gains" ? await runConf80Step(db, started + 44_000) : null;
     let lifecycle: { synced: number } | null = null;
     if (route === "poll" || route === "gains") {
       try {
@@ -1171,8 +1175,14 @@ export async function runCron(db: AppDb, route: CronRoute) {
     }
     const ntfy = await flushNtfyAlerts(db);
     const aplus = await runAPlusStep(db);
-    const watch = route === "gains" ? await runGmgnWatch(db, started + 58_000) : null;
+    const watch = route === "gains" ? await runGmgnWatch(db, started + 48_000) : null;
     return { route, heldLease: true, prices, multi, polled, mainPoll, queue, gmgn, conf80, lifecycle, ntfy, aplus, watch };
+    });
+    if (raced.timedOut) {
+      console.warn(`[keel] ${route} hit ${CRON_HARD_DEADLINE_MS}ms hard deadline; releasing lease`);
+      return { route, heldLease: true, timedOut: true, polled: null, queue: { claimed: 0, done: 0, released: 0, failed: 0, pending: 0, heldLease: true, byType: {} } };
+    }
+    return raced.value;
   } finally {
     await releaseDrainLease(db, holder);
     await markPipelineRun(db, route, "finish");
