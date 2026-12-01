@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ago, dexUrl, gmgnUrl, istStamp, istTime, mc, pct, plainPct, solscanTokenUrl, solscanTxUrl } from "@/lib/intel/format";
+import { filterIntelRows, type IntelListFilter } from "@/lib/intel/list-filter";
 import { drawdownPct, gainPct, intelStats, peakGainPct, type IntelStatBlock } from "@/lib/intel/stats";
 import { IntelTable } from "@/components/intel/intel-table";
 import { SOURCE_LABEL, tierLabel, tierOf } from "@/lib/intel/tier";
@@ -252,7 +253,7 @@ export function IntelApp({ cards, pending = [], now: serverNow, open }: { cards:
   const [updated, setUpdated] = useState<number>(serverNow);
   const [failed, setFailed] = useState(false);
   const [sort, setSort] = useState<Sort>("new");
-  const [min, setMin] = useState(2);
+  const [min, setMin] = useState<IntelListFilter>(2);
   const [view, setView] = useState<"cards" | "table">("cards");
   const [sel, setSel] = useState<string | null>(open);
   const busy = useRef(false);
@@ -290,12 +291,12 @@ export function IntelApp({ cards, pending = [], now: serverNow, open }: { cards:
 
   const stats = useMemo(() => intelStats(merged, now), [merged, now]);
   const shown = useMemo(() => {
-    const list = merged.filter((c) => c.n1 >= min && !c.lo);
+    const list = filterIntelRows(merged, min, false);
     const key = (c: IntelCard) => sort === "gain" ? gainPct(c.e, c.c, c.d) : sort === "peak" ? peakGainPct(c.e, c.pk, c.c) : c.at;
     return [...list].sort((a, b) => (key(b) ?? -Infinity) - (key(a) ?? -Infinity));
   }, [merged, sort, min]);
 
-  const logOnly = useMemo(() => merged.filter((c) => c.lo && c.n1 >= min).sort((a, b) => b.at - a.at), [merged, min]);
+  const logOnly = useMemo(() => filterIntelRows(merged, min, true).sort((a, b) => b.at - a.at), [merged, min]);
   const openSheet = useCallback((m: string) => { setSel(m); history.replaceState(null, "", `/intel?m=${m}`); }, []);
   const closeSheet = useCallback(() => { setSel(null); history.replaceState(null, "", "/intel"); }, []);
   useEffect(() => {
@@ -349,15 +350,16 @@ export function IntelApp({ cards, pending = [], now: serverNow, open }: { cards:
             </div>
           ) : null}
           <div className="ki-seg" role="group" aria-label="Minimum wallets">
-            {[2, 3, 4].map((k) => (
+            {([2, 3, 4] as const).map((k) => (
               <button key={k} className={min === k ? "on" : ""} aria-pressed={min === k} onClick={() => setMin(k)}>{k}+</button>
             ))}
+            <button className={min === "keel" ? "on" : ""} aria-pressed={min === "keel"} onClick={() => setMin("keel")}>Keel</button>
           </div>
         </div>
         <div className="ki-live"><i className={failed ? "bad" : ""} />{failed ? "Live update failed, retrying" : `Live · updated ${secs}s ago`} · IST</div>
 
         {shown.length === 0 ? (
-          <p className="ki-empty">{merged.length === 0 ? "No Keel Intel yet. A token appears here when 2+ tracked wallets really bought it, Keel conf is 80+ and its fresh MC is $11K to $600K." : `No token with ${min}+ wallets yet.`}</p>
+          <p className="ki-empty">{merged.length === 0 ? "No Keel Intel yet. A token appears here when 2+ tracked wallets really bought it, Keel conf is 80+ and its fresh MC is $11K to $600K." : min === "keel" ? "No Keel lock tokens yet." : `No token with ${min}+ wallets yet.`}</p>
         ) : (
           view === "table" ? <IntelTable rows={shown} now={now} onOpen={openSheet} /> : <div className="ki-list">{shown.map((c) => <Card key={c.m} c={c} now={now} onOpen={openSheet} />)}</div>
         )}

@@ -12,6 +12,7 @@ import { flushMultiIntelAlerts, refreshMultiIntel, removeFakeMultiIntel, runMult
 import { gateVerdict, isWatchConf } from "@/lib/intel/gate";
 import { captureIntelEntries, refreshIntelLive } from "@/lib/intel/capture";
 import { cardFromRow, liveFromCards, loadIntelCards, loadIntelDetail, loadIntelPending } from "@/lib/intel/load";
+import { filterIntelRows, matchesIntelFilter } from "@/lib/intel/list-filter";
 import { gainPct, intelStats, istMidnightMs, median, peakGainPct, statBlock, winRateOutcome } from "@/lib/intel/stats";
 import { ago, istStamp, mc, pct } from "@/lib/intel/format";
 import type { IntelCard } from "@/lib/intel/types";
@@ -20,6 +21,24 @@ const card = (o: Partial<IntelCard>): IntelCard => ({
   m: "M", s: "S", n: null, img: null, at: 0, n0: 2, n1: 2, e: 10_000, c: 10_000, pk: null, pt: null, lq: 5_000, cf: 80, ob: null, d: false, ap: false, lk: false, lc: null, ta: null, so: "multi", lo: false, ...o,
 });
 
+
+describe("Keel Intel list filter", () => {
+  it("2+/3+/4+ keep only multi-wallet rows at that floor; Keel shows lock-path rows", () => {
+    const lock = card({ m: "geeg", so: "lock", n1: 0, lo: false });
+    const lockHi = card({ m: "big", so: "lock", n1: 0, lo: true, e: 700_000 });
+    const two = card({ m: "LEAN", so: "multi", n1: 2, lo: false });
+    const three = card({ m: "tri", so: "multi", n1: 3, lo: false });
+    const all = [lock, lockHi, two, three];
+    expect(filterIntelRows(all, 2, false).map((c) => c.m)).toEqual(["LEAN", "tri"]);
+    expect(filterIntelRows(all, 3, false).map((c) => c.m)).toEqual(["tri"]);
+    expect(filterIntelRows(all, 4, false)).toEqual([]);
+    expect(filterIntelRows(all, "keel", false).map((c) => c.m)).toEqual(["geeg"]);
+    expect(filterIntelRows(all, "keel", true).map((c) => c.m)).toEqual(["big"]);
+    expect(matchesIntelFilter(lock, 2)).toBe(false);
+    expect(matchesIntelFilter(lock, "keel")).toBe(true);
+    expect(matchesIntelFilter(two, "keel")).toBe(false);
+  });
+});
 describe("Keel Intel stats", () => {
   it("gain and peak math; dead is a total loss; no entry MC means no figure", () => {
     expect(gainPct(10_000, 15_000, false)).toBeCloseTo(50);
