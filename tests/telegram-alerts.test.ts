@@ -523,8 +523,10 @@ it("protects the alert worker before accessing the database or Telegram", async 
   vi.stubEnv("CRON_SECRET", "test-only-cron-secret");
   const worker = await import("@/app/api/cron/alerts/route");
   expect((await worker.GET(new Request("http://localhost/api/cron/alerts"))).status).toBe(401);
+  const bearerOnly = new Request("http://localhost/api/cron/alerts", { headers: { authorization: "Bearer test-only-cron-secret" } });
+  expect((await worker.GET(bearerOnly)).status).toBe(401);
   vi.stubEnv("TELEGRAM_ALERTS_ENABLED", "0");
-  const auth = new Request("http://localhost/api/cron/alerts", { headers: { authorization: "Bearer test-only-cron-secret" } });
+  const auth = new Request("http://localhost/api/cron/alerts", { headers: { authorization: "Bearer test-only-cron-secret", "user-agent": "vercel-cron/1.0" } });
   expect(await (await worker.GET(auth)).json()).toMatchObject({ enabled: false });
 });
 

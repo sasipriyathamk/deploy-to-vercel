@@ -1,4 +1,5 @@
 import { after } from "next/server";
+import { cronAuthHeaders } from "@/lib/http";
 
 /**
  * Fire the capture worker as its own function invocation after a pipeline cron, so capture
@@ -11,7 +12,7 @@ export function kickCapture(request: Request): void {
   after(async () => {
     try {
       await fetch(`${origin}/api/cron/capture?background=1`, {
-        headers: secret ? { authorization: `Bearer ${secret}` } : {},
+        headers: secret ? cronAuthHeaders(secret) : {},
         cache: "no-store",
         signal: AbortSignal.timeout(8_000),
       });
@@ -32,7 +33,7 @@ export function kickLive(request: Request): void {
   after(async () => {
     try {
       await fetch(`${origin}/api/cron/live?background=1`, {
-        headers: secret ? { authorization: `Bearer ${secret}` } : {},
+        headers: secret ? cronAuthHeaders(secret) : {},
         cache: "no-store",
         signal: AbortSignal.timeout(8_000),
       });
@@ -50,7 +51,7 @@ export function kickKeelo(request: Request): void {
   after(async () => {
     try {
       await fetch(`${origin}/api/cron/keelo?background=1`, {
-        headers: secret ? { authorization: `Bearer ${secret}` } : {},
+        headers: secret ? cronAuthHeaders(secret) : {},
         cache: "no-store",
         signal: AbortSignal.timeout(8_000),
       });

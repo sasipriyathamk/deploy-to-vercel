@@ -22,7 +22,7 @@ async function tryLiveLease(db: AppDb): Promise<boolean> {
 
 /**
  * Live prices + OHLCV peaks only (no queue, no Helius). Kicked after every poll/gains/recheck cron
- * (see kickLive) and safe to point an external scheduler at directly.
+ * (see kickLive). External schedulers that only send Bearer CRON_SECRET are rejected.
  */
 export async function GET(request: Request) {
   if (!cronAuthorized(request)) return unauthorized();

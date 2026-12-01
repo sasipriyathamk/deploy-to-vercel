@@ -29,10 +29,38 @@ export async function withDb(run: (db: AppDb) => Promise<unknown>): Promise<Next
   }
 }
 
+/** Header our server-side kicks send so chained crons stay authorized without looking like Vercel Cron. */
+export const CRON_KICK_HEADER = "x-keel-cron-kick";
+
+export function cronAuthHeaders(secret: string): Record<string, string> {
+  return { authorization: `Bearer ${secret}`, [CRON_KICK_HEADER]: secret };
+}
+
+function hasBearerCronSecret(request: Request, secret: string): boolean {
+  return request.headers.get("authorization") === `Bearer ${secret}`;
+}
+
+/** Vercel Cron sends user-agent vercel-cron/1.0 and x-vercel-cron-schedule. Do not trust UA alone. */
+function isVercelCron(request: Request): boolean {
+  const ua = request.headers.get("user-agent") ?? "";
+  return ua.includes("vercel-cron") || Boolean(request.headers.get("x-vercel-cron-schedule"));
+}
+
+function isInternalCronKick(request: Request, secret: string): boolean {
+  return request.headers.get(CRON_KICK_HEADER) === secret;
+}
+
+/**
+ * Cron routes accept Vercel Cron (Bearer CRON_SECRET, which Vercel sends automatically)
+ * or an internal kick that also presents the secret in x-keel-cron-kick.
+ * Bearer alone is not enough: external schedulers (cron-job.org) already have that header.
+ * Returns 401 before any DB or lock work when this is false.
+ */
 export function cronAuthorized(request: Request): boolean {
   const secret = process.env.CRON_SECRET?.trim();
   if (!secret) return process.env.NODE_ENV !== "production";
-  return request.headers.get("authorization") === `Bearer ${secret}`;
+  if (!hasBearerCronSecret(request, secret)) return false;
+  return isVercelCron(request) || isInternalCronKick(request, secret);
 }
 
 export function webhookAuthorized(request: Request): boolean {

@@ -1,4 +1,5 @@
 import { after } from "next/server";
+import { cronAuthHeaders } from "@/lib/http";
 
 /** Fire /api/cron/socials after a pipeline cron (fire-and-forget; its own lease limits it to one run per ~6 min). */
 export function kickSocials(request: Request): void {
@@ -8,7 +9,7 @@ export function kickSocials(request: Request): void {
   after(async () => {
     try {
       await fetch(`${origin}/api/cron/socials?background=1`, {
-        headers: secret ? { authorization: `Bearer ${secret}` } : {},
+        headers: secret ? cronAuthHeaders(secret) : {},
         cache: "no-store",
         signal: AbortSignal.timeout(8_000),
       });
