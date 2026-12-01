@@ -1,5 +1,5 @@
 import { after } from "next/server";
-import { cronAuthHeaders } from "@/lib/http";
+import { cronAuthHeaders, cronOrigin } from "@/lib/http";
 
 /**
  * Fire the capture worker as its own function invocation after a pipeline cron, so capture
@@ -8,7 +8,7 @@ import { cronAuthHeaders } from "@/lib/http";
 export function kickCapture(request: Request): void {
   if (process.env.CAPTURE_DISABLED === "1") return;
   const secret = process.env.CRON_SECRET?.trim();
-  const origin = new URL(request.url).origin;
+  const origin = cronOrigin(request);
   after(async () => {
     try {
       await fetch(`${origin}/api/cron/capture?background=1`, {
@@ -29,7 +29,7 @@ export function kickCapture(request: Request): void {
  */
 export function kickLive(request: Request): void {
   const secret = process.env.CRON_SECRET?.trim();
-  const origin = new URL(request.url).origin;
+  const origin = cronOrigin(request);
   after(async () => {
     try {
       await fetch(`${origin}/api/cron/live?background=1`, {
@@ -47,7 +47,7 @@ export function kickLive(request: Request): void {
 export function kickKeelo(request: Request): void {
   if (process.env.KEELO_DISABLED === "1") return;
   const secret = process.env.CRON_SECRET?.trim();
-  const origin = new URL(request.url).origin;
+  const origin = cronOrigin(request);
   after(async () => {
     try {
       await fetch(`${origin}/api/cron/keelo?background=1`, {

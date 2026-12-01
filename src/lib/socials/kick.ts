@@ -1,11 +1,11 @@
 import { after } from "next/server";
-import { cronAuthHeaders } from "@/lib/http";
+import { cronAuthHeaders, cronOrigin } from "@/lib/http";
 
 /** Fire /api/cron/socials after a pipeline cron (fire-and-forget; its own lease limits it to one run per ~6 min). */
 export function kickSocials(request: Request): void {
   if (process.env.SOCIALS_DISABLED === "1") return;
   const secret = process.env.CRON_SECRET?.trim();
-  const origin = new URL(request.url).origin;
+  const origin = cronOrigin(request);
   after(async () => {
     try {
       await fetch(`${origin}/api/cron/socials?background=1`, {

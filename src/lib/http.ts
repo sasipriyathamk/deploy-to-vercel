@@ -36,6 +36,15 @@ export function cronAuthHeaders(secret: string): Record<string, string> {
   return { authorization: `Bearer ${secret}`, [CRON_KICK_HEADER]: secret };
 }
 
+/** Prefer the public production host. Vercel Cron request.url is often the
+ *  unique deployment URL, which has Deployment Protection and 302s chained kicks. */
+export function cronOrigin(request: Request): string {
+  const prod = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim();
+  if (prod) return prod.startsWith("http") ? prod.replace(/\/$/, "") : `https://${prod}`;
+  return new URL(request.url).origin;
+}
+
+
 function hasBearerCronSecret(request: Request, secret: string): boolean {
   return request.headers.get("authorization") === `Bearer ${secret}`;
 }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cronAuthHeaders, cronAuthorized, CRON_KICK_HEADER } from "@/lib/http";
+import { cronAuthHeaders, cronAuthorized, cronOrigin, CRON_KICK_HEADER } from "@/lib/http";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -54,5 +54,19 @@ describe("cronAuthorized", () => {
       authorization: "Bearer wrong",
       "user-agent": "vercel-cron/1.0",
     }))).toBe(false);
+  });
+});
+
+describe("cronOrigin", () => {
+  it("uses VERCEL_PROJECT_PRODUCTION_URL so kicks hit the public alias", () => {
+    vi.stubEnv("VERCEL_PROJECT_PRODUCTION_URL", "deploy-to-vercel-three.vercel.app");
+    const request = new Request("https://deploy-to-vercel-abc123.vercel.app/api/cron/poll");
+    expect(cronOrigin(request)).toBe("https://deploy-to-vercel-three.vercel.app");
+  });
+
+  it("falls back to the request origin when no production host is set", () => {
+    vi.stubEnv("VERCEL_PROJECT_PRODUCTION_URL", "");
+    const request = new Request("https://deploy-to-vercel-three.vercel.app/api/cron/poll");
+    expect(cronOrigin(request)).toBe("https://deploy-to-vercel-three.vercel.app");
   });
 });
