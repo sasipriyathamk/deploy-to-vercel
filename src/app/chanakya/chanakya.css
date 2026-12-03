@@ -118,3 +118,5 @@
 .ck-detail-grid dt { color: var(--ck-muted); font-size: .75rem; }
 .ck-detail-grid dd { margin: 4px 0 0; color: var(--ck-mint); font-weight: 700; overflow-wrap: anywhere; }
 @media (max-width: 760px) { .ck-gmgn { min-width: 44px; min-height: 44px; } }
+
+.ck-external-links { display: inline-flex; flex: none; align-items: center; gap: 4px; }

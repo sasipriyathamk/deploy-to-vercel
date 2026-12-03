@@ -1,7 +1,7 @@
 "use client";
 
 import type { ChanakyaToken } from "@/lib/db/chanakya";
-import { Avatar, GmgnLink, money, multiple, pct, price, timestamp, tokenLabel } from "../token-view";
+import { Avatar, TokenExternalLinks, money, multiple, pct, price, timestamp, tokenLabel } from "../token-view";
 
 export function TokenOverview({ token }: { token: ChanakyaToken }) {
   const metrics = [
@@ -16,7 +16,7 @@ export function TokenOverview({ token }: { token: ChanakyaToken }) {
   ];
 
   return <section className="ck-token-overview">
-    <div className="ck-detail-title"><Avatar token={token} /><h1>{token.name || tokenLabel(token)}</h1><GmgnLink token={token} withLabel /></div>
+    <div className="ck-detail-title"><Avatar token={token} /><h1>{token.name || tokenLabel(token)}</h1><TokenExternalLinks token={token} withLabel /></div>
     <p className="ck-mono">{token.mint}</p>
     <dl className="ck-detail-grid">{metrics.map(([label, value]) =>
       <div key={label}><dt>{label}</dt><dd>{value}</dd></div>,

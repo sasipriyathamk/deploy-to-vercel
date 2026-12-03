@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import type { ChanakyaToken as Token } from "@/lib/db/chanakya";
-import { Avatar, GmgnLink, load, money, multiple, pct, price, timestamp, tokenLabel } from "./token-view";
+import { Avatar, TokenExternalLinks, load, money, multiple, pct, price, timestamp, tokenLabel } from "./token-view";
 
 type Dashboard = { total: number; matching: number; milestones: number[]; tokens: Token[]; leaders: Token[]; pageSize: number };
 const levels = [2, 3, 5, 10, 50];
@@ -113,7 +113,7 @@ export default function Chanakya() {
                 <span><strong>{tokenLabel(token)}</strong><small>{token.mint.slice(0, 5)}…{token.mint.slice(-4)}</small></span>
                 <span className="ck-confidence">{token.confidence}</span>
               </Link>
-              <GmgnLink token={token} />
+              <TokenExternalLinks token={token} />
               </div>
               <dl className="ck-mobile-metrics">
                 <div><dt>Current gain</dt><dd className={token.gain == null ? "" : token.gain >= 1 ? "ck-up" : "ck-down"}>{pct(token.gain == null ? null : token.gain - 1)}</dd></div>
@@ -131,7 +131,7 @@ export default function Chanakya() {
               <button type="button" onClick={() => setOrder(key)}>{label} <span aria-hidden="true">{sort === key ? dir === "asc" ? "↑" : "↓" : "↕"}</span></button>
             </th>)}</tr></thead><tbody>
               {data.tokens.map(token => <tr key={token.mint}>
-                <th scope="row"><div className="ck-token-actions"><Link className="ck-token" href={`/chanakya/${token.mint}`} prefetch={false}><Avatar key={token.image_url} token={token} /><span><strong>{tokenLabel(token)}</strong><small>{token.mint.slice(0, 5)}…{token.mint.slice(-4)}</small></span></Link><GmgnLink token={token} /></div></th>
+                <th scope="row"><div className="ck-token-actions"><Link className="ck-token" href={`/chanakya/${token.mint}`} prefetch={false}><Avatar key={token.image_url} token={token} /><span><strong>{tokenLabel(token)}</strong><small>{token.mint.slice(0, 5)}…{token.mint.slice(-4)}</small></span></Link><TokenExternalLinks token={token} /></div></th>
                 <td><span className="ck-confidence">{token.confidence}</span></td><td>{money(token.entry_mcap)}</td><td>{money(token.entry_price, price)}</td>
                 <td>{money(token.last_price, price)}<small>{timestamp(token.observed_at)}</small></td><td>{money(token.last_mcap)}</td>
                 <td className={token.gain == null || token.gain === 1 ? "" : token.gain > 1 ? "ck-up" : "ck-down"}>{pct(token.gain == null ? null : token.gain - 1)}<small>{token.basis ?? ""}</small></td>

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ExternalLink } from "lucide-react";
+import { ExternalLink, Network } from "lucide-react";
 import type { ChanakyaToken as Token } from "@/lib/db/chanakya";
 
 const compact = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 2 });
@@ -29,9 +29,16 @@ export function Avatar({ token }: { token: Token }) {
   return <span className="ck-avatar ck-avatar-text" aria-hidden="true">{tokenLabel(token).slice(0, 2).toUpperCase()}</span>;
 }
 
-export function GmgnLink({ token, withLabel = false }: { token: Token; withLabel?: boolean }) {
-  return <a className="ck-gmgn" href={`https://gmgn.ai/sol/token/${encodeURIComponent(token.mint)}`}
-    target="_blank" rel="noopener noreferrer" aria-label={`Open ${tokenLabel(token)} on GMGN (new tab)`} title="Open on GMGN">
-    <ExternalLink size={16} aria-hidden="true" />{withLabel && <span>GMGN</span>}
-  </a>;
+export function TokenExternalLinks({ token, withLabel = false }: { token: Token; withLabel?: boolean }) {
+  const mint = encodeURIComponent(token.mint);
+  const links = [
+    { label: "GMGN", href: `https://gmgn.ai/sol/token/${mint}`, Icon: ExternalLink },
+    { label: "Deepnets", href: `https://deepnets.ai/token/${mint}`, Icon: Network },
+  ];
+  return <span className="ck-external-links">{links.map(({ label, href, Icon }) =>
+    <a className="ck-gmgn" key={label} href={href} target="_blank" rel="noopener noreferrer"
+      aria-label={`Open ${tokenLabel(token)} on ${label} (new tab)`} title={`Open on ${label}`}>
+      <Icon size={16} aria-hidden="true" />{withLabel && <span>{label}</span>}
+    </a>,
+  )}</span>;
 }
