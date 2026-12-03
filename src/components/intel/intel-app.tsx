@@ -317,7 +317,7 @@ export function IntelApp({ cards, pending = [], now: serverNow, open }: { cards:
             <h1>Keel Intel</h1>
             <p>Signals from multiple tracked wallets or a qualifying Conf80 lock. Entry is frozen at the Intel alert.</p>
           </div>
-          <nav className="ki-nav" aria-label="Main"><Link href="/">Tokens</Link><a href="/locks">Locks</a><a href="/wallets">Wallets</a><Link href="/intel/curve">Curve Watch</Link></nav>
+          <nav className="ki-nav" aria-label="Main"><Link href="/">Tokens</Link><Link href="/wallets">Wallets</Link><Link href="/logs">Logs</Link></nav>
         </header>
 
         <section className="ki-stats" aria-label="Stats">

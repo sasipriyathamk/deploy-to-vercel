@@ -397,3 +397,115 @@ body { margin: 0; -webkit-font-smoothing: antialiased; }
 
 .k-paste-results { list-style: none; margin: 8px 0 0; padding: 0; font-size: 0.9rem; }
 .k-paste-results li { margin: 0 0 4px; color: var(--muted, inherit); }
+
+
+.k-token-workspace { max-width: 1040px; margin-inline: auto; }
+.k-token-stats, .k-token-results > li { border: 1px solid var(--line); border-radius: 14px; padding: 14px; }
+.k-token-stats h2 { font-size: 1rem; margin: 0 0 10px; }
+.k-token-stats dl, .k-token-result-metrics, .k-token-comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 0; }
+.k-token-stats dt, .k-token-result-metrics span, .k-token-results small, .k-token-comparison small { color: var(--mut); font-size: .8rem; }
+.k-token-stats dd { margin: 2px 0; font-weight: 700; }
+.k-token-tabs, .k-token-tools { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
+.k-token-tabs button, .k-token-tools .k-btn { min-height: 44px; }
+.k-token-tabs button[aria-pressed="true"] { border-color: currentColor; font-weight: 700; }
+.k-token-tools input { flex: 1 0 100%; min-width: 0; }
+.k-token-tools select { flex: 1; min-width: 0; }
+.k-token-results { list-style: none; padding: 0; display: grid; gap: 8px; }
+.k-token-result-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+.k-token-result-top a { font-weight: 700; overflow-wrap: anywhere; min-height: 36px; display: inline-flex; align-items: center; }
+.k-token-result-metrics b, .k-token-comparison span, .k-token-comparison small { display: block; }
+.k-token-result-metrics + .k-token-result-metrics, .k-token-comparison + .k-token-result-metrics { margin-top: 8px; }
+.k-token-comparison > div { border: 1px solid var(--line); border-radius: 10px; padding: 8px; overflow-wrap: anywhere; }
+.k-token-comparison strong { display: block; font-size: .8rem; margin-bottom: 4px; }
+@media (min-width: 720px) {
+  .k-token-results, .k-token-stats dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .k-token-stats dl { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .k-token-tools input { flex: 2; }
+}
+@media (max-width: 600px) {
+  .k-token-workspace .k-head { flex-direction: column; }
+  .k-token-workspace .k-nav { width: 100%; }
+  .k-token-workspace .k-nav a { min-height: 44px; }
+}
+
+.k-confidence-badge, .k-token-comparison .k-confidence-badge, .k-token-result-metrics .k-confidence-badge {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  max-width: 100%;
+  margin: 2px 0 4px;
+  padding: 4px 8px;
+  border: 1px solid var(--confidence-border);
+  border-radius: 8px;
+  background: var(--confidence-bg);
+  color: var(--confidence-text);
+  font-size: .75rem;
+  font-weight: 650;
+  line-height: 1.25;
+  vertical-align: middle;
+}
+.k-confidence-badge b { font-size: 1rem; font-variant-numeric: tabular-nums; }
+.k-confidence-high { --confidence-bg: #d4f5e2; --confidence-text: #0d5435; --confidence-border: #79cfa1; }
+.k-confidence-strong { --confidence-bg: #dcecff; --confidence-text: #184777; --confidence-border: #93bff0; }
+.k-confidence-watch { --confidence-bg: #fff0c9; --confidence-text: #694506; --confidence-border: #dfbd68; }
+.k-confidence-low { --confidence-bg: #ffe0e4; --confidence-text: #842638; --confidence-border: #ed9ba8; }
+.k-confidence-missing { --confidence-bg: #f0f2ef; --confidence-text: #46534e; --confidence-border: #cad3cd; }
+
+.k-confidence-open { background: #5124b2; color: white; border-radius: 10px; font-weight: 750; padding: 10px 13px; min-height: 44px; display: inline-flex; align-items: center; }
+.k-confidence-explorer { max-width: 1150px; margin-inline: auto; }
+.k-explorer-intro { color: white; background: linear-gradient(110deg,#392074,#5529af 58%,#075b78); padding: 16px; border-radius: 14px; margin-bottom: 12px; }
+.k-explorer-intro b { font-size: 1.25rem; }
+.k-explorer-intro p { margin: 4px 0 0; color: #f3ebff; }
+.k-explorer-filter { background: #eee5ff; border: 2px solid #7544c8; border-radius: 14px; padding: 14px; }
+.k-explorer-filter fieldset { border: 0; padding: 0; margin: 0 0 12px; }
+.k-explorer-filter legend, .k-explorer-filter summary { color: #351668; font-weight: 800; }
+.k-explorer-options, .k-explorer-actions, .k-explorer-bounds { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 7px; }
+.k-explorer-options label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; min-height: 44px; padding: 5px 9px; background: white; color: #341663; border: 1px solid #9565e2; border-radius: 9px; font-weight: 700; font-size: .86rem; }
+.k-explorer-options label:has(input:checked) { background: #582bb4; color: white; }
+.k-explorer-options input { accent-color: #5324a3; width: 15px; height: 15px; }
+.k-explorer-caps label { border-color: #09827a; color: #02524b; }
+.k-explorer-caps label:has(input:checked) { background: #006d63; }
+.k-explorer-caps input { accent-color: #006d63; }
+.k-explorer-actions { margin-top: 14px; align-items: center; }
+.k-explorer-actions input,.k-explorer-actions select,.k-explorer-bounds input { min-height: 40px; min-width: 0; padding: 6px 8px; color: #30204d; background: white; border: 1px solid #9066c1; border-radius: 8px; }
+.k-explorer-bounds label { display: grid; gap: 3px; flex: 1 1 135px; min-width: 0; font-size: .8rem; font-weight: 700; color: #351668; }
+.k-explorer-actions button { background: #4b2199; color: white; padding: 9px 13px; border-radius: 8px; font-weight: 800; }
+.k-explorer-actions a,.k-explorer-pages a { color: #411b89; font-weight: 800; padding: 8px; }
+.k-explorer-table { overflow-x: auto; margin-top: 14px; border: 1px solid #a88bd6; border-radius: 12px; }
+.k-explorer-table table { border-collapse: collapse; width: 100%; font-size: .86rem; }
+.k-explorer-table th,.k-explorer-table td { padding: 8px 10px; text-align: left; white-space: nowrap; }
+.k-explorer-table thead { color: white; background: #47228a; }
+.k-explorer-table tbody tr:nth-child(odd) { background: #f4edff; }
+.k-explorer-table tbody tr:nth-child(even) { background: white; }
+.k-explorer-table th:first-child { position: sticky; left: 0; background: inherit; }
+.k-explorer-table thead tr { background: #47228a; }
+.k-explorer-table small { display: block; color: #56436c; }
+.k-explorer-table .k-explorer-fallback { color: #8a4200; font-weight: 750; }
+.k-explorer-table td a { color: #5c2398; font-weight: 750; }
+.k-explorer-pages { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
+.k-explorer-empty { padding: 12px; color: #412572; }
+@media (max-width: 600px) {
+  .k-confidence-explorer .k-head { flex-direction: column; }
+  .k-explorer-actions input { flex: 1 0 100%; }
+}
+
+.k-explorer-presets { display: flex; flex-wrap: wrap; gap: 7px; margin: 0 0 14px; }
+.k-explorer-presets a { display: inline-flex; align-items: center; min-height: 36px; padding: 4px 9px; background: #243b80; color: white; border-radius: 8px; font-size: .8rem; font-weight: 750; }
+.k-explorer-filter details + details { margin-top: 8px; }
+.k-explorer-metric-note { color: #4b3768; font-size: .8rem; margin: 8px 0 0; }
+.k-explorer-table thead a { display: inline-block; padding-block: 4px; color: inherit; }
+.k-explorer-table thead th[aria-sort] { background: #622fc2; }
+.k-explorer-token { display: flex; align-items: center; gap: 7px; max-width: 160px; }
+.k-explorer-token img,.k-explorer-token > span { width: 28px; height: 28px; flex: 0 0 28px; border-radius: 7px; object-fit: cover; background: #e0ccff; color: #3d177e; }
+.k-explorer-token > span { display: grid; place-items: center; }
+.k-explorer-token > div { min-width: 0; }
+.k-explorer-token a { display: block; overflow: hidden; text-overflow: ellipsis; }
+.k-explorer-up,.k-explorer-down { display: inline-block; padding: 4px 6px; font-weight: 750; border-radius: 6px; }
+.k-explorer-up { background: #c6f4dc; color: #0b5239; }
+.k-explorer-down { background: #ffe0e6; color: #86223a; }
+@media (max-width: 600px) {
+  .k-explorer-token { max-width: 112px; }
+  .k-explorer-table th,.k-explorer-table td { padding-inline: 7px; }
+  .k-explorer-table thead th:first-child,.k-explorer-table tbody th:first-child { z-index: 1; }
+  .k-explorer-actions select { flex: 1 1 130px; }
+}

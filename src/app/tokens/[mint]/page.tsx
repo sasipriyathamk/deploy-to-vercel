@@ -1,10 +1,11 @@
+import { ConfidenceBadge } from "@/components/token-confidence";
 import { notFound } from "next/navigation";
 import { SOURCE_TEXT, isSourceLabel, sourceLabelsOf } from "@/lib/sources/labels";
 import { AppNav } from "@/components/app-nav";
 import { LifePills, LifeThesis } from "@/components/lifecycle-pills";
 import { getDb } from "@/lib/db/index";
 import { compactUsd, fmtAge, fmtTime, shortAddress, signedPct } from "@/lib/format";
-import { loadLifecycle, syncTokenLifecycle } from "@/lib/lifecycle/sync";
+import { loadLifecycle } from "@/lib/lifecycle/sync";
 import { sortMilestones } from "@/lib/logic/lifecycle";
 import { CAP_TIER_LABEL, SCORE_FACTORS, type CapTier, type ScoreBreakdown } from "@/lib/logic/score";
 import { A_PLUS_PATH_LABEL, A_PLUS_REASON_LABEL } from "@/lib/logic/a-plus-catalyst";
@@ -65,16 +66,20 @@ export default async function TokenDetail({ params }: { params: Promise<Params> 
   const db = await getDb();
   const found = await tokenFromDb(db, mint);
   if (!found) notFound();
-  let life = found.row.lifecycle ?? await loadLifecycle(db, mint);
-  if (!life) {
-    try { life = await syncTokenLifecycle(db, mint); } catch { life = null; }
-  }
+  const life = found.row.lifecycle ?? await loadLifecycle(db, mint);
   const r = found.row;
   const lockMc = r.lock?.entryMcapUsd ?? null;
   const kind = (k: string) => k === "first_seen" ? "First seen" : k === "conf80_lock" ? "Conf80 lock" : k === "new_peak" ? "New peak" : k === "dip" ? "Dip" : k === "recovery" ? "Recovery" : k === "dead" ? "Ended / dead" : k;
   const capture = await loadCaptureView(db, mint);
   const liveInitial = (await readLive(db, "token", mint))[0] ?? null;
   const breakdown = parseBreakdown(found.raw);
+  const entry = r.confidenceEntry;
+  const milestones = sortMilestones(life?.milestones ?? []).map((m) => ({ ...m, label: kind(m.kind) }));
+  const duplicateEntry = entry && milestones.some((m) =>
+    Date.parse(m.at) === Date.parse(entry.at) && m.confidence === entry.confidence && m.mcapUsd === entry.mcapUsd);
+  const timeline = entry && !duplicateEntry ? [
+    ...milestones, { kind: "above85", label: "Logged above 85", at: entry.at, confidence: entry.confidence, mcapUsd: entry.mcapUsd, note: null },
+  ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)) : milestones;
   const marketScore = typeof found.raw.score === "number" ? found.raw.score : breakdown?.total;
 
   return (
@@ -83,7 +88,7 @@ export default async function TokenDetail({ params }: { params: Promise<Params> 
         <div>
           <div className="k-brand"><a href="/">Keel</a></div>
           <h1>{r.symbol ?? shortAddress(r.mint)}</h1>
-          <p className="k-sub">{r.name ?? shortAddress(r.mint)} · {r.createdAt ? fmtAge(r.createdAt) : "age unknown"} · Current confidence {r.confidence ?? "—"}</p>
+          <p className="k-sub">{r.name ?? shortAddress(r.mint)} · {r.createdAt ? fmtAge(r.createdAt) : "age unknown"}</p>
           {capture.lock ? <p className="k-sub k-decision-line">Locked: {capture.lock.summary}</p> : null}
           {!r.lock && r.ready ? (
             <p className="k-sub k-decision-line">
@@ -109,7 +114,7 @@ export default async function TokenDetail({ params }: { params: Promise<Params> 
         </AppNav>
       </header>
 
-      <LiveStrip mint={r.mint} initial={liveInitial} />
+      <LiveStrip mint={r.mint} initial={liveInitial} row={r} />
 
       <section className="k-life-panel">
         <div className="k-token" style={{ marginBottom: 8 }}>
@@ -187,15 +192,16 @@ export default async function TokenDetail({ params }: { params: Promise<Params> 
         </dl>
 
         <h3>Milestones (IST)</h3>
-        {life && (life.milestones?.length ?? 0) > 0 ? (
+        <p className="k-dim">Each event shows the confidence and market cap recorded at that time. The live peak above uses post-lock candle highs.</p>
+        {timeline.length > 0 ? (
           <ol className="k-tl">
-            {sortMilestones(life.milestones ?? []).map((m, i) => (
+            {timeline.map((m, i) => (
               <li key={`${m.kind}-${m.at}-${i}`}>
                 <time>{fmtTime(m.at)}</time>
                 <div>
-                  <b>{kind(m.kind)}</b>
-                  {m.note ? ` · ${m.note}` : ""}
-                  {m.confidence != null ? ` · conf ${m.confidence}` : ""}
+                  <b>{m.label}</b>
+                  {m.note && m.kind !== "conf80_lock" && m.kind !== "first_seen" ? ` · ${m.note}` : ""}
+                  {m.confidence != null && <> · <ConfidenceBadge value={m.confidence} /></>}
                   {m.mcapUsd != null ? ` · ${compactUsd(m.mcapUsd)}` : ""}
                 </div>
               </li>
