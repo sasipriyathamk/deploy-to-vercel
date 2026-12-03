@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getDb } from "@/lib/db";
 import { readChanakya } from "@/lib/db/chanakya";
+import DeepnetsPanel from "../deepnets-panel";
 import { HistoryPanel } from "../history-panel";
 import { TokenOverview } from "./token-overview";
 import "../chanakya.css";
@@ -19,6 +20,7 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
     <div className="ck-wrap">
       <header className="ck-header"><Link href="/chanakya">← Back to Chanakya</Link></header>
       <TokenOverview token={token} />
+      <DeepnetsPanel mint={mint} />
       <section className="ck-panel" aria-label="Snapshot history"><HistoryPanel token={token} /></section>
     </div>
   </div>;

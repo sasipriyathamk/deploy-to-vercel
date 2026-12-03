@@ -120,3 +120,6 @@
 @media (max-width: 760px) { .ck-gmgn { min-width: 44px; min-height: 44px; } }
 
 .ck-external-links { display: inline-flex; flex: none; align-items: center; gap: 4px; }
+
+.ck-deepnets { padding: 14px; margin-bottom: 12px; }
+.ck-deepnets ul { padding-left: 20px; list-style: disc; }
