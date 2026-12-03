@@ -9,7 +9,6 @@ import {
   parseConfidenceSearch, searchConfidence, SORT_OPTIONS,
 } from "@/lib/tokens/confidence-search";
 
-export const dynamic = "force-dynamic";
 export const metadata = { title: "Confidence Explorer · Keel" };
 
 const presets = [
