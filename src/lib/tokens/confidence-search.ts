@@ -106,10 +106,19 @@ export async function searchConfidence(db: AppDb, search: ConfidenceSearch) {
         CASE WHEN jsonb_typeof(keel_state->'mcap_usd') = 'number' THEN (keel_state->>'mcap_usd')::float8 END,
         'Keel data capture', 4, id
       FROM capture_snapshots WHERE COALESCE(keel_state->>'confidence', '') ~ '^[0-9]{1,3}$'
+      UNION ALL
+      SELECT l.mint, (event->>'at')::timestamptz, (event->>'confidence')::int,
+        CASE WHEN jsonb_typeof(event->'mcapUsd') = 'number' THEN (event->>'mcapUsd')::float8 END,
+        'Lifecycle milestone', 6, ordinal
+      FROM token_lifecycle l
+      CROSS JOIN LATERAL jsonb_array_elements(
+        CASE WHEN jsonb_typeof(l.memory->'milestones') = 'array' THEN l.memory->'milestones' ELSE '[]'::jsonb END
+      ) WITH ORDINALITY AS events(event, ordinal)
+      WHERE COALESCE(event->>'confidence', '') ~ '^[0-9]{1,3}$' AND event->>'at' IS NOT NULL
     ), observations AS (
       SELECT * FROM logged
       UNION ALL
-      SELECT t.mint, t.last_checked_at, t.confidence, t.last_mcap_usd, 'Latest available', 6, 0::bigint
+      SELECT t.mint, t.last_checked_at, t.confidence, t.last_mcap_usd, 'Latest available', 7, 0::bigint
       FROM tokens t WHERE NOT EXISTS (SELECT 1 FROM logged l WHERE l.mint = t.mint)
     ), matched AS (
       SELECT DISTINCT ON (v.mint) v.mint, v.at, v.confidence, v.mcap_usd, v.source,

@@ -47,6 +47,15 @@ describe("database confidence explorer", () => {
     expect((await find({ minConfidence: "80", maxConfidence: "80", minCap: "65000", maxCap: "65000" })).total).toBe(1);
   });
 
+  it("matches a recorded milestone even when the token has no score history", async () => {
+    const event = { at: "2026-12-02T02:00:00Z", confidence: 91, mcapUsd: 70000, kind: "new_peak" };
+    await db.execute(sql`INSERT INTO token_lifecycle (mint, memory) VALUES ('no-confidence', ${JSON.stringify({ milestones: [event] })}::jsonb)`);
+    const result = await find({ confidence: "90-95", cap: "50-100k" });
+    expect(result.rows).toEqual([expect.objectContaining({
+      mint: "no-confidence", confidence: 91, mcap: 70000, source: "Lifecycle milestone",
+    })]);
+  });
+
   it("counts all database tokens in the unfiltered view and preserves totals past the page end", async () => {
     expect((await find({})).total).toBe(4);
     expect(await find({ page: "2" })).toEqual({ total: 4, rows: [] });
