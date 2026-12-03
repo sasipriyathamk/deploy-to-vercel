@@ -47,6 +47,24 @@ describe("database confidence explorer", () => {
     expect((await find({ minConfidence: "80", maxConfidence: "80", minCap: "65000", maxCap: "65000" })).total).toBe(1);
   });
 
+  it("filters and sorts observed gains from the same entry while excluding pre-entry peaks", async () => {
+    await db.execute(sql`UPDATE tokens SET last_checked_at = '2026-12-02T01:00:00Z',
+      last_mcap_usd = 75000, ath_at = '2026-12-01T23:00:00Z', ath_mcap_usd = 900000,
+      image_url = 'https://example.test/token.webp'
+      WHERE mint = 'has-history'`);
+    const peakFiltered = await find({ confidence: "75-80", minPeakGain: "100", minGain: "30", minDrawdown: "35", sort: "peakGain" });
+    expect(peakFiltered.rows).toEqual([expect.objectContaining({
+      mint: "has-history", confidence: 75, mcap: 55000, peakMcap: 125000, drawdown: 40,
+      imageUrl: "https://example.test/token.webp",
+    })]);
+    expect(peakFiltered.rows[0]?.gain).toBeCloseTo((75000 / 55000 - 1) * 100);
+    expect(await find({ confidence: "75-80", minPeakGain: "200" })).toEqual({ total: 0, rows: [] });
+    const normal = await find({ confidence: "75-80", q: "Historical" });
+    expect(normal.rows[0]?.peakMcap).toBe(125000);
+    expect(normal.rows[0]?.mcap).toBe(65000);
+    expect((await find({ cap: "50-100k", minLatestCap: "70000" })).rows.map((r) => r.mint)).toEqual(["has-history"]);
+  });
+
   it("matches a recorded milestone even when the token has no score history", async () => {
     const event = { at: "2026-12-02T02:00:00Z", confidence: 91, mcapUsd: 70000, kind: "new_peak" };
     await db.execute(sql`INSERT INTO token_lifecycle (mint, memory) VALUES ('no-confidence', ${JSON.stringify({ milestones: [event] })}::jsonb)`);
