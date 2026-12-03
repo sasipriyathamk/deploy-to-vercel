@@ -163,7 +163,13 @@ export async function tokenTable(db: AppDb): Promise<TokenTable> {
   }
   const { rows: _drop, ...stats } = summary;
   void _drop;
-  return { rows, stats, lockOverview: lockOverviewOf(rows), generatedAt: new Date().toISOString() };
+  const lockOverview = lockOverviewOf(rows);
+  return {
+    rows,
+    stats: { ...stats, inProfit: lockOverview.inProfit, inProfitPct: lockOverview.inProfitPct, resolved: lockOverview.resolved },
+    lockOverview,
+    generatedAt: new Date().toISOString(),
+  };
 }
 
 /** One tracked token with its raw row (for gates), or null if not in the DB. */
@@ -181,3 +187,4 @@ export async function tokenFromDb(db: AppDb, mint: string): Promise<{ row: Token
   row.multi = (await loadMultiMap(db, mint)).get(mint) ?? null;
   return { row, raw };
 }
+

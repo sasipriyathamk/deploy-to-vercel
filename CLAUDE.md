@@ -34,13 +34,13 @@ After every production deploy, run a quick Neon sanity check (wallet count, rece
 
 ## Repo layout
 
-- `src/app/` — pages and API routes (`/intel`, `/tokens`, `/wallets`, `/conf80`, `/locks`, `/keelo`, `/coverage`, `/wallet`)
-- `src/app/api/cron/` — cron handlers: poll, recheck, gains, archive, capture, live, wallet-follow, wallet-scan, sources, socials, keelo, alerts
+- `src/app/` — pages and API routes (`/intel`, `/tokens`, `/wallets`, `/conf80`, `/locks`, `/coverage`, `/wallet`)
+- `src/app/api/cron/` — cron handlers: poll, recheck, gains, archive, capture, live, wallet-follow, wallet-scan, sources, socials, alerts
 - `src/components/` — UI, including `src/components/intel/intel-app.tsx`
 - `src/lib/intel/` — Intel gate, capture, load, stats, alerts
 - `src/lib/conf80/` — Conf80 book and locks
 - `src/lib/walletFollow/` — tracked-wallet buy follow
-- `src/lib/gmgn/`, `src/lib/sources/`, `src/lib/tokens/`, `src/lib/wallets/`, `src/lib/keelo/`
+- `src/lib/gmgn/`, `src/lib/sources/`, `src/lib/tokens/`, `src/lib/wallets/`
 - `db/migrations/` — numbered SQL; `npm run build` runs `node db/migrate.mjs` then `next build`
 - `tests/` — vitest (`npm test`)
 - `.env*` and `.vercel/` are gitignored (`.env.example` is the exception). Never commit tokens, connection strings, or `.vercel` output.
@@ -86,3 +86,4 @@ Market data fallback is Dex → Dex by pair → Jupiter → GMGN. Do not add unb
 - Prefer small, test-backed changes. Run focused vitest files for the area you touch.
 - Deploy through the Vercel CLI to the existing project only, and only when asked.
 - Credit-light: no drive-by refactors, no new hosting, no extra provider polling.
+

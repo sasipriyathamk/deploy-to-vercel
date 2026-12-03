@@ -29,7 +29,7 @@ export default async function LocksPage() {
       </header>
       <section className="k-locks-summary">
         <p className="k-dim">
-          Smart money = GMGN smart-degen holder count (the &quot;SM&quot; tag), taken at lock when captured, otherwise the current value (marked *).
+          Smart money = GMGN smart-degen holder count (the &quot;SM&quot; tag), taken at lock when captured, otherwise the current value (marked *). Performance buckets use captures from the lock only.
           {unknown ? ` ${unknown} lock${unknown === 1 ? " has" : "s have"} no smart-money data.` : ""}
         </p>
       </section>
@@ -37,3 +37,4 @@ export default async function LocksPage() {
     </div>
   );
 }
+

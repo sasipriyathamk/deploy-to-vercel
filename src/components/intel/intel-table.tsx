@@ -1,5 +1,6 @@
 "use client";
 
+import { TokenReturn } from "@/components/token-return";
 import { useMemo, useState } from "react";
 import { ago, gmgnUrl, istStamp, mc, pct } from "@/lib/intel/format";
 import { drawdownPct, gainPct, peakGainPct } from "@/lib/intel/stats";
@@ -16,9 +17,9 @@ const COLS: Col[] = [
   { key: "cf", label: "Entry conf", num: true },
   { key: "e", label: "Entry MC", num: true },
   { key: "c", label: "Now MC", num: true },
-  { key: "g", label: "Gain", num: true },
+  { key: "g", label: "Gain since alert", num: true },
   { key: "pk", label: "Peak MC", num: true },
-  { key: "pp", label: "Peak %", num: true },
+  { key: "pp", label: "Peak since alert", num: true },
   { key: "dd", label: "From peak", num: true },
   { key: "sp", label: "Since peak", num: true },
   { key: "n", label: "Intel", num: true },
@@ -110,9 +111,9 @@ export function IntelTable({ rows, now, onOpen }: { rows: IntelCard[]; now: numb
                 <td className="kt-num"><b>{c.cf != null ? Math.round(c.cf) : "—"}</b></td>
                 <td className="kt-num">{mc(c.e)}</td>
                 <td className={`kt-num ${tone(g)}`}>{c.d ? "dead" : mc(c.c)}</td>
-                <td className={`kt-num ${tone(g)}`}>{pct(g)}</td>
+                <td className="kt-num"><TokenReturn value={g} baseline="Intel alert" className={tone(g)} /></td>
                 <td className="kt-num">{mc(peakMc(c))}</td>
-                <td className={`kt-num ${tone(p)}`}>{pct(p)}</td>
+                <td className="kt-num"><TokenReturn value={p} baseline="Intel alert" peak className={tone(p)} /></td>
                 <td className={`kt-num ${tone(dd)}`}>{dd == null ? "—" : pct(dd)}</td>
                 <td className="kt-num">{sp == null ? "—" : ago(c.pt!, now)}</td>
                 <td className="kt-num">{c.n1}{c.n1 > c.n0 ? <small> ({c.n0})</small> : null}</td>
@@ -129,3 +130,4 @@ export function IntelTable({ rows, now, onOpen }: { rows: IntelCard[]; now: numb
     </div>
   );
 }
+

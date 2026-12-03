@@ -1,4 +1,4 @@
-/** Review notes (wallet or token). Display only: never read by scoring, Intel, Keelo or polling. */
+/** Review notes (wallet or token). Display only: never read by scoring, Intel or polling. */
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
 import { asDate, asNumber, asRows } from "@/lib/db/rows";
@@ -139,3 +139,4 @@ export async function exportNotes(db: AppDb, origin: string) {
     })),
   };
 }
+

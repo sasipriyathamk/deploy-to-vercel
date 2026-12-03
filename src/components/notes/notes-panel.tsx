@@ -57,7 +57,7 @@ function Editor({ init, onSave, onCancel, busy }: { init?: Partial<Note>; onSave
   );
 }
 
-/** Notes on a wallet or a token. Display only: nothing in Keel reads them for scoring, Keelo or wallet polling. */
+/** Notes on a wallet or a token. Display only: nothing in Keel reads them for scoring, wallet polling. */
 export function NotesPanel({ type, target }: { type: "wallet" | "token"; target: string }) {
   const [notes, setNotes] = useState<Note[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -116,7 +116,7 @@ export function NotesPanel({ type, target }: { type: "wallet" | "token"; target:
         <h2>Your notes ({notes?.length ?? "…"})</h2>
         <label className="kn-check"><input type="checkbox" checked={onlyVerified} onChange={(e) => setOnlyVerified(e.target.checked)} /> Verified facts only</label>
       </div>
-      <p className="wr-note" style={{ marginTop: 0 }}>Your own notes. Keel never uses them for scoring, Keelo or turning wallets off. Saving asks for the Keel passcode once per device.</p>
+      <p className="wr-note" style={{ marginTop: 0 }}>Your own notes. Keel never uses them for scoring or turning wallets off. Saving asks for the Keel passcode once per device.</p>
       <Editor key={notes?.length ?? 0} onSave={create} busy={busy} />
       {msg ? <p className="dn" style={{ fontSize: "0.8rem" }}>{msg}</p> : null}
       <div className="kn-list">
@@ -126,8 +126,8 @@ export function NotesPanel({ type, target }: { type: "wallet" | "token"; target:
           <article key={n.id} className="kn-note">
             <div className="kn-meta">
               {n.verified ? <span className="kn-badge v">Verified fact</span> : null}
-              {n.topic ? <span className="ko-tag">{n.topic}</span> : null}
-              {n.tag ? <span className={`ko-tag kn-tag-${n.tag}`}>{n.tag}</span> : null}
+              {n.topic ? <span className="wr-table-tag">{n.topic}</span> : null}
+              {n.tag ? <span className={`wr-table-tag kn-tag-${n.tag}`}>{n.tag}</span> : null}
               <span className="wr-dim">{ist(n.createdAt)}{n.updatedAt - n.createdAt > 5000 ? ` · edited ${ist(n.updatedAt)}` : ""}</span>
               <span className="kn-grow" />
               <button type="button" className="kn-link" onClick={() => setEditing(n.id)} disabled={busy}>Edit</button>
@@ -153,3 +153,4 @@ export function NotesPanel({ type, target }: { type: "wallet" | "token"; target:
     </section>
   );
 }
+

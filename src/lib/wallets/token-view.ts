@@ -1,4 +1,4 @@
-/** View-only token dossier for the wallet review: fresh market (fallback chain, cached 90s), status, wallets, Keelo, snapshot timeline. */
+/** View-only token dossier for the wallet review: fresh market (fallback chain, cached 90s), status, wallets, snapshot timeline. */
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
 import { asDate, asJson, asNumber, asRows } from "@/lib/db/rows";
@@ -10,7 +10,7 @@ import { loadSocial, type TokenSocialRow } from "@/lib/socials/store";
 export const HISTORY_PAGE = 50;
 
 export async function tokenDossier(db: AppDb, mint: string, page = 0) {
-  const [tokR, outR, intelR, lockR, multiR, buysR, keeloR, tradesR, histR, histN] = await Promise.all([
+  const [tokR, outR, intelR, lockR, multiR, buysR, histR, histN] = await Promise.all([
     db.execute(sql`SELECT mint, symbol, name, image_url, status, first_seen_at, first_seen_mcap_usd, confidence, confidence_reasons, pair_created_at,
       last_price_usd, last_mcap_usd, last_liq_usd, last_vol_h1, last_vol_h24, last_buys_h1, last_sells_h1, last_price_change_h1, price_at, market_source,
       ath_mcap_usd, ath_at, gmgn, gmgn_at, sniper_wallet, venue, graduated, archive_reason FROM tokens WHERE mint = ${mint}`),
@@ -24,8 +24,6 @@ export async function tokenDossier(db: AppDb, mint: string, page = 0) {
     db.execute(sql`SELECT wallet_count, wallets FROM multi_intel WHERE mint = ${mint}`),
     db.execute(sql`SELECT r.wallet, COALESCE(w.label, left(r.wallet, 4) || '…') AS label, w.enabled, min(COALESCE(r.block_time, r.ingested_at)) AS at, sum(abs(COALESCE(r.sol_delta, 0))) AS sol, count(*) AS n
       FROM raw_events r JOIN wallets w ON w.address = r.wallet WHERE r.mint = ${mint} AND r.side = 'buy' AND NOT COALESCE(r.err, false) GROUP BY r.wallet, w.label, w.enabled ORDER BY at`),
-    db.execute(sql`SELECT * FROM keelo_positions WHERE mint = ${mint}`),
-    db.execute(sql`SELECT side, kind, usd, mcap_usd, x, reason, at FROM keelo_trades WHERE mint = ${mint} ORDER BY at`),
     db.execute(sql`SELECT observed_at, source, confidence, safety, momentum, flow, mcap_usd, liq_usd, holder_count, top10_rate, smart_degen_count, renowned_count,
       change_5m, change_1h, buy_pressure, bundler_rate, insider_rate, rug_ratio FROM token_score_history WHERE mint = ${mint} ORDER BY observed_at DESC
       LIMIT ${HISTORY_PAGE} OFFSET ${page * HISTORY_PAGE}`),
@@ -50,8 +48,6 @@ export async function tokenDossier(db: AppDb, mint: string, page = 0) {
     lock: asRows<Record<string, unknown>>(lockR)[0] ?? null,
     multi: asRows<Record<string, unknown>>(multiR)[0] ?? null,
     buys: asRows<Record<string, unknown>>(buysR),
-    keelo: asRows<Record<string, unknown>>(keeloR)[0] ?? null,
-    trades: asRows<Record<string, unknown>>(tradesR),
     history: asRows<Record<string, unknown>>(histR),
     historyTotal: asNumber(asRows<Record<string, unknown>>(histN)[0]?.n) ?? 0,
     gmgn: asJson<Record<string, unknown>>(tok.gmgn) ?? null,
@@ -59,3 +55,4 @@ export async function tokenDossier(db: AppDb, mint: string, page = 0) {
     socials,
   };
 }
+

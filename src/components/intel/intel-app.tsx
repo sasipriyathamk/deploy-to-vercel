@@ -130,12 +130,12 @@ function StatsTable({ s }: { s: { all: IntelStatBlock; h24: IntelStatBlock; toda
       <thead><tr><th /> {cols.map(([k]) => <th key={k} scope="col">{k}</th>)}</tr></thead>
       <tbody>
         {row("Tokens", (b) => ({ v: String(b.total) }))}
-        {row("Win rate", (b) => ({ v: b.winRate == null ? "—" : plainPct(b.winRate) }))}
+        {row("2× win rate (resolved)", (b) => ({ v: b.winRate == null ? "—" : `${b.wins}/${b.scored} · ${plainPct(b.winRate)}` }))}
         {row("Avg gain", (b) => ({ v: pct(b.avgGain), t: b.avgGain }))}
         {row("Median gain", (b) => ({ v: pct(b.medGain), t: b.medGain }))}
         {row("Avg peak", (b) => ({ v: pct(b.avgPeak), t: b.avgPeak }))}
         {row("Median peak", (b) => ({ v: pct(b.medPeak), t: b.medPeak }))}
-        {row("Hit 2×", (b) => ({ v: `${b.hit2x}${b.rate2x == null ? "" : ` · ${plainPct(b.rate2x)}`}` }))}
+        {row("Reached 2× (measured)", (b) => ({ v: `${b.hit2x}/${b.measured}${b.rate2x == null ? "" : ` · ${plainPct(b.rate2x)}`}` }))}
         {row("Dead", (b) => ({ v: `${b.dead}` }))}
         {row("Approx entry", (b) => ({ v: `${b.approx}` }))}
         {row("Stale price", (b) => ({ v: `${b.stale}` }))}
@@ -315,7 +315,7 @@ export function IntelApp({ cards, pending = [], now: serverNow, open }: { cards:
         <header className="ki-head">
           <div>
             <h1>Keel Intel</h1>
-            <p>Tokens bought by 2+ tracked wallets. Entry is frozen at alert.</p>
+            <p>Signals from multiple tracked wallets or a qualifying Conf80 lock. Entry is frozen at the Intel alert.</p>
           </div>
           <nav className="ki-nav" aria-label="Main"><Link href="/">Tokens</Link><a href="/locks">Locks</a><a href="/wallets">Wallets</a><Link href="/intel/curve">Curve Watch</Link></nav>
         </header>
@@ -323,13 +323,13 @@ export function IntelApp({ cards, pending = [], now: serverNow, open }: { cards:
         <section className="ki-stats" aria-label="Stats">
           <div className="ki-hero">
             <div className="ki-hero-main">
-              <label>Win rate</label>
+              <label>2× win rate (resolved)</label>
               <b className={a.winRate == null ? "" : a.winRate >= 50 ? " up" : " dn"}>{a.winRate == null ? "—" : plainPct(a.winRate)}</b>
-              <small>{a.wins} of {a.scored} above entry · dead counts as a loss{stats.logOnly > 0 ? ` · ${stats.logOnly} above $600K logged, not counted` : ""}</small>
+              <small>{a.wins} of {a.scored} reached 2× · unresolved signals excluded{stats.logOnly > 0 ? ` · ${stats.logOnly} above $600K logged, not counted` : ""}</small>
               <div className="ki-bar" aria-hidden="true"><i style={{ width: `${a.winRate ?? 0}%` }} /></div>
             </div>
             <div><label>Tokens</label><b>{a.total}</b></div>
-            <div><label>Hit 2×</label><b>{a.hit2x}</b></div>
+            <div><label>Reached 2× (measured)</label><b>{a.hit2x}/{a.measured}</b></div>
             <div><label>Median gain</label><b className={tone(a.medGain)}>{pct(a.medGain)}</b></div>
             <div><label>Median peak</label><b className={tone(a.medPeak)}>{pct(a.medPeak)}</b></div>
           </div>
@@ -394,3 +394,4 @@ export function IntelApp({ cards, pending = [], now: serverNow, open }: { cards:
     </div>
   );
 }
+

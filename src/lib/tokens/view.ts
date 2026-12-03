@@ -358,6 +358,7 @@ export type LockOverview = {
   dead: number;
   inProfit: number;
   inProfitPct: number;
+  resolved: number;
   hit2x: number;
   hit2xPct: number;
   medianPeakPct: number | null;
@@ -393,8 +394,8 @@ export function lockOverviewOf(rows: TokenRow[]): LockOverview {
     const key = r.lifecycle?.archetype ?? "unknown";
     const bucket = arch[key] ?? arch.unknown;
     bucket.locks += 1;
-    const peakPct = r.lock?.peakGainPct ?? r.peakGainPct;
-    const gain = r.lock?.gainPct ?? r.gainPct;
+    const peakPct = r.lock?.peakGainPct;
+    const gain = r.lock?.gainPct;
     const dead = r.lifecycle?.lifecycleStage === "dead" || isBelowDeadMc(r.mcapUsd);
     // 2× since entry is a sticky win (including a later rug). Still-watched tokens that
     // have not hit 2× are left out of the win-rate denominator; they become a loss only
@@ -426,6 +427,7 @@ export function lockOverviewOf(rows: TokenRow[]): LockOverview {
     cooling: stages.cooling,
     dead: stages.dead,
     inProfit,
+    resolved,
     inProfitPct: resolved ? (inProfit / resolved) * 100 : 0,
     hit2x,
     hit2xPct: n ? (hit2x / n) * 100 : 0,
@@ -457,3 +459,4 @@ export function lockMcBandCounts(rows: TokenRow[]): Record<LockMcBandKey, number
   }
   return counts;
 }
+

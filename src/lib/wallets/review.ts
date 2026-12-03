@@ -25,13 +25,12 @@ export type PulledToken = {
   wallet: string; mint: string; symbol: string; boughtAt: number; first: boolean;
   path: "lock" | "intel" | "multi" | "keel"; conf: number | null; intel: boolean; logOnly: boolean; locked: boolean; multi: number;
   refMcap: number | null; refKind: "intel" | "first_seen" | "buy" | null; peakX: number | null; nowX: number | null; nowMcap: number | null; rug: boolean;
-  keelo: { pnl: number; status: string; cost: number } | null;
   paid?: boolean; cto?: boolean; x?: string | null;
 };
 
 export type WalletSummary = {
   address: string; label: string; enabled: boolean; tokens: number; first: number; intel: number; locks: number; multi: number;
-  hit2x: number; hit5x: number; rugged: number; scored: number; medPeakX: number | null; medNowX: number | null; keeloPnl: number; keeloTrades: number; lastBuyAt: number | null;
+  hit2x: number; hit5x: number; rugged: number; scored: number; medPeakX: number | null; medNowX: number | null; lastBuyAt: number | null;
 };
 
 const median = (v: number[]): number | null => {
@@ -63,13 +62,11 @@ export function tokenFromRow(r: Record<string, unknown>): PulledToken {
   const locked = r.locked_at != null;
   const multi = asNumber(r.wallet_count) ?? 0;
   const path = intel ? (r.entry_source === "lock" ? "lock" : "intel") : locked ? "lock" : multi >= 2 ? "multi" : "keel";
-  const cost = asNumber(r.k_cost);
   return {
     wallet: String(r.wallet), mint: String(r.mint), symbol: String(r.symbol ?? String(r.mint).slice(0, 5)), boughtAt: asDate(r.bought_at)?.getTime() ?? 0,
     first: r.sniper_wallet === r.wallet, path: path as PulledToken["path"], conf: asNumber(r.confidence), intel, logOnly: intel && isLogOnly(intelMc), locked, multi,
     refMcap: ok ? ref : null, refKind: ok ? (refKind as PulledToken["refKind"]) : null, peakX, nowX, nowMcap: nowMc,
     rug: ok && (dead || (nowX != null && nowX < RUG_X)),
-    keelo: cost != null ? { cost, status: String(r.k_status), pnl: (asNumber(r.k_proceeds) ?? 0) + (r.k_status === "open" ? (asNumber(r.k_qty) ?? 0) * (asNumber(r.k_px) ?? 0) : 0) - cost } : null,
   };
 }
 
@@ -84,7 +81,6 @@ export function summarize(wallets: { address: string; label: string; enabled: bo
       intel: ts.filter((t) => t.intel && !t.logOnly).length, locks: ts.filter((t) => t.locked).length, multi: ts.filter((t) => t.multi >= 2).length,
       hit2x: scored.filter((t) => t.peakX! >= 2).length, hit5x: scored.filter((t) => t.peakX! >= 5).length, rugged: ts.filter((t) => t.rug).length, scored: scored.length,
       medPeakX: median(scored.map((t) => t.peakX!)), medNowX: median(scored.filter((t) => t.nowX != null).map((t) => t.nowX!)),
-      keeloPnl: ts.reduce((a, t) => a + (t.keelo?.pnl ?? 0), 0), keeloTrades: ts.filter((t) => t.keelo).length,
       lastBuyAt: ts.length ? Math.max(...ts.map((t) => t.boughtAt)) : null,
     };
   });
@@ -117,15 +113,13 @@ async function pulled(db: AppDb, win: ReviewWindow, wallet?: string): Promise<Pu
       t.ath_mcap_usd, t.last_mcap_usd, t.last_liq_usd, t.price_at,
       e.entry_at AS intel_at, e.entry_mcap_usd AS intel_mcap, e.entry_source,
       l.mcap_usd AS live_mcap, l.liq_usd AS live_liq, l.price_at AS live_at, l.peak_mcap_usd AS intel_peak,
-      c.locked_at, m.wallet_count,
-      k.cost_usd AS k_cost, k.proceeds_usd AS k_proceeds, k.qty_open AS k_qty, k.last_price_usd AS k_px, k.status AS k_status
+      c.locked_at, m.wallet_count
     FROM b
     JOIN tokens t ON t.mint = b.mint
     LEFT JOIN intel_entries e ON e.mint = b.mint AND e.excluded_at IS NULL
     LEFT JOIN intel_live l ON l.mint = b.mint
     LEFT JOIN conf80_locks c ON c.mint = b.mint
     LEFT JOIN multi_intel m ON m.mint = b.mint
-    LEFT JOIN keelo_positions k ON k.mint = b.mint
     ${since ? sql`WHERE b.bought_at >= ${since}` : sql``}
     ORDER BY b.bought_at DESC`));
   return rows.map(tokenFromRow);
@@ -141,7 +135,7 @@ export async function walletReview(db: AppDb, win: ReviewWindow): Promise<{ wind
   return { window: win, wallets: summarize(list, toks), asOf: Date.now() };
 }
 
-export const TOKEN_SORTS = ["time", "symbol", "route", "conf", "ref", "peak", "now", "rug", "keelo", "notes"] as const;
+export const TOKEN_SORTS = ["time", "symbol", "route", "conf", "ref", "peak", "now", "rug", "notes"] as const;
 export type TokenSort = (typeof TOKEN_SORTS)[number];
 export const tokenSortOf = (v: unknown): TokenSort => (TOKEN_SORTS as readonly string[]).includes(String(v)) ? (v as TokenSort) : "time";
 const ROUTE_RANK: Record<PulledToken["path"], number> = { keel: 0, multi: 1, lock: 2, intel: 3 };
@@ -158,7 +152,6 @@ export function sortTokens(list: PulledToken[], key: TokenSort, dir: "asc" | "de
       case "peak": return t.peakX;
       case "now": return t.nowX;
       case "rug": return t.rug ? 1 : 0;
-      case "keelo": return t.keelo ? t.keelo.pnl : null;
       case "notes": return notes?.get(t.mint) ?? 0;
     }
   };
@@ -184,3 +177,4 @@ export async function walletTokens(db: AppDb, wallet: string, win: ReviewWindow,
   const pageTokens = sorted.slice(page * pageSize, (page + 1) * pageSize);
   return { total: all.length, page, pageSize, sort, dir, tokens: await attachSocials(db, pageTokens) };
 }
+

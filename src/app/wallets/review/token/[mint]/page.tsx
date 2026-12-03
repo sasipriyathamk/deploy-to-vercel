@@ -6,7 +6,6 @@ import { HISTORY_PAGE, tokenDossier } from "@/lib/wallets/token-view";
 import { NotesPanel } from "@/components/notes/notes-panel";
 import { SocialBadges } from "@/components/socials/badges";
 import "../../../../intel/intel.css";
-import "../../../../keelo/keelo.css";
 import "../../review.css";
 
 export const dynamic = "force-dynamic";
@@ -24,7 +23,7 @@ const ago = (t: number | null) => { if (t == null) return "—"; const s = Math.
 const PATH = { lock: "Keel Intel (lock path)", intel: "Keel Intel (2+ wallets)", multi: "Multi Intel (not in Intel)", keel: "Keel only" } as const;
 
 function KV({ rows }: { rows: [string, React.ReactNode][] }) {
-  return <div className="ko-scroll"><table className="ko-t"><tbody>{rows.map(([k, v]) => <tr key={k}><td>{k}</td><td>{v}</td></tr>)}</tbody></table></div>;
+  return <div className="wr-table-scroll"><table className="wr-table-t"><tbody>{rows.map(([k, v]) => <tr key={k}><td>{k}</td><td>{v}</td></tr>)}</tbody></table></div>;
 }
 
 export default async function TokenReview({ params, searchParams }: { params: Promise<{ mint: string }>; searchParams: Promise<Record<string, string | undefined>> }) {
@@ -40,8 +39,6 @@ export default async function TokenReview({ params, searchParams }: { params: Pr
   const reasons = Array.isArray(t.confidence_reasons) ? (t.confidence_reasons as string[]) : [];
   const back = sp.from ? `/wallets/review?${new URLSearchParams({ wallet: sp.from, w: sp.w ?? "7d" })}` : "/wallets/review";
   const pages = Math.ceil(d.historyTotal / HISTORY_PAGE);
-  const k = d.keelo;
-  const kPnl = k ? (n(k.proceeds_usd) ?? 0) + (k.status === "open" ? (n(k.qty_open) ?? 0) * (n(k.last_price_usd) ?? 0) : 0) - (n(k.cost_usd) ?? 0) : null;
 
   return (
     <main className="ki-root">
@@ -72,7 +69,7 @@ export default async function TokenReview({ params, searchParams }: { params: Pr
         <NotesPanel type="token" target={mint} />
 
 
-        <section className="ko-sec"><h2>CTO, Dex paid and socials {d.socials?.fetchedAt ? `(${ist(d.socials.fetchedAt)}, ${ago(d.socials.fetchedAt)})` : ""}</h2>
+        <section className="wr-table-sec"><h2>CTO, Dex paid and socials {d.socials?.fetchedAt ? `(${ist(d.socials.fetchedAt)}, ${ago(d.socials.fetchedAt)})` : ""}</h2>
           {d.socials ? <div>
             <KV rows={[
               ["Dex paid", d.socials.dexPaid ? "Yes — a profile, ad, boost or community takeover was paid for" : "No paid DexScreener order found"],
@@ -85,18 +82,18 @@ export default async function TokenReview({ params, searchParams }: { params: Pr
               ["X profile stats", "The handle is stored here. Follower counts and account age are not in the app (that would need the paid X API)."],
             ]} />
             {d.socials.orders.length || d.socials.boosts.length ? (
-              <div className="ko-scroll" style={{ marginTop: 12 }}>
-                <table className="ko-t"><thead><tr><th>Kind</th><th>Type / id</th><th>Status / amount</th><th>Paid (IST)</th></tr></thead>
+              <div className="wr-table-scroll" style={{ marginTop: 12 }}>
+                <table className="wr-table-t"><thead><tr><th>Kind</th><th>Type / id</th><th>Status / amount</th><th>Paid (IST)</th></tr></thead>
                   <tbody>
                     {d.socials.orders.map((o, i) => <tr key={`o${i}`}><td>Order</td><td>{o.type}</td><td>{o.status ?? "—"}</td><td>{o.paidAtIst ?? "—"}</td></tr>)}
                     {d.socials.boosts.map((b, i) => <tr key={`b${i}`}><td>Boost</td><td>{b.id ?? "—"}</td><td>{b.amount == null ? "—" : b.amount}</td><td>{b.paidAtIst ?? "—"}</td></tr>)}
                   </tbody></table>
               </div>
-            ) : <div className="ko-scroll"><div className="ko-empty">No Dex orders stored yet.</div></div>}
-          </div> : <div className="ko-scroll"><div className="ko-empty">No CTO or socials fetched yet. They refresh for Intel, locks, Keelo and conf 60+ tokens about every hour.</div></div>}
+            ) : <div className="wr-table-scroll"><div className="wr-table-empty">No Dex orders stored yet.</div></div>}
+          </div> : <div className="wr-table-scroll"><div className="wr-table-empty">No CTO or socials fetched yet. They refresh for Intel, locks and conf 60+ tokens about every hour.</div></div>}
         </section>
 
-        <section className="ko-sec"><h2>Status</h2>
+        <section className="wr-table-sec"><h2>Status</h2>
           <KV rows={[
             ["How it entered", PATH[o.path]],
             ["Keel conf now", `${t.confidence == null ? "—" : Math.round(n(t.confidence)!)}${reasons.length ? ` · ${reasons.join(" · ")}` : ""}`],
@@ -110,47 +107,40 @@ export default async function TokenReview({ params, searchParams }: { params: Pr
           ]} />
         </section>
 
-        <section className="ko-sec"><h2>Tracked wallets that bought it ({d.buys.length})</h2>
-          <div className="ko-scroll"><table className="ko-t"><thead><tr><th>Wallet</th><th>First buy (IST)</th><th>Buys</th><th>SOL</th></tr></thead>
-            <tbody>{d.buys.map((b) => <tr key={String(b.wallet)}><td><Link href={`/wallets/review?${new URLSearchParams({ wallet: String(b.wallet), w: sp.w ?? "7d" })}`}><b>{String(b.label)}</b></Link>{b.wallet === t.sniper_wallet ? <span className="ko-tag">first</span> : null}{b.enabled === false ? <span className="ko-tag">off</span> : null}</td><td>{ist(b.at)}</td><td>{int(b.n)}</td><td>{n(b.sol)?.toFixed(3) ?? "—"}</td></tr>)}</tbody></table>
-            {d.buys.length === 0 ? <div className="ko-empty">No tracked-wallet buys stored.</div> : null}</div>
+        <section className="wr-table-sec"><h2>Tracked wallets that bought it ({d.buys.length})</h2>
+          <div className="wr-table-scroll"><table className="wr-table-t"><thead><tr><th>Wallet</th><th>First buy (IST)</th><th>Buys</th><th>SOL</th></tr></thead>
+            <tbody>{d.buys.map((b) => <tr key={String(b.wallet)}><td><Link href={`/wallets/review?${new URLSearchParams({ wallet: String(b.wallet), w: sp.w ?? "7d" })}`}><b>{String(b.label)}</b></Link>{b.wallet === t.sniper_wallet ? <span className="wr-table-tag">first</span> : null}{b.enabled === false ? <span className="wr-table-tag">off</span> : null}</td><td>{ist(b.at)}</td><td>{int(b.n)}</td><td>{n(b.sol)?.toFixed(3) ?? "—"}</td></tr>)}</tbody></table>
+            {d.buys.length === 0 ? <div className="wr-table-empty">No tracked-wallet buys stored.</div> : null}</div>
         </section>
 
-        <section className="ko-sec"><h2>Keelo</h2>
-          {k ? (
-            <div className="ko-scroll"><table className="ko-t"><thead><tr><th>Time</th><th>Side</th><th>USD</th><th>MC</th><th>x</th><th>Why</th></tr></thead>
-              <tbody>{d.trades.map((tr, i) => <tr key={i}><td>{ist(tr.at)}</td><td>{String(tr.side)} · {String(tr.kind)}</td><td>${n(tr.usd)?.toFixed(2)}</td><td>{mc(tr.mcap_usd)}</td><td>{xx(n(tr.x))}</td><td className="wrap">{String(tr.reason ?? "")}</td></tr>)}</tbody></table>
-              <div className="ko-empty">Position {String(k.status)}{k.close_reason ? ` (${String(k.close_reason)})` : ""} · P&amp;L <b className={kPnl! >= 0 ? "up" : "dn"}>{kPnl! >= 0 ? "+" : "-"}${Math.abs(kPnl!).toFixed(2)}</b></div></div>
-          ) : <div className="ko-scroll"><div className="ko-empty">Keelo did not trade this token.</div></div>}
-        </section>
-
-        <section className="ko-sec"><h2>Snapshot at Keel Intel entry</h2>
+        <section className="wr-table-sec"><h2>Snapshot at Keel Intel entry</h2>
           {d.intel ? <KV rows={[
             ["Sampled", `${ist(s.sampledAt)} (${String(s.src ?? "")})`],
             ["Conf / safety / momentum / flow", `${int(s.conf)} / ${int(s.safety)} / ${int(s.momentum)} / ${int(s.flow)}`],
             ["MC / price / liq", `${mc(s.mcap)} / ${px(s.price)} / ${mc(s.liq)}`],
             ["1h: buys / sells / vol / change", `${int(s.buys1h)} / ${int(s.sells1h)} / ${mc(s.vol1h)} / ${pc(s.chg1h)}`],
             ["Smart / KOL / holders", `${int(s.smart)} / ${int(s.kol)} / ${int(s.holders)}`],
-          ]} /> : <div className="ko-scroll"><div className="ko-empty">Not in Keel Intel.</div></div>}
+          ]} /> : <div className="wr-table-scroll"><div className="wr-table-empty">Not in Keel Intel.</div></div>}
         </section>
 
-        <section className="ko-sec"><h2>Latest GMGN data {d.gmgnAt ? `(${ist(d.gmgnAt)}, ${ago(d.gmgnAt)})` : ""}</h2>
+        <section className="wr-table-sec"><h2>Latest GMGN data {d.gmgnAt ? `(${ist(d.gmgnAt)}, ${ago(d.gmgnAt)})` : ""}</h2>
           {d.gmgn ? <KV rows={[
             ["Safety / momentum / flow", `${int(g.safety)} / ${int(g.momentum)} / ${int(g.flow)}`],
             ["Smart / KOL / snipers / holders", `${int(g.smartDegen)} / ${int(g.renowned)} / ${int(g.sniperCount)} / ${int(g.holderCount)}`],
             ["Top 10 / bundler / insider / dev hold", `${pc(g.top10Rate, true)} / ${pc(g.bundlerRate, true)} / ${pc(g.insiderRate, true)} / ${pc(g.devHoldRate, true)}`],
             ["Rug ratio / honeypot / renounced (mint, freeze)", `${pc(g.rugRatio, true)} / ${String(g.honeypot ?? "—")} / ${String(g.mintRenounced ?? "—")}, ${String(g.freezeRenounced ?? "—")}`],
             ["1h: buys / sells / vol / change, 5m change", `${int(g.buys1h)} / ${int(g.sells1h)} / ${mc(g.volume1h)} / ${pc(g.change1h)}, ${pc(g.change5m)}`],
-          ]} /> : <div className="ko-scroll"><div className="ko-empty">GMGN has not fetched this token yet.</div></div>}
+          ]} /> : <div className="wr-table-scroll"><div className="wr-table-empty">GMGN has not fetched this token yet.</div></div>}
         </section>
 
-        <section className="ko-sec"><h2>Score timeline ({d.historyTotal} snapshots, newest first)</h2>
-          <div className="ko-scroll"><table className="ko-t"><thead><tr><th>Time (IST)</th><th>Conf</th><th>Safety</th><th>Mom</th><th>Flow</th><th>MC</th><th>Liq</th><th>Holders</th><th>Top10</th><th>Smart</th><th>KOL</th><th>5m</th><th>1h</th><th>Buy pres.</th><th>Bundler</th><th>Insider</th><th>Rug</th><th>Src</th></tr></thead>
+        <section className="wr-table-sec"><h2>Score timeline ({d.historyTotal} snapshots, newest first)</h2>
+          <div className="wr-table-scroll"><table className="wr-table-t"><thead><tr><th>Time (IST)</th><th>Conf</th><th>Safety</th><th>Mom</th><th>Flow</th><th>MC</th><th>Liq</th><th>Holders</th><th>Top10</th><th>Smart</th><th>KOL</th><th>5m</th><th>1h</th><th>Buy pres.</th><th>Bundler</th><th>Insider</th><th>Rug</th><th>Src</th></tr></thead>
             <tbody>{d.history.map((h, i) => <tr key={i}><td>{ist(h.observed_at)}</td><td>{int(h.confidence)}</td><td>{int(h.safety)}</td><td>{int(h.momentum)}</td><td>{int(h.flow)}</td><td>{mc(h.mcap_usd)}</td><td>{mc(h.liq_usd)}</td><td>{int(h.holder_count)}</td><td>{pc(h.top10_rate, true)}</td><td>{int(h.smart_degen_count)}</td><td>{int(h.renowned_count)}</td><td>{pc(h.change_5m)}</td><td>{pc(h.change_1h)}</td><td>{pc(h.buy_pressure, true)}</td><td>{pc(h.bundler_rate, true)}</td><td>{pc(h.insider_rate, true)}</td><td>{pc(h.rug_ratio, true)}</td><td>{String(h.source ?? "")}</td></tr>)}</tbody></table>
-            {d.history.length === 0 ? <div className="ko-empty">No stored score snapshots.</div> : null}</div>
+            {d.history.length === 0 ? <div className="wr-table-empty">No stored score snapshots.</div> : null}</div>
           {pages > 1 ? <p className="wr-pages">{page > 0 ? <Link href={`?${new URLSearchParams({ ...(sp.from ? { from: sp.from } : {}), w: sp.w ?? "7d", page: String(page - 1) })}`}>← Newer</Link> : null} Page {page + 1} of {pages} {page + 1 < pages ? <Link href={`?${new URLSearchParams({ ...(sp.from ? { from: sp.from } : {}), w: sp.w ?? "7d", page: String(page + 1) })}`}>Older →</Link> : null}</p> : null}
         </section>
       </div>
     </main>
   );
 }
+

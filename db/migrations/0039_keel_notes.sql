@@ -1,5 +1,5 @@
 -- Manual review notes on a tracked wallet or a token, written by the user. Display only: nothing in scoring, Keel Intel,
--- Keelo or wallet polling reads these tables. Screenshots are stored in Postgres (bytea, capped at 4 MB each by the API).
+-- wallet polling reads these tables. Screenshots are stored in Postgres (bytea, capped at 4 MB each by the API).
 CREATE TABLE IF NOT EXISTS keel_notes (
   id bigserial PRIMARY KEY,
   target_type text NOT NULL,
@@ -22,3 +22,4 @@ CREATE TABLE IF NOT EXISTS keel_note_files (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS keel_note_files_note_idx ON keel_note_files (note_id)
+

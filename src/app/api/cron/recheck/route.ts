@@ -1,6 +1,6 @@
 import { cronAuthorized, runCronMaybeInBackground, unauthorized } from "@/lib/http";
 import { runCron } from "@/lib/pipeline";
-import { kickCapture, kickKeelo, kickLive } from "@/lib/capture/kick";
+import { kickCapture, kickLive } from "@/lib/capture/kick";
 import { kickSources } from "@/lib/sources/kick";
 import { kickSocials } from "@/lib/socials/kick";
 
@@ -12,8 +12,8 @@ export async function GET(request: Request) {
   if (!cronAuthorized(request)) return unauthorized();
   kickCapture(request);
   kickLive(request);
-  kickKeelo(request);
   kickSources(request);
   kickSocials(request);
   return runCronMaybeInBackground(request, (db) => runCron(db, "recheck"));
 }
+

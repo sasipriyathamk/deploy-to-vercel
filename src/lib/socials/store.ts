@@ -1,4 +1,4 @@
-/** Read/write token_socials. Display only — never imported by conf, lock, Intel gates or Keelo. */
+/** Read/write token_socials. Display only — never imported by conf, lock, Intel gates. */
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
 import { asBoolean, asDate, asJson, asRows } from "@/lib/db/rows";
@@ -128,7 +128,7 @@ export async function upsertSocial(db: AppDb, patch: SocialPatch): Promise<void>
       updated_at = now()`);
 }
 
-/** Tokens due for a per-mint /orders/v1 fetch: conf >= 60 or in Intel / lock / Keelo, first 24h plus a one-shot for older unread rows, stale after 1h. */
+/** Tokens due for a per-mint /orders/v1 fetch: conf >= 60 or in Intel / lock, first 24h plus a one-shot for older unread rows, stale after 1h. */
 export async function dueMints(db: AppDb, limit: number): Promise<string[]> {
   const rows = asRows<{ mint: string }>(await db.execute(sql`
     SELECT t.mint
@@ -136,23 +136,19 @@ export async function dueMints(db: AppDb, limit: number): Promise<string[]> {
     LEFT JOIN token_socials s ON s.mint = t.mint
     LEFT JOIN intel_entries e ON e.mint = t.mint AND e.excluded_at IS NULL
     LEFT JOIN conf80_locks c ON c.mint = t.mint
-    LEFT JOIN keelo_positions k ON k.mint = t.mint
     WHERE (
       COALESCE(t.confidence, 0) >= 60
       OR e.mint IS NOT NULL
       OR c.mint IS NOT NULL
-      OR k.mint IS NOT NULL
     )
     AND (
       t.first_seen_at >= now() - interval '24 hours'
       OR e.entry_at >= now() - interval '24 hours'
       OR c.locked_at >= now() - interval '24 hours'
-      OR k.opened_at >= now() - interval '24 hours'
       OR s.mint IS NULL
     )
     AND (s.fetched_at IS NULL OR s.fetched_at <= now() - interval '1 hour')
     ORDER BY (s.fetched_at IS NULL) DESC,
-      (k.mint IS NOT NULL) DESC,
       (e.mint IS NOT NULL) DESC,
       t.confidence DESC NULLS LAST
     LIMIT ${limit}`));
@@ -163,3 +159,4 @@ export async function ordersFetchedThisHour(db: AppDb): Promise<number> {
   const rows = asRows<{ n: unknown }>(await db.execute(sql`SELECT count(*)::int AS n FROM token_socials WHERE fetched_at >= now() - interval '1 hour'`));
   return Number(rows[0]?.n ?? 0) || 0;
 }
+

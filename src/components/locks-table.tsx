@@ -1,8 +1,9 @@
 "use client";
 
+import { TokenReturn } from "@/components/token-return";
 import { useMemo, useState } from "react";
 import type { LockTableRow } from "@/lib/conf80/locks-table";
-import { SM_BUCKETS_ASKED, SM_BUCKETS_WIDE, bucketStats, type BucketStat } from "@/lib/conf80/locks-stats";
+import { SM_BUCKETS_WIDE, bucketStats, type BucketStat } from "@/lib/conf80/locks-stats";
 import { agoShort } from "@/lib/live/overlay";
 import { useLive } from "@/components/use-live";
 import { drawdownFrom } from "@/lib/tokens/view";
@@ -36,8 +37,8 @@ const COLS: Col[] = [
   { key: "lockMcap", label: "Lock MC", render: (r) => usd(r.lockMcap) },
   { key: "curMcap", label: "MC now", title: "Live price x supply, refreshed every few minutes in the background and every ~30s while this page is open", render: (r) => usd(r.curMcap) },
   { key: "priceAt", label: "Price age", title: "How old the current price is", render: (r, now) => <span className="k-dim">{agoShort(r.priceAt ? new Date(r.priceAt).getTime() : null, now)}</span> },
-  { key: "gainPct", label: "Gain now", render: (r) => <span className={tone(r.gainPct)}>{pct(r.gainPct)}</span> },
-  { key: "peakGainPct", label: "Peak gain", render: (r) => <span className={tone(r.peakGainPct)} title={`peak ${ist(r.peakAt)}`}>{pct(r.peakGainPct)} <span className="k-dim">{ist(r.peakAt)}</span></span> },
+  { key: "gainPct", label: "Gain since lock", render: (r) => <TokenReturn value={r.gainPct} baseline="Conf80 lock" className={tone(r.gainPct)} /> },
+  { key: "peakGainPct", label: "Peak gain since lock", render: (r) => <TokenReturn value={r.peakGainPct} baseline="Conf80 lock" peak className={tone(r.peakGainPct)}> <span className="k-dim">{ist(r.peakAt)}</span></TokenReturn> },
   { key: "peakMcap", label: "Peak MC", title: "Highest candle high since the lock (GeckoTerminal 1-minute candles), not a sampled price", render: (r) => usd(r.peakMcap) },
   { key: "drawdown", label: "Drawdown", title: "Current MC below the peak MC", render: (r) => (r.drawdown == null ? "—" : r.drawdown < 0.05 ? "at peak" : <span className="neg">−{r.drawdown.toFixed(0)}%</span>) },
   { key: "smart", label: "Smart money", title: "GMGN smart-degen holders at lock (* = current value, not captured at lock)", render: (r) => (r.smart == null ? "—" : <b>{r.smart}{r.smSource === "now" ? "*" : ""}</b>) },
@@ -110,11 +111,10 @@ export function LocksLive({ rows }: { rows: LockTableRow[] }) {
   return (
     <>
       <p className="k-dim k-live-line" aria-live="polite">
-        Live · newest price {agoShort(newest, live.now)}{live.failed ? " · live refresh failed, showing last values" : ""}. Peak = highest 1-minute candle high since the lock. Buckets use {firsts.length} first locks; {relocks} re-lock{relocks === 1 ? "" : "s"} excluded.
+        Live · newest price {agoShort(newest, live.now)}{live.failed ? " · live refresh failed, showing last values" : ""}. Peak = highest 1-minute candle high since the lock. Buckets use {firsts.filter((r) => r.smSource === "lock").length} of {firsts.length} first locks with captured smart-money counts; {relocks} re-lock{relocks === 1 ? "" : "s"} excluded.
       </p>
       <section className="k-locks-summary">
-        <Buckets title="Smart money (first locks)" stats={bucketStats(firsts, SM_BUCKETS_ASKED)} />
-        <Buckets title="Smart money (wider, first locks)" stats={bucketStats(firsts, SM_BUCKETS_WIDE)} />
+        <Buckets title="Smart money at first lock" stats={bucketStats(firsts, SM_BUCKETS_WIDE)} />
       </section>
       <div className="k-frow k-multi-row" role="group" aria-label="Multi Intel filter">
         <button type="button" className={`k-chip k-multi ${multiMin != null ? "only" : ""}`} aria-pressed={multiMin != null} onClick={() => setMultiMin(multiMin != null ? null : 2)}
@@ -166,3 +166,4 @@ function LocksTable({ rows, now }: { rows: Row[]; now: number }) {
     </div>
   );
 }
+

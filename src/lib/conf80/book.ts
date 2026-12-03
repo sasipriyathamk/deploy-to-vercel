@@ -360,6 +360,7 @@ export type Conf80Summary = {
   relocks: number;
   inProfit: number;
   inProfitPct: number;
+  resolved: number;
   hits: Conf80Hit[];
   now: { max: number | null; min: number | null; median: number | null };
   peak: { max: number | null; min: number | null; median: number | null };
@@ -451,6 +452,7 @@ export async function conf80Summary(db: AppDb): Promise<Conf80Summary> {
     count,
     relocks: all.length - firsts.length,
     inProfit,
+    resolved,
     inProfitPct: resolved ? (inProfit / resolved) * 100 : 0,
     hits,
     now: {
@@ -484,3 +486,4 @@ function launchpadFromMint(mint: string): string | null {
   if (mint.endsWith("moon")) return "Moonshot";
   return null;
 }
+
