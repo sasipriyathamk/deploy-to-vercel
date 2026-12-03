@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 type Token = {
   mint: string; name: string | null; symbol: string | null; image_url: string | null;
@@ -16,6 +16,12 @@ type Snapshot = { id: string; checked_at: string; stage: string; market: { price
 type History = { snapshots: Snapshot[]; nextBefore: string | null };
 
 const levels = [2, 3, 5, 10, 50];
+const filterFields = [
+  ["gain", "Current gain (%)"], ["peak", "Peak gain (×)"],
+  ["drawdown", "Drawdown magnitude (%)"], ["marketCap", "Latest market cap (USD)"],
+  ["entry", "Entry market cap (USD)"], ["confidence", "Entry confidence"],
+];
+
 const columns = [
   ["token", "Token"], ["confidence", "Confidence"], ["entry", "Entry MC"], ["entryPrice", "Entry price"], ["price", "Latest price"],
   ["marketCap", "Latest MC"], ["gain", "Current gain"], ["peak", "Peak gain"],
@@ -89,10 +95,19 @@ function HistoryPanel({ token }: { token: Token }) {
   </div>;
 }
 
+const mobileQuery = "(max-width: 760px)";
+function subscribeToMobile(change: () => void) {
+  const query = window.matchMedia(mobileQuery);
+  query.addEventListener("change", change);
+  return () => query.removeEventListener("change", change);
+}
+
 export default function Chanakya() {
+  const isMobile = useSyncExternalStore(subscribeToMobile, () => window.matchMedia(mobileQuery).matches, () => false);
   const [data, setData] = useState<Dashboard | null>(null);
   const [error, setError] = useState(false);
   const [search, setSearch] = useState("");
+  const [ranges, setRanges] = useState<Record<string, string>>({});
   const [level, setLevel] = useState(0);
   const [sort, setSort] = useState("gain");
   const [dir, setDir] = useState("desc");
@@ -101,7 +116,7 @@ export default function Chanakya() {
 
   useEffect(() => {
     const controller = new AbortController();
-    const params = new URLSearchParams({ q: search, sort, dir, page: String(page), milestone: String(level) });
+    const params = new URLSearchParams({ q: search, sort, dir, page: String(page), milestone: String(level), ...ranges });
     async function refresh() {
       try {
         const value = await load<Dashboard>(params, controller.signal);
@@ -113,7 +128,7 @@ export default function Chanakya() {
     const initial = window.setTimeout(refresh, 220);
     const poll = window.setInterval(() => { if (document.visibilityState === "visible") void refresh(); }, 30_000);
     return () => { controller.abort(); window.clearTimeout(initial); window.clearInterval(poll); };
-  }, [search, level, sort, dir, page]);
+  }, [search, level, sort, dir, page, ranges]);
 
   function setOrder(key: string) {
     setDir(key === sort ? dir === "asc" ? "desc" : "asc" : key === "token" ? "asc" : "desc");
@@ -154,9 +169,48 @@ export default function Chanakya() {
               <option value={0}>All gains</option>{levels.map(item => <option key={item} value={item}>{item}× and above</option>)}
             </select></label>
           </div>
+          <details className="ck-filters">
+            <summary>Range filters{Object.values(ranges).filter(Boolean).length ? " · Active" : ""}</summary>
+            <div className="ck-filter-grid">{filterFields.map(([key, label]) => <fieldset key={key}>
+              <legend>{label}</legend>
+              {["Min", "Max"].map(bound => {
+                const id = key + bound;
+                return <label key={id}>{bound}<input type="number" step="any" value={ranges[id] ?? ""}
+                  onChange={event => { setRanges({ ...ranges, [id]: event.target.value }); setPage(1); }} /></label>;
+              })}
+            </fieldset>)}</div>
+            <button type="button" onClick={() => { setRanges({}); setLevel(0); setSearch(""); setPage(1); }}>Clear filters</button>
+          </details>
           {error && <p className="ck-empty" role="alert">Could not refresh Chanakya. Retrying automatically.</p>}
           {!data && !error && <p className="ck-empty" role="status">Loading qualifying tokens…</p>}
-          {data && <><div className="ck-table-scroll" role="region" aria-label="Sortable token performance" tabIndex={0}>
+          {data && <>
+          <div className="ck-mobile-table">
+            <div className="ck-mobile-sort">
+              <label>Sort by <select value={sort} onChange={event => setOrder(event.target.value)}>
+                {columns.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+              </select></label>
+              <button type="button" onClick={() => setOrder(sort)} aria-label={dir === "asc" ? "Sort descending" : "Sort ascending"}>{dir === "asc" ? "↑ Asc" : "↓ Desc"}</button>
+            </div>
+            <ul aria-label="Tracked tokens">{data.tokens.map(token => <li key={token.mint}>
+              <button type="button" className="ck-mobile-token" aria-expanded={selected?.mint === token.mint}
+                onClick={() => setSelected(selected?.mint === token.mint ? null : token)}>
+                <Avatar key={token.image_url} token={token} />
+                <span><strong>{tokenLabel(token)}</strong><small>{token.mint.slice(0, 5)}…{token.mint.slice(-4)}</small></span>
+                <span className="ck-confidence">{token.confidence}</span>
+              </button>
+              <dl className="ck-mobile-metrics">
+                <div><dt>Current gain</dt><dd className={token.gain == null ? "" : token.gain >= 1 ? "ck-up" : "ck-down"}>{pct(token.gain == null ? null : token.gain - 1)}</dd></div>
+                <div><dt>Peak</dt><dd className="ck-peak">{multiple(token.peak)}</dd></div>
+                <div><dt>Drawdown</dt><dd>{pct(token.drawdown)}</dd></div>
+                <div><dt>Entry MC</dt><dd>{money(token.entry_mcap)}</dd></div>
+                <div><dt>Latest MC</dt><dd>{money(token.last_mcap)}</dd></div>
+                <div><dt>Latest price</dt><dd>{money(token.last_price, price)}</dd></div>
+              </dl>
+              {isMobile && selected?.mint === token.mint && <HistoryPanel token={token} key={token.mint} />}
+            </li>)}</ul>
+            {!data.tokens.length && <p className="ck-empty">No matching tokens.</p>}
+          </div>
+          <div className="ck-table-scroll" role="region" aria-label="Sortable token performance" tabIndex={0}>
             <table><thead><tr>{columns.map(([key, label]) => <th key={key} scope="col" aria-sort={sort === key ? dir === "asc" ? "ascending" : "descending" : "none"}>
               <button type="button" onClick={() => setOrder(key)}>{label} <span aria-hidden="true">{sort === key ? dir === "asc" ? "↑" : "↓" : "↕"}</span></button>
             </th>)}</tr></thead><tbody>
@@ -175,7 +229,7 @@ export default function Chanakya() {
             <button type="button" disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</button>
             <button type="button" disabled={page * data.pageSize >= data.matching} onClick={() => setPage(page + 1)}>Next</button>
           </div></div></>}
-          {selected && <HistoryPanel token={selected} key={selected.mint} />}
+          {selected && (!isMobile || !data?.tokens.some(token => token.mint === selected.mint)) && <HistoryPanel token={selected} key={selected.mint} />}
         </div>
         <p className="ck-foot">Latest stored quotes refresh on this page every 30 seconds. Quote times are shown in IST. Milestones count sampled peaks, and each token can qualify for multiple levels.</p>
       </section>

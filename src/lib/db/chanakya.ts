@@ -59,6 +59,18 @@ export async function readChanakya(db: AppDb, params: URLSearchParams) {
   const filters: SQL[] = [];
   if (search) filters.push(sql`strpos(lower(concat_ws(' ', mint, name, symbol)), ${search}) > 0`);
   if (thresholds.includes(milestone)) filters.push(sql`peak >= ${milestone}`);
+  const rangeColumns = {
+    gain: sql`(gain - 1) * 100`, peak: sorts.peak, drawdown: sql`-drawdown * 100`,
+    marketCap: sorts.marketCap, entry: sorts.entry, confidence: sorts.confidence,
+  };
+  for (const [key, column] of Object.entries(rangeColumns)) {
+    for (const [bound, operator] of [["Min", sql`>=`], ["Max", sql`<=`]] as const) {
+      const input = params.get(key + bound)?.trim();
+      if (input && Number.isFinite(Number(input))) {
+        filters.push(sql`${column} ${operator} ${Number(input)}`);
+      }
+    }
+  }
   const where = filters.length ? sql`WHERE ${sql.join(filters, sql` AND `)}` : sql``;
   const order = sql`${sort} ${direction} NULLS LAST, mint ASC`;
 

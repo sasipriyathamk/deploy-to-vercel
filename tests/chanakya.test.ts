@@ -49,6 +49,10 @@ it("backfills across Keel sources and retains entry, milestones and drawdown aft
     expect(result.leaders[1].drawdown).toBeCloseTo(3 / 51 - 1);
     const filtered = await readChanakya(db, new URLSearchParams("milestone=50&q=BTH"));
     expect(filtered).toMatchObject({ matching: 1, tokens: [{ mint: "both" }] });
+    const ranged = await readChanakya(db, new URLSearchParams(
+      "gainMin=150&gainMax=250&peakMin=50&drawdownMin=90&marketCapMax=350&entryMax=150&confidenceMax=90",
+    ));
+    expect(ranged).toMatchObject({ matching: 1, tokens: [{ mint: "both" }] });
     const detail = await readChanakyaSnapshots(db, "both", null);
     expect(detail.snapshots).toHaveLength(4);
     expect(detail.snapshots[0]).toMatchObject({ market: { priceUsd: 3 } });

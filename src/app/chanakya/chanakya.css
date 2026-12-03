@@ -79,3 +79,28 @@
 }
 
 .k-main:has(> .ck) { max-width: none; padding: 0; }
+
+.ck-filters { padding: 12px 16px; border-top: 1px solid var(--ck-line); }
+.ck-filters summary { color: var(--ck-purple); font-weight: 650; cursor: pointer; }
+.ck-filter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 12px; margin: 12px 0; }
+.ck-filter-grid fieldset { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; min-width: 0; border: 1px solid var(--ck-line); border-radius: 10px; padding: 8px; }
+.ck-filter-grid legend, .ck-filter-grid label { color: var(--ck-muted); font-size: .75rem; }
+.ck-filter-grid input { display: block; width: 100%; font-size: 16px; }
+.ck-filters > button, .ck-mobile-sort button { padding: 8px 12px; border: 1px solid var(--ck-line); border-radius: 8px; }
+.ck-mobile-table { display: none; }
+
+@media (max-width: 760px) {
+  .ck-panel > .ck-table-scroll { display: none; }
+  .ck-mobile-table { display: block; }
+  .ck-mobile-sort { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 8px 12px; }
+  .ck-mobile-sort label { font-size: .8rem; }
+  .ck-tools input, .ck-tools select, .ck-mobile-sort select { font-size: 16px; }
+  .ck-mobile-table ul { display: grid; gap: 8px; list-style: none; margin: 0; padding: 0 10px 10px; }
+  .ck-mobile-table li { min-width: 0; padding: 10px; border: 1px solid var(--ck-line); border-radius: 12px; background: #191629; }
+  .ck-mobile-token { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; text-align: left; width: 100%; min-height: 44px; }
+  .ck-mobile-token strong { overflow-wrap: anywhere; }
+  .ck-mobile-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 8px 0 0; }
+  .ck-mobile-metrics > div { padding: 6px; border-radius: 6px; background: #0e0c19; }
+  .ck-mobile-metrics dt { color: var(--ck-muted); font-size: .67rem; }
+  .ck-mobile-metrics dd { margin: 0; font-weight: 700; font-size: .79rem; overflow-wrap: anywhere; }
+}
