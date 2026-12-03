@@ -1,3 +1,4 @@
+import { ConfidenceBadge } from "@/components/token-confidence";
 import { notFound } from "next/navigation";
 import { SOURCE_TEXT, isSourceLabel, sourceLabelsOf } from "@/lib/sources/labels";
 import { AppNav } from "@/components/app-nav";
@@ -200,7 +201,7 @@ export default async function TokenDetail({ params }: { params: Promise<Params> 
                 <div>
                   <b>{m.label}</b>
                   {m.note && m.kind !== "conf80_lock" && m.kind !== "first_seen" ? ` · ${m.note}` : ""}
-                  {m.confidence != null ? ` · conf ${m.confidence}` : ""}
+                  {m.confidence != null && <> · <ConfidenceBadge value={m.confidence} /></>}
                   {m.mcapUsd != null ? ` · ${compactUsd(m.mcapUsd)}` : ""}
                 </div>
               </li>

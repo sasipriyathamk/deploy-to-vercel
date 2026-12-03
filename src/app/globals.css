@@ -427,3 +427,26 @@ body { margin: 0; -webkit-font-smoothing: antialiased; }
   .k-token-workspace .k-nav { width: 100%; }
   .k-token-workspace .k-nav a { min-height: 44px; }
 }
+
+.k-confidence-badge, .k-token-comparison .k-confidence-badge, .k-token-result-metrics .k-confidence-badge {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  max-width: 100%;
+  margin: 2px 0 4px;
+  padding: 4px 8px;
+  border: 1px solid var(--confidence-border);
+  border-radius: 8px;
+  background: var(--confidence-bg);
+  color: var(--confidence-text);
+  font-size: .75rem;
+  font-weight: 650;
+  line-height: 1.25;
+  vertical-align: middle;
+}
+.k-confidence-badge b { font-size: 1rem; font-variant-numeric: tabular-nums; }
+.k-confidence-high { --confidence-bg: #d4f5e2; --confidence-text: #0d5435; --confidence-border: #79cfa1; }
+.k-confidence-strong { --confidence-bg: #dcecff; --confidence-text: #184777; --confidence-border: #93bff0; }
+.k-confidence-watch { --confidence-bg: #fff0c9; --confidence-text: #694506; --confidence-border: #dfbd68; }
+.k-confidence-low { --confidence-bg: #ffe0e4; --confidence-text: #842638; --confidence-border: #ed9ba8; }
+.k-confidence-missing { --confidence-bg: #f0f2ef; --confidence-text: #46534e; --confidence-border: #cad3cd; }

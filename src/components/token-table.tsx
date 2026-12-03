@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AppNav } from "@/components/app-nav";
-import { TokenConfidence } from "@/components/token-confidence";
+import { ConfidenceBadge, TokenConfidence } from "@/components/token-confidence";
 import { TokenReturn } from "@/components/token-return";
 import { useLive } from "@/components/use-live";
 import { compactUsd, shortAddress, signedPct } from "@/lib/format";
@@ -129,7 +129,7 @@ export function TokenTable() {
               <small>{shortAddress(row.mint)}</small>
             </div>
             {view === "high" ? <TokenConfidence row={row} /> : <div className="k-token-result-metrics">
-              <span>Confidence <b>{row.confidence ?? "—"}</b></span>
+              <div><small>Confidence</small><br /><ConfidenceBadge value={row.confidence} /></div>
               <span>Market cap <b>{compactUsd(row.mcapUsd)}</b></span>
             </div>}
             {row.lock && <div className="k-token-result-metrics">
