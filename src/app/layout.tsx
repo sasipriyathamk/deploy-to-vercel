@@ -3,7 +3,7 @@ import { HealthBanner } from "@/components/health-banner";
 import "./globals.css";
 
 export const viewport: Viewport = {
-  themeColor: "#f5f6f2",
+  themeColor: "#f5f8f8",
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
@@ -17,8 +17,8 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
-      <body>
+    <html lang="en" className="bg-paper">
+      <body className="font-sans">
         <HealthBanner />
         <main className="k-main">{children}</main>
       </body>

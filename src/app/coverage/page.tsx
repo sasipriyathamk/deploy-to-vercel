@@ -32,7 +32,7 @@ export default async function CoveragePage({ searchParams }: { searchParams: Pro
           <h1>Data coverage</h1>
           <p className="k-sub">Did every planned field land? Last {hours}h · <a className="k-link" href="/coverage?h=1">1h</a> · <a className="k-link" href="/coverage?h=24">24h</a> · <a className="k-link" href="/coverage?h=168">7d</a></p>
         </div>
-        <AppNav current="tokens" />
+        <AppNav current="coverage" />
       </header>
       {!report ? (
         <p className="k-dim">Capture tables are not ready yet.</p>

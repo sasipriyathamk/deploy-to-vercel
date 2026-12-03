@@ -1,14 +1,14 @@
-/* Keel Intel: its own dark theme, scoped to .ki-root. The shared layout chrome is neutralised only while this page is open. */
-html:has(.ki-root), body:has(.ki-root) { background: #07090d; color: #e8edf5; color-scheme: dark; }
+/* Intel uses the shared light palette and application shell. */
+html:has(.ki-root), body:has(.ki-root) { background: var(--paper); color: var(--ink); color-scheme: light; }
 body:has(.ki-root) .k-health { display: none; }
-body:has(.ki-root) .k-main { max-width: none; padding: 0; }
+body:has(.ki-root) .k-main { max-width: none; padding-top: 0; }
 html.ki-lock { overflow: hidden; }
 
 .ki-root {
-  --bg: #07090d; --s1: #0e1218; --s2: #151b24; --line: #1f2733; --tx: #e8edf5; --mut: #8793a6; --dim: #5d6879;
-  --up: #34d399; --dn: #f87171; --amb: #fbbf24; --ac: #8b7bff; --ac2: #5eead4;
-  min-height: 100dvh; background: radial-gradient(900px 420px at 50% -120px, #1a1640 0%, rgba(7,9,13,0) 70%), var(--bg);
-  color: var(--tx); font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased;
+  --bg: var(--paper); --s1: var(--card); --s2: var(--chip); --line: color-mix(in srgb, var(--ink) 13%, var(--card)); --tx: var(--ink); --mut: var(--muted); --dim: var(--muted);
+  --up: var(--gain); --dn: var(--loss); --amb: var(--accent); --ac: var(--accent); --ac2: var(--accent);
+  min-height: 100dvh; background: var(--paper);
+  color: var(--ink); font-family: inherit; -webkit-font-smoothing: antialiased;
   font-variant-numeric: tabular-nums; padding: max(16px, env(safe-area-inset-top)) 16px max(32px, env(safe-area-inset-bottom));
 }
 .ki-root * { box-sizing: border-box; }
@@ -31,7 +31,7 @@ html.ki-lock { overflow: hidden; }
 .ki-hero-main { grid-column: 1 / -1; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
 .ki-hero-main b { font-size: 2.6rem !important; line-height: 1; display: block; letter-spacing: -0.03em; }
 .ki-hero-main small { display: block; color: var(--mut); font-size: 0.76rem; margin-top: 6px; }
-.ki-bar { height: 5px; border-radius: 4px; background: #1b2330; margin-top: 10px; overflow: hidden; }
+.ki-bar { height: 5px; border-radius: 4px; background: var(--chip); margin-top: 10px; overflow: hidden; }
 .ki-bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--ac), var(--up)); border-radius: 4px; }
 .ki-table { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 0.8rem; }
 .ki-table th, .ki-table td { padding: 8px 4px; text-align: right; border-top: 1px solid var(--line); white-space: nowrap; }
@@ -221,3 +221,209 @@ html.ki-lock { overflow: hidden; }
 .sx-badges { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px; margin-left: 4px; vertical-align: middle; }
 .sx-x { width: 22px; height: 22px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; background: #171d28; border: 1px solid #242d3b; color: #e7e9ee; text-decoration: none; }
 .sx-x:hover { background: #202838; color: #fff; }
+
+/* Match Intel cards, tables, controls and sheets to the shared application surfaces. */
+.ki-root { padding: 20px clamp(14px, 3vw, 36px) max(32px, env(safe-area-inset-bottom)); }
+.ki-head { margin: 8px 0 20px; }
+.ki-head h1 { color: var(--ink); background: none; -webkit-text-fill-color: currentColor; font-size: clamp(1.35rem, 2vw, 1.8rem); letter-spacing: -0.035em; }
+.ki-nav { gap: 6px; }
+.ki-nav a { color: var(--muted); background: var(--card); border-color: var(--line); border-radius: 9px; min-height: 40px; }
+.ki-nav a:hover { color: var(--accent); border-color: var(--accent); }
+.ki-stats, .ki-card, .kc-row, .kt-scroll { background: var(--card); border-color: var(--line); border-radius: 14px; box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 4%, transparent); }
+.ki-stats { padding: 18px; }
+.ki-card { padding: 16px; }
+.ki-card:hover, .ki-card:focus-visible { border-color: color-mix(in srgb, var(--accent) 55%, var(--card)); }
+.ki-nums > div, .ki-grid > div, .ki-pend li, .ki-wl li { background: var(--paper); border-color: var(--line); }
+.ki-chip, .kc-tag, .ki-pend summary b { color: var(--muted); background: var(--chip); border-color: var(--line); }
+.ki-conf.c-hi, .ki-conf.c-good, .ki-conf.c-ok, .ki-conf.c-lo, .ki-conf.c-na { color: var(--accent); background: var(--chip); border-color: color-mix(in srgb, var(--accent) 30%, var(--card)); }
+.ki-root b.c-hi, .ki-root b.c-good, .ki-root b.c-ok { color: var(--accent); }
+.ki-root b.c-lo { color: var(--loss); }
+.ki-root b.c-na { color: var(--muted); }
+.ki-badge { background: var(--chip); border-color: var(--line); }
+.ki-badge b { color: var(--accent); }
+.ki-badge i, .ki-grow, .ki-chip-src.multi, .ki-chip-tier.t2, .ki-chip-tier.t3, .ki-chip-paid, .ki-chip-cto { color: var(--accent); }
+.ki-seg { background: var(--chip); border-color: var(--line); }
+.ki-seg button.on { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 10%, transparent); }
+.kt thead th, .kt thead th.kt-first, .kt .kt-first { background: var(--card); }
+.kt tbody tr:hover td, .kt tbody tr:focus-visible td, .kt tbody tr:hover .kt-first, .kt tbody tr:focus-visible .kt-first { background: color-mix(in srgb, var(--accent) 5%, var(--card)); }
+.ki-sheet { background: var(--card); border-color: var(--line); }
+.ki-x, .ki-ic, .sx-x { background: var(--chip); border-color: var(--line); color: var(--ink); }
+.ki-sh-links a, .ki-wl a, .kc-go { color: var(--accent); }
+.ki-tl { border-color: var(--line); }
+.ki-tl li::before, .ki-tl-entry::before { background: var(--accent) !important; box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 10%, transparent); }
+.ki-tl-entry b { color: var(--accent) !important; }
+.ki-skel { background: linear-gradient(100deg, var(--chip) 30%, var(--paper) 50%, var(--chip) 70%); }
+
+@media (max-width: 900px) {
+  .ki-root { padding: 12px 14px max(28px, env(safe-area-inset-bottom)); }
+  .ki-head { align-items: stretch; gap: 12px; margin: 4px 0 16px; }
+  .ki-head h1 { font-size: 1.4rem; }
+  .ki-nav { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
+  .ki-nav a { justify-content: center; min-height: 44px; padding: 8px 5px; text-align: center; }
+  .ki-stats { padding: 14px; }
+  .ki-card { padding: 14px; }
+  .kt-scroll { max-height: 68dvh; }
+}
+
+@media (max-width: 420px) {
+  .ki-root { padding-left: 12px; padding-right: 12px; }
+  .ki-nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ki-hero { gap: 12px 10px; }
+  .ki-hero-main b { font-size: 2.2rem !important; }
+  .ki-nums { gap: 6px; }
+  .ki-nums > div { padding: 8px; }
+  .ki-badges { gap: 5px; }
+  .ki-conf { min-width: 54px; }
+}
+
+.ki-root { color-scheme: light; }
+.ki-root .ki-wrap { max-width: 1400px; }
+.ki-root .ki-head h1 { background: none; color: var(--ink); -webkit-text-fill-color: var(--ink); }
+.ki-root .ki-stats, .ki-root .ki-card, .ki-root .kc-row, .ki-root .kt-scroll, .ki-root .ki-sheet { background: var(--card); border-color: var(--line); border-radius: 14px; box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 4%, transparent); }
+.ki-root .ki-stats { max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; }
+.ki-root .ki-card { padding: 16px; }
+.ki-root .ki-nums > div, .ki-root .ki-grid > div, .ki-root .ki-pend li, .ki-root .ki-wl li { background: var(--paper); border-color: var(--line); }
+.ki-root .ki-chip, .ki-root .kc-tag { color: var(--muted); background: var(--chip); border-color: var(--line); }
+.ki-root .ki-badge { background: var(--chip); border-color: var(--line); }
+.ki-root .ki-badge b, .ki-root .ki-badge i { color: var(--accent); }
+.ki-root .kt thead th, .ki-root .kt thead th.kt-first, .ki-root .kt .kt-first { background: var(--card); }
+.ki-root .kt tbody tr:hover td, .ki-root .kt tbody tr:focus-visible td, .ki-root .kt tbody tr:hover .kt-first, .ki-root .kt tbody tr:focus-visible .kt-first { background: color-mix(in srgb, var(--accent) 5%, var(--card)); }
+.ki-root .ki-sheet { color: var(--ink); }
+.ki-root .ki-table { min-width: 560px; }
+.ki-root .kt-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
+.ki-root button, .ki-root a { -webkit-tap-highlight-color: transparent; }
+
+@media (max-width: 900px) {
+  .ki-root .ki-card { padding: 14px; }
+  .ki-root .ki-table th, .ki-root .ki-table td { padding: 9px 8px; }
+  .ki-root .k-nav { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (max-width: 420px) {
+  .ki-root .ki-table { min-width: 520px; }
+}
+
+/* Keel Intel shares the Tokens design system and scales from compact cards to a wide review table. */
+body:has(.ki-root) .k-health { display: flex; }
+body:has(.ki-root) .k-main { padding-top: 18px; }
+.ki-root {
+  padding: 0 0 max(36px, env(safe-area-inset-bottom));
+  color: var(--ink);
+  background: transparent;
+}
+.ki-root .ki-wrap { max-width: 1440px; }
+.ki-root .ki-head { align-items: center; margin: 8px 0 22px; }
+.ki-root .ki-head h1 { color: var(--ink); font-size: clamp(1.45rem, 2vw, 1.9rem); letter-spacing: -0.04em; }
+.ki-root .ki-head p { max-width: 66ch; font-size: 0.88rem; line-height: 1.5; }
+.ki-root .ki-stats, .ki-root .ki-card, .ki-root .kc-row, .ki-root .kt-scroll, .ki-root .ki-sheet {
+  color: var(--ink);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 4%, transparent);
+}
+.ki-root .ki-stats { padding: 18px; margin-bottom: 16px; overflow: visible; }
+.ki-root .ki-hero { grid-template-columns: minmax(220px, 1.6fr) repeat(4, minmax(110px, 1fr)); gap: 14px; }
+.ki-root .ki-hero > div { min-width: 0; }
+.ki-root .ki-hero > div b { color: var(--ink); font-size: 1.28rem; font-variant-numeric: tabular-nums; }
+.ki-root .ki-hero-main { border-color: var(--line); }
+.ki-root .ki-hero-main b { font-size: clamp(2rem, 3vw, 2.6rem) !important; color: var(--accent); }
+.ki-root .ki-hero-main b.dn { color: var(--loss); }
+.ki-root .ki-hero-main small { color: var(--muted); line-height: 1.45; }
+.ki-root .ki-bar { background: var(--chip); }
+.ki-root .ki-bar i { background: var(--accent); }
+.ki-root .ki-table { width: 100%; min-width: 0; margin-top: 16px; }
+.ki-root .ki-table th, .ki-root .ki-table td { border-color: var(--line); padding: 9px 10px; }
+.ki-root .ki-table thead th { color: var(--muted); }
+.ki-root .ki-table tbody th { color: var(--ink); font-weight: 550; }
+.ki-root .ki-table td { color: var(--ink); }
+.ki-root .ki-table td.up { color: var(--accent); }
+.ki-root .ki-table td.dn { color: var(--loss); }
+.ki-root .ki-root label, .ki-root label { color: var(--muted); letter-spacing: 0.06em; }
+.ki-root .ki-controls { align-items: center; justify-content: flex-start; gap: 10px; }
+.ki-root .ki-seg { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 3px; }
+.ki-root .ki-seg button { min-height: 42px; border-radius: 8px; color: var(--muted); }
+.ki-root .ki-seg button.on { color: var(--accent); background: var(--chip); box-shadow: none; }
+.ki-root .ki-live { margin: 12px 2px 14px; color: var(--muted); }
+.ki-root .ki-live i { background: var(--accent); box-shadow: none; }
+.ki-root .ki-live i.bad { background: var(--loss); }
+.ki-root .ki-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.ki-root .ki-card { padding: 16px; cursor: pointer; transition: border-color 140ms ease, box-shadow 140ms ease; }
+.ki-root .ki-card:hover, .ki-root .ki-card:focus-visible { border-color: color-mix(in srgb, var(--accent) 38%, var(--card)); box-shadow: 0 4px 14px color-mix(in srgb, var(--ink) 7%, transparent); }
+.ki-root .ki-nums { gap: 8px; }
+.ki-root .ki-nums > div, .ki-root .ki-grid > div, .ki-root .ki-pend li, .ki-root .ki-wl li { background: var(--paper); border-color: var(--line); border-radius: 10px; }
+.ki-root .ki-nums b { color: var(--ink); font-variant-numeric: tabular-nums; }
+.ki-root .ki-nums small { color: var(--muted); }
+.ki-root .ki-nums small.up, .ki-root .up { color: var(--accent); }
+.ki-root .ki-nums small.dn, .ki-root .dn { color: var(--loss); }
+.ki-root .ki-chip, .ki-root .kc-tag, .ki-root .ki-pend summary b { color: var(--muted); background: var(--chip); border-color: var(--line); }
+.ki-root .ki-chip-tier.t2, .ki-root .ki-chip-tier.t3, .ki-root .ki-chip-src.multi, .ki-root .ki-chip-paid, .ki-root .ki-chip-cto, .ki-root .ki-chip-ext { color: var(--accent); background: var(--chip); border-color: color-mix(in srgb, var(--accent) 18%, var(--card)); }
+.ki-root .ki-chip-lock, .ki-root .ki-chip-log { color: var(--accent); background: var(--chip); border-color: var(--line); }
+.ki-root .ki-chip-dead { color: var(--loss); background: color-mix(in srgb, var(--loss) 8%, var(--card)); border-color: color-mix(in srgb, var(--loss) 18%, var(--card)); }
+.ki-root .ki-conf { color: var(--accent); background: var(--chip); border-color: color-mix(in srgb, var(--accent) 24%, var(--card)); border-radius: 10px; }
+.ki-root .ki-conf.c-lo { color: var(--loss); background: color-mix(in srgb, var(--loss) 8%, var(--card)); border-color: color-mix(in srgb, var(--loss) 18%, var(--card)); }
+.ki-root .ki-badge { background: var(--chip); border-color: var(--line); border-radius: 10px; }
+.ki-root .ki-badge b, .ki-root .ki-badge i, .ki-root .ki-grow { color: var(--accent); }
+.ki-root .ki-ic, .ki-root .ki-x, .ki-root .sx-x { color: var(--ink); background: var(--card); border-color: var(--line); border-radius: 9px; }
+.ki-root .ki-ic:hover { color: var(--accent); background: var(--chip); }
+.ki-root .kt-scroll { overflow: auto; max-height: 72dvh; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.ki-root .kt { font-size: 0.8rem; }
+.ki-root .kt th, .ki-root .kt td { padding: 10px 11px; border-color: var(--line); }
+.ki-root .kt thead th, .ki-root .kt thead th.kt-first, .ki-root .kt .kt-first { background: var(--card); }
+.ki-root .kt thead th button { color: var(--muted); }
+.ki-root .kt thead th button i.on { color: var(--accent); }
+.ki-root .kt tbody tr:hover td, .ki-root .kt tbody tr:focus-visible td, .ki-root .kt tbody tr:hover .kt-first, .ki-root .kt tbody tr:focus-visible .kt-first { background: color-mix(in srgb, var(--accent) 4%, var(--card)); }
+.ki-root .kt .kt-first { box-shadow: 1px 0 0 var(--line); }
+.ki-root .ki-sheet { color: var(--ink); border-bottom: 1px solid var(--line); }
+.ki-root .ki-sheet section { border-top: 1px solid var(--line); padding-top: 16px; }
+.ki-root .ki-sheet h3, .ki-root .ki-hint, .ki-root .ki-note { color: var(--muted); }
+.ki-root .ki-note { background: var(--chip); border-color: var(--line); }
+.ki-root .ki-note-ok { color: var(--accent); }
+.ki-root .ki-tl { border-color: var(--line); }
+.ki-root .ki-tl li::before, .ki-root .ki-tl-entry::before { background: var(--accent) !important; box-shadow: 0 0 0 4px var(--chip); }
+.ki-root .ki-tl b, .ki-root .ki-tl em { color: var(--ink); }
+.ki-root .ki-tl-entry b { color: var(--accent) !important; }
+.ki-root .ki-wl a, .ki-root .kc-go { color: var(--accent); }
+.ki-root .ki-pend { border-color: var(--line); }
+.ki-root .ki-pend-h, .ki-root .ki-pend-h b { color: var(--ink); }
+.ki-root .ki-pend-h b { background: var(--chip); }
+.ki-root .ki-p-why { color: var(--accent); }
+.ki-root .ki-empty { color: var(--muted); background: var(--card); border-color: var(--line); }
+.ki-root button:focus-visible, .ki-root a:focus-visible, .ki-root [role="button"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+@media (min-width: 1200px) {
+  .ki-root .ki-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 900px) {
+  body:has(.ki-root) .k-main { padding-top: 14px; }
+  .ki-root { padding: 0 0 max(28px, env(safe-area-inset-bottom)); }
+  .ki-root .ki-head { align-items: stretch; gap: 12px; margin: 4px 0 18px; }
+  .ki-root .ki-head h1 { font-size: 1.4rem; }
+  .ki-root .ki-nav { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
+  .ki-root .ki-nav-actions { grid-column: 1 / -1; justify-content: flex-end; }
+  .ki-root .ki-stats { padding: 14px; }
+  .ki-root .ki-hero { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 12px; }
+  .ki-root .ki-hero-main { grid-column: 1 / -1; padding-bottom: 14px; border-bottom: 1px solid var(--line); border-right: 0; }
+  .ki-root .ki-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .ki-root .kt-scroll { max-height: 68dvh; }
+}
+@media (max-width: 600px) {
+  .ki-root .ki-list { grid-template-columns: minmax(0, 1fr); }
+  .ki-root .ki-stats { overflow-x: auto; overscroll-behavior-x: contain; }
+  .ki-root .ki-table { min-width: 520px; }
+  .ki-root .ki-controls { align-items: stretch; }
+  .ki-root .ki-seg { max-width: 100%; }
+  .ki-root .ki-seg button { padding-inline: 10px; }
+  .ki-root .ki-card { padding: 14px; }
+  .ki-root .ki-nums > div { padding: 9px; }
+  .ki-root .ki-nums b { font-size: 0.96rem; }
+  .ki-root .ki-foot { align-items: flex-start; }
+}
+.ki-root .ki-breakdown { margin-top: 14px; border-top: 1px solid var(--line); }
+.ki-root .ki-breakdown > summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; cursor: pointer; color: var(--ink); font-size: 0.82rem; font-weight: 650; list-style: none; }
+.ki-root .ki-breakdown > summary::-webkit-details-marker { display: none; }
+.ki-root .ki-breakdown > summary::after { content: "+"; color: var(--accent); font-size: 1.1rem; }
+.ki-root .ki-breakdown[open] > summary::after { content: "−"; }
+.ki-root .ki-breakdown > summary span { margin-left: auto; color: var(--muted); font-size: 0.74rem; font-weight: 500; }
+.ki-root .ki-breakdown-scroll { overflow-x: auto; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; }
+.ki-root .ki-breakdown .ki-table { margin-top: 0; }

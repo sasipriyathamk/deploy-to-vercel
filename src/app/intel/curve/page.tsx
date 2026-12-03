@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { AppNav } from "@/components/app-nav";
 import { getDb } from "@/lib/db/index";
 import { loadCurveWatch, MAIN_WALLET, type CurveRow } from "@/lib/curve/watch";
 import { gmgnUrl, istStamp, mc } from "@/lib/intel/format";
@@ -7,7 +7,7 @@ import "../intel.css";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 export const metadata = { title: "Curve Watch · Keel Intel" };
-export const viewport = { themeColor: "#07090d", width: "device-width", initialScale: 1, viewportFit: "cover" } as const;
+export const viewport = { themeColor: "#f3f6f7", width: "device-width", initialScale: 1, viewportFit: "cover" } as const;
 
 const tone = (v: number | null) => (v == null ? "c-na" : v >= 85 ? "c-hi" : v >= 77 ? "c-good" : v >= 70 ? "c-ok" : "c-lo");
 
@@ -47,7 +47,7 @@ export default async function CurveWatchPage() {
             <h1>Curve Watch</h1>
             <p>Tokens still on their launch curve. No alerts, view only.</p>
           </div>
-          <nav className="ki-nav" aria-label="Main"><Link href="/intel">Keel Intel</Link><Link href="/">Tokens</Link><a href="/locks">Locks</a></nav>
+          <AppNav current="curve" />
         </header>
         <section className="kc-sec">
           <h2>Meteora 77+ <b>{a.length}</b></h2>
