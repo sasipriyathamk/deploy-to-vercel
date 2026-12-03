@@ -1,4 +1,4 @@
--- Display-only Dex paid / CTO / social links per token. Not read by conf, lock, Intel gates or Keelo.
+-- Display-only Dex paid / CTO / social links per token. Not read by conf, lock, Intel gates.
 CREATE TABLE IF NOT EXISTS token_socials (
   mint text PRIMARY KEY REFERENCES tokens(mint),
   dex_paid boolean NOT NULL DEFAULT false,
@@ -17,3 +17,4 @@ CREATE TABLE IF NOT EXISTS token_socials (
 );
 CREATE INDEX IF NOT EXISTS token_socials_fetched_idx ON token_socials (fetched_at);
 CREATE INDEX IF NOT EXISTS token_socials_paid_idx ON token_socials (dex_paid, cto) WHERE dex_paid OR cto;
+

@@ -40,7 +40,7 @@ export function TrackedWallets() {
   const [wallets, setWallets] = useState<TrackedWallet[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
   const [address, setAddress] = useState("");
   const [label, setLabel] = useState("");
@@ -171,7 +171,7 @@ export function TrackedWallets() {
           <h2 id="tracked-wallets-heading">Tracked wallets</h2>
           <p className="k-dim">Keel polls these wallets for new buys only. Paste many lines as address, name. A single address uses the name field. Each add parks at the current chain tip — no historical backfill.</p>
         </div>
-        <span className="k-dim">{loading && wallets.length === 0 ? "Loading…" : `${wallets.filter((w) => w.enabled).length}/${wallets.length} on`}</span>
+        <span className="k-dim">{loading && wallets.length === 0 ? "Loading…" : error && wallets.length === 0 ? "Unavailable" : `${wallets.filter((w) => w.enabled).length}/${wallets.length} on`}</span>
       </div>
 
       {error && <div className="k-note" role="alert">{error}</div>}
@@ -316,8 +316,9 @@ export function TrackedWallets() {
             </div>
           </li>
         ))}
-        {!loading && wallets.length === 0 && <li className="k-empty">No tracked wallets yet. Add one to start polling new buys.</li>}
+        {!loading && !error && wallets.length === 0 && <li className="k-empty">No tracked wallets yet. Add one to start polling new buys.</li>}
       </ul>
     </section>
   );
 }
+

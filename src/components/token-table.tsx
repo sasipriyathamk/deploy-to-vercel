@@ -1,4 +1,5 @@
 "use client";
+import { TokenReturn } from "@/components/token-return";
 import { overlayRows, agoShort } from "@/lib/live/overlay";
 import { useLive } from "@/components/use-live";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
@@ -202,8 +203,8 @@ const COLS: { key: SortKey | null; label: string; title?: string }[] = [
   { key: "price", label: "Price" },
   { key: "liq", label: "Liq" },
   { key: "holders", label: "Holders" },
-  { key: "gain", label: "Gain" },
-  { key: "peak", label: "Peak" },
+  { key: "gain", label: "Gain since entry" },
+  { key: "peak", label: "Peak since entry" },
   { key: "drawdown", label: "DD" },
   { key: "lockGain", label: "Conf80 lock", title: "Locked first time conf > 80: gain / peak since lock" },
   { key: null, label: "Labels" },
@@ -601,8 +602,8 @@ function Content({ d }: { d: TableData }) {
                     <td>{compactUsd(r.priceUsd)}</td>
                     <td>{compactUsd(r.liqUsd)}</td>
                     <td>{fmtNum(r.holders)}</td>
-                    <td className={tone(r.gainPct)}>{signedPct(r.gainPct)}</td>
-                    <td className={tone(r.peakGainPct)}>{signedPct(r.peakGainPct)}</td>
+                    <td><TokenReturn value={r.gainPct} baseline="tracked entry" className={tone(r.gainPct)} /></td>
+                    <td><TokenReturn value={r.peakGainPct} baseline="tracked entry" peak className={tone(r.peakGainPct)} /></td>
                     <td className={r.drawdownPct != null && r.drawdownPct >= 50 ? "neg" : ""}>{fmtDd(r.drawdownPct)}</td>
                     <td>{r.lock ? <LockCell r={r} /> : <span className="k-dim">—</span>}</td>
                     <td className="k-wrap"><Tags r={r} /></td>
@@ -778,7 +779,7 @@ function LockOverviewPanel({ ov, lockMc, counts, aPlusOnly, aPlusCount, tracked,
         </button>
       </div>
       <dl className="k-ov-grid">
-        <div><dt title="Share of first locks whose current market cap is still above the lock entry. A dead token always counts as a loss. Peak multiples are under Hit 2x.">Winrate <span className="k-dim">now &gt; entry</span></dt><dd>{pctOrDash(ov.inProfit, ov.inProfitPct, empty)}</dd></div>
+        <div><dt>2× win rate (resolved locks)</dt><dd>{ov.resolved ? `${ov.inProfit}/${ov.resolved} · ${ov.inProfitPct.toFixed(1)}%` : "—"}</dd></div>
         <div><dt>Hit 2x</dt><dd>{pctOrDash(ov.hit2x, ov.hit2xPct, empty)}</dd></div>
         <div><dt>Median peak</dt><dd>{empty ? "—" : signedPct(ov.medianPeakPct)}</dd></div>
         <div><dt>Median time to peak</dt><dd>{empty ? "—" : fmtMinutes(ov.medianTimeToPeakMinutes)}</dd></div>
@@ -814,7 +815,7 @@ function LockCell({ r }: { r: TokenRow }) {
   const l = r.lock!;
   return (
     <div>
-      <span className={tone(l.gainPct)}>{signedPct(l.gainPct)}</span> / <span className={tone(l.peakGainPct)}>{signedPct(l.peakGainPct)}</span>
+      <TokenReturn value={l.gainPct} baseline="Conf80 lock" className={tone(l.gainPct)} /> / <TokenReturn value={l.peakGainPct} baseline="Conf80 lock" peak className={tone(l.peakGainPct)} />
       <div className="k-dim">{compactUsd(l.entryMcapUsd)} · conf {l.entryConfidence}→{r.confidence ?? "—"}</div>
       <div className="k-dim">{fmtTime(l.lockedAt)}</div>
     </div>
@@ -940,3 +941,4 @@ function WalletRow({ address, name, winRate }: { address: string; name: string |
     </li>
   );
 }
+

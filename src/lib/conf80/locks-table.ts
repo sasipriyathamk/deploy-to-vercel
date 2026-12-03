@@ -155,4 +155,5 @@ export async function loadLockTable(db: AppDb): Promise<LockTableRow[]> {
   });
 }
 
-export { SM_BUCKETS_ASKED, SM_BUCKETS_WIDE, bucketStats, type BucketStat } from "@/lib/conf80/locks-stats";
+export { SM_BUCKETS_WIDE, bucketStats, type BucketStat } from "@/lib/conf80/locks-stats";
+

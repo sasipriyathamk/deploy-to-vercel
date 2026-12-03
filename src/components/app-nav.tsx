@@ -9,8 +9,8 @@ export function AppNav({ current, children }: { current: "tokens" | "wallets" | 
       <a className={`k-btn${current === "intel" ? " k-nav-on" : ""}`} href="/intel">Keel Intel</a>
       <a className={`k-btn${current === "wallets" ? " k-nav-on" : ""}`} href="/wallets">Wallets</a>
       <a className="k-btn" href="/wallets/review">Wallet review</a>
-      <a className="k-btn" href="/keelo">Keelo</a>
       {children}
     </nav>
   );
 }
+

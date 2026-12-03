@@ -1,3 +1,15 @@
+.wr-table-sec { margin: 0 0 18px; }
+.wr-table-sec h2 { font-size: 0.78rem; letter-spacing: 0.09em; text-transform: uppercase; color: var(--mut); margin: 0 0 10px; font-weight: 700; }
+.wr-table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--line); border-radius: 16px; background: var(--s1); }
+.wr-table-t { width: 100%; border-collapse: collapse; font-size: 0.78rem; }
+.wr-table-t th, .wr-table-t td { padding: 9px 10px; text-align: right; white-space: nowrap; border-top: 1px solid var(--line); }
+.wr-table-t thead th { border-top: 0; color: var(--mut); font-size: 0.64rem; letter-spacing: 0.08em; text-transform: uppercase; font-weight: 600; }
+.wr-table-t td:first-child, .wr-table-t th:first-child { text-align: left; }
+.wr-table-t td.wrap { white-space: normal; min-width: 220px; text-align: left; color: var(--mut); }
+.wr-table-t a { text-decoration: none; font-weight: 700; }
+.wr-table-empty { color: var(--dim); font-size: 0.82rem; padding: 14px; }
+.wr-table-tag { display: inline-block; font-size: 0.64rem; font-weight: 700; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--mut); margin-left: 6px; }
+
 .wr-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
 .wr-addr { font-size: 0.72rem; color: var(--mut); word-break: break-all; text-decoration: none; }
 .wr-actions { display: flex; gap: 8px; align-items: center; }
@@ -25,7 +37,7 @@
 .kn-list { display: grid; gap: 8px; }
 .kn-note { background: var(--s1); border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; }
 .kn-meta { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 0.74rem; }
-.kn-meta .ko-tag { margin-left: 0; }
+.kn-meta .wr-table-tag { margin-left: 0; }
 .kn-body { margin: 6px 0 0; white-space: pre-wrap; font-size: 0.86rem; line-height: 1.45; }
 .kn-badge { font-size: 0.64rem; font-weight: 800; padding: 2px 8px; border-radius: 999px; }
 .kn-badge.v { color: #34d399; background: rgba(52,211,153,0.14); border: 1px solid rgba(52,211,153,0.45); }
@@ -44,3 +56,4 @@
 .kn-pill { font-size: 0.62rem; font-weight: 700; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--line); color: var(--mut); margin-left: 6px; white-space: nowrap; }
 .kn-pill.v { color: #34d399; border-color: rgba(52,211,153,0.45); }
 .wr-sort { text-decoration: none; color: var(--mut); } .wr-sort.on { color: var(--tx); }
+

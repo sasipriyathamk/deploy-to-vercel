@@ -76,6 +76,7 @@ export type IntelStatBlock = {
   avgPeak: number | null;
   medPeak: number | null;
   hit2x: number;
+  measured: number;
   /** share of tokens with a measurable after-entry peak that reached 2x the entry MC */ rate2x: number | null;
   /** entries whose entry numbers are reconstructed from the nearest stored sample */ approx: number;
   /** entries whose current MC was last observed more than STALE_MS ago (and are not dead) */ stale: number;
@@ -135,6 +136,7 @@ export function statBlock(all: IntelCard[], nowMs: number = Date.now()): IntelSt
     avgPeak: mean(peaks),
     medPeak: median(peaks),
     hit2x,
+    measured,
     rate2x: measured ? (hit2x / measured) * 100 : null,
     approx,
     stale,
@@ -164,3 +166,4 @@ export const DEAD_LIQ_USD = 500;
 export function isDead(cur: number | null, liq: number | null): boolean {
   return cur == null || !(cur > 0) || (liq != null && liq < DEAD_LIQ_USD);
 }
+

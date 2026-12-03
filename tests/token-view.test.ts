@@ -89,6 +89,13 @@ describe("lookup gates", () => {
 
 describe("conf80 lock overview and alert status", () => {
   const lock = { lockedAt: "2026-11-26T00:00:00Z", entryConfidence: 81, minConfidence: 70, entryPriceUsd: 1, entryMcapUsd: 20_000, gainPct: 10, peakGainPct: 120, entrySafety: null, entryMomentum: null, entryFlow: null };
+  it("does not count a pre-lock peak as a Conf80 win", () => {
+    const overview = lockOverviewOf([
+      row({ lock: { ...lock, peakGainPct: null }, peakGainPct: 300, mcapUsd: 25_000 }),
+    ]);
+    expect(overview).toMatchObject({ total: 1, resolved: 0, inProfit: 0, hit2x: 0 });
+  });
+
   it("counts stages, profit, 2x and archetypes for locked tokens only", () => {
     const rows = [
       row({ mint: "a", lock, gainPct: 10, peakGainPct: 120, lifecycle: { archetype: "fresh", archetypeLabel: "Fresh", lifecycleStage: "active", stageLabel: "Active", timeToPeakMinutes: 60, waveCount: 1 } as TokenRow["lifecycle"] }),
@@ -253,3 +260,4 @@ describe("first-lock overview (re-locks excluded, A+ at lock)", () => {
     expect(filterRows(rows, { ...DEFAULT_FILTERS, aPlusOnly: true }).map((r) => r.mint)).toEqual(["at-lock-red"]);
   });
 });
+

@@ -59,18 +59,6 @@ export async function generateMetadata({ params }: { params: Promise<Params> | P
   return { title: `Keel · ${shortAddress(mint)}` };
 }
 
-function x(n: number | null | undefined, digits = 2): string {
-  if (n == null || !Number.isFinite(n)) return "—";
-  return n >= 10 ? `${n.toFixed(1)}x` : `${n.toFixed(digits)}x`;
-}
-
-function minutes(n: number | null | undefined): string {
-  if (n == null || !Number.isFinite(n)) return "—";
-  if (n < 60) return `${Math.round(n)}m`;
-  if (n < 1440) return `${(n / 60).toFixed(n >= 600 ? 0 : 1)}h`;
-  return `${(n / 1440).toFixed(1)}d`;
-}
-
 export default async function TokenDetail({ params }: { params: Promise<Params> | Params }) {
   const { mint } = await Promise.resolve(params);
   if (!mint || mint.length < 32) notFound();
@@ -83,13 +71,11 @@ export default async function TokenDetail({ params }: { params: Promise<Params> 
   }
   const r = found.row;
   const lockMc = r.lock?.entryMcapUsd ?? null;
-  const peak = Math.max(life?.peakMc ?? 0, r.peakMcapUsd ?? 0) || null;
-  const peakX = lockMc && peak && lockMc > 0 ? peak / lockMc : null;
   const kind = (k: string) => k === "first_seen" ? "First seen" : k === "conf80_lock" ? "Conf80 lock" : k === "new_peak" ? "New peak" : k === "dip" ? "Dip" : k === "recovery" ? "Recovery" : k === "dead" ? "Ended / dead" : k;
   const capture = await loadCaptureView(db, mint);
   const liveInitial = (await readLive(db, "token", mint))[0] ?? null;
   const breakdown = parseBreakdown(found.raw);
-  const liveScore = typeof found.raw.score === "number" ? found.raw.score : breakdown?.total;
+  const marketScore = typeof found.raw.score === "number" ? found.raw.score : breakdown?.total;
 
   return (
     <div className="k-page">
@@ -97,7 +83,7 @@ export default async function TokenDetail({ params }: { params: Promise<Params> 
         <div>
           <div className="k-brand"><a href="/">Keel</a></div>
           <h1>{r.symbol ?? shortAddress(r.mint)}</h1>
-          <p className="k-sub">{r.name ?? shortAddress(r.mint)} · {r.createdAt ? fmtAge(r.createdAt) : "age unknown"} · conf {r.confidence ?? "—"}</p>
+          <p className="k-sub">{r.name ?? shortAddress(r.mint)} · {r.createdAt ? fmtAge(r.createdAt) : "age unknown"} · Current confidence {r.confidence ?? "—"}</p>
           {capture.lock ? <p className="k-sub k-decision-line">Locked: {capture.lock.summary}</p> : null}
           {!r.lock && r.ready ? (
             <p className="k-sub k-decision-line">
@@ -137,19 +123,15 @@ export default async function TokenDetail({ params }: { params: Promise<Params> 
         <h2>Lifecycle &amp; Memory</h2>
         <dl className="k-grid">
           <div><dt>Entry MC (lock)</dt><dd>{compactUsd(lockMc)}</dd></div>
-          <div><dt>Peak MC</dt><dd>{compactUsd(peak)}{peakX ? ` · ${x(peakX)}` : ""}</dd></div>
-          <div><dt>Time to peak</dt><dd>{minutes(life?.timeToPeakMinutes)}</dd></div>
-          <div><dt>Now / drawdown</dt><dd>{compactUsd(r.mcapUsd)}{life?.drawdownFromPeakPct != null ? ` · −${life.drawdownFromPeakPct.toFixed(0)}%` : ""}</dd></div>
           <div><dt>Ended</dt><dd>{life?.endedAt ? fmtTime(life.endedAt) : "—"}</dd></div>
           <div><dt>Waves / recoveries</dt><dd>{life ? `${life.waveCount} · ${life.dipRecoveries}` : "—"}</dd></div>
           <div><dt>Worst dip survived</dt><dd>{life?.maxDrawdownSurvivedPct != null ? `−${life.maxDrawdownSurvivedPct.toFixed(0)}%` : "—"}</dd></div>
-          <div><dt>Peak time</dt><dd>{life?.peakAt ? fmtTime(life.peakAt) : "—"}</dd></div>
         </dl>
 
         {breakdown ? (
           <>
             <h3>Score breakdown</h3>
-            <p className="k-score-sum">{CAP_TIER_LABEL[breakdown.capTier]} · live score {liveScore ?? "—"} <span className="k-dim">(lock entry stays frozen)</span></p>
+            <p className="k-score-sum">{CAP_TIER_LABEL[breakdown.capTier]} · Market score {marketScore ?? "—"}</p>
             <dl className="k-grid k-score-grid">
               <div><dt>Base</dt><dd>{signedPts(breakdown.base)}</dd></div>
               {SCORE_FACTORS.map((f) => (
@@ -228,3 +210,4 @@ export default async function TokenDetail({ params }: { params: Promise<Params> 
     </div>
   );
 }
+
