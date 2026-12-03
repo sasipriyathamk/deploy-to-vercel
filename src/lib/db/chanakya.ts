@@ -1,6 +1,14 @@
 import { sql, type SQL } from "drizzle-orm";
 import type { AppDb } from "@/lib/db";
 import { asRows } from "@/lib/db/rows";
+export type ChanakyaToken = {
+  mint: string; name: string | null; symbol: string | null; image_url: string | null;
+  source: string; confidence: number; qualified_at: string; quote_at: string | null;
+  entry_price: number | null; entry_mcap: number | null; last_price: number | null;
+  last_mcap: number | null; gain: number | null; peak: number | null;
+  drawdown: number | null; basis: string | null; observed_at: string | null;
+};
+
 const sorts = {
   token: sql`lower(coalesce(symbol, name, mint))`,
   confidence: sql`confidence`, entry: sql`entry_mcap`, entryPrice: sql`entry_price`, price: sql`last_price`,
@@ -47,7 +55,7 @@ function marketSamples(filter = sql``) {
   `;
 }
 
-export async function readChanakya(db: AppDb, params: URLSearchParams) {
+export async function readChanakya(db: AppDb, params: URLSearchParams, mint?: string) {
   const sortKey = params.get("sort") ?? "gain";
   const sort = Object.hasOwn(sorts, sortKey) ? sorts[sortKey as keyof typeof sorts] : sorts.gain;
   const direction = params.get("dir") === "asc" ? sql`ASC` : sql`DESC`;
@@ -74,7 +82,7 @@ export async function readChanakya(db: AppDb, params: URLSearchParams) {
   const where = filters.length ? sql`WHERE ${sql.join(filters, sql` AND `)}` : sql``;
   const order = sql`${sort} ${direction} NULLS LAST, mint ASC`;
 
-  const samples = marketSamples();
+  const samples = marketSamples(mint ? sql`WHERE mint = ${mint}` : undefined);
   const result = await db.execute(sql`
     WITH samples AS (${samples}), deduped AS (
       SELECT DISTINCT ON (mint, checked_at) * FROM samples
@@ -104,6 +112,7 @@ export async function readChanakya(db: AppDb, params: URLSearchParams) {
         CASE WHEN e.price_usd IS NOT NULL THEN 'price' WHEN e.mcap_usd IS NOT NULL THEN 'market cap' END AS basis
       FROM chanakya_entries e LEFT JOIN tokens t USING (mint)
       LEFT JOIN latest l USING (mint) LEFT JOIN performance p USING (mint)
+      ${mint ? sql`WHERE e.mint = ${mint}` : sql``}
     ), filtered AS (
       SELECT * FROM rows ${where}
     ), paged AS (
@@ -123,8 +132,8 @@ export async function readChanakya(db: AppDb, params: URLSearchParams) {
     total: number;
     matching: number;
     milestones: number[];
-    tokens: Record<string, unknown>[];
-    leaders: Array<Record<string, unknown> & { drawdown: number | null }>;
+    tokens: ChanakyaToken[];
+    leaders: ChanakyaToken[];
   }>(result);
   return { ...summary, page, pageSize: 25 };
 }

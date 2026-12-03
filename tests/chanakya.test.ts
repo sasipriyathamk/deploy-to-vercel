@@ -53,6 +53,12 @@ it("backfills across Keel sources and retains entry, milestones and drawdown aft
       "gainMin=150&gainMax=250&peakMin=50&drawdownMin=90&marketCapMax=350&entryMax=150&confidenceMax=90",
     ));
     expect(ranged).toMatchObject({ matching: 1, tokens: [{ mint: "both" }] });
+    expect(await readChanakya(db, new URLSearchParams(), "both")).toMatchObject({
+      total: 1, tokens: [{ mint: "both", entry_price: 1 }],
+    });
+    expect(await readChanakya(db, new URLSearchParams(), "below")).toMatchObject({
+      total: 0, tokens: [],
+    });
     const detail = await readChanakyaSnapshots(db, "both", null);
     expect(detail.snapshots).toHaveLength(4);
     expect(detail.snapshots[0]).toMatchObject({ market: { priceUsd: 3 } });

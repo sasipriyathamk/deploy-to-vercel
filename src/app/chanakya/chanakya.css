@@ -104,3 +104,17 @@
   .ck-mobile-metrics dt { color: var(--ck-muted); font-size: .67rem; }
   .ck-mobile-metrics dd { margin: 0; font-weight: 700; font-size: .79rem; overflow-wrap: anywhere; }
 }
+
+.ck-token-actions { display: flex; align-items: center; gap: 8px; }
+.ck-token-actions .ck-mobile-token { flex: 1; min-width: 0; }
+.ck a.ck-token, .ck a.ck-mobile-token, .ck a.ck-leader { color: inherit; text-decoration: none; }
+.ck-gmgn { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 6px; min-width: 38px; min-height: 38px; padding: 6px 9px; border: 1px solid var(--ck-line); border-radius: 8px; color: var(--ck-mint); text-decoration: none; }
+.ck-gmgn:hover, .ck-gmgn:focus-visible { background: #14332d; }
+.ck-token-overview { padding: 22px 0 12px; }
+.ck-detail-title { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.ck-detail-title h1 { font-size: clamp(1.45rem, 5vw, 3rem); margin: 0; overflow-wrap: anywhere; }
+.ck-detail-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(124px, 1fr)); gap: 8px; }
+.ck-detail-grid > div { padding: 10px; border: 1px solid var(--ck-line); border-radius: 8px; background: #191629; }
+.ck-detail-grid dt { color: var(--ck-muted); font-size: .75rem; }
+.ck-detail-grid dd { margin: 4px 0 0; color: var(--ck-mint); font-weight: 700; overflow-wrap: anywhere; }
+@media (max-width: 760px) { .ck-gmgn { min-width: 44px; min-height: 44px; } }
