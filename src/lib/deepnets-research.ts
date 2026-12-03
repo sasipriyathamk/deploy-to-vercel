@@ -28,6 +28,14 @@ async function extractResearch(mint: string): Promise<Research | null> {
   });
   try {
     const page = await browser.newPage();
+    const blocked = new Set<string>();
+    const failures = new Set<string>();
+    page.on("response", response => {
+      const url = new URL(response.url());
+      if (url.hostname.endsWith("deepnets.ai") && response.status() >= 400) {
+        failures.add(`${response.status()} ${url.hostname}${url.pathname}`);
+      }
+    });
     await page.setRequestInterception(true);
     page.on("request", request => {
       const url = new URL(request.url());
@@ -36,17 +44,27 @@ async function extractResearch(mint: string): Promise<Research | null> {
       const allowedMethod = ["GET", "HEAD", "OPTIONS"].includes(request.method());
       const requiredType = !["image", "font", "media"].includes(request.resourceType());
       const allowed = url.protocol === "https:" && provider && !paidApi && allowedMethod && requiredType;
+      if (!allowed && ["fetch", "xhr", "script"].includes(request.resourceType()) && blocked.size < 10) {
+        blocked.add(url.hostname + url.pathname);
+      }
       void (allowed ? request.continue() : request.abort()).catch(() => {});
     });
     const response = await page.goto(`https://${publicHost}/token/${encodeURIComponent(mint)}`, {
       waitUntil: "domcontentloaded", timeout: 12_000,
     });
-    if (!response?.ok() || new URL(page.url()).pathname !== `/token/${mint}`) return null;
-    await page.waitForFunction(() => !!document.querySelector("h1") &&
-      (!!document.querySelector("#safety-details") || /\bTOP HOLDER\b/i.test(document.body.innerText)),
-      { timeout: 10_000 }).catch(() => {});
+    if (!response?.ok() || new URL(page.url()).pathname !== `/token/${mint}`) {
+      throw new Error(`Public page returned HTTP ${response?.status() ?? "unknown"} or redirected`);
+    }
+    await page.waitForFunction(() => {
+      const body = document.body?.innerText ?? "";
+      return !!document.querySelector("h1") && (
+        /\bTOP (?:HOLDER|10|NETWORK)\b/i.test(body) ||
+        /\b[\d,.]+[kmb]?\s+HOLDERS\b/i.test(body) ||
+        /\s[—–]\s(?:Clean|Watchlist|Caution|Risky|Flagged|Danger)/i.test(document.title)
+      );
+    }, { timeout: 18_000 }).catch(() => {});
     const visible = await page.evaluate(() => {
-      const root = document.querySelector<HTMLElement>("#root");
+      const root = document.body;
       if (!root?.querySelector("h1")) return null;
       const links = [...root.querySelectorAll<HTMLAnchorElement>("a[href*='holder-analysis']")]
         .filter(link => link.getClientRects().length > 0).map(link => link.innerText.replace(/\s+/g, " "));
@@ -60,14 +78,18 @@ async function extractResearch(mint: string): Promise<Research | null> {
           .filter(item => item.getClientRects().length > 0).map(item => item.innerText).slice(0, 10) : [],
       };
     });
-    if (!visible) return null;
-    const value = (pattern: RegExp) => short(visible.links.map(line => line.match(pattern)?.[1]).find(Boolean));
+    const noFields = () => new Error(
+      `Public research did not render for ${mint}. Blocked assets: ${[...blocked].join(", ")}. Failed resources: ${[...failures].slice(0, 10).join(", ")}.`,
+    );
+    if (!visible) throw noFields();
+    const bodyText = visible.body.join(" ");
+    const value = (pattern: RegExp) => short(visible.links.join(" ").match(pattern)?.[1] ?? bodyText.match(pattern)?.[1]);
     const verdict = short(visible.title.match(/\s[—–]\s(.+)$/)?.[1]);
-    const holders = value(/^([\d,.]+[kmb]?)\s+HOLDERS\b/i);
-    const topHolder = value(/^([\d.]+\s*%)\s+TOP HOLDER\b/i);
-    const top10 = value(/^([\d.]+\s*%)\s+TOP 10\b/i);
-    const topNetwork = value(/^([\d.]+\s*%(?:\s*\/\s*[\d,]+)?)\s+TOP NETWORK\b/i);
-    if (![verdict, holders, topHolder, top10, topNetwork].some(Boolean)) return null;
+    const holders = value(/\b([\d,.]+[kmb]?)\s+HOLDERS\b/i);
+    const topHolder = value(/\b([\d.]+\s*%)\s+TOP HOLDER\b/i);
+    const top10 = value(/\b([\d.]+\s*%)\s+TOP 10\b/i);
+    const topNetwork = value(/\b([\d.]+\s*%(?:\s*\/\s*[\d,]+)?)\s+TOP NETWORK\b/i);
+    if (![verdict, holders, topHolder, top10, topNetwork].some(Boolean)) throw noFields();
     return {
       verdict, holders, topHolder, top10, topNetwork,
       analysisAge: short(visible.body.find(line => /Analysis from|^Analyzed\b/i.test(line))?.match(/(?:Analysis from|Analyzed)\s+(.+?)(?:\s*·|$)/i)?.[1]),
@@ -83,7 +105,7 @@ async function extractResearch(mint: string): Promise<Research | null> {
 export async function readDeepnetsResearch(db: AppDb, mint: string) {
   const result = await db.execute(sql`
     SELECT e.mint, coalesce(r.state, 'pending') AS state, r.research, r.captured_at AS "capturedAt",
-      coalesce(r.attempted_at <= now() - interval '24 hours', true) AS "canRefresh"
+      coalesce(r.attempted_at <= now() - CASE WHEN r.state = 'ready' THEN interval '24 hours' ELSE interval '2 minutes' END, true) AS "canRefresh"
     FROM chanakya_entries e LEFT JOIN chanakya_deepnets r USING (mint)
     WHERE e.mint = ${mint}
   `);
@@ -95,11 +117,11 @@ export async function collectDeepnetsResearch(db: AppDb, mint?: string) {
     INSERT INTO chanakya_deepnets (mint, attempted_at, state)
     SELECT e.mint, now(), 'collecting'
     FROM chanakya_entries e LEFT JOIN chanakya_deepnets r USING (mint)
-    WHERE (r.attempted_at IS NULL OR r.attempted_at <= now() - interval '24 hours')
+    WHERE (r.attempted_at IS NULL OR r.attempted_at <= now() - CASE WHEN r.state = 'ready' OR ${mint ?? null}::text IS NULL THEN interval '24 hours' ELSE interval '2 minutes' END)
       ${mint ? sql`AND e.mint = ${mint}` : sql``}
     ORDER BY r.attempted_at ASC NULLS FIRST, e.qualified_at DESC, e.mint LIMIT 1
     ON CONFLICT (mint) DO UPDATE SET attempted_at = EXCLUDED.attempted_at, state = 'collecting'
-    WHERE chanakya_deepnets.attempted_at <= now() - interval '24 hours'
+    WHERE chanakya_deepnets.attempted_at <= now() - CASE WHEN chanakya_deepnets.state = 'ready' OR ${mint ?? null}::text IS NULL THEN interval '24 hours' ELSE interval '2 minutes' END
     RETURNING mint
   `);
   const [entry] = asRows<{ mint: string }>(claim);
@@ -108,7 +130,7 @@ export async function collectDeepnetsResearch(db: AppDb, mint?: string) {
   try {
     research = await extractResearch(entry.mint);
   } catch (error) {
-    console.warn("Deepnets public research extraction failed", error instanceof Error ? error.message.slice(0, 180) : "");
+    console.warn("Deepnets public research extraction failed", error instanceof Error ? error.message.slice(0, 1400) : "");
   }
   if (research) {
     await db.execute(sql`UPDATE chanakya_deepnets SET state = 'ready', captured_at = now(),

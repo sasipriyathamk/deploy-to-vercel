@@ -57,7 +57,7 @@ export default function DeepnetsPanel({ mint }: { mint: string }) {
     {!report && !error && <p role="status">Loading saved research…</p>}
     {(busy || report?.state === "collecting") && <p role="status">Reading the public Deepnets page…</p>}
     {report?.state === "pending" && !busy && <p>No public research has been collected yet.</p>}
-    {report?.state === "unavailable" && !busy && <p>{data ? "The last capture was unavailable. Showing the last successful capture." : "No usable research was visible on the public page during the last capture."}</p>}
+    {report?.state === "unavailable" && !busy && <p>{data ? "The last capture was unavailable. Showing the last successful capture." : "Chanakya could not capture the public page. You can retry after two minutes or open the source directly."}</p>}
     {data && <>
       <dl className="ck-detail-grid">{metrics.map(([label, value]) =>
         <div key={label}><dt>{label}</dt><dd>{value}</dd></div>,
