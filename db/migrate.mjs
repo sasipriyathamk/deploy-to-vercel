@@ -6,6 +6,10 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const migrationsDir = path.join(__dirname, "migrations");
 
 function splitSql(text) {
+  // Explicit boundaries allow statements containing PostgreSQL dollar-quoted bodies.
+  if (/^-- statement$/m.test(text)) {
+    return text.split(/^-- statement$/m).map((part) => part.trim()).filter(Boolean);
+  }
   const stripped = text
     .split("\n")
     .filter((line) => !line.trim().startsWith("--"))
