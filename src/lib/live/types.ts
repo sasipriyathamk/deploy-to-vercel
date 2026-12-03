@@ -1,6 +1,8 @@
 /** Compact live numbers for one token (short keys keep the polled payload small). */
 export type LiveRow = {
   m: string;
+  /** Latest published confidence, separate from any frozen signal. */
+  cf?: number | null;
   /** price USD */ p: number | null;
   /** market cap USD */ c: number | null;
   /** price observed at (epoch ms) */ at: number | null;
@@ -14,3 +16,4 @@ export type LiveRow = {
 };
 
 export type LiveResponse = { now: number; rows: LiveRow[] };
+

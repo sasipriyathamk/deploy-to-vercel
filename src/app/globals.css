@@ -397,3 +397,33 @@ body { margin: 0; -webkit-font-smoothing: antialiased; }
 
 .k-paste-results { list-style: none; margin: 8px 0 0; padding: 0; font-size: 0.9rem; }
 .k-paste-results li { margin: 0 0 4px; color: var(--muted, inherit); }
+
+
+.k-token-workspace { max-width: 1040px; margin-inline: auto; }
+.k-token-stats, .k-token-results > li { border: 1px solid var(--line); border-radius: 14px; padding: 14px; }
+.k-token-stats h2 { font-size: 1rem; margin: 0 0 10px; }
+.k-token-stats dl, .k-token-result-metrics, .k-token-comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 0; }
+.k-token-stats dt, .k-token-result-metrics span, .k-token-results small, .k-token-comparison small { color: var(--mut); font-size: .8rem; }
+.k-token-stats dd { margin: 2px 0; font-weight: 700; }
+.k-token-tabs, .k-token-tools { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
+.k-token-tabs button, .k-token-tools .k-btn { min-height: 44px; }
+.k-token-tabs button[aria-pressed="true"] { border-color: currentColor; font-weight: 700; }
+.k-token-tools input { flex: 1 0 100%; min-width: 0; }
+.k-token-tools select { flex: 1; min-width: 0; }
+.k-token-results { list-style: none; padding: 0; display: grid; gap: 8px; }
+.k-token-result-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+.k-token-result-top a { font-weight: 700; overflow-wrap: anywhere; min-height: 36px; display: inline-flex; align-items: center; }
+.k-token-result-metrics b, .k-token-comparison span, .k-token-comparison small { display: block; }
+.k-token-result-metrics + .k-token-result-metrics, .k-token-comparison + .k-token-result-metrics { margin-top: 8px; }
+.k-token-comparison > div { border: 1px solid var(--line); border-radius: 10px; padding: 8px; overflow-wrap: anywhere; }
+.k-token-comparison strong { display: block; font-size: .8rem; margin-bottom: 4px; }
+@media (min-width: 720px) {
+  .k-token-results, .k-token-stats dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .k-token-stats dl { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .k-token-tools input { flex: 2; }
+}
+@media (max-width: 600px) {
+  .k-token-workspace .k-head { flex-direction: column; }
+  .k-token-workspace .k-nav { width: 100%; }
+  .k-token-workspace .k-nav a { min-height: 44px; }
+}

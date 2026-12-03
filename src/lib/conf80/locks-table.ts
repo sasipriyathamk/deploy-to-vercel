@@ -1,4 +1,5 @@
 import { sql } from "drizzle-orm";
+import { GAIN_SQL, PEAK_AT_SQL, PEAK_GAIN_SQL } from "@/lib/conf80/book";
 import type { AppDb } from "@/lib/db/index";
 import { asRows } from "@/lib/db/rows";
 import { parseWallets } from "@/lib/multi-intel";
@@ -75,8 +76,9 @@ const iso = (v: unknown): string | null => (v ? new Date(v as string).toISOStrin
 
 export async function loadLockTable(db: AppDb): Promise<LockTableRow[]> {
   const rows = asRows<Record<string, unknown>>(await db.execute(sql`
-    SELECT c.mint, COALESCE(c.symbol, t.symbol) AS symbol, c.locked_at, c.entry_mcap_usd, c.cur_mcap_usd, c.gain_pct,
-      c.peak_gain_pct, c.peak_at, c.peak_mcap_usd, GREATEST(t.price_at, t.last_checked_at) AS price_at, c.entry_confidence, c.cur_confidence, c.entry_liq_usd, c.ready_at, c.mcap_crossed_at,
+    SELECT c.mint, COALESCE(c.symbol, t.symbol) AS symbol, c.locked_at, c.entry_mcap_usd, t.last_mcap_usd AS cur_mcap_usd,
+      ${sql.raw(GAIN_SQL)} AS gain_pct, ${sql.raw(PEAK_GAIN_SQL)} AS peak_gain_pct,
+      ${sql.raw(PEAK_AT_SQL)} AS peak_at, GREATEST(c.peak_mcap_usd, t.last_mcap_usd) AS peak_mcap_usd, t.price_at, c.entry_confidence, c.cur_confidence, c.entry_liq_usd, c.ready_at, c.mcap_crossed_at,
       t.gmgn->>'smartDegen' AS sm_now,
       s.fields->'smart_count'->>'v' AS sm_snap, s.keel_state->'gmgn'->>'smartDegen' AS sm_frozen,
       s.fields->'lp_locked_pct'->>'v' AS lp, s.fields->'liq_usd'->>'v' AS liq_snap,

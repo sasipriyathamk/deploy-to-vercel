@@ -69,7 +69,7 @@ export default async function WalletReviewPage({ searchParams }: { searchParams:
             <h1>Wallet review</h1>
             <p>Tokens each tracked wallet pulled into Keel, and how they did. Data only: nothing is flagged or removed automatically. Selling or holding is never counted.</p>
           </div>
-          <nav className="ki-nav"><Link href="/wallets">Wallets</Link><Link href="/intel">Keel Intel</Link></nav>
+          <nav className="ki-nav"><Link href="/logs">Logs</Link><Link href="/wallets">Wallets</Link><Link href="/intel">Keel Intel</Link></nav>
         </header>
         <div className="ki-controls" style={{ marginBottom: 12 }}>
           <div className="ki-seg">{WINDOWS.map((w) => <Link key={w} href={q(w, sort, sel?.address)} className={w === win ? "on" : ""}>{w === "all" ? "All" : w}</Link>)}</div>
