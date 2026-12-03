@@ -82,7 +82,7 @@ export function TokenTable() {
     <div className="k-page k-token-workspace">
       <header className="k-head">
         <div><div className="k-brand">Keel</div><h1>Tokens</h1></div>
-        <AppNav current="tokens" />
+        <AppNav current="tokens"><Link className="k-confidence-open" href="/tokens/confidence">Confidence Explorer</Link></AppNav>
       </header>
 
       {overview && <section className="k-token-stats" aria-label="First-lock performance">
