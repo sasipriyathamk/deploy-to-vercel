@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { AppNav } from "@/components/app-nav";
 import { getDb } from "@/lib/db/index";
 import { WINDOWS, tokenSortOf, walletReview, walletTokens, windowOf, type TokenSort, type PulledToken, type WalletSummary } from "@/lib/wallets/review";
 import { WalletToggle } from "./toggle";
@@ -11,7 +12,7 @@ import "./review.css";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 export const metadata = { title: "Keel · Wallet review" };
-export const viewport = { themeColor: "#07090d", width: "device-width", initialScale: 1, viewportFit: "cover" } as const;
+export const viewport = { themeColor: "#f3f6f7", width: "device-width", initialScale: 1, viewportFit: "cover" } as const;
 
 const xx = (v: number | null) => (v == null ? "—" : `${v.toFixed(2)}x`);
 const mc = (v: number | null) => (v == null ? "—" : v >= 1e6 ? `$${(v / 1e6).toFixed(2)}M` : `$${(v / 1e3).toFixed(1)}K`);
@@ -69,7 +70,7 @@ export default async function WalletReviewPage({ searchParams }: { searchParams:
             <h1>Wallet review</h1>
             <p>Tokens each tracked wallet pulled into Keel, and how they did. Data only: nothing is flagged or removed automatically. Selling or holding is never counted.</p>
           </div>
-          <nav className="ki-nav"><Link href="/wallets">Wallets</Link><Link href="/intel">Keel Intel</Link></nav>
+          <AppNav current="review" />
         </header>
         <div className="ki-controls" style={{ marginBottom: 12 }}>
           <div className="ki-seg">{WINDOWS.map((w) => <Link key={w} href={q(w, sort, sel?.address)} className={w === win ? "on" : ""}>{w === "all" ? "All" : w}</Link>)}</div>

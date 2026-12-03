@@ -57,3 +57,23 @@
 .kn-pill.v { color: #34d399; border-color: rgba(52,211,153,0.45); }
 .wr-sort { text-decoration: none; color: var(--mut); } .wr-sort.on { color: var(--tx); }
 
+.wr-table-sec, .kn-form, .kn-note { background: var(--card); border-color: var(--line); border-radius: 14px; }
+.wr-table-sec { padding: 14px; }
+.wr-table-scroll { background: var(--card); border-color: var(--line); border-radius: 12px; }
+.wr-table-t th { background: color-mix(in srgb, var(--paper) 68%, var(--card)); }
+.wr-rug td { background: color-mix(in srgb, var(--loss) 7%, var(--card)); }
+.wr-sel td { background: color-mix(in srgb, var(--accent) 8%, var(--card)); }
+.wr-btn { background: var(--chip); color: var(--ink); border-color: var(--line); min-height: 44px; }
+.wr-btn.off { border-color: color-mix(in srgb, var(--loss) 45%, var(--card)); color: var(--loss); }
+.ki-seg a.on { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 10%, transparent); }
+.kn-form textarea, .kn-form select, .kn-form input:not([type]), .kn-form input[list] { background: var(--paper); color: var(--ink); border-color: var(--line); }
+.kn-primary { background: var(--accent); border-color: var(--accent); color: var(--card); }
+.kn-badge.v, .kn-tag-good, .kn-pill.v { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 35%, var(--card)); background: var(--chip); }
+.kn-link, .wr-sort { color: var(--accent); }
+@media (max-width: 700px) {
+  .wr-table-sec { padding: 10px; }
+  .wr-table-scroll { overscroll-behavior-x: contain; }
+  .wr-actions { width: 100%; flex-wrap: wrap; }
+  .wr-actions > * { flex: 1 1 auto; justify-content: center; }
+}
+

@@ -1,8 +1,8 @@
 "use client";
 
-import Link from "next/link";
+import { AppNav } from "@/components/app-nav";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ago, dexUrl, gmgnUrl, istStamp, istTime, mc, pct, plainPct, solscanTokenUrl, solscanTxUrl } from "@/lib/intel/format";
+import { ago, dexUrl, gmgnUrl, istStamp, mc, pct, plainPct, solscanTokenUrl, solscanTxUrl } from "@/lib/intel/format";
 import { filterIntelRows, type IntelListFilter } from "@/lib/intel/list-filter";
 import { drawdownPct, gainPct, intelStats, peakGainPct, type IntelStatBlock } from "@/lib/intel/stats";
 import { IntelTable } from "@/components/intel/intel-table";
@@ -126,21 +126,26 @@ function StatsTable({ s }: { s: { all: IntelStatBlock; h24: IntelStatBlock; toda
     <tr key={label}><th scope="row">{label}</th>{cols.map(([k, b]) => { const x = f(b); return <td key={k} className={tone(x.t ?? null).trim()}>{x.v}</td>; })}</tr>
   );
   return (
-    <table className="ki-table">
-      <thead><tr><th /> {cols.map(([k]) => <th key={k} scope="col">{k}</th>)}</tr></thead>
-      <tbody>
-        {row("Tokens", (b) => ({ v: String(b.total) }))}
-        {row("2× win rate (resolved)", (b) => ({ v: b.winRate == null ? "—" : `${b.wins}/${b.scored} · ${plainPct(b.winRate)}` }))}
-        {row("Avg gain", (b) => ({ v: pct(b.avgGain), t: b.avgGain }))}
-        {row("Median gain", (b) => ({ v: pct(b.medGain), t: b.medGain }))}
-        {row("Avg peak", (b) => ({ v: pct(b.avgPeak), t: b.avgPeak }))}
-        {row("Median peak", (b) => ({ v: pct(b.medPeak), t: b.medPeak }))}
-        {row("Reached 2× (measured)", (b) => ({ v: `${b.hit2x}/${b.measured}${b.rate2x == null ? "" : ` · ${plainPct(b.rate2x)}`}` }))}
-        {row("Dead", (b) => ({ v: `${b.dead}` }))}
-        {row("Approx entry", (b) => ({ v: `${b.approx}` }))}
-        {row("Stale price", (b) => ({ v: `${b.stale}` }))}
-      </tbody>
-    </table>
+    <details className="ki-breakdown">
+      <summary>Performance breakdown <span>All · 24h · Today</span></summary>
+      <div className="ki-breakdown-scroll">
+        <table className="ki-table">
+          <thead><tr><th /> {cols.map(([k]) => <th key={k} scope="col">{k}</th>)}</tr></thead>
+          <tbody>
+            {row("Tokens", (b) => ({ v: String(b.total) }))}
+            {row("2× win rate (resolved)", (b) => ({ v: b.winRate == null ? "—" : `${b.wins}/${b.scored} · ${plainPct(b.winRate)}` }))}
+            {row("Avg gain", (b) => ({ v: pct(b.avgGain), t: b.avgGain }))}
+            {row("Median gain", (b) => ({ v: pct(b.medGain), t: b.medGain }))}
+            {row("Avg peak", (b) => ({ v: pct(b.avgPeak), t: b.avgPeak }))}
+            {row("Median peak", (b) => ({ v: pct(b.medPeak), t: b.medPeak }))}
+            {row("Reached 2× (measured)", (b) => ({ v: `${b.hit2x}/${b.measured}${b.rate2x == null ? "" : ` · ${plainPct(b.rate2x)}`}` }))}
+            {row("Dead", (b) => ({ v: `${b.dead}` }))}
+            {row("Approx entry", (b) => ({ v: `${b.approx}` }))}
+            {row("Stale price", (b) => ({ v: `${b.stale}` }))}
+          </tbody>
+        </table>
+      </div>
+    </details>
   );
 }
 
@@ -317,7 +322,7 @@ export function IntelApp({ cards, pending = [], now: serverNow, open }: { cards:
             <h1>Keel Intel</h1>
             <p>Signals from multiple tracked wallets or a qualifying Conf80 lock. Entry is frozen at the Intel alert.</p>
           </div>
-          <nav className="ki-nav" aria-label="Main"><Link href="/">Tokens</Link><a href="/locks">Locks</a><a href="/wallets">Wallets</a><Link href="/intel/curve">Curve Watch</Link></nav>
+          <AppNav current="intel" />
         </header>
 
         <section className="ki-stats" aria-label="Stats">

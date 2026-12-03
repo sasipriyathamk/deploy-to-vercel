@@ -7,7 +7,7 @@ import "./intel.css";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 export const metadata = { title: "Keel Intel" };
-export const viewport = { themeColor: "#07090d", width: "device-width", initialScale: 1, viewportFit: "cover" } as const;
+export const viewport = { themeColor: "#f5f8f8", width: "device-width", initialScale: 1, viewportFit: "cover" } as const;
 
 export default async function IntelPage({ searchParams }: { searchParams: Promise<{ m?: string }> }) {
   const [{ m }, db] = await Promise.all([searchParams, getDb()]);
