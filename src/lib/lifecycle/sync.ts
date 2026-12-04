@@ -16,7 +16,16 @@ import {
   type Milestone,
 } from "@/lib/logic/lifecycle";
 
-type MemoryBlob = { milestones?: Milestone[]; cursor?: LifeCursor; ageHours?: number | null; sniperBuySol?: number | null; recentVolM5?: number[] };
+type MemoryBlob = {
+  milestones?: Milestone[];
+  cursor?: LifeCursor;
+  ageHours?: number | null;
+  sniperBuySol?: number | null;
+  recentVolM5?: number[];
+  lockEntryMcap?: number | null;
+  currentMcap?: number | null;
+  postLockPeakMc?: number | null;
+};
 
 function num(v: unknown): number | null {
   return asNumber(v);
@@ -75,6 +84,9 @@ function parseState(row: Record<string, unknown> | null): LifeState | null {
     recentVolM5: Array.isArray(mem.recentVolM5)
       ? mem.recentVolM5.filter((n): n is number => typeof n === "number" && Number.isFinite(n)).slice(-4)
       : [],
+    lockEntryMcap: num(mem.lockEntryMcap),
+    currentMcap: num(mem.currentMcap),
+    postLockPeakMc: num(mem.postLockPeakMc),
   };
 }
 
@@ -100,7 +112,24 @@ function obsFromRow(row: Record<string, unknown>, now: Date): LifeObs {
     sniperBuySol: num(row.sniper_buy_sol),
     sniperStillHolding: asBool(row.sniper_still_holding),
     latestWalletBuyAt: asDate(row.latest_wallet_buy_at),
+    firstSeenMcap: num(row.first_seen_mcap_usd),
+    lockPeakMcap: num(row.lock_peak_mcap),
+    lockPeakAt: asDate(row.lock_peak_at),
   };
+}
+
+/**
+ * The lock's stored after-entry peak (stamped from candles by the live step) is a past, printed price, so it is replayed
+ * at its own time. Without it the sampled history misses intrabar peaks and 2x/new-peak milestones land late or out of order.
+ */
+export function withLockPeak(obs: LifeObs[], lockPeakMcap: number | null, lockPeakAt: Date | null, now: Date): LifeObs[] {
+  if (!obs.length || lockPeakMcap == null || !(lockPeakMcap > 0) || !lockPeakAt || lockPeakAt.getTime() > now.getTime()) return obs;
+  const t = lockPeakAt.getTime();
+  if (obs.some((o) => o.now.getTime() === t && o.mcapUsd === lockPeakMcap)) return obs;
+  const idx = obs.findIndex((o) => o.now.getTime() > t);
+  const prev = idx === -1 ? obs[obs.length - 1]! : idx > 0 ? obs[idx - 1]! : null;
+  const row: LifeObs = { ...(prev ?? obs[0]!), now: lockPeakAt, mcapUsd: lockPeakMcap, confidence: prev?.confidence ?? null };
+  return idx === -1 ? [...obs, row] : [...obs.slice(0, idx), row, ...obs.slice(idx)];
 }
 
 async function historyObs(db: AppDb, mint: string, base: LifeObs): Promise<LifeObs[]> {
@@ -120,18 +149,22 @@ async function historyObs(db: AppDb, mint: string, base: LifeObs): Promise<LifeO
     peakAt: null,
     // Wallet-buy re-awaken applies only on the live tick, not during historical replay.
     latestWalletBuyAt: null,
+    // The lock's stored peak is "now"; replaying it into earlier ticks would leak a future peak.
+    lockPeakMcap: null,
+    lockPeakAt: null,
   }));
 }
 
 async function loadRow(db: AppDb, mint: string): Promise<Record<string, unknown> | null> {
   const rows = asRows<Record<string, unknown>>(await db.execute(sql`SELECT
-      t.mint, t.symbol, t.confidence, t.first_seen_at, t.last_mcap_usd, t.ath_mcap_usd, t.ath_at,
+      t.mint, t.symbol, t.confidence, t.first_seen_at, t.first_seen_mcap_usd, t.last_mcap_usd, t.ath_mcap_usd, t.ath_at,
       t.last_vol_h1, t.last_vol_h24, t.last_vol_m5, t.last_buys_m5, t.last_sells_m5,
       t.last_buys_h1, t.last_sells_h1, t.sniper_buy_sol, t.sniper_still_holding, t.gmgn, t.pair_created_at,
       t.last_liq_usd, t.last_price_usd, t.ath_price_usd, t.entry_at, t.entry_mcap_usd,
       t.first_alert_mcap_usd, t.venue, t.graduated, t.top_holder_pct, t.mint_revoked,
       t.freeze_revoked, t.rugcheck_normalised, t.score, t.score_pending, t.score_breakdown,
       c.locked_at, c.entry_mcap_usd AS lock_entry_mcap, c.entry_confidence AS lock_entry_conf,
+      c.peak_mcap_usd AS lock_peak_mcap, c.peak_at AS lock_peak_at,
       (SELECT MAX(e.block_time) FROM raw_events e
         WHERE e.mint = t.mint AND e.side = 'buy' AND e.err = false) AS latest_wallet_buy_at,
       (SELECT (x.payload->'snap'->>'volH24')::double precision
@@ -144,7 +177,11 @@ async function loadRow(db: AppDb, mint: string): Promise<Record<string, unknown>
 }
 
 async function save(db: AppDb, mint: string, state: LifeState): Promise<void> {
-  const memory = { milestones: state.milestones, cursor: state.cursor, ageHours: state.ageHours, sniperBuySol: state.sniperBuySol, recentVolM5: state.recentVolM5 ?? [] };
+  const memory = {
+    milestones: state.milestones, cursor: state.cursor, ageHours: state.ageHours, sniperBuySol: state.sniperBuySol,
+    recentVolM5: state.recentVolM5 ?? [], lockEntryMcap: state.lockEntryMcap ?? null, currentMcap: state.currentMcap ?? null,
+    postLockPeakMc: state.postLockPeakMc ?? null,
+  };
   await db.execute(sql`INSERT INTO token_lifecycle (
       mint, archetype, stage, wave_count, dip_recoveries, max_drawdown_survived_pct,
       peak_mc_usd, peak_at, time_to_peak_minutes, drawdown_from_peak_pct, ended_at,
@@ -171,7 +208,7 @@ export async function syncTokenLifecycle(db: AppDb, mint: string, opts: { rescor
   const now = new Date();
   const current = obsFromRow(row, now);
   // Always rebuild from history so dip/recovery milestones cannot keep a future-peak leak.
-  const hist = await historyObs(db, mint, current);
+  const hist = withLockPeak(await historyObs(db, mint, current), current.lockPeakMcap ?? null, current.lockPeakAt ?? null, now);
   let state = hist.length ? applyHistory(hist) : emptyLifeState();
   state = applyObservation(state, current);
   await save(db, mint, state);
@@ -246,6 +283,23 @@ export async function syncLifecycles(db: AppDb, limit = 200): Promise<{ synced: 
     } catch (error) {
       console.warn("[keel] lifecycle sync failed", row.mint, error instanceof Error ? error.message : "failed");
     }
+  }
+  // Locks whose lifecycle is missing, has no conf80_lock milestone, or went stale (they fell out of the 200 most recently
+  // checked) are resynced here, oldest first, so a dead lock never sits in "cooling" and every lock gets its lock milestone.
+  try {
+    const lagging = asRows<{ mint: string }>(await db.execute(sql`
+      SELECT c.mint FROM conf80_locks c
+      LEFT JOIN token_lifecycle l ON l.mint = c.mint
+      WHERE l.mint IS NULL
+        OR NOT (COALESCE(l.memory->'milestones', '[]'::jsonb) @> '[{"kind":"conf80_lock"}]'::jsonb)
+        OR l.updated_at < now() - interval '30 minutes'
+      ORDER BY l.updated_at ASC NULLS FIRST
+      LIMIT 20`));
+    for (const row of lagging) {
+      try { await syncTokenLifecycle(db, row.mint, { rescore: false }); synced += 1; } catch { /* next tick */ }
+    }
+  } catch (error) {
+    console.warn("[keel] lifecycle lagging-lock pass", error instanceof Error ? error.message : "failed");
   }
   // Tokens outside the 200 most recently checked never get re-synced, so an 'unknown' age stays stuck even when DexScreener
   // has the pair creation time. Resolve those here, archetype only: no rescore, so scores are not touched by this pass.

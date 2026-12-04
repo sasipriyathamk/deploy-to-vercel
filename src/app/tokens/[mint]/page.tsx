@@ -59,6 +59,20 @@ export async function generateMetadata({ params }: { params: Promise<Params> | P
   return { title: `Keel · ${shortAddress(mint)}` };
 }
 
+const MILESTONE_LABEL: Record<string, string> = {
+  first_seen: "First seen",
+  conf80_lock: "Conf80 lock",
+  new_peak: "New peak",
+  gain_2x: "2x from lock",
+  gain_3x: "3x from lock",
+  gain_5x: "5x from lock",
+  dip: "Price dip",
+  conf_dip: "Confidence dip",
+  giveback: "Giveback after run",
+  recovery: "Recovery",
+  dead: "Ended / dead",
+};
+
 function x(n: number | null | undefined, digits = 2): string {
   if (n == null || !Number.isFinite(n)) return "—";
   return n >= 10 ? `${n.toFixed(1)}x` : `${n.toFixed(digits)}x`;
@@ -85,7 +99,11 @@ export default async function TokenDetail({ params }: { params: Promise<Params> 
   const lockMc = r.lock?.entryMcapUsd ?? null;
   const peak = Math.max(life?.peakMc ?? 0, r.peakMcapUsd ?? 0) || null;
   const peakX = lockMc && peak && lockMc > 0 ? peak / lockMc : null;
-  const kind = (k: string) => k === "first_seen" ? "First seen" : k === "conf80_lock" ? "Conf80 lock" : k === "new_peak" ? "New peak" : k === "dip" ? "Dip" : k === "recovery" ? "Recovery" : k === "dead" ? "Ended / dead" : k;
+  const kind = (k: string) => MILESTONE_LABEL[k] ?? k;
+  // Freshest market cap: the token row (live poll) first, then what the lifecycle last saw.
+  const nowMc = r.mcapUsd ?? life?.currentMcap ?? null;
+  const nowVsLock = lockMc && nowMc != null && lockMc > 0 ? (nowMc / lockMc - 1) * 100 : null;
+  const moveToNow = (mc: number | null) => (mc != null && mc > 0 && nowMc != null ? (nowMc / mc - 1) * 100 : null);
   const capture = await loadCaptureView(db, mint);
   const liveInitial = (await readLive(db, "token", mint))[0] ?? null;
   const breakdown = parseBreakdown(found.raw);
@@ -139,7 +157,8 @@ export default async function TokenDetail({ params }: { params: Promise<Params> 
           <div><dt>Entry MC (lock)</dt><dd>{compactUsd(lockMc)}</dd></div>
           <div><dt>Peak MC</dt><dd>{compactUsd(peak)}{peakX ? ` · ${x(peakX)}` : ""}</dd></div>
           <div><dt>Time to peak</dt><dd>{minutes(life?.timeToPeakMinutes)}</dd></div>
-          <div><dt>Now / drawdown</dt><dd>{compactUsd(r.mcapUsd)}{life?.drawdownFromPeakPct != null ? ` · −${life.drawdownFromPeakPct.toFixed(0)}%` : ""}</dd></div>
+          <div><dt>Now / drawdown</dt><dd>{compactUsd(nowMc)}{life?.drawdownFromPeakPct != null ? ` · −${life.drawdownFromPeakPct.toFixed(0)}% off peak` : ""}</dd></div>
+          <div><dt>Now vs lock</dt><dd>{nowVsLock != null ? `${signedPct(nowVsLock)} · ${x(nowMc! / lockMc!)}` : "—"}</dd></div>
           <div><dt>Ended</dt><dd>{life?.endedAt ? fmtTime(life.endedAt) : "—"}</dd></div>
           <div><dt>Waves / recoveries</dt><dd>{life ? `${life.waveCount} · ${life.dipRecoveries}` : "—"}</dd></div>
           <div><dt>Worst dip survived</dt><dd>{life?.maxDrawdownSurvivedPct != null ? `−${life.maxDrawdownSurvivedPct.toFixed(0)}%` : "—"}</dd></div>
@@ -214,7 +233,10 @@ export default async function TokenDetail({ params }: { params: Promise<Params> 
                   <b>{kind(m.kind)}</b>
                   {m.note ? ` · ${m.note}` : ""}
                   {m.confidence != null ? ` · conf ${m.confidence}` : ""}
-                  {m.mcapUsd != null ? ` · ${compactUsd(m.mcapUsd)}` : ""}
+                  {m.mcapUsd != null ? ` · MC ${compactUsd(m.mcapUsd)}` : ""}
+                  {m.vsLockPct != null ? ` · ${signedPct(m.vsLockPct)} vs lock` : ""}
+                  {m.offPeakPct != null && m.offPeakPct >= 1 && m.kind !== "new_peak" && !m.kind.startsWith("gain_") ? ` · −${m.offPeakPct.toFixed(0)}% off peak` : ""}
+                  {moveToNow(m.mcapUsd) != null ? <span className="k-dim">{` → now ${signedPct(moveToNow(m.mcapUsd))}`}</span> : null}
                 </div>
               </li>
             ))}
