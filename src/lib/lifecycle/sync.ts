@@ -269,6 +269,41 @@ async function maybeRescoreFromLifecycle(db: AppDb, mint: string, row: Record<st
     WHERE mint = ${mint}`);
 }
 
+/** Lock catch-up batch per lifecycle sync. Each item is ~3 cheap queries (no rescore). */
+export const LAGGING_LOCK_BATCH = 40;
+
+/**
+ * Locks to resync outside the 200 most recently checked, in priority order:
+ *  0. collapsed (market cap under $5k, or 85%+ off the lock's peak) but not stored as dead, not touched in the last 10 minutes
+ *  1. a stored dead mark from before the lock (it must be dropped and any post-lock death recorded)
+ *  2. everything else lagging (missing row, no lock milestone, or not updated for 30 minutes), oldest first
+ * Read-only SELECT; the rewrite itself goes through syncTokenLifecycle.
+ */
+export const LAGGING_LOCKS_SQL = `
+  SELECT c.mint FROM conf80_locks c
+  JOIN tokens t ON t.mint = c.mint
+  LEFT JOIN token_lifecycle l ON l.mint = c.mint
+  CROSS JOIN LATERAL (SELECT
+    (t.last_mcap_usd IS NOT NULL AND (
+       t.last_mcap_usd < 5000
+       OR t.last_mcap_usd <= 0.15 * GREATEST(COALESCE(c.peak_mcap_usd, 0), COALESCE(c.entry_mcap_usd, 0))
+     )) AS collapsed,
+    (l.mint IS NOT NULL AND EXISTS (
+       SELECT 1 FROM jsonb_array_elements(COALESCE(l.memory->'milestones', '[]'::jsonb)) m
+       WHERE m->>'kind' = 'dead' AND (m->>'at')::timestamptz < c.locked_at - interval '1 second'
+     )) AS pre_lock_dead) f
+  WHERE l.mint IS NULL
+    OR NOT (COALESCE(l.memory->'milestones', '[]'::jsonb) @> '[{"kind":"conf80_lock"}]'::jsonb)
+    OR l.updated_at < now() - interval '30 minutes'
+    OR (f.collapsed AND l.stage IS DISTINCT FROM 'dead' AND l.updated_at < now() - interval '10 minutes')
+    OR f.pre_lock_dead
+  ORDER BY
+    CASE WHEN l.mint IS NULL THEN 0
+         WHEN f.collapsed AND l.stage IS DISTINCT FROM 'dead' THEN 0
+         WHEN f.pre_lock_dead THEN 1 ELSE 2 END,
+    l.updated_at ASC NULLS FIRST
+  LIMIT ${LAGGING_LOCK_BATCH}`;
+
 export async function syncLifecycles(db: AppDb, limit = 200): Promise<{ synced: number }> {
   const rows = asRows<{ mint: string }>(await db.execute(sql`
     SELECT t.mint FROM tokens t
@@ -285,16 +320,10 @@ export async function syncLifecycles(db: AppDb, limit = 200): Promise<{ synced: 
     }
   }
   // Locks whose lifecycle is missing, has no conf80_lock milestone, or went stale (they fell out of the 200 most recently
-  // checked) are resynced here, oldest first, so a dead lock never sits in "cooling" and every lock gets its lock milestone.
+  // checked) are resynced here so a dead lock never sits in "cooling" and every lock gets its lock milestone.
+  // Collapsed locks that are not yet stored as dead go first, then locks still carrying a pre-lock dead mark, then oldest first.
   try {
-    const lagging = asRows<{ mint: string }>(await db.execute(sql`
-      SELECT c.mint FROM conf80_locks c
-      LEFT JOIN token_lifecycle l ON l.mint = c.mint
-      WHERE l.mint IS NULL
-        OR NOT (COALESCE(l.memory->'milestones', '[]'::jsonb) @> '[{"kind":"conf80_lock"}]'::jsonb)
-        OR l.updated_at < now() - interval '30 minutes'
-      ORDER BY l.updated_at ASC NULLS FIRST
-      LIMIT 20`));
+    const lagging = asRows<{ mint: string }>(await db.execute(sql.raw(LAGGING_LOCKS_SQL)));
     for (const row of lagging) {
       try { await syncTokenLifecycle(db, row.mint, { rescore: false }); synced += 1; } catch { /* next tick */ }
     }

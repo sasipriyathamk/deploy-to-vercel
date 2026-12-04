@@ -363,8 +363,12 @@ function decideStage(s: Pick<LifeState, "endedAt" | "dipRecoveries" | "drawdownF
   return "watching";
 }
 
-export function lastDeadAt(ms: Milestone[]): string | null {
-  const dead = sortMilestones(ms).filter((m) => m.kind === "dead");
+/**
+ * The latest dead mark that still counts. For a locked token, a dead mark from before the lock (a tiny launch under $5k)
+ * is history, not a verdict on the locked token, so it is ignored. `lockAtMs` is the lock time; null for unlocked tokens.
+ */
+export function lastDeadAt(ms: Milestone[], lockAtMs: number | null = null): string | null {
+  const dead = sortMilestones(ms).filter((m) => m.kind === "dead" && (lockAtMs == null || Date.parse(m.at) + 1000 >= lockAtMs));
   return dead.length ? dead[dead.length - 1]!.at : null;
 }
 
@@ -375,8 +379,8 @@ function recoveredAfterDead(ms: Milestone[], deadAt: string | null): boolean {
   return ms.some((m) => m.kind === "recovery" && Date.parse(m.at) > t);
 }
 
-function canAddDead(ms: Milestone[]): boolean {
-  const at = lastDeadAt(ms);
+function canAddDead(ms: Milestone[], lockAtMs: number | null = null): boolean {
+  const at = lastDeadAt(ms, lockAtMs);
   return !at || recoveredAfterDead(ms, at);
 }
 
@@ -411,6 +415,9 @@ export function applyObservation(prev: LifeState | null, obs: LifeObs): LifeStat
   let endedAt = base.endedAt;
 
   const lockReached = Boolean(obs.lockedAt && obs.now.getTime() + 1000 >= obs.lockedAt.getTime());
+  /** Locked tokens only: dead marks before the lock do not count, and none are made before it. */
+  const lockAtMs = obs.lockedAt ? obs.lockedAt.getTime() : null;
+  const deadAllowed = lockAtMs == null || lockReached;
   const entryMc = obs.lockEntryMcap != null && obs.lockEntryMcap > 0 ? obs.lockEntryMcap : null;
   /** Every milestone carries the market cap at the event, its move vs the lock entry, and how far it sat below the peak. */
   const mark = (row: Omit<Milestone, "vsLockPct" | "offPeakPct">, peakRef: number | null = peakMc): void => {
@@ -535,7 +542,7 @@ export function applyObservation(prev: LifeState | null, obs: LifeObs): LifeStat
     }
   }
   // Confidence fell but the market cap did not: recorded separately so it never reads as a price dip.
-  const isDeadNow = lastDeadAt(milestones) != null && !canAddDead(milestones);
+  const isDeadNow = lastDeadAt(milestones, lockAtMs) != null && !canAddDead(milestones, lockAtMs);
   if (!priceDip && !isDeadNow && confDrop != null && confDrop >= DIP_CONF_PTS) {
     const lastConfDip = [...milestones].reverse().find((m) => m.kind === "conf_dip");
     const coolOk = !lastConfDip || now.getTime() - Date.parse(lastConfDip.at) >= CONF_DIP_COOLDOWN_MIN * 60_000;
@@ -569,14 +576,17 @@ export function applyObservation(prev: LifeState | null, obs: LifeObs): LifeStat
 
   const recentVolM5 = pushVol(base.recentVolM5 ?? [], obs.volM5);
   const below5k = isBelowDeadMc(obs.mcapUsd);
-  const diedAt = lastDeadAt(milestones) ?? endedAt;
+  // A stored endedAt from before the lock (a pre-lock dead) is stale for a locked token.
+  const endedAtLive = endedAt && lockAtMs != null && Date.parse(endedAt) + 1000 < lockAtMs ? null : endedAt;
+  endedAt = endedAtLive;
+  const diedAt = lastDeadAt(milestones, lockAtMs) ?? endedAtLive;
   const buyAt = obs.latestWalletBuyAt ?? null;
   const buyAfterDeath = Boolean(diedAt && buyAt && buyAt.getTime() > Date.parse(diedAt));
   const recoveredMc = obs.mcapUsd != null && Number.isFinite(obs.mcapUsd) && obs.mcapUsd >= DEAD_MC_USD;
   const waking = Boolean(diedAt && buyAfterDeath && recoveredMc);
 
   // Recovery is a market-cap bounce: well off the dip floor, or back near the peak. Confidence alone never counts.
-  const deadNowMarked = Boolean(diedAt) && canAddDead(milestones) === false;
+  const deadNowMarked = Boolean(diedAt) && canAddDead(milestones, lockAtMs) === false;
   const bounced = cursor.inDip && obs.mcapUsd != null && (
     (cursor.dipFloorMcap != null && obs.mcapUsd >= cursor.dipFloorMcap * (1 + RECOVERY_BOUNCE_PCT / 100)) ||
     (peakMc != null && obs.mcapUsd >= peakMc * 0.85)
@@ -606,8 +616,8 @@ export function applyObservation(prev: LifeState | null, obs: LifeObs): LifeStat
 
   const hardDead = dd != null && dd >= DEAD_HARD_DRAWDOWN_PCT;
   const volumeDead = dd != null && dd >= DEAD_DRAWDOWN_PCT && lowVolume(obs);
-  const deadNow = (below5k || hardDead || volumeDead) && !waking && !recovered;
-  if (deadNow && canAddDead(milestones)) {
+  const deadNow = deadAllowed && (below5k || hardDead || volumeDead) && !waking && !recovered;
+  if (deadNow && canAddDead(milestones, lockAtMs)) {
     endedAt = endedAt ?? at;
     mark({
       kind: "dead",
