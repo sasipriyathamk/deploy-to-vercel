@@ -3,6 +3,7 @@ import { getDb } from "@/lib/db/index";
 import { confOf, CONF_STEPS, loadReview, reviewStats, type ConfStep, type Outcome } from "@/lib/ui/data";
 import { istDateTime, istTime, usd, xs } from "@/lib/ui/format";
 import { loadPurgeCounts } from "@/lib/purge/sub5k";
+import { SortTable, type SortCol, type SortRow } from "@/components/ui/sort-table";
 import { Shell } from "@/components/ui/shell";
 import { Avatar } from "@/components/ui/avatar";
 import { Chip, ConfBadge, ExtLinks, GainPill, Stat, Tag, XBadge } from "@/components/ui/bits";
@@ -14,6 +15,12 @@ export const metadata = { title: "Keel · Review" };
 type Filter = "all" | Outcome;
 const FILTERS: Filter[] = ["all", "win", "open", "loss"];
 const F_LABEL: Record<Filter, string> = { all: "All", win: "Hit 2x", open: "Open", loss: "Lost" };
+
+const OUTCOME_RANK: Record<Outcome, number> = { win: 2, open: 1, loss: 0 };
+const REVIEW_COLS: SortCol[] = [
+  { label: "Token", sort: "text" }, { label: "Locked (IST)", sort: "num" }, { label: "Conf", cls: "c", sort: "num" }, { label: "Lock MC", cls: "r", sort: "num" }, { label: "Peak", cls: "r", sort: "num" },
+  { label: "Hit 2x", sort: "num" }, { label: "Now MC", cls: "r", sort: "num" }, { label: "Now", cls: "r", sort: "num" }, { label: "Result", sort: "num" }, { label: "Links", cls: "r" },
+];
 
 function href(f: Filter, conf: ConfStep) {
   const p = new URLSearchParams();
@@ -55,27 +62,18 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
         <div className="seg">{CONF_STEPS.map((c) => <Chip key={c} href={href(f, c)} on={c === conf}>{c === 0 ? "Any conf" : `${c}+`}</Chip>)}</div>
       </div>
       <div className="tbl-wrap card">
-        <table className="tbl">
-          <thead>
-            <tr><th>Token</th><th>Locked (IST)</th><th className="c">Conf</th><th className="r">Lock MC</th><th className="r">Peak</th><th>Hit 2x</th><th className="r">Now MC</th><th className="r">Now</th><th>Result</th><th className="r">Links</th></tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.mint} className={r.logOnly ? "muted" : undefined}>
-                <td><Link href={`/tokens/${r.mint}`} className="tok"><Avatar src={r.image} label={r.symbol} size={28} /><span><b>{r.symbol}</b>{r.intel ? <Tag kind="intel">Intel</Tag> : null}{r.logOnly ? <Tag kind="muted">log only</Tag> : null}</span></Link></td>
-                <td className="dim">{istDateTime(r.lock?.at)}</td>
-                <td className="c"><ConfBadge conf={r.lock?.conf ?? null} title="Confidence at lock" /></td>
-                <td className="r num">{usd(r.lock?.entry)}</td>
-                <td className="r"><XBadge x={r.peakX} /></td>
-                <td className="dim">{r.hit2xAt ? istTime(r.hit2xAt) : r.outcome === "win" ? "yes" : "—"}</td>
-                <td className="r num">{usd(r.mcap)}</td>
-                <td className="r"><GainPill x={r.nowX} /></td>
-                <td><Tag kind={r.outcome}>{r.outcome === "win" ? "2x win" : r.outcome === "loss" ? "lost" : "open"}</Tag></td>
-                <td className="r"><ExtLinks mint={r.mint} /></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <SortTable wrap={null} cols={REVIEW_COLS} rows={rows.map((r): SortRow => ({
+          key: r.mint,
+          cls: r.logOnly ? "muted" : undefined,
+          cc: [undefined, "dim", undefined, "num", undefined, "dim", "num", undefined, undefined, undefined],
+          cells: [
+            <Link key="t" href={`/tokens/${r.mint}`} className="tok"><Avatar src={r.image} label={r.symbol} size={28} /><span><b>{r.symbol}</b>{r.intel ? <Tag kind="intel">Intel</Tag> : null}{r.logOnly ? <Tag kind="muted">log only</Tag> : null}</span></Link>,
+            istDateTime(r.lock?.at), <ConfBadge key="c" conf={r.lock?.conf ?? null} title="Confidence at lock" />, usd(r.lock?.entry), <XBadge key="p" x={r.peakX} />,
+            r.hit2xAt ? istTime(r.hit2xAt) : r.outcome === "win" ? "yes" : "—", usd(r.mcap), <GainPill key="n" x={r.nowX} />,
+            <Tag key="o" kind={r.outcome}>{r.outcome === "win" ? "2x win" : r.outcome === "loss" ? "lost" : "open"}</Tag>, <ExtLinks key="l" mint={r.mint} />,
+          ],
+          sv: [r.symbol, r.lock?.at ?? null, r.lock?.conf ?? null, r.lock?.entry ?? null, r.peakX, r.hit2xAt ?? (r.outcome === "win" ? 0 : null), r.mcap, r.nowX, OUTCOME_RANK[r.outcome], null],
+        }))} />
         {rows.length === 0 ? <div className="empty">No locks match.</div> : null}
       </div>
     </Shell>

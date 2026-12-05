@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { TokenItem } from "@/lib/ui/data";
 import { ago, istTime, usd } from "@/lib/ui/format";
 import { Avatar } from "./avatar";
+import { SortTable, type SortCol, type SortRow } from "./sort-table";
 import { ConfBadge, ExtLinks, GainPill, Tag, XBadge } from "./bits";
 
 const BASIS: Record<NonNullable<TokenItem["basis"]>, string> = { lock: "since lock", intel: "since Intel", seen: "since first seen" };
@@ -48,38 +49,26 @@ export function TokenCards({ items, now }: { items: TokenItem[]; now: number }) 
 }
 
 export function TokenTable({ items, now }: { items: TokenItem[]; now: number }) {
-  return (
-    <div className="tbl-wrap card">
-      <table className="tbl">
-        <thead>
-          <tr>
-            <th>Token</th><th>Age</th><th className="r">MC</th><th className="c">Conf</th><th>Status</th>
-            <th className="r">Entry</th><th className="r">Gain</th><th className="r">Peak</th><th className="r">Links</th>
-          </tr>
-        </thead>
-        <tbody>
-          {items.map((t) => (
-            <tr key={t.mint}>
-              <td>
-                <Link href={`/tokens/${t.mint}`} className="tok">
-                  <Avatar src={t.image} label={t.symbol} size={32} />
-                  <span><b>{t.symbol}</b><small>{t.name ?? ""}</small></span>
-                </Link>
-              </td>
-              <td className="dim" title={`First seen ${istTime(t.seenAt)} IST`}>{ago(t.seenAt, now)}</td>
-              <td className="r num">{usd(t.mcap)}</td>
-              <td className="c"><ConfBadge conf={t.confidence} /></td>
-              <td><Badges t={t} /></td>
-              <td className="r dim" title={t.basis ? BASIS[t.basis] : undefined}>{usd(t.baseMcap)}<small className="basis">{t.basis ?? ""}</small></td>
-              <td className="r"><GainPill x={t.nowX} /></td>
-              <td className="r"><XBadge x={t.peakX} /></td>
-              <td className="r"><ExtLinks mint={t.mint} /></td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
+  const cols: SortCol[] = [
+    { label: "Token", sort: "text" }, { label: "Age", sort: "num", title: "Time since Keel first saw it" }, { label: "MC", cls: "r", sort: "num" }, { label: "Conf", cls: "c", sort: "num" },
+    { label: "Status", sort: "num", title: "Locked tokens first (by lock confidence), then Intel" }, { label: "Entry", cls: "r", sort: "num" }, { label: "Gain", cls: "r", sort: "num" }, { label: "Peak", cls: "r", sort: "num" }, { label: "Links", cls: "r" },
+  ];
+  const rows: SortRow[] = items.map((t) => ({
+    key: t.mint,
+    cc: [undefined, "dim", "num", undefined, undefined, "dim", undefined, undefined, undefined],
+    title: [undefined, `First seen ${istTime(t.seenAt)} IST`, undefined, undefined, undefined, t.basis ? BASIS[t.basis] : undefined],
+    cells: [
+      <Link key="t" href={`/tokens/${t.mint}`} className="tok">
+        <Avatar src={t.image} label={t.symbol} size={32} />
+        <span><b>{t.symbol}</b><small>{t.name ?? ""}</small></span>
+      </Link>,
+      ago(t.seenAt, now), usd(t.mcap), <ConfBadge key="c" conf={t.confidence} />, <Badges key="b" t={t} />,
+      <>{usd(t.baseMcap)}<small className="basis">{t.basis ?? ""}</small></>, <GainPill key="g" x={t.nowX} />, <XBadge key="p" x={t.peakX} />, <ExtLinks key="l" mint={t.mint} />,
+    ],
+    // Age sorts by first-seen time: high to low is newest first.
+    sv: [t.symbol, t.seenAt, t.mcap, t.confidence, t.lock ? 100 + t.lock.conf : t.intel ? 1 : 0, t.baseMcap, t.nowX, t.peakX, null],
+  }));
+  return <SortTable cols={cols} rows={rows} />;
 }
 
 export function Performers({ items, now }: { items: TokenItem[]; now: number }) {

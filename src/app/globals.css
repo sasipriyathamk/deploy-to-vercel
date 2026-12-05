@@ -244,3 +244,14 @@ small { font-size: 11.5px; }
 @media (max-width: 640px) { .vcols { grid-template-columns: 1fr; } .verdict .vmeta { margin-left: 0; } }
 .t-watch { color: var(--gold); background: rgba(245, 196, 81, 0.12); }
 .purged-note { margin: 0 0 10px; font-size: 12px; }
+
+/* sortable headers */
+.tbl th.sortable { padding: 0; }
+.tbl th.sortable button { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 5px; width: 100%; padding: 11px 12px; cursor: pointer; font: inherit; text-transform: inherit; letter-spacing: inherit; color: inherit; white-space: nowrap; }
+.tbl th.sortable.r button { justify-content: flex-end; }
+.tbl th.sortable.c button { justify-content: center; }
+.tbl th.sortable button:hover, .tbl th.sortable button:focus-visible { color: var(--text); }
+.tbl th.sortable .arrow { font-size: 9px; opacity: 0.35; }
+.tbl th.sortable.sorted { color: var(--text); }
+.tbl th.sortable.sorted .arrow { opacity: 1; color: var(--blue); }
+.tbl.snaps th.sortable button { padding: 9px 10px; }

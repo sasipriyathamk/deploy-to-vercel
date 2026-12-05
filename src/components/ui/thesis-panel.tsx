@@ -12,6 +12,7 @@ type AiRes =
   | { ok: true; story: { text: string; thesisCount: number; at: number } | { reason: string }; verdict: Verdict | { reason: string } }
   | { ok: false; reason: string };
 
+const GATEWAY_MSG = "AI is not active yet: Vercel AI Gateway needs a card on file to release its free credit.";
 const REASON: Record<string, string> = {
   missing_env: "FOMO is not configured.", auth: "FOMO sign-in failed.", unauthorized: "FOMO rejected the session.", rate_limited: "FOMO is rate limiting, try again soon.",
   blocked: "FOMO blocked the request.", http_error: "FOMO returned an error.", timeout: "FOMO timed out.", bad_json: "FOMO returned an unreadable reply.", not_found: "Token not found.",
@@ -78,7 +79,7 @@ export function ThesisPanel({ mint, symbol, locked }: { mint: string; symbol: st
               <p className="vline"><b>Invalidation:</b> {verdict.body.invalidation}</p>
               <p className="vline dim">{verdict.body.rationale}</p>
             </div>
-          ) : aiLoading ? <p className="dim">Reading snapshots and theses…</p> : <p className="dim">Verdict unavailable right now.</p>}
+          ) : aiLoading ? <p className="dim">Reading snapshots and theses…</p> : <p className="dim">{aiOk && "reason" in aiOk.verdict && aiOk.verdict.reason === "gateway_credit" ? GATEWAY_MSG : "Verdict unavailable right now."}</p>}
         </section>
       ) : null}
 
@@ -93,7 +94,7 @@ export function ThesisPanel({ mint, symbol, locked }: { mint: string; symbol: st
             <p className="story-t">{story.text}</p>
           ) : aiLoading ? <p className="dim">Writing the story…</p>
             : aiOk && "reason" in aiOk.story && aiOk.story.reason === "no_theses" ? <p className="dim">No theses yet, nothing to summarise.</p>
-            : <p className="dim">Story unavailable.</p>}
+            : <p className="dim">{aiOk && "reason" in aiOk.story && aiOk.story.reason === "gateway_credit" ? GATEWAY_MSG : "Story unavailable."}</p>}
           {story ? <small className="dim">AI summary of {story.thesisCount} theses · {istDateTime(story.at)} IST</small> : null}
         </div>
         {fomo.loading ? <p className="dim">Loading theses from FOMO…</p>

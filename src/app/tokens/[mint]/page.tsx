@@ -10,6 +10,7 @@ import { Shell } from "@/components/ui/shell";
 import { Avatar } from "@/components/ui/avatar";
 import { ConfBadge, ExtLinks, GainPill, Stat, Tag, XBadge } from "@/components/ui/bits";
 import { McChart } from "@/components/ui/mc-chart";
+import { SortTable, type SortCol, type SortRow } from "@/components/ui/sort-table";
 import { ThesisPanel } from "@/components/ui/thesis-panel";
 
 export const dynamic = "force-dynamic";
@@ -18,6 +19,10 @@ export const runtime = "nodejs";
 const MILESTONE: Record<string, string> = {
   first_seen: "First seen", conf80_lock: "Conf80 lock", new_peak: "New peak", gain_2x: "Hit 2x", gain_3x: "Hit 3x", gain_5x: "Hit 5x",
 };
+const SNAP_COLS: SortCol[] = [
+  { label: "Snapshot (IST)", sort: "num" },
+  ...["Conf", "Safety", "Mom", "Flow", "Liq", "Holders", "Bundler", "Top10", "Insiders", "Dev", "KOL", "Smart", "1h move", "Vol/MC", "MC"].map((label): SortCol => ({ label, cls: "r", sort: "num" })),
+];
 const n0 = (v: number | null) => (v == null ? "—" : String(Math.round(v)));
 const pc = (v: number | null) => (v == null ? "—" : `${v.toFixed(1)}%`);
 const label = (k: string) => MILESTONE[k] ?? k.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
@@ -121,27 +126,19 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
         <div className="sec-h"><h2>Snapshots</h2><span className="dim">{snaps.length} stored · {lockSnap ? "lock row highlighted, later rows show change vs lock MC" : "no lock snapshot"}</span></div>
         {snaps.length ? (
           <div className="tbl-wrap">
-            <table className="tbl snaps">
-              <thead><tr>
-                <th>Snapshot (IST)</th><th className="r">Conf</th><th className="r">Safety</th><th className="r">Mom</th><th className="r">Flow</th><th className="r">Liq</th><th className="r">Holders</th>
-                <th className="r">Bundler</th><th className="r">Top10</th><th className="r">Insiders</th><th className="r">Dev</th><th className="r">KOL</th><th className="r">Smart</th>
-                <th className="r">1h move</th><th className="r">Vol/MC</th><th className="r">MC</th>
-              </tr></thead>
-              <tbody>
-                {snaps.map((s) => (
-                  <tr key={s.id} className={s.kind === "lock" ? "lock" : ""}>
-                    <td><b>{SNAP_KIND_LABEL[s.kind] ?? s.kind}</b> <small>{istDateTime(s.at)}</small></td>
-                    <td className="r num">{n0(s.conf)}</td><td className="r num">{n0(s.safety)}</td><td className="r num">{n0(s.momentum)}</td><td className="r num">{n0(s.flow)}</td>
-                    <td className="r num">{usd(s.liq)}</td><td className="r num">{n0(s.holders)}</td>
-                    <td className="r num">{pc(s.bundler)}</td><td className="r num">{pc(s.top10)}</td><td className="r num">{pc(s.insiders)}</td><td className="r num">{pc(s.dev)}</td>
-                    <td className="r num">{n0(s.kol)}</td><td className="r num">{n0(s.smart)}</td>
-                    <td className={`r num ${s.chgH1 == null ? "" : s.chgH1 >= 0 ? "up" : "down"}`}>{s.chgH1 == null ? "—" : `${s.chgH1 >= 0 ? "+" : "−"}${Math.abs(s.chgH1).toFixed(0)}%`}</td>
-                    <td className="r num">{s.volMc == null ? "—" : s.volMc.toFixed(2)}</td>
-                    <td className="r num">{usd(s.mcap)}{s.kind !== "lock" && lockMc && s.mcap && s.at && lockSnap?.at && s.at > lockSnap.at ? <small> {xs(s.mcap / lockMc)}</small> : null}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <SortTable wrap={null} className="tbl snaps" cols={SNAP_COLS} rows={snaps.map((s): SortRow => ({
+              key: String(s.id),
+              cls: s.kind === "lock" ? "lock" : undefined,
+              cc: [undefined, ...Array(14).fill("num"), "num"],
+              cells: [
+                <><b>{SNAP_KIND_LABEL[s.kind] ?? s.kind}</b> <small>{istDateTime(s.at)}</small></>,
+                n0(s.conf), n0(s.safety), n0(s.momentum), n0(s.flow), usd(s.liq), n0(s.holders), pc(s.bundler), pc(s.top10), pc(s.insiders), pc(s.dev), n0(s.kol), n0(s.smart),
+                s.chgH1 == null ? "—" : <span className={s.chgH1 >= 0 ? "up" : "down"}>{`${s.chgH1 >= 0 ? "+" : "−"}${Math.abs(s.chgH1).toFixed(0)}%`}</span>,
+                s.volMc == null ? "—" : s.volMc.toFixed(2),
+                <>{usd(s.mcap)}{s.kind !== "lock" && lockMc && s.mcap && s.at && lockSnap?.at && s.at > lockSnap.at ? <small> {xs(s.mcap / lockMc)}</small> : null}</>,
+              ],
+              sv: [s.at, s.conf, s.safety, s.momentum, s.flow, s.liq, s.holders, s.bundler, s.top10, s.insiders, s.dev, s.kol, s.smart, s.chgH1, s.volMc, s.mcap],
+            }))} />
           </div>
         ) : <p className="dim">No snapshots stored for this token.</p>}
         <p className="snap-note dim">Values are exactly as stored at each capture. “—” means the field was not captured.</p>

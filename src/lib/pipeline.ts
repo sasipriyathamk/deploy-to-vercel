@@ -1150,7 +1150,9 @@ export async function runCron(db: AppDb, route: CronRoute) {
       const aplus = await runAPlusStep(db);
       // Locked / Intel tokens keep fresh GMGN score rows even off the rank list. Runs last, away from the cron-kick burst.
       const watch = await runGmgnWatch(db, started + 95_000);
-      return { route, heldLease: true, polled: null, mainPoll, prices, multi, queue, conf80, lifecycle, ntfy, aplus, watch };
+      // Sub-$5K purge (gated by token_purge_control, no external calls). Recheck is the short run, so the backlog clears here too.
+      const purge = await (await import("@/lib/purge/sub5k")).runPurgeStep(db, started + 75_000);
+      return { route, heldLease: true, polled: null, mainPoll, prices, multi, queue, conf80, lifecycle, ntfy, aplus, watch, purge };
     }
     // Poll is capped at 20s so a backfill can't starve the steps below.
     const polled = route === "poll" ? await pollWallets(db, WALLET_POLL_LIMIT, { deadline: started + POLL_WALLET_BUDGET_MS }) : null;
@@ -1177,7 +1179,7 @@ export async function runCron(db: AppDb, route: CronRoute) {
     const aplus = await runAPlusStep(db);
     const watch = route === "gains" ? await runGmgnWatch(db, started + 95_000) : null;
     // Sub-$5K purge: last step of gains, no external calls, off until token_purge_control.enabled. Never throws.
-    const purge = route === "gains" ? await (await import("@/lib/purge/sub5k")).runPurgeStep(db, started + 70_000) : null;
+    const purge = route === "gains" ? await (await import("@/lib/purge/sub5k")).runPurgeStep(db, started + 88_000) : null;
     return { route, heldLease: true, prices, multi, polled, mainPoll, queue, gmgn, conf80, lifecycle, ntfy, aplus, watch, purge };
     });
     if (raced.timedOut) {

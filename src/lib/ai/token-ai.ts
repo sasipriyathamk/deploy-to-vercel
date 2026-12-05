@@ -228,10 +228,11 @@ const failedAt = new Map<string, number>();
 const inflightStory = new Map<string, Promise<StoryOutcome>>();
 const inflightVerdict = new Map<string, Promise<VerdictOutcome>>();
 const failKey = (kind: string, mint: string) => `${kind}:${mint}`;
+const creditBlocked = (e: unknown) => /free AI Gateway credit|credit card|insufficient.*(credit|funds)/i.test(e instanceof Error ? e.message : String(e ?? ""));
 const recentlyFailed = (kind: string, mint: string) => Date.now() - (failedAt.get(failKey(kind, mint)) ?? 0) < FAIL_BACKOFF_MS;
 
-export type StoryOutcome = { ok: true; story: StoryRow; generated: boolean } | { ok: false; reason: "no_theses" | "unavailable" };
-export type VerdictOutcome = { ok: true; verdict: VerdictRow; generated: boolean } | { ok: false; reason: "not_locked" | "unavailable" };
+export type StoryOutcome = { ok: true; story: StoryRow; generated: boolean } | { ok: false; reason: "no_theses" | "unavailable" | "gateway_credit" };
+export type VerdictOutcome = { ok: true; verdict: VerdictRow; generated: boolean } | { ok: false; reason: "not_locked" | "unavailable" | "gateway_credit" };
 
 export async function readStory(db: Db, mint: string): Promise<StoryRow | null> {
   const r = asRows<Record<string, unknown>>(await db.execute(sql`SELECT text, thesis_count, model, created_at FROM token_ai_story WHERE mint = ${mint} ORDER BY created_at DESC LIMIT 1`))[0];
@@ -280,7 +281,7 @@ export async function ensureStory(db: Db, ctx: Ctx, force = false): Promise<Stor
     } catch (e) {
       failedAt.set(failKey("story", ctx.mint), Date.now());
       console.warn(`[keel] token story failed mint=${ctx.mint} ${e instanceof Error ? e.message.slice(0, 160) : "error"}`);
-      return cached ? { ok: true, story: cached, generated: false } : { ok: false, reason: "unavailable" };
+      return cached ? { ok: true, story: cached, generated: false } : { ok: false, reason: creditBlocked(e) ? "gateway_credit" : "unavailable" };
     }
   })().finally(() => inflightStory.delete(ctx.mint));
   inflightStory.set(ctx.mint, run);
@@ -307,7 +308,7 @@ export async function ensureVerdict(db: Db, ctx: Ctx, story: StoryRow | null, fo
     } catch (e) {
       failedAt.set(failKey("verdict", ctx.mint), Date.now());
       console.warn(`[keel] token verdict failed mint=${ctx.mint} ${e instanceof Error ? e.message.slice(0, 160) : "error"}`);
-      return cached ? serve() : { ok: false, reason: "unavailable" };
+      return cached ? serve() : { ok: false, reason: creditBlocked(e) ? "gateway_credit" : "unavailable" };
     }
   })().finally(() => inflightVerdict.delete(ctx.mint));
   inflightVerdict.set(ctx.mint, run);

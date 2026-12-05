@@ -74,6 +74,13 @@ export function insertPurgeRows(mints: string[]) {
     ) s`;
 }
 
+let existing: Set<string> | null = null;
+/** Tables that exist in this database (some are created outside the migrations). Cached per process. */
+async function existingTables(db: Pick<AppDb, "execute">): Promise<Set<string>> {
+  if (!existing) existing = new Set(asRows<Record<string, unknown>>(await db.execute(sql`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'`)).map((r) => String(r.table_name)));
+  return existing;
+}
+
 /** Purge one batch. Idempotent: a mint that is already gone yields no summary row and no deletes. */
 export async function purgeBatch(db: Db, mints: string[]): Promise<{ purged: number }> {
   if (!mints.length) return { purged: 0 };
@@ -82,7 +89,8 @@ export async function purgeBatch(db: Db, mints: string[]): Promise<{ purged: num
     // fomo_cache holds the old panel cache under the plain mint and the thesis log under "thesis2:<mint>".
     await tx.execute(sql`DELETE FROM fomo_cache WHERE mint IN (${inList(mints)}) OR mint IN (${inList(mints.map((m) => `thesis2:${m}`))})`);
     await tx.execute(sql`DELETE FROM pipeline_jobs WHERE status = 'pending' AND payload->>'mint' IN (${inList(mints)})`);
-    for (const table of PURGE_TABLES) await tx.execute(sql`DELETE FROM ${sql.raw(table)} WHERE mint IN (${inList(mints)})`);
+    const have = await existingTables(tx);
+    for (const table of PURGE_TABLES) if (have.has(table)) await tx.execute(sql`DELETE FROM ${sql.raw(table)} WHERE mint IN (${inList(mints)})`);
     // Only count the tokens that were actually deleted (a concurrent purge would have removed them first).
   };
   if (db.transaction) await db.transaction(async (tx) => run(tx as unknown as Pick<AppDb, "execute">));

@@ -3,6 +3,7 @@ import { getDb } from "@/lib/db/index";
 import { loadTrackedWallets } from "@/lib/ui/data";
 import { walletReview, walletTokens, windowOf, WINDOWS, type ReviewWindow } from "@/lib/wallets/review";
 import { ago, gmgnWallet, istDateTime, istTime, short, usd, xs } from "@/lib/ui/format";
+import { SortTable, type SortCol, type SortRow } from "@/components/ui/sort-table";
 import { Shell } from "@/components/ui/shell";
 import { Chip, Stat, Tag, XBadge } from "@/components/ui/bits";
 
@@ -12,6 +13,15 @@ export const metadata = { title: "Keel · Wallets" };
 
 const PATH: Record<string, string> = { lock: "Lock", intel: "Intel", multi: "Multi", keel: "Keel" };
 const pct = (n: number, d: number) => (d ? `${Math.round((n / d) * 100)}%` : "—");
+
+const TOKEN_COLS: SortCol[] = [
+  { label: "Token", sort: "text" }, { label: "Bought (IST)", sort: "num" }, { label: "Route", sort: "text" }, { label: "Conf", cls: "c", sort: "num" }, { label: "Ref MC", cls: "r", sort: "num" },
+  { label: "Peak", cls: "r", sort: "num" }, { label: "Now", cls: "r", sort: "num" }, { label: "Rug", sort: "num" },
+];
+const WALLET_COLS: SortCol[] = [
+  { label: "Wallet", sort: "text" }, { label: "Tokens", cls: "r", sort: "num" }, { label: "First in", cls: "r", sort: "num" }, { label: "Locks", cls: "r", sort: "num" }, { label: "Intel", cls: "r", sort: "num" },
+  { label: "Hit 2x", cls: "r", sort: "num" }, { label: "Rugged", cls: "r", sort: "num" }, { label: "Med peak", cls: "r", sort: "num" }, { label: "Last buy", sort: "num" }, { label: "Polled", sort: "num" },
+];
 
 function href(win: ReviewWindow, wallet?: string) {
   const p = new URLSearchParams({ w: win });
@@ -56,23 +66,16 @@ export default async function WalletsPage({ searchParams }: { searchParams: Prom
           </div>
           <p className="dim">{sel.tokens} tokens · {sel.first} first in · {sel.locks} locks · {sel.intel} Intel · {sel.hit2x} hit 2x · {sel.rugged} rugged · median peak {xs(sel.medPeakX)}</p>
           <div className="tbl-wrap">
-            <table className="tbl">
-              <thead><tr><th>Token</th><th>Bought (IST)</th><th>Route</th><th className="c">Conf</th><th className="r">Ref MC</th><th className="r">Peak</th><th className="r">Now</th><th></th></tr></thead>
-              <tbody>
-                {detail.tokens.map((t) => (
-                  <tr key={t.mint}>
-                    <td><Link href={`/tokens/${t.mint}`}><b>{t.symbol}</b></Link>{t.first ? <Tag kind="muted">first</Tag> : null}</td>
-                    <td className="dim">{istDateTime(t.boughtAt)}</td>
-                    <td>{PATH[t.path] ?? t.path}{t.multi >= 2 ? ` · x${t.multi}` : ""}</td>
-                    <td className="c">{t.conf == null ? "—" : Math.round(t.conf)}</td>
-                    <td className="r num">{usd(t.refMcap)}</td>
-                    <td className="r"><XBadge x={t.peakX} /></td>
-                    <td className="r"><XBadge x={t.nowX} /></td>
-                    <td>{t.rug ? <Tag kind="loss">rug</Tag> : null}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <SortTable wrap={null} cols={TOKEN_COLS} rows={detail.tokens.map((t): SortRow => ({
+              key: t.mint,
+              cc: [undefined, "dim", undefined, undefined, "num", undefined, undefined, undefined],
+              cells: [
+                <><Link href={`/tokens/${t.mint}`}><b>{t.symbol}</b></Link>{t.first ? <Tag kind="muted">first</Tag> : null}</>,
+                istDateTime(t.boughtAt), `${PATH[t.path] ?? t.path}${t.multi >= 2 ? ` · x${t.multi}` : ""}`, t.conf == null ? "—" : Math.round(t.conf), usd(t.refMcap),
+                <XBadge key="p" x={t.peakX} />, <XBadge key="n" x={t.nowX} />, t.rug ? <Tag kind="loss">rug</Tag> : null,
+              ],
+              sv: [t.symbol, t.boughtAt, PATH[t.path] ?? t.path, t.conf, t.refMcap, t.peakX, t.nowX, t.rug ? 1 : 0],
+            }))} />
             {detail.tokens.length === 0 ? <div className="empty">No tokens in this window.</div> : null}
           </div>
           {detail.total > detail.tokens.length ? <p className="note">Showing latest {detail.tokens.length} of {detail.total}.</p> : null}
@@ -80,25 +83,18 @@ export default async function WalletsPage({ searchParams }: { searchParams: Prom
       ) : null}
 
       <div className="tbl-wrap card">
-        <table className="tbl">
-          <thead><tr><th>Wallet</th><th className="r">Tokens</th><th className="r">First in</th><th className="r">Locks</th><th className="r">Intel</th><th className="r">Hit 2x</th><th className="r">Rugged</th><th className="r">Med peak</th><th>Last buy</th><th>Polled</th></tr></thead>
-          <tbody>
-            {ws.map((w) => (
-              <tr key={w.address} className={w.address === sel?.address ? "sel" : w.enabled ? undefined : "muted"}>
-                <td><Link href={href(win, w.address)} className="tok"><span><b>{w.label}</b><small className="mono">{short(w.address)}{w.enabled ? "" : " · off"}</small></span></Link></td>
-                <td className="r num">{w.tokens}</td>
-                <td className="r num">{w.first}</td>
-                <td className="r num">{w.locks}</td>
-                <td className="r num">{w.intel}</td>
-                <td className="r num">{w.hit2x} <small className="dim">{pct(w.hit2x, w.scored)}</small></td>
-                <td className="r num">{w.rugged} <small className="dim">{pct(w.rugged, w.scored)}</small></td>
-                <td className="r"><XBadge x={w.medPeakX} /></td>
-                <td className="dim">{w.lastBuyAt ? `${ago(w.lastBuyAt, now)} ago` : "—"}</td>
-                <td className="dim">{meta.get(w.address)?.lastPolledAt ? `${ago(meta.get(w.address)!.lastPolledAt, now)} ago` : "—"}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <SortTable wrap={null} cols={WALLET_COLS} rows={ws.map((w): SortRow => ({
+          key: w.address,
+          cls: w.address === sel?.address ? "sel" : w.enabled ? undefined : "muted",
+          cc: [undefined, "num", "num", "num", "num", "num", "num", undefined, "dim", "dim"],
+          cells: [
+            <Link key="w" href={href(win, w.address)} className="tok"><span><b>{w.label}</b><small className="mono">{short(w.address)}{w.enabled ? "" : " · off"}</small></span></Link>,
+            w.tokens, w.first, w.locks, w.intel,
+            <>{w.hit2x} <small className="dim">{pct(w.hit2x, w.scored)}</small></>, <>{w.rugged} <small className="dim">{pct(w.rugged, w.scored)}</small></>,
+            <XBadge key="m" x={w.medPeakX} />, w.lastBuyAt ? `${ago(w.lastBuyAt, now)} ago` : "—", meta.get(w.address)?.lastPolledAt ? `${ago(meta.get(w.address)!.lastPolledAt, now)} ago` : "—",
+          ],
+          sv: [w.label, w.tokens, w.first, w.locks, w.intel, w.hit2x, w.rugged, w.medPeakX, w.lastBuyAt, meta.get(w.address)?.lastPolledAt ?? null],
+        }))} />
       </div>
       <p className="note">Ref MC = Keel Intel entry MC, else first-seen MC. Rugged = now under 0.5x of ref MC, or liquidity under $500.</p>
     </Shell>
