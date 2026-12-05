@@ -213,3 +213,34 @@ small { font-size: 11.5px; }
   .toolbar { flex-direction: column; align-items: stretch; }
   .tabs, .seg { width: 100%; }
 }
+
+/* token page: snapshots, thesis log, AI */
+.snap-note { margin: 10px 0 0; font-size: 12px; }
+.tbl.snaps td, .tbl.snaps th { padding: 9px 10px; }
+.tbl.snaps tr.lock td { background: rgba(46, 224, 127, 0.07); }
+.tbl.snaps tr.lock td:first-child { box-shadow: inset 3px 0 0 var(--up); }
+.tbl.snaps small { color: var(--dim); font-size: 11px; }
+.btn-s { background: var(--card2); color: var(--text); border: 1px solid var(--line2); border-radius: 999px; padding: 4px 12px; font-size: 12px; font-weight: 600; cursor: pointer; }
+.btn-s:hover { border-color: var(--blue); }
+.fomo-src { font-size: 11px; font-weight: 700; letter-spacing: 0.05em; }
+.story { padding: 12px; border-radius: var(--r-sm); background: var(--bg2); border: 1px solid var(--line); margin-bottom: 14px; }
+.story-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
+.story-t { margin: 0 0 6px; font-size: 13.5px; line-height: 1.55; white-space: pre-line; }
+.theses { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; }
+.theses li { padding: 11px 0; border-top: 1px solid rgba(255, 255, 255, 0.05); }
+.theses li:first-child { border-top: 0; }
+.theses p { margin: 5px 0 0; font-size: 13.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.th-h { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+.th-h b { font-size: 13px; }
+.th-h .tag { margin-left: 0; }
+.th-r { margin-left: auto; }
+.verdict-top { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.verdict .stance { font-size: 13px; padding: 4px 12px; margin-left: 0; }
+.verdict .vmeta { font-size: 12px; margin-left: auto; }
+.vcols { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.vcols h3 { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--dim2); }
+.vcols ul { margin: 0; padding-left: 18px; font-size: 13.5px; line-height: 1.5; }
+.vline { margin: 12px 0 0; font-size: 13.5px; line-height: 1.5; }
+@media (max-width: 640px) { .vcols { grid-template-columns: 1fr; } .verdict .vmeta { margin-left: 0; } }
+.t-watch { color: var(--gold); background: rgba(245, 196, 81, 0.12); }
+.purged-note { margin: 0 0 10px; font-size: 12px; }

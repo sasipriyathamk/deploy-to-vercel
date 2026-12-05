@@ -50,6 +50,9 @@ export type TokenItem = {
   peakX: number | null;
 };
 
+/** Hide any token whose current MC is under $5K (aliases t tokens, c conf80_locks, l intel_live). Unpriced tokens stay. */
+export const MC_OK_SQL = `COALESCE((SELECT v.mc FROM (VALUES (t.last_mcap_usd, GREATEST(t.price_at, t.last_checked_at)), (c.cur_mcap_usd, c.last_updated_at), (l.mcap_usd, l.price_at)) v(mc, at) WHERE v.mc > 0 ORDER BY v.at DESC NULLS LAST LIMIT 1), ${DEAD_MC_USD}) >= ${DEAD_MC_USD}`;
+
 const ms = (v: unknown): number | null => asDate(v)?.getTime() ?? null;
 const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
 const bool = (v: unknown): boolean => v === true || v === "t" || v === "true";
@@ -142,7 +145,7 @@ export async function loadList(db: AppDb, tab: Tab, conf: ConfStep): Promise<Tok
   const order = tab === "locked" ? `c.locked_at DESC` : tab === "intel" ? `ie.entry_at DESC` : `t.first_seen_at DESC`;
   const rows = asRows<Record<string, unknown>>(await db.execute(sql.raw(`
     SELECT ${ITEM_SELECT} ${ITEM_JOINS}
-    WHERE ${where} ${confSql} AND ${WALLET_ORIGIN_SQL}
+    WHERE ${where} ${confSql} AND ${WALLET_ORIGIN_SQL} AND ${MC_OK_SQL}
     ORDER BY ${order} NULLS LAST LIMIT ${LIST_LIMIT}`)));
   return rows.map(itemFromRow);
 }
@@ -153,10 +156,10 @@ export async function loadCounts(db: AppDb, conf: ConfStep): Promise<Record<Tab,
   const lc = conf === 0 ? "" : `AND c.entry_confidence >= ${conf}`;
   const r = asRows<Record<string, unknown>>(await db.execute(sql.raw(`
     SELECT
-      (SELECT count(*) FROM tokens t WHERE t.first_seen_at IS NOT NULL ${tc} AND ${WALLET_ORIGIN_SQL}) AS all_n,
-      (SELECT count(*) FROM conf80_locks c JOIN tokens t ON t.mint = c.mint WHERE true ${lc} AND ${WALLET_ORIGIN_SQL}) AS locked_n,
-      (SELECT count(DISTINCT e.mint) FROM intel_entries e JOIN tokens t ON t.mint = e.mint LEFT JOIN multi_intel m ON m.mint = e.mint
-        WHERE e.excluded_at IS NULL AND (e.snapshot->>'conf')::float8 >= ${INTEL_MIN_CONF} AND (e.entry_source = 'lock' OR m.wallet_count >= 2) ${tc} AND ${WALLET_ORIGIN_SQL}) AS intel_n`)))[0] ?? {};
+      (SELECT count(*) FROM tokens t LEFT JOIN conf80_locks c ON c.mint = t.mint LEFT JOIN intel_live l ON l.mint = t.mint WHERE t.first_seen_at IS NOT NULL ${tc} AND ${WALLET_ORIGIN_SQL} AND ${MC_OK_SQL}) AS all_n,
+      (SELECT count(*) FROM conf80_locks c JOIN tokens t ON t.mint = c.mint LEFT JOIN intel_live l ON l.mint = t.mint WHERE true ${lc} AND ${WALLET_ORIGIN_SQL} AND ${MC_OK_SQL}) AS locked_n,
+      (SELECT count(DISTINCT e.mint) FROM intel_entries e JOIN tokens t ON t.mint = e.mint LEFT JOIN multi_intel m ON m.mint = e.mint LEFT JOIN conf80_locks c ON c.mint = t.mint LEFT JOIN intel_live l ON l.mint = t.mint
+        WHERE e.excluded_at IS NULL AND (e.snapshot->>'conf')::float8 >= ${INTEL_MIN_CONF} AND (e.entry_source = 'lock' OR m.wallet_count >= 2) ${tc} AND ${WALLET_ORIGIN_SQL} AND ${MC_OK_SQL}) AS intel_n`)))[0] ?? {};
   return { all: Number(r.all_n) || 0, locked: Number(r.locked_n) || 0, intel: Number(r.intel_n) || 0 };
 }
 
@@ -167,7 +170,7 @@ export async function loadCounts(db: AppDb, conf: ConfStep): Promise<Record<Tab,
 export async function loadPerformers(db: AppDb, limit = 8): Promise<TokenItem[]> {
   const rows = asRows<Record<string, unknown>>(await db.execute(sql.raw(`
     SELECT ${ITEM_SELECT} ${ITEM_JOINS}
-    WHERE c.mint IS NOT NULL AND c.entry_mcap_usd > 0 AND c.entry_mcap_usd <= ${INTEL_MAX_MCAP_USD} AND ${WALLET_ORIGIN_SQL}`)));
+    WHERE c.mint IS NOT NULL AND c.entry_mcap_usd > 0 AND c.entry_mcap_usd <= ${INTEL_MAX_MCAP_USD} AND ${WALLET_ORIGIN_SQL} AND ${MC_OK_SQL}`)));
   const cutoff = Date.now() - LIVE_FRESH_MS;
   return rows.map(itemFromRow)
     .filter((t) => t.nowX != null && t.nowX > 1 && t.mcap != null && t.mcap >= DEAD_MC_USD && (t.priceAt ?? 0) >= cutoff)
@@ -188,7 +191,7 @@ export type ReviewRow = TokenItem & { outcome: Outcome; logOnly: boolean; peakAt
 export async function loadReview(db: AppDb): Promise<ReviewRow[]> {
   const rows = asRows<Record<string, unknown>>(await db.execute(sql.raw(`
     SELECT ${ITEM_SELECT}, c.peak_at AS lock_peak_at, c.hit_2x_at AS lock_hit2x_at, c.relock, c.pre_graduation ${ITEM_JOINS}
-    WHERE c.mint IS NOT NULL AND ${WALLET_ORIGIN_SQL}
+    WHERE c.mint IS NOT NULL AND ${WALLET_ORIGIN_SQL} AND ${MC_OK_SQL}
     ORDER BY c.locked_at DESC`)));
   return rows.map((r) => {
     const it = itemFromRow(r);
@@ -245,6 +248,7 @@ export async function loadTokenDetail(db: AppDb, mint: string): Promise<TokenDet
     LEFT JOIN wallets w ON w.address = t.sniper_wallet
     WHERE t.mint = '${mint.replace(/[^1-9A-HJ-NP-Za-km-z]/g, "")}'`)))[0];
   if (!r) return null;
+  { const cur = itemFromRow(r).mcap; if (cur != null && cur < DEAD_MC_USD) return null; }
   const [hist, buys] = await Promise.all([
     db.execute(sql`SELECT observed_at, mcap_usd FROM token_score_history WHERE mint = ${mint} AND mcap_usd > 0 ORDER BY observed_at DESC LIMIT 400`),
     db.execute(sql`SELECT r.wallet, COALESCE(w.label, '') AS label, min(COALESCE(r.block_time, r.ingested_at)) AS at, sum(abs(r.sol_delta)) AS sol

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { getDb } from "@/lib/db/index";
 import { confOf, CONF_STEPS, loadReview, reviewStats, type ConfStep, type Outcome } from "@/lib/ui/data";
 import { istDateTime, istTime, usd, xs } from "@/lib/ui/format";
+import { loadPurgeCounts } from "@/lib/purge/sub5k";
 import { Shell } from "@/components/ui/shell";
 import { Avatar } from "@/components/ui/avatar";
 import { Chip, ConfBadge, ExtLinks, GainPill, Stat, Tag, XBadge } from "@/components/ui/bits";
@@ -26,7 +27,8 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
   const sp = await searchParams;
   const f: Filter = FILTERS.includes(sp.o as Filter) ? (sp.o as Filter) : "all";
   const conf = confOf(sp.conf);
-  const all = await loadReview(await getDb());
+  const db = await getDb();
+  const [all, purged] = await Promise.all([loadReview(db), loadPurgeCounts(db).catch(() => null)]);
   const byConf = conf ? all.filter((r) => (r.lock?.conf ?? 0) >= conf) : all;
   const s = reviewStats(byConf);
   const rows = f === "all" ? byConf : byConf.filter((r) => r.outcome === f);
@@ -47,6 +49,7 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
         <Stat label="Median now" value={xs(s.medNowX)} toneX={s.medNowX} />
         <Stat label="At or above lock" value={s.alive} sub="now ≥ 1x" />
       </section>
+      {purged && purged.rugged + purged.ranThenRugged > 0 ? <p className="dim purged-note">Purged under $5K: {purged.rugged} rugged, {purged.ranThenRugged} ran then rugged.</p> : null}
       <div className="toolbar">
         <div className="tabs">{FILTERS.map((x) => <Chip key={x} href={href(x, conf)} on={x === f}>{F_LABEL[x]} <span className="cnt">{x === "all" ? byConf.length : byConf.filter((r) => r.outcome === x).length}</span></Chip>)}</div>
         <div className="seg">{CONF_STEPS.map((c) => <Chip key={c} href={href(f, c)} on={c === conf}>{c === 0 ? "Any conf" : `${c}+`}</Chip>)}</div>

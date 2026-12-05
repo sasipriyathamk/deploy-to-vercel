@@ -126,7 +126,8 @@ async function pulled(db: AppDb, win: ReviewWindow, wallet?: string): Promise<Pu
     LEFT JOIN conf80_locks c ON c.mint = b.mint
     LEFT JOIN multi_intel m ON m.mint = b.mint
     LEFT JOIN keelo_positions k ON k.mint = b.mint
-    ${since ? sql`WHERE b.bought_at >= ${since}` : sql``}
+    WHERE COALESCE((SELECT v.mc FROM (VALUES (t.last_mcap_usd, GREATEST(t.price_at, t.last_checked_at)), (c.cur_mcap_usd, c.last_updated_at), (l.mcap_usd, l.price_at)) v(mc, at) WHERE v.mc > 0 ORDER BY v.at DESC NULLS LAST LIMIT 1), 5000) >= 5000
+    ${since ? sql`AND b.bought_at >= ${since}` : sql``}
     ORDER BY b.bought_at DESC`));
   return rows.map(tokenFromRow);
 }

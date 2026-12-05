@@ -3,12 +3,14 @@ import { notFound } from "next/navigation";
 import { getDb } from "@/lib/db/index";
 import { loadTokenDetail } from "@/lib/ui/data";
 import { loadLifecycle } from "@/lib/lifecycle/sync";
+import { loadSnapshots, SNAP_KIND_LABEL, type SnapRow } from "@/lib/ui/snapshots";
 import { isSolanaAddress } from "@/lib/logic/address";
 import { ago, gainPct, gmgnWallet, istDateTime, istTime, short, usd, xs } from "@/lib/ui/format";
 import { Shell } from "@/components/ui/shell";
 import { Avatar } from "@/components/ui/avatar";
 import { ConfBadge, ExtLinks, GainPill, Stat, Tag, XBadge } from "@/components/ui/bits";
 import { McChart } from "@/components/ui/mc-chart";
+import { ThesisPanel } from "@/components/ui/thesis-panel";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -16,6 +18,8 @@ export const runtime = "nodejs";
 const MILESTONE: Record<string, string> = {
   first_seen: "First seen", conf80_lock: "Conf80 lock", new_peak: "New peak", gain_2x: "Hit 2x", gain_3x: "Hit 3x", gain_5x: "Hit 5x",
 };
+const n0 = (v: number | null) => (v == null ? "—" : String(Math.round(v)));
+const pc = (v: number | null) => (v == null ? "—" : `${v.toFixed(1)}%`);
 const label = (k: string) => MILESTONE[k] ?? k.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 
 export async function generateMetadata({ params }: { params: Promise<{ mint: string }> }) {
@@ -27,11 +31,13 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
   const { mint } = await params;
   if (!isSolanaAddress(mint)) notFound();
   const db = await getDb();
-  const [d, life] = await Promise.all([loadTokenDetail(db, mint), loadLifecycle(db, mint)]);
+  const [d, life, snaps] = await Promise.all([loadTokenDetail(db, mint), loadLifecycle(db, mint), loadSnapshots(db, mint).catch(() => [] as SnapRow[])]);
   if (!d) notFound();
   const t = d.item;
   // eslint-disable-next-line react-hooks/purity
   const now = Date.now();
+  const lockSnap = snaps.find((x) => x.kind === "lock") ?? null;
+  const lockMc = lockSnap?.mcap ?? t.lock?.entry ?? null;
   const milestones = (life?.milestones ?? []).slice(-14).reverse();
   return (
     <Shell current={null} updatedAt={`${istTime(now)} IST`}>
@@ -110,6 +116,38 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
           ) : <p className="dim">No milestones recorded.</p>}
         </section>
       </div>
+
+      <section className="card pad">
+        <div className="sec-h"><h2>Snapshots</h2><span className="dim">{snaps.length} stored · {lockSnap ? "lock row highlighted, later rows show change vs lock MC" : "no lock snapshot"}</span></div>
+        {snaps.length ? (
+          <div className="tbl-wrap">
+            <table className="tbl snaps">
+              <thead><tr>
+                <th>Snapshot (IST)</th><th className="r">Conf</th><th className="r">Safety</th><th className="r">Mom</th><th className="r">Flow</th><th className="r">Liq</th><th className="r">Holders</th>
+                <th className="r">Bundler</th><th className="r">Top10</th><th className="r">Insiders</th><th className="r">Dev</th><th className="r">KOL</th><th className="r">Smart</th>
+                <th className="r">1h move</th><th className="r">Vol/MC</th><th className="r">MC</th>
+              </tr></thead>
+              <tbody>
+                {snaps.map((s) => (
+                  <tr key={s.id} className={s.kind === "lock" ? "lock" : ""}>
+                    <td><b>{SNAP_KIND_LABEL[s.kind] ?? s.kind}</b> <small>{istDateTime(s.at)}</small></td>
+                    <td className="r num">{n0(s.conf)}</td><td className="r num">{n0(s.safety)}</td><td className="r num">{n0(s.momentum)}</td><td className="r num">{n0(s.flow)}</td>
+                    <td className="r num">{usd(s.liq)}</td><td className="r num">{n0(s.holders)}</td>
+                    <td className="r num">{pc(s.bundler)}</td><td className="r num">{pc(s.top10)}</td><td className="r num">{pc(s.insiders)}</td><td className="r num">{pc(s.dev)}</td>
+                    <td className="r num">{n0(s.kol)}</td><td className="r num">{n0(s.smart)}</td>
+                    <td className={`r num ${s.chgH1 == null ? "" : s.chgH1 >= 0 ? "up" : "down"}`}>{s.chgH1 == null ? "—" : `${s.chgH1 >= 0 ? "+" : "−"}${Math.abs(s.chgH1).toFixed(0)}%`}</td>
+                    <td className="r num">{s.volMc == null ? "—" : s.volMc.toFixed(2)}</td>
+                    <td className="r num">{usd(s.mcap)}{s.kind !== "lock" && lockMc && s.mcap && s.at && lockSnap?.at && s.at > lockSnap.at ? <small> {xs(s.mcap / lockMc)}</small> : null}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : <p className="dim">No snapshots stored for this token.</p>}
+        <p className="snap-note dim">Values are exactly as stored at each capture. “—” means the field was not captured.</p>
+      </section>
+
+      <ThesisPanel mint={mint} symbol={t.symbol} locked={Boolean(t.lock)} />
 
       <section className="card pad">
         <div className="sec-h"><h2>Tracked wallet buys</h2><span className="dim">{d.walletBuys.length} wallet{d.walletBuys.length === 1 ? "" : "s"}</span></div>

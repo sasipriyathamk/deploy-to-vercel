@@ -1176,7 +1176,9 @@ export async function runCron(db: AppDb, route: CronRoute) {
     const ntfy = await flushNtfyAlerts(db);
     const aplus = await runAPlusStep(db);
     const watch = route === "gains" ? await runGmgnWatch(db, started + 95_000) : null;
-    return { route, heldLease: true, prices, multi, polled, mainPoll, queue, gmgn, conf80, lifecycle, ntfy, aplus, watch };
+    // Sub-$5K purge: last step of gains, no external calls, off until token_purge_control.enabled. Never throws.
+    const purge = route === "gains" ? await (await import("@/lib/purge/sub5k")).runPurgeStep(db, started + 70_000) : null;
+    return { route, heldLease: true, prices, multi, polled, mainPoll, queue, gmgn, conf80, lifecycle, ntfy, aplus, watch, purge };
     });
     if (raced.timedOut) {
       console.warn(`[keel] ${route} hit ${CRON_HARD_DEADLINE_MS}ms hard deadline; releasing lease`);
