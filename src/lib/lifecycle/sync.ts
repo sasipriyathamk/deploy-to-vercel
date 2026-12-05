@@ -274,7 +274,7 @@ export const LAGGING_LOCK_BATCH = 40;
 
 /**
  * Locks to resync outside the 200 most recently checked, in priority order:
- *  0. collapsed (market cap under $5k, or 85%+ off the lock's peak) but not stored as dead, not touched in the last 10 minutes
+ *  0. collapsed (market cap under $5k, or 85%+ off the lock's peak and also below the lock entry) but not stored as dead, not touched in the last 10 minutes
  *  1. a stored dead mark from before the lock (it must be dropped and any post-lock death recorded)
  *  2. everything else lagging (missing row, no lock milestone, or not updated for 30 minutes), oldest first
  * Read-only SELECT; the rewrite itself goes through syncTokenLifecycle.
@@ -286,7 +286,8 @@ export const LAGGING_LOCKS_SQL = `
   CROSS JOIN LATERAL (SELECT
     (t.last_mcap_usd IS NOT NULL AND (
        t.last_mcap_usd < 5000
-       OR t.last_mcap_usd <= 0.15 * GREATEST(COALESCE(c.peak_mcap_usd, 0), COALESCE(c.entry_mcap_usd, 0))
+       OR (t.last_mcap_usd < COALESCE(c.entry_mcap_usd, 0)
+           AND t.last_mcap_usd <= 0.15 * GREATEST(COALESCE(c.peak_mcap_usd, 0), COALESCE(c.entry_mcap_usd, 0)))
      )) AS collapsed,
     (l.mint IS NOT NULL AND EXISTS (
        SELECT 1 FROM jsonb_array_elements(COALESCE(l.memory->'milestones', '[]'::jsonb)) m

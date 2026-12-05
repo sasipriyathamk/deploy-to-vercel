@@ -14,7 +14,8 @@ export const DEAD_DRAWDOWN_PCT = 75;
 export const DEAD_MC_USD = 5_000;
 /** Fresh tokens (<24h) move fast: a 20% fall off the running peak already counts as a price dip. */
 export const DIP_MCAP_PCT_FRESH = 20;
-/** Far enough off the peak that the run is over, whatever the volume says. */
+/** Far enough off the peak that the run is over, whatever the volume says.
+ *  For a locked token this only fires once market cap is also below the lock entry. */
 export const DEAD_HARD_DRAWDOWN_PCT = 85;
 /** Market-cap multiples of the lock entry that get their own milestone. */
 export const GAIN_MULTIPLES = [2, 3, 5] as const;
@@ -352,9 +353,13 @@ export function buildThesis(s: LifeState): string {
   return parts.join(" · ");
 }
 
-function decideStage(s: Pick<LifeState, "endedAt" | "dipRecoveries" | "drawdownFromPeakPct" | "lifecycleStage"> & { cursor?: Pick<LifeCursor, "inDip"> }, locked: boolean, conf: number | null, deadNow: boolean, waking = false): Stage {
+function decideStage(s: Pick<LifeState, "endedAt" | "dipRecoveries" | "drawdownFromPeakPct" | "lifecycleStage" | "currentMcap" | "lockEntryMcap"> & { cursor?: Pick<LifeCursor, "inDip"> }, locked: boolean, conf: number | null, deadNow: boolean, waking = false): Stage {
   if (deadNow && !waking) return "dead";
-  if (!waking && s.endedAt && (s.drawdownFromPeakPct ?? 0) >= DEAD_DRAWDOWN_PCT - 5 && (conf == null || conf < 80)) return "dead";
+  // A leftover endedAt must not keep a locked token dead while it is still at or above the lock entry (and not under $5k).
+  const lockedAboveEntry = locked && !isBelowDeadMc(s.currentMcap) &&
+    s.lockEntryMcap != null && s.lockEntryMcap > 0 &&
+    s.currentMcap != null && Number.isFinite(s.currentMcap) && s.currentMcap >= s.lockEntryMcap;
+  if (!waking && !lockedAboveEntry && s.endedAt && (s.drawdownFromPeakPct ?? 0) >= DEAD_DRAWDOWN_PCT - 5 && (conf == null || conf < 80)) return "dead";
   // An open price dip (market cap still below the dip threshold, no bounce yet) is cooling, whatever earlier waves survived.
   if (s.cursor?.inDip && (s.drawdownFromPeakPct ?? 0) >= DIP_MCAP_PCT_FRESH) return "cooling";
   if (s.dipRecoveries > 0 && (s.drawdownFromPeakPct == null || s.drawdownFromPeakPct < 50 || (conf != null && conf >= 80))) return "survived_dip";
@@ -393,6 +398,13 @@ function pushVol(recent: number[], vol: number | null): number[] {
 
 export function isBelowDeadMc(mc: number | null | undefined): boolean {
   return mc != null && Number.isFinite(mc) && mc < DEAD_MC_USD;
+}
+
+/** Peak-drawdown deaths (85% hard, or 75% with dead volume). Unlocked tokens are unchanged.
+ *  Locked tokens with a known entry only die on those rules once market cap is also below the lock. */
+export function peakDrawdownDeathApplies(locked: boolean, mcapUsd: number | null | undefined, lockEntryMcap: number | null | undefined): boolean {
+  if (!locked || lockEntryMcap == null || !(lockEntryMcap > 0)) return true;
+  return mcapUsd != null && Number.isFinite(mcapUsd) && mcapUsd < lockEntryMcap;
 }
 
 export function applyObservation(prev: LifeState | null, obs: LifeObs): LifeState {
@@ -614,8 +626,9 @@ export function applyObservation(prev: LifeState | null, obs: LifeObs): LifeStat
     cursor = { ...cursor, inDip: false, dipFloorConf: null, dipFloorMcap: null, dipDrawdownPct: null, swingHigh: obs.mcapUsd };
   }
 
-  const hardDead = dd != null && dd >= DEAD_HARD_DRAWDOWN_PCT;
-  const volumeDead = dd != null && dd >= DEAD_DRAWDOWN_PCT && lowVolume(obs);
+  const peakDeathOk = peakDrawdownDeathApplies(lockReached && obs.lockedAt != null, obs.mcapUsd, entryMc);
+  const hardDead = dd != null && dd >= DEAD_HARD_DRAWDOWN_PCT && peakDeathOk;
+  const volumeDead = dd != null && dd >= DEAD_DRAWDOWN_PCT && lowVolume(obs) && peakDeathOk;
   const deadNow = deadAllowed && (below5k || hardDead || volumeDead) && !waking && !recovered;
   if (deadNow && canAddDead(milestones, lockAtMs)) {
     endedAt = endedAt ?? at;
