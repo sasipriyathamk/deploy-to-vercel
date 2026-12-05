@@ -58,7 +58,7 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
         </div>
       </section>
 
-      <section className="stats">
+      <section className="stats s8">
         <Stat label="Lock MC" value={usd(t.lock?.entry)} sub={t.lock ? `${istDateTime(t.lock.at)} IST` : "not locked"} />
         <Stat label="Peak since entry" value={xs(t.peakX)} sub={t.lock && d.lockPeakAt ? `at ${istTime(d.lockPeakAt)} IST` : usd(t.baseMcap && t.peakX ? t.baseMcap * t.peakX : null)} toneX={t.peakX} />
         <Stat label="Now vs entry" value={xs(t.nowX)} sub={gainPct(t.nowX)} toneX={t.nowX} />

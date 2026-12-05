@@ -4,7 +4,7 @@ import { istTime, usd } from "@/lib/ui/format";
 /** Server-rendered market-cap area chart from stored score-history snapshots. */
 export function McChart({ points, lockAt, lockMc }: { points: ChartPoint[]; lockAt: number | null; lockMc: number | null }) {
   if (points.length < 2) return <div className="chart-empty">Not enough stored snapshots for a chart yet.</div>;
-  const W = 800, H = 240, P = { l: 8, r: 64, t: 14, b: 26 };
+  const W = 960, H = 260, P = { l: 8, r: 64, t: 14, b: 26 };
   const t0 = points[0]!.t, t1 = points[points.length - 1]!.t;
   const vals = points.map((p) => p.mc).concat(lockMc ? [lockMc] : []);
   let lo = Math.min(...vals), hi = Math.max(...vals);
@@ -21,7 +21,7 @@ export function McChart({ points, lockAt, lockMc }: { points: ChartPoint[]; lock
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => t0 + f * (t1 - t0));
   const grid = [0, 0.33, 0.66, 1].map((f) => lo + f * (hi - lo));
   return (
-    <svg className="chart" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label="Market cap over time">
+    <svg className="chart" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Market cap over time">
       <defs>
         <linearGradient id="mcfill" x1="0" x2="0" y1="0" y2="1">
           <stop offset="0%" stopColor={color} stopOpacity="0.32" />
