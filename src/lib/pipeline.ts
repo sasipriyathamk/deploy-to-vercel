@@ -1179,7 +1179,7 @@ export async function runCron(db: AppDb, route: CronRoute) {
     const aplus = await runAPlusStep(db);
     const watch = route === "gains" ? await runGmgnWatch(db, started + 95_000) : null;
     // Sub-$5K purge: last step of gains, no external calls, off until token_purge_control.enabled. Never throws.
-    const purge = route === "gains" ? await (await import("@/lib/purge/sub5k")).runPurgeStep(db, started + 88_000) : null;
+    const purge = route === "gains" ? await (await import("@/lib/purge/sub5k")).runPurgeStep(db, started + 95_000) : null;
     return { route, heldLease: true, prices, multi, polled, mainPoll, queue, gmgn, conf80, lifecycle, ntfy, aplus, watch, purge };
     });
     if (raced.timedOut) {
