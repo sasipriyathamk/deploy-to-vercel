@@ -397,3 +397,29 @@ body { margin: 0; -webkit-font-smoothing: antialiased; }
 
 .k-paste-results { list-style: none; margin: 8px 0 0; padding: 0; font-size: 0.9rem; }
 .k-paste-results li { margin: 0 0 4px; color: var(--muted, inherit); }
+
+/* FOMO panel + callouts (display only) */
+.k-fomo-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.k-fomo-list li { border-top: 1px solid var(--line); padding-top: 8px; }
+.k-fomo-meta { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; font-size: 0.78rem; }
+.k-fomo-nums { font-size: 0.72rem; }
+.k-fomo-tape { list-style: none; padding: 0; margin: 0; font-size: 0.78rem; display: flex; flex-direction: column; gap: 4px; }
+.k-fomo-foot { margin-top: 12px; font-size: 0.7rem; }
+.k-co-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; margin: 8px 0; }
+.k-co-stat { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; min-width: 0; }
+.k-co-stat span { display: block; font-size: 0.68rem; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; }
+.k-co-stat b { display: block; font-size: 1.25rem; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.k-co-stat i { display: block; font-style: normal; font-size: 0.68rem; color: var(--muted); margin-top: 2px; }
+.k-co-note { font-size: 0.74rem; line-height: 1.4; }
+.k-co-controls { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 10px 0; }
+.k-co-scroll { overflow-x: auto; }
+.k-co-table { width: 100%; min-width: 1000px; font-size: 0.76rem; }
+.k-co-table td, .k-co-table th { padding: 6px 8px; vertical-align: top; text-align: left; }
+.k-co-ex { opacity: 0.6; }
+.k-co-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 10px; }
+.k-co-card h2 { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.k-co-bars { width: 100%; max-width: 160px; height: 46px; }
+.k-co-bar-lock { fill: var(--line); } .k-co-bar-peak { fill: #e0b25c; } .k-co-bar-now { fill: var(--gain); }
+.k-co-one { stroke: var(--muted); stroke-width: 0.5; stroke-dasharray: 2 2; }
+.k-co-links { font-size: 0.74rem; }
+.k-tag.bad { background: #fbe3e3; color: var(--loss); }

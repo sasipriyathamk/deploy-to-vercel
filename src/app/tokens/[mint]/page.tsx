@@ -11,6 +11,7 @@ import { A_PLUS_PATH_LABEL, A_PLUS_REASON_LABEL } from "@/lib/logic/a-plus-catal
 import { tokenFromDb } from "@/lib/tokens/table";
 import { DataCapture } from "@/components/data-capture";
 import { LiveStrip } from "@/components/live-strip";
+import { FomoPanel } from "@/components/fomo-panel";
 import { readLive } from "@/lib/live/read";
 import { loadCaptureView } from "@/lib/capture/read";
 
@@ -245,6 +246,8 @@ export default async function TokenDetail({ params }: { params: Promise<Params> 
           <p className="k-dim">No lifecycle memory recorded yet.</p>
         )}
       </section>
+
+      <FomoPanel mint={r.mint} />
 
       <DataCapture mint={r.mint} view={capture} />
     </div>
