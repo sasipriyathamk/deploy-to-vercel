@@ -3,8 +3,6 @@ import { WALLET_ORIGIN_SQL } from "@/lib/sources/enabled";
 import type { AppDb } from "@/lib/db/index";
 import { asRows } from "@/lib/db/rows";
 import { parseWallets } from "@/lib/multi-intel";
-import type { TradeVerdict } from "@/lib/trade/plan";
-import { exitAlertRowFrom, verdictFromRow, type ExitAlertRow } from "@/lib/trade/exit-alerts";
 
 /**
  * One row per Conf80 lock, from data Keel already stores (no provider calls):
@@ -66,10 +64,6 @@ export type LockTableRow = {
   /** RugCheck insider-network share of supply (%). */
   insiderSupplyPct: number | null;
   tags: string[];
-  /** Tradeable / Skip label (label only), entry momentum and the age bucket at lock. */
-  trade: TradeVerdict & { archetype: string; momentum: number | null };
-  /** Exit alerts stored for this lock, oldest first. */
-  exitAlerts: ExitAlertRow[];
 };
 
 const num = (v: unknown): number | null => {
@@ -93,10 +87,7 @@ export async function loadLockTable(db: AppDb): Promise<LockTableRow[]> {
       s.keel_state->>'chg_h1' AS chg_h1,
       a.first_qualified_at,
       (SELECT count(*) FROM smart_wallets w WHERE c.mint = ANY(w.seen_mints)) AS keel_smart,
-      mi.wallet_count AS multi_n, mi.wallets AS multi_wallets,
-      c.entry_momentum, t.pair_created_at, t.gmgn->>'createdAt' AS gmgn_created,
-      (SELECT json_agg(json_build_object('kind', x.kind, 'fired_at', x.fired_at, 'mode', x.mode, 'mcap_usd', x.mcap_usd, 'multiple', x.multiple, 'note', x.note, 'push_status', x.push_status) ORDER BY x.fired_at, x.id)
-         FROM lock_exit_alerts x WHERE x.mint = c.mint AND x.locked_at = c.locked_at) AS exit_alerts
+      mi.wallet_count AS multi_n, mi.wallets AS multi_wallets
     FROM conf80_locks c
     LEFT JOIN tokens t ON t.mint = c.mint
     LEFT JOIN LATERAL (SELECT fields, keel_state FROM capture_snapshots x WHERE x.mint = c.mint AND x.kind = 'lock' ORDER BY x.id LIMIT 1) s ON true
@@ -162,8 +153,6 @@ export async function loadLockTable(db: AppDb): Promise<LockTableRow[]> {
       safetyPending,
       insiderSupplyPct: num(r.insider_supply_pct),
       tags,
-      trade: { ...verdictFromRow(r), momentum: num(r.entry_momentum) },
-      exitAlerts: (Array.isArray(r.exit_alerts) ? (r.exit_alerts as Record<string, unknown>[]) : []).map(exitAlertRowFrom),
     };
   });
 }

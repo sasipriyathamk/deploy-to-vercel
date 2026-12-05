@@ -13,8 +13,6 @@ import { DataCapture } from "@/components/data-capture";
 import { LiveStrip } from "@/components/live-strip";
 import { readLive } from "@/lib/live/read";
 import { loadCaptureView } from "@/lib/capture/read";
-import { loadTradeCard } from "@/lib/trade/exit-alerts";
-import { BASE_RATE_NOTE, EXIT_LABEL, trailPrice } from "@/lib/trade/plan";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -107,7 +105,6 @@ export default async function TokenDetail({ params }: { params: Promise<Params> 
   const nowVsLock = lockMc && nowMc != null && lockMc > 0 ? (nowMc / lockMc - 1) * 100 : null;
   const moveToNow = (mc: number | null) => (mc != null && mc > 0 && nowMc != null ? (nowMc / mc - 1) * 100 : null);
   const capture = await loadCaptureView(db, mint);
-  const trade = await loadTradeCard(db, mint).catch(() => null);
   const liveInitial = (await readLive(db, "token", mint))[0] ?? null;
   const breakdown = parseBreakdown(found.raw);
   const liveScore = typeof found.raw.score === "number" ? found.raw.score : breakdown?.total;
@@ -145,34 +142,6 @@ export default async function TokenDetail({ params }: { params: Promise<Params> 
       </header>
 
       <LiveStrip mint={r.mint} initial={liveInitial} />
-
-      {trade && trade.verdict.tag !== "none" ? (
-        <section className="k-life-panel">
-          <h2>Trade label <span className={`k-tag ${trade.verdict.tag === "tradeable" ? "good" : "warn"}`} title={trade.verdict.reason}>{trade.verdict.tag === "tradeable" ? "Tradeable" : "Skip"}</span></h2>
-          <p className="k-dim">Label only, nothing is blocked. {trade.verdict.reason}. Archetype at lock: {trade.verdict.archetype}. {trade.verdict.tag === "tradeable" ? BASE_RATE_NOTE : ""}</p>
-          <dl className="k-grid">
-            <div><dt>Entry MC</dt><dd>{compactUsd(trade.entry)}</dd></div>
-            <div><dt>Momentum at lock</dt><dd>{trade.momentum ?? "—"}</dd></div>
-            <div><dt>Since lock</dt><dd>{fmtAge(trade.lockedAt)}{trade.ageMin >= 180 ? " (past the 3h marker)" : ""}</dd></div>
-            {trade.verdict.levels ? (
-              <>
-                <div><dt>Take half (1.5x)</dt><dd>{compactUsd(trade.verdict.levels.takeHalf)}</dd></div>
-                <div><dt>Stop (-40%)</dt><dd>{compactUsd(trade.verdict.levels.stop)}</dd></div>
-                <div><dt>Trail (30% off peak)</dt><dd>{trailPrice(trade.verdict.levels.entry, Math.max(trade.peak ?? 0, trade.cur ?? 0) || null) != null ? `${compactUsd(trailPrice(trade.verdict.levels.entry, Math.max(trade.peak ?? 0, trade.cur ?? 0) || null))} off peak ${compactUsd(Math.max(trade.peak ?? 0, trade.cur ?? 0))}` : "once the peak is above the lock"}</dd></div>
-              </>
-            ) : null}
-          </dl>
-          {trade.verdict.tag === "tradeable" ? (
-            trade.alerts.length ? (
-              <ol className="k-tl">
-                {trade.alerts.map((a) => (
-                  <li key={a.kind}><time>{fmtTime(a.at)}</time><div><b>{EXIT_LABEL[a.kind]}</b>{a.note ? ` · ${a.note}` : ""}{a.mode === "catchup" ? " · already true when first seen, not pushed" : a.push === "sent" ? " · pushed" : ""}</div></li>
-                ))}
-              </ol>
-            ) : <p className="k-dim">No exit alerts yet.</p>
-          ) : null}
-        </section>
-      ) : null}
 
       <section className="k-life-panel">
         <div className="k-token" style={{ marginBottom: 8 }}>

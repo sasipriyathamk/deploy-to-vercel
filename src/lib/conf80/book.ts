@@ -81,14 +81,10 @@ async function stampConf80Hit2x(db: AppDb): Promise<void> {
 }
 
 /** Refresh locks from tokens already in the DB. No external API calls. Never throws. */
-export async function runConf80Step(db: AppDb, deadline = Date.now() + 15_000): Promise<{ locked: number; updated: number; holders?: number; exits?: { watched: number; inserted: number; catchup: number; sent: number; failed: number }; note?: string }> {
+export async function runConf80Step(db: AppDb, deadline = Date.now() + 15_000): Promise<{ locked: number; updated: number; holders?: number; note?: string }> {
   try {
     const holders = await refreshPendingHolders(db, deadline).catch(() => 0);
-    const synced = await syncConf80(db);
-    // Exit alerts for Tradeable locks (label plus alerts only). Never throws.
-    const { runLockExitAlerts } = await import("@/lib/trade/exit-alerts");
-    const exits = await runLockExitAlerts(db);
-    return { ...synced, holders, exits };
+    return { ...(await syncConf80(db)), holders };
   } catch (error) {
     console.error("[keel] conf80", error);
     return { locked: 0, updated: 0, note: "sync failed" };
