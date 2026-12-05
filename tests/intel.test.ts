@@ -611,22 +611,3 @@ describe("migration 0032 cleanup", () => {
     expect(await reviveCandidates(db, 50)).toContain(normal);
   });
 });
-
-describe("Keel Intel table sort", () => {
-  it("sorts asc/desc, nulls always last, token by name, gain with dead as -100", async () => {
-    const { sortCards } = await import("@/components/intel/intel-table");
-    const rows = [
-      card({ m: "a", s: "Bee", e: 10_000, c: 20_000, cf: 80, lc: null, at: 3 }),
-      card({ m: "b", s: "Ant", e: 10_000, c: 5_000, cf: 90, lc: 70, at: 1 }),
-      card({ m: "c", s: "Cat", e: 10_000, c: null, d: true, cf: null, lc: 85, at: 2 }),
-    ];
-    const ids = (k: Parameters<typeof sortCards>[1], d: "asc" | "desc") => sortCards(rows, k, d, 100).map((r) => r.m).join("");
-    expect(ids("g", "desc")).toBe("abc");
-    expect(ids("g", "asc")).toBe("cba");
-    expect(ids("cf", "desc")).toBe("bac");
-    expect(ids("cf", "asc")).toBe("abc");        // null conf stays last
-    expect(ids("lc", "desc")).toBe("cba");
-    expect(ids("sym", "asc")).toBe("bac");
-    expect(ids("at", "desc")).toBe("acb");
-  });
-});

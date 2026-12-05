@@ -14,6 +14,21 @@ const nextConfig: NextConfig = {
       },
     },
   },
+  // Old screens were removed; send old links to the closest new screen.
+  async redirects() {
+    return [
+      { source: "/locks", destination: "/review", permanent: false },
+      { source: "/intel", destination: "/?tab=intel", permanent: false },
+      { source: "/intel/:path*", destination: "/?tab=intel", permanent: false },
+      { source: "/callouts", destination: "/", permanent: false },
+      { source: "/conf80", destination: "/?tab=locked", permanent: false },
+      { source: "/keelo", destination: "/", permanent: false },
+      { source: "/coverage", destination: "/", permanent: false },
+      { source: "/wallet", destination: "/wallets", permanent: false },
+      { source: "/wallets/review", destination: "/wallets", permanent: false },
+      { source: "/wallets/review/token/:mint", destination: "/tokens/:mint", permanent: false },
+    ];
+  },
 };
 
 export default nextConfig;

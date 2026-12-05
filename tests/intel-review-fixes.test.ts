@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { snapshotFromPairs } from "@/lib/market";
 import { qualityOf, staleWhy } from "@/lib/intel/load";
 import { drawdownPct } from "@/lib/intel/stats";
-import { sincePeakMs, sortCards } from "@/components/intel/intel-table";
 import type { IntelCard, IntelSnapshot } from "@/lib/intel/types";
 
 const card = (o: Partial<IntelCard>): IntelCard => ({
@@ -34,24 +33,12 @@ describe("pending stale label", () => {
   });
 });
 
-describe("drawdown and time since peak", () => {
+describe("drawdown", () => {
   it("drawdown is from the peak, never positive, dead is -100, no entry means none", () => {
     expect(drawdownPct(10_000, 40_000, 20_000)).toBeCloseTo(-50);
     expect(drawdownPct(10_000, null, 12_000)).toBeCloseTo(0);
     expect(drawdownPct(10_000, 40_000, 5_000, true)).toBe(-100);
     expect(drawdownPct(null, 40_000, 20_000)).toBeNull();
-  });
-  it("time since peak only when the peak is above entry; sorts with nulls last", () => {
-    const now = 1_000_000;
-    const a = card({ m: "a", e: 10_000, pk: 30_000, pt: now - 60_000 });
-    const b = card({ m: "b", e: 10_000, pk: 30_000, pt: now - 600_000 });
-    const c = card({ m: "c", e: 10_000, pk: 9_000, pt: now - 1_000 });
-    expect(sincePeakMs(a, now)).toBe(60_000);
-    expect(sincePeakMs(c, now)).toBeNull();
-    expect(sortCards([a, b, c], "sp", "asc", now).map((x) => x.m).join("")).toBe("abc");
-    expect(sortCards([a, b, c], "sp", "desc", now).map((x) => x.m).join("")).toBe("bac");
-    const dd = (m: string, cur: number) => card({ m, e: 10_000, pk: 40_000, c: cur });
-    expect(sortCards([dd("x", 30_000), dd("y", 10_000)], "dd", "asc", 0).map((x) => x.m).join("")).toBe("yx");
   });
 });
 

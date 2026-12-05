@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_FILTERS, alertStatusOf, drawdownFrom, entryLockMc, filterRows, inLockMcBand, inRange, lockMcBandCounts, lockOverviewOf, parseAmount, sortRows, type Filters, type TokenRow } from "@/lib/tokens/view";
 import { exceedsMaxMcap, mcapBand, MAX_MCAP_USD } from "@/lib/market-bands";
-import { evaluateGates } from "@/lib/tokens/lookup";
 
 const row = (p: Partial<TokenRow>): TokenRow => ({
   mint: "m", symbol: null, name: null, imageUrl: null, status: "watching", createdAt: null, priceUsd: null, mcapUsd: null,
@@ -75,15 +74,6 @@ describe("token table filters", () => {
     expect(mcapBand(MAX_MCAP_USD + 1)).toBeNull();
     expect(exceedsMaxMcap(null, 51_000_000)).toBe(true);
     expect(exceedsMaxMcap(40_000_000, 60_000_000)).toBe(false);
-  });
-});
-
-describe("lookup gates", () => {
-  it("mirrors pipeline gates", () => {
-    const g = evaluateGates({ mint: "x", pairCount: 1, liqUsd: 5000, mcapUsd: 50_000, volH1: 10_000, volM5: 100, t5VolM5: null, buysM5: 3, priceUsd: 1, firstSeenPrice: null, confidence: 81, honeypot: false });
-    const by = Object.fromEntries(g.map((x) => [x.key, x.pass]));
-    expect(by).toMatchObject({ junk: true, pair: true, t15: true, liq3k: true, vol: true, buys: false, conf80: true, buys5: false, band: true });
-    expect(evaluateGates({ mint: "x", pairCount: 0, liqUsd: null, mcapUsd: null, volH1: null, volM5: null, t5VolM5: null, buysM5: null, priceUsd: null, firstSeenPrice: null, confidence: 80, honeypot: null }).find((x) => x.key === "conf80")!.pass).toBe(false);
   });
 });
 

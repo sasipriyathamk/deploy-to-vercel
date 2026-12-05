@@ -1,255 +1,135 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
-import { SOURCE_TEXT, isSourceLabel, sourceLabelsOf } from "@/lib/sources/labels";
-import { AppNav } from "@/components/app-nav";
-import { LifePills, LifeThesis } from "@/components/lifecycle-pills";
 import { getDb } from "@/lib/db/index";
-import { compactUsd, fmtAge, fmtTime, shortAddress, signedPct } from "@/lib/format";
-import { loadLifecycle, syncTokenLifecycle } from "@/lib/lifecycle/sync";
-import { sortMilestones } from "@/lib/logic/lifecycle";
-import { CAP_TIER_LABEL, SCORE_FACTORS, type CapTier, type ScoreBreakdown } from "@/lib/logic/score";
-import { A_PLUS_PATH_LABEL, A_PLUS_REASON_LABEL } from "@/lib/logic/a-plus-catalyst";
-import { tokenFromDb } from "@/lib/tokens/table";
-import { DataCapture } from "@/components/data-capture";
-import { LiveStrip } from "@/components/live-strip";
-import { FomoPanel } from "@/components/fomo-panel";
-import { readLive } from "@/lib/live/read";
-import { loadCaptureView } from "@/lib/capture/read";
+import { loadTokenDetail } from "@/lib/ui/data";
+import { loadLifecycle } from "@/lib/lifecycle/sync";
+import { isSolanaAddress } from "@/lib/logic/address";
+import { ago, gainPct, gmgnWallet, istDateTime, istTime, short, usd, xs } from "@/lib/ui/format";
+import { Shell } from "@/components/ui/shell";
+import { Avatar } from "@/components/ui/avatar";
+import { ConfBadge, ExtLinks, GainPill, Stat, Tag, XBadge } from "@/components/ui/bits";
+import { McChart } from "@/components/ui/mc-chart";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-function signedPts(n: number): string {
-  if (!Number.isFinite(n)) return "—";
-  if (n > 0) return `+${n}`;
-  return String(n);
-}
-
-function parseBreakdown(raw: Record<string, unknown> | null | undefined): ScoreBreakdown | null {
-  const value = raw?.score_breakdown ?? raw?.scoreBreakdown;
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const row = value as Record<string, unknown>;
-  const num = (k: string) => {
-    const n = row[k];
-    return typeof n === "number" && Number.isFinite(n) ? n : 0;
-  };
-  const cap = row.capTier;
-  const capTier: CapTier = cap === "low" || cap === "mid" || cap === "high" ? cap : "mid";
-  const total = typeof row.total === "number" && Number.isFinite(row.total) ? row.total : num("base");
-  return {
-    base: num("base") || 50,
-    liquidity: num("liquidity"),
-    volume: num("volume"),
-    buyPressure: num("buyPressure"),
-    holders: num("holders"),
-    authorities: num("authorities"),
-    rugcheck: num("rugcheck"),
-    age: num("age"),
-    venue: num("venue"),
-    drawdown: num("drawdown"),
-    postEntry: num("postEntry"),
-    capTier,
-    total,
-  };
-}
-
-
-type Params = { mint: string };
-
-export async function generateMetadata({ params }: { params: Promise<Params> | Params }) {
-  const { mint } = await Promise.resolve(params);
-  return { title: `Keel · ${shortAddress(mint)}` };
-}
-
-const MILESTONE_LABEL: Record<string, string> = {
-  first_seen: "First seen",
-  conf80_lock: "Conf80 lock",
-  new_peak: "New peak",
-  gain_2x: "2x from lock",
-  gain_3x: "3x from lock",
-  gain_5x: "5x from lock",
-  dip: "Price dip",
-  conf_dip: "Confidence dip",
-  giveback: "Giveback after run",
-  recovery: "Recovery",
-  dead: "Ended / dead",
+const MILESTONE: Record<string, string> = {
+  first_seen: "First seen", conf80_lock: "Conf80 lock", new_peak: "New peak", gain_2x: "Hit 2x", gain_3x: "Hit 3x", gain_5x: "Hit 5x",
 };
+const label = (k: string) => MILESTONE[k] ?? k.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 
-function x(n: number | null | undefined, digits = 2): string {
-  if (n == null || !Number.isFinite(n)) return "—";
-  return n >= 10 ? `${n.toFixed(1)}x` : `${n.toFixed(digits)}x`;
+export async function generateMetadata({ params }: { params: Promise<{ mint: string }> }) {
+  const { mint } = await params;
+  return { title: `Keel · ${short(mint)}` };
 }
 
-function minutes(n: number | null | undefined): string {
-  if (n == null || !Number.isFinite(n)) return "—";
-  if (n < 60) return `${Math.round(n)}m`;
-  if (n < 1440) return `${(n / 60).toFixed(n >= 600 ? 0 : 1)}h`;
-  return `${(n / 1440).toFixed(1)}d`;
-}
-
-export default async function TokenDetail({ params }: { params: Promise<Params> | Params }) {
-  const { mint } = await Promise.resolve(params);
-  if (!mint || mint.length < 32) notFound();
+export default async function TokenPage({ params }: { params: Promise<{ mint: string }> }) {
+  const { mint } = await params;
+  if (!isSolanaAddress(mint)) notFound();
   const db = await getDb();
-  const found = await tokenFromDb(db, mint);
-  if (!found) notFound();
-  let life = found.row.lifecycle ?? await loadLifecycle(db, mint);
-  if (!life) {
-    try { life = await syncTokenLifecycle(db, mint); } catch { life = null; }
-  }
-  const r = found.row;
-  const lockMc = r.lock?.entryMcapUsd ?? null;
-  const peak = Math.max(life?.peakMc ?? 0, r.peakMcapUsd ?? 0) || null;
-  const peakX = lockMc && peak && lockMc > 0 ? peak / lockMc : null;
-  const kind = (k: string) => MILESTONE_LABEL[k] ?? k;
-  // Freshest market cap: the token row (live poll) first, then what the lifecycle last saw.
-  const nowMc = r.mcapUsd ?? life?.currentMcap ?? null;
-  const nowVsLock = lockMc && nowMc != null && lockMc > 0 ? (nowMc / lockMc - 1) * 100 : null;
-  const moveToNow = (mc: number | null) => (mc != null && mc > 0 && nowMc != null ? (nowMc / mc - 1) * 100 : null);
-  const capture = await loadCaptureView(db, mint);
-  const liveInitial = (await readLive(db, "token", mint))[0] ?? null;
-  const breakdown = parseBreakdown(found.raw);
-  const liveScore = typeof found.raw.score === "number" ? found.raw.score : breakdown?.total;
-
+  const [d, life] = await Promise.all([loadTokenDetail(db, mint), loadLifecycle(db, mint)]);
+  if (!d) notFound();
+  const t = d.item;
+  // eslint-disable-next-line react-hooks/purity
+  const now = Date.now();
+  const milestones = (life?.milestones ?? []).slice(-14).reverse();
   return (
-    <div className="k-page">
-      <header className="k-head">
-        <div>
-          <div className="k-brand"><a href="/">Keel</a></div>
-          <h1>{r.symbol ?? shortAddress(r.mint)}</h1>
-          <p className="k-sub">{r.name ?? shortAddress(r.mint)} · {r.createdAt ? fmtAge(r.createdAt) : "age unknown"} · conf {r.confidence ?? "—"}</p>
-          {capture.lock ? <p className="k-sub k-decision-line">Locked: {capture.lock.summary}</p> : null}
-          {!r.lock && r.ready ? (
-            <p className="k-sub k-decision-line">
-              {r.ready.passing ? <span className="k-tag warn">Ready, waiting for $11K</span> : <span className="k-tag">Was ready for Conf80</span>}{" "}
-              {r.ready.passing
-                ? `Passes every Conf80 check except the $11K minimum entry (MC ${r.ready.mcapUsd == null ? "unknown" : `$${(r.ready.mcapUsd / 1000).toFixed(1)}k`}). Ready since ${new Date(r.ready.readyAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit" })} IST; rechecked every tick and locks as soon as MC reaches $11K with the other checks still passing.`
-                : `First ready ${new Date(r.ready.readyAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit" })} IST; another Conf80 check is not passing right now. It goes back to waiting (same ready time) as soon as they pass again.`}
-            </p>
-          ) : null}
-          {r.multi ? (
-            <p className="k-sub k-decision-line">
-              <span className="k-tag good multi">Multi Intel ×{r.multi.wallets}</span>{" "}
-              {r.multi.wallets} of your tracked wallets bought this token: {r.multi.detail.map((w) => `${w.label}${w.firstBuyAt ? ` (${new Date(w.firstBuyAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit" })})` : ""}`).join(", ")} IST.
-              {" "}It became Multi Intel at {new Date(r.multi.reachedAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit" })} IST. Sells are ignored, and it is a priority label only: it does not change the Conf80 or A+ checks.
-            </p>
-          ) : null}
-        </div>
-        <AppNav current="tokens">
-          <a className="k-btn" href={`https://dexscreener.com/solana/${r.mint}`} target="_blank" rel="noreferrer">DexScreener</a>
-          <a className="k-btn" href={`https://rugcheck.xyz/tokens/${r.mint}`} target="_blank" rel="noreferrer">RugCheck</a>
-          <a className="k-btn" href="https://luminos.capital" target="_blank" rel="noreferrer">Luminos</a>
-          <a className="k-btn" href={`https://gmgn.ai/sol/token/${r.mint}`} target="_blank" rel="noreferrer">GMGN</a>
-        </AppNav>
-      </header>
-
-      <LiveStrip mint={r.mint} initial={liveInitial} />
-
-      <section className="k-life-panel">
-        <div className="k-token" style={{ marginBottom: 8 }}>
-          {r.imageUrl ? <img src={r.imageUrl} alt="" referrerPolicy="no-referrer" /> : <span className="k-ph" />}
-          <div className="k-token-txt">
-            <LifePills life={life} />
-            <LifeThesis life={life} />
+    <Shell current={null} updatedAt={`${istTime(now)} IST`}>
+      <Link href="/" className="back">← Tokens</Link>
+      <section className="card hero">
+        <div className="hero-id">
+          <Avatar src={t.image} label={t.symbol} size={64} />
+          <div>
+            <h1>{t.symbol} <span className="nm">{t.name ?? ""}</span></h1>
+            <div className="hero-tags">
+              <ConfBadge conf={t.confidence} title="Current confidence" />
+              {t.lock ? <Tag kind="lock">Locked {t.lock.conf}</Tag> : null}
+              {t.intel ? <Tag kind="intel">Keel Intel</Tag> : null}
+              {t.graduated ? <Tag kind="grad">Graduated</Tag> : d.preGrad ? <Tag kind="muted">Pre-grad at lock</Tag> : null}
+              {life ? <Tag kind={life.lifecycleStage === "dead" ? "dead" : "muted"}>{life.stageLabel}</Tag> : null}
+              <span className="dim mono" title={t.mint}>{short(t.mint)}</span>
+            </div>
           </div>
         </div>
-
-        <h2>Lifecycle &amp; Memory</h2>
-        <dl className="k-grid">
-          <div><dt>Entry MC (lock)</dt><dd>{compactUsd(lockMc)}</dd></div>
-          <div><dt>Peak MC</dt><dd>{compactUsd(peak)}{peakX ? ` · ${x(peakX)}` : ""}</dd></div>
-          <div><dt>Time to peak</dt><dd>{minutes(life?.timeToPeakMinutes)}</dd></div>
-          <div><dt>Now / drawdown</dt><dd>{compactUsd(nowMc)}{life?.drawdownFromPeakPct != null ? ` · −${life.drawdownFromPeakPct.toFixed(0)}% off peak` : ""}</dd></div>
-          <div><dt>Now vs lock</dt><dd>{nowVsLock != null ? `${signedPct(nowVsLock)} · ${x(nowMc! / lockMc!)}` : "—"}</dd></div>
-          <div><dt>Ended</dt><dd>{life?.endedAt ? fmtTime(life.endedAt) : "—"}</dd></div>
-          <div><dt>Waves / recoveries</dt><dd>{life ? `${life.waveCount} · ${life.dipRecoveries}` : "—"}</dd></div>
-          <div><dt>Worst dip survived</dt><dd>{life?.maxDrawdownSurvivedPct != null ? `−${life.maxDrawdownSurvivedPct.toFixed(0)}%` : "—"}</dd></div>
-          <div><dt>Peak time</dt><dd>{life?.peakAt ? fmtTime(life.peakAt) : "—"}</dd></div>
-        </dl>
-
-        {breakdown ? (
-          <>
-            <h3>Score breakdown</h3>
-            <p className="k-score-sum">{CAP_TIER_LABEL[breakdown.capTier]} · live score {liveScore ?? "—"} <span className="k-dim">(lock entry stays frozen)</span></p>
-            <dl className="k-grid k-score-grid">
-              <div><dt>Base</dt><dd>{signedPts(breakdown.base)}</dd></div>
-              {SCORE_FACTORS.map((f) => (
-                <div key={f.key}><dt>{f.label}</dt><dd>{signedPts(breakdown[f.key])}</dd></div>
-              ))}
-            </dl>
-          </>
-        ) : null}
-
-        {r.aPlus ? (
-          <>
-            <h3>A+ Catalyst</h3>
-            <p className="k-score-sum">
-              {r.aPlus.qualified ? (
-                <><span className="k-pill aplus">A+</span> Qualified · {r.aPlus.path ? A_PLUS_PATH_LABEL[r.aPlus.path] : "—"}</>
-              ) : (
-                <>Not qualified{r.aPlus.path ? ` · ${A_PLUS_PATH_LABEL[r.aPlus.path]} trigger only` : ""}</>
-              )}
-            </p>
-            <dl className="k-grid">
-              <div><dt>Liq/MC</dt><dd>{r.aPlus.metrics.liqMcPct == null ? "—" : `${r.aPlus.metrics.liqMcPct.toFixed(1)}%`}</dd></div>
-              <div><dt>1h Vol/MC</dt><dd>{r.aPlus.metrics.volMc == null ? "—" : r.aPlus.metrics.volMc.toFixed(2)}</dd></div>
-              <div><dt>Buy pressure</dt><dd>{r.aPlus.metrics.buyPressurePct == null ? "—" : `${r.aPlus.metrics.buyPressurePct.toFixed(0)}%`}</dd></div>
-              <div><dt>Safety</dt><dd>{r.aPlus.metrics.safety ?? "—"}</dd></div>
-              <div><dt>Top-10</dt><dd>{r.aPlus.metrics.top10Pct == null ? "—" : `${r.aPlus.metrics.top10Pct.toFixed(1)}%`}</dd></div>
-              <div><dt>Pair age</dt><dd>{r.aPlus.metrics.pairAgeHours == null ? "—" : `${r.aPlus.metrics.pairAgeHours.toFixed(1)}h`}</dd></div>
-              <div><dt>1h change</dt><dd>{signedPct(r.aPlus.metrics.priceChange1hPct)}</dd></div>
-            </dl>
-            {r.aPlus.failReasons.length > 0 ? (
-              <ul className="k-aplus-reasons">
-                {r.aPlus.failReasons.map((reason) => (
-                  <li key={reason}>{A_PLUS_REASON_LABEL[reason] ?? reason}</li>
-                ))}
-              </ul>
-            ) : (
-              <p className="k-dim">All floor and catalyst checks passed.</p>
-            )}
-          </>
-        ) : null}
-
-        <h3>Discovered via</h3>
-        <dl className="k-grid">
-          <div><dt>Wallet</dt><dd>{r.sourceLabel || (typeof found.raw.sniper_wallet === "string" ? shortAddress(found.raw.sniper_wallet) : "—")}</dd></div>
-          <div><dt>Address</dt><dd className="k-mono">{typeof found.raw.sniper_wallet === "string" ? found.raw.sniper_wallet : "—"}</dd></div>
-          <div><dt>Brought in by</dt><dd>{isSourceLabel(found.raw.discovery_source) ? SOURCE_TEXT[found.raw.discovery_source] : typeof found.raw.sniper_wallet === "string" ? "Tracked wallet" : "—"}</dd></div>
-          <div><dt>Listed by</dt><dd>{sourceLabelsOf(found.raw.discovery_sources).length ? sourceLabelsOf(found.raw.discovery_sources).map((x) => <span key={x} className={`k-pill k-src${x === found.raw.discovery_source ? " k-src-first" : ""}`} style={{ marginRight: 4 }}>{SOURCE_TEXT[x]}</span>) : "No extra source"}</dd></div>
-        </dl>
-
-        <h3>Two-sided flow</h3>
-        <dl className="k-grid">
-          <div><dt>Tape</dt><dd>{life?.flowLabel ?? "—"}</dd></div>
-          <div><dt>Vol wake-up</dt><dd>{life?.volWakeup && life.volWakeupX != null ? `${life.volWakeupX.toFixed(1)}×` : "—"}</dd></div>
-        </dl>
-
-        <h3>Milestones (IST)</h3>
-        {life && (life.milestones?.length ?? 0) > 0 ? (
-          <ol className="k-tl">
-            {sortMilestones(life.milestones ?? []).map((m, i) => (
-              <li key={`${m.kind}-${m.at}-${i}`}>
-                <time>{fmtTime(m.at)}</time>
-                <div>
-                  <b>{kind(m.kind)}</b>
-                  {m.note ? ` · ${m.note}` : ""}
-                  {m.confidence != null ? ` · conf ${m.confidence}` : ""}
-                  {m.mcapUsd != null ? ` · MC ${compactUsd(m.mcapUsd)}` : ""}
-                  {m.vsLockPct != null ? ` · ${signedPct(m.vsLockPct)} vs lock` : ""}
-                  {m.offPeakPct != null && m.offPeakPct >= 1 && m.kind !== "new_peak" && !m.kind.startsWith("gain_") ? ` · −${m.offPeakPct.toFixed(0)}% off peak` : ""}
-                  {moveToNow(m.mcapUsd) != null ? <span className="k-dim">{` → now ${signedPct(moveToNow(m.mcapUsd))}`}</span> : null}
-                </div>
-              </li>
-            ))}
-          </ol>
-        ) : (
-          <p className="k-dim">No lifecycle memory recorded yet.</p>
-        )}
+        <div className="hero-mc">
+          <span className="big-num">{usd(t.mcap)}</span>
+          <span className="hero-sub"><GainPill x={t.nowX} big /> <span className="dim">{t.basis === "lock" ? "since lock" : t.basis === "intel" ? "since Intel entry" : t.basis === "seen" ? "since first seen" : ""}</span></span>
+          <ExtLinks mint={t.mint} />
+        </div>
       </section>
 
-      <FomoPanel mint={r.mint} />
+      <section className="stats">
+        <Stat label="Lock MC" value={usd(t.lock?.entry)} sub={t.lock ? `${istDateTime(t.lock.at)} IST` : "not locked"} />
+        <Stat label="Peak since entry" value={xs(t.peakX)} sub={t.lock && d.lockPeakAt ? `at ${istTime(d.lockPeakAt)} IST` : usd(t.baseMcap && t.peakX ? t.baseMcap * t.peakX : null)} toneX={t.peakX} />
+        <Stat label="Now vs entry" value={xs(t.nowX)} sub={gainPct(t.nowX)} toneX={t.nowX} />
+        <Stat label="Liquidity" value={usd(d.liq)} />
+        <Stat label="Vol 1h" value={usd(d.volH1)} sub={d.buysH1 != null ? `${d.buysH1} buys · ${d.sellsH1 ?? 0} sells` : undefined} />
+        <Stat label="Holders" value={d.holders ?? "—"} sub={d.top10 != null ? `top 10 hold ${d.top10.toFixed(1)}%` : undefined} />
+        <Stat label="First seen" value={usd(d.firstSeenMcap)} sub={`${ago(t.seenAt, now)} ago`} />
+        <Stat label="ATH MC" value={usd(d.athMcap)} sub={d.athAt ? `${istDateTime(d.athAt)} IST` : undefined} />
+      </section>
 
-      <DataCapture mint={r.mint} view={capture} />
-    </div>
+      <section className="card pad">
+        <div className="sec-h"><h2>Market cap</h2><span className="dim">{d.chart.length} stored snapshots{d.chart.length ? ` · ${istTime(d.chart[0]!.t)}–${istTime(d.chart[d.chart.length - 1]!.t)} IST` : ""}</span></div>
+        <McChart points={d.chart} lockAt={t.lock?.at ?? null} lockMc={t.lock?.entry ?? null} />
+      </section>
+
+      <div className="two">
+        <section className="card pad">
+          <div className="sec-h"><h2>Lock</h2></div>
+          {t.lock ? (
+            <dl className="kv">
+              <dt>Locked</dt><dd>{istDateTime(t.lock.at)} IST</dd>
+              <dt>Confidence at lock</dt><dd><ConfBadge conf={t.lock.conf} /></dd>
+              <dt>Entry MC</dt><dd>{usd(t.lock.entry)}</dd>
+              <dt>Peak MC</dt><dd>{usd(t.lock.peak)} <XBadge x={t.peakX} /></dd>
+              <dt>Hit 2x</dt><dd>{d.lockHit2xAt ? `${istDateTime(d.lockHit2xAt)} IST` : t.lock.hit2x ? "yes" : "not yet"}</dd>
+              <dt>Now</dt><dd>{usd(t.mcap)} <GainPill x={t.nowX} /></dd>
+              {t.intel ? (<><dt>Keel Intel</dt><dd>{istDateTime(t.intel.at)} IST · {usd(t.intel.entry)}</dd></>) : null}
+            </dl>
+          ) : (
+            <p className="dim">Not locked. {t.intel ? `Keel Intel entry ${istDateTime(t.intel.at)} IST at ${usd(t.intel.entry)}.` : ""}</p>
+          )}
+          {life?.thesis ? <p className="thesis">{life.thesis}</p> : null}
+        </section>
+        <section className="card pad">
+          <div className="sec-h"><h2>Milestones</h2><span className="dim">{life ? `${life.archetypeLabel} · ${life.waveCount} wave${life.waveCount === 1 ? "" : "s"}` : ""}</span></div>
+          {milestones.length ? (
+            <ol className="tl">
+              {milestones.map((m, i) => (
+                <li key={`${m.kind}-${m.at}-${i}`}>
+                  <span className={`tl-dot k-${m.kind}`} />
+                  <span className="tl-body">
+                    <b>{label(m.kind)}</b>
+                    <span className="dim">{istDateTime(Date.parse(m.at))} IST{m.confidence != null ? ` · conf ${m.confidence}` : ""}</span>
+                  </span>
+                  <span className="tl-mc">{usd(m.mcapUsd)}{m.toNowPct != null ? <small className={m.toNowPct >= 0 ? "up" : "down"}> → now {m.toNowPct >= 0 ? "+" : ""}{m.toNowPct.toFixed(0)}%</small> : null}</span>
+                </li>
+              ))}
+            </ol>
+          ) : <p className="dim">No milestones recorded.</p>}
+        </section>
+      </div>
+
+      <section className="card pad">
+        <div className="sec-h"><h2>Tracked wallet buys</h2><span className="dim">{d.walletBuys.length} wallet{d.walletBuys.length === 1 ? "" : "s"}</span></div>
+        {d.walletBuys.length ? (
+          <div className="tbl-wrap">
+            <table className="tbl">
+              <thead><tr><th>Wallet</th><th>First buy (IST)</th><th className="r">SOL</th></tr></thead>
+              <tbody>
+                {d.walletBuys.map((b) => (
+                  <tr key={b.wallet}>
+                    <td><a href={gmgnWallet(b.wallet)} target="_blank" rel="noreferrer"><b>{b.label}</b> <small className="dim mono">{short(b.wallet)}</small></a>{b.wallet === d.sniperWallet ? <Tag kind="muted">first in</Tag> : null}</td>
+                    <td className="dim">{istDateTime(b.at)}</td>
+                    <td className="r num">{b.sol != null ? b.sol.toFixed(2) : "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : <p className="dim">No tracked-wallet buys recorded.</p>}
+      </section>
+    </Shell>
   );
 }
