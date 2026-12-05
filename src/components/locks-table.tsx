@@ -6,8 +6,9 @@ import { SM_BUCKETS_ASKED, SM_BUCKETS_WIDE, bucketStats, type BucketStat } from 
 import { agoShort } from "@/lib/live/overlay";
 import { useLive } from "@/components/use-live";
 import { drawdownFrom } from "@/lib/tokens/view";
+import { BASE_RATE_NOTE, EXIT_LABEL, trailPrice } from "@/lib/trade/plan";
 
-type Row = LockTableRow & { drawdown: number | null };
+type Row = LockTableRow & { drawdown: number | null; tradeTag: string; exitCount: number; sinceMin: number; tpLevel: number | null };
 type Key = keyof Row;
 type Col = { key: Key; label: string; title?: string; render: (r: Row, now: number) => React.ReactNode };
 
@@ -15,6 +16,10 @@ const ist = (iso: string | null) =>
   iso ? new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit", day: "numeric", month: "short" }) : "—";
 const usd = (n: number | null) => (n == null ? "—" : n >= 1e6 ? `$${(n / 1e6).toFixed(2)}M` : n >= 1e3 ? `$${(n / 1e3).toFixed(1)}k` : `$${n.toFixed(0)}`);
 const pct = (n: number | null, sign = true) => (n == null ? "—" : `${sign && n >= 0 ? "+" : ""}${n.toFixed(n !== 0 && Math.abs(n) < 10 ? 1 : 0)}%`);
+const sinceLock = (iso: string, now: number) => {
+  const m = Math.max(0, Math.floor((now - new Date(iso).getTime()) / 60_000));
+  return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
+};
 const tone = (n: number | null) => (n == null ? "" : n >= 0 ? "pos" : "neg");
 
 function Copy({ text }: { text: string }) {
@@ -31,8 +36,24 @@ const COLS: Col[] = [
   { key: "symbol", label: "Token", render: (r) => <a className="k-link" href={`/tokens/${r.mint}`}>{r.symbol ?? r.mint.slice(0, 6)}</a> },
   { key: "tags", label: "Tags", title: "re-lock = locked before (first lock time/MC on hover; excluded from stats) · unverified = no top-10/insider data after the 10-min hold · pre-migration = still on the bonding curve · legacy <$11K = locked before the minimum · safety pending = no GMGN safety at lock",
     render: (r) => (r.tags.length ? r.tags.map((t) => <span key={t} className={`k-tag ${t === "re-lock" ? "" : "warn"}`} title={t === "re-lock" && r.firstLockedAt ? `first locked ${ist(r.firstLockedAt)} at ${usd(r.firstLockMcap)}` : undefined}>{t}</span>) : "—") },
+  { key: "tradeTag", label: "Trade", title: `Label only, nothing is blocked. Tradeable = fresh launch (under 24h at lock) + entry MC under $50k + momentum 60+. Skip = not fresh with entry MC $50k+, or a revival. ${BASE_RATE_NOTE}`,
+    render: (r) => (r.trade.tag === "tradeable" ? <span className="k-tag good" title={`${r.trade.reason}. ${BASE_RATE_NOTE}`}>Tradeable · entry {usd(r.lockMcap)}</span>
+      : r.trade.tag === "skip" ? <span className="k-tag warn" title={r.trade.reason}>Skip · entry {usd(r.lockMcap)}</span> : "—") },
+  { key: "tpLevel", label: "Exit levels", title: "Tradeable locks only: take half at 1.5x, stop at -40% from the lock, trail 30% off the post-lock peak once it has been above the lock.",
+    render: (r) => {
+      const lv = r.trade.levels;
+      if (r.trade.tag !== "tradeable" || !lv) return "—";
+      const tp = trailPrice(lv.entry, r.peakMcap);
+      return <span>1.5x {usd(lv.takeHalf)} · stop {usd(lv.stop)} · trail {tp != null ? `${usd(tp)} (peak ${usd(r.peakMcap)})` : "30% off peak"}</span>;
+    } },
+  { key: "exitCount", label: "Exit alerts", title: "Each fires once per lock. In-app feed below, pushed to ntfy unless it was already true when first seen (catch-up).",
+    render: (r) => (r.exitAlerts.length ? r.exitAlerts.map((a) => (
+      <span key={a.kind} className={`k-tag ${a.kind === "stop" || a.kind === "trail" ? "warn" : a.kind === "take_half" ? "good" : ""}`}
+        title={`${a.note ?? ""} ${ist(a.at)}${a.mode === "catchup" ? " (already true when first seen, not pushed)" : ""}`}>{EXIT_LABEL[a.kind]}{a.mode === "catchup" ? "*" : ""} {ist(a.at)}</span>
+    )) : r.trade.tag === "tradeable" ? <span className="k-dim">none yet</span> : "—") },
   { key: "mint", label: "CA", render: (r) => <Copy text={r.mint} /> },
   { key: "lockedAt", label: "Locked (IST)", render: (r) => <span title={r.readyAt ? `ready ${ist(r.readyAt)}, crossed $11K ${ist(r.crossedAt)}` : undefined}>{ist(r.lockedAt)}{r.readyAt ? " ⏳" : ""}</span> },
+  { key: "sinceMin", label: "Since lock", title: "Time since the lock. Tradeable exits are watched for 6h, with a marker at 3h.", render: (r, now) => <span className="k-dim">{sinceLock(r.lockedAt, now)}</span> },
   { key: "lockMcap", label: "Lock MC", render: (r) => usd(r.lockMcap) },
   { key: "curMcap", label: "MC now", title: "Live price x supply, refreshed every few minutes in the background and every ~30s while this page is open", render: (r) => usd(r.curMcap) },
   { key: "priceAt", label: "Price age", title: "How old the current price is", render: (r, now) => <span className="k-dim">{agoShort(r.priceAt ? new Date(r.priceAt).getTime() : null, now)}</span> },
@@ -98,8 +119,12 @@ export function LocksLive({ rows }: { rows: LockTableRow[] }) {
       peakMcap,
       priceAt: l?.at != null ? new Date(l.at).toISOString() : r.priceAt,
       drawdown: drawdownFrom(curMcap, peakMcap),
+      tradeTag: r.trade.tag,
+      exitCount: r.exitAlerts.length,
+      sinceMin: Math.max(0, Math.floor((live.now - new Date(r.lockedAt).getTime()) / 60_000)),
+      tpLevel: r.trade.tag === "tradeable" ? r.trade.levels?.takeHalf ?? null : null,
     };
-  }), [rows, live.rows]);
+  }), [rows, live.rows, live.now]);
   const [multiMin, setMultiMin] = useState<number | null>(null);
   const shown = useMemo(() => (multiMin == null ? merged : merged.filter((r) => (r.multiWallets ?? 0) >= multiMin)), [merged, multiMin]);
   const multiCount = useMemo(() => merged.filter((r) => (r.multiWallets ?? 0) >= 2).length, [merged]);
