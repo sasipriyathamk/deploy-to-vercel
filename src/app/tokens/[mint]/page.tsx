@@ -42,7 +42,7 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
   // eslint-disable-next-line react-hooks/purity
   const now = Date.now();
   const lockSnap = snaps.find((x) => x.kind === "lock") ?? null;
-  const lockMc = lockSnap?.mcap ?? t.lock?.entry ?? null;
+  const lockMc = t.lock?.entry ?? lockSnap?.mcap ?? null;
   const milestones = (life?.milestones ?? []).slice(-14).reverse();
   return (
     <Shell current={null} updatedAt={`${istTime(now)} IST`}>
