@@ -27,6 +27,8 @@ beforeAll(async () => {
   await applyMigrations(db);
   await db.execute(sql`INSERT INTO wallets (address, label) VALUES ('w1', 'w1') ON CONFLICT DO NOTHING`).catch(() => undefined);
   await token("RUG1", { mc: 3000, seen: 8000, ath: 9000 });
+  await db.execute(sql`INSERT INTO keelo_positions (mint, symbol, tier, entry_reason, cost_usd, entry_price_usd, target_x, qty_initial, qty_open, peak_price_usd) VALUES ('RUG1', 'SRUG1', 't', 'r', 1, 1, 2, 1, 1, 1)`).catch((e) => { throw e; });
+  await db.execute(sql`INSERT INTO keelo_trades (position_id, mint, side, kind, usd, qty, price_usd) SELECT id, mint, 'buy', 'entry', 1, 1, 1 FROM keelo_positions WHERE mint = 'RUG1'`).catch((e) => { throw e; });
   await token("RAN1", { mc: 4000, seen: 6000, ath: 20000 });
   await token("LOCK1", { mc: 4200, seen: 10000, ath: 70000, lock: { entry: 30000, cur: 4200, peak: 70000 } });
   await token("LIVE1", { mc: 9000 });
@@ -49,6 +51,7 @@ describe("sub-$5K purge", () => {
     await db.execute(sql`UPDATE token_purge_control SET enabled = true`);
     const r = await runPurgeStep(db, Date.now() + 30_000);
     expect(r).toEqual({ enabled: true, purged: 3 });
+    expect(await count("keelo_trades", "RUG1")).toBe(0); expect(await count("keelo_positions", "RUG1")).toBe(0);
     for (const m of ["RUG1", "RAN1", "LOCK1"]) { expect(await count("tokens", m)).toBe(0); expect(await count("raw_events", m)).toBe(0); expect(await count("token_score_history", m)).toBe(0); }
     expect(await count("conf80_locks", "LOCK1")).toBe(0);
     for (const m of ["LIVE1", "NEW1", "NULL1", "EDGE1"]) expect(await count("tokens", m)).toBe(1);

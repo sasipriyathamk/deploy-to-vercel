@@ -17,10 +17,10 @@ export const PURGE_GRACE_MIN = 10;
 export const PURGE_RAN_X = 1.5;
 export const PURGE_BATCH = 25;
 
-/** Tables keyed by `mint`, children first. `tokens` is last. Never `wallets`, `keel_notes` (user notes) or job history. */
+/** Tables keyed by `mint`, children first (keelo_trades has an FK to keelo_positions; capture_sources cascades from capture_snapshots). `tokens` is last. Never `wallets`, `keel_notes` (user notes) or job history. */
 export const PURGE_TABLES = [
   "a_plus_evals", "ai_verdicts", "capture_once", "capture_snapshots", "capture_sources", "conf80_lock_ledger", "conf80_locks", "conf80_ready",
-  "fomo_lock_snapshots", "intel_alerts", "intel_entries", "intel_events", "intel_live", "keel_notifications", "keelo_positions", "keelo_trades",
+  "fomo_lock_snapshots", "intel_alerts", "intel_entries", "intel_events", "intel_live", "keel_notifications", "keelo_trades", "keelo_positions",
   "keelo_watchlist", "lock_exit_alerts", "multi_intel", "multi_intel_recount_log", "price_tracker", "raw_events", "token_checks", "token_lifecycle",
   "token_score_history", "token_socials", "token_sources", "wallet_follow_buys", "wallet_follow_tokens", "token_ai_story", "token_ai_verdict", "tokens",
 ] as const;
