@@ -34,7 +34,7 @@ export function McChart({ points, lockAt, lockMc }: { points: ChartPoint[]; lock
           <text x={W - P.r + 6} y={y(g) + 4} className="axis">{usd(g)}</text>
         </g>
       ))}
-      {ticks.map((t) => <text key={t} x={x(t)} y={H - 8} className="axis" textAnchor="middle">{istTime(t)}</text>)}
+      {ticks.map((t, i) => <text key={t} x={x(t)} y={H - 8} className="axis" textAnchor={i === 0 ? "start" : i === ticks.length - 1 ? "end" : "middle"}>{istTime(t)}</text>)}
       <path d={area} fill="url(#mcfill)" />
       <path d={line} fill="none" stroke={color} strokeWidth="2" vectorEffect="non-scaling-stroke" />
       {lockMc && lockMc >= lo && lockMc <= hi ? (
