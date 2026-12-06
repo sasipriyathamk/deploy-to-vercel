@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+import { DbUsageBanner } from "@/components/ui/db-usage-banner";
 
 export const viewport: Viewport = {
   themeColor: "#0a0b0e",
@@ -17,7 +18,10 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
-      <body>{children}</body>
+      <body>
+        <DbUsageBanner />
+        {children}
+      </body>
     </html>
   );
 }
