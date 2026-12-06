@@ -98,9 +98,10 @@ small { font-size: 11.5px; }
 .t-win { color: var(--up); background: var(--up-bg); }
 .t-open { color: var(--dim); background: rgba(255, 255, 255, 0.06); }
 .t-muted { color: var(--dim); background: rgba(255, 255, 255, 0.05); }
-.ext { display: inline-flex; gap: 6px; }
-.ext a { padding: 3px 8px; border-radius: 7px; font-size: 11.5px; font-weight: 700; color: var(--dim); background: rgba(255, 255, 255, 0.05); }
+.ext { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.ext a { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 7px; font-size: 11.5px; font-weight: 700; color: var(--dim); background: rgba(255, 255, 255, 0.05); }
 .ext a:hover { color: var(--text); background: rgba(255, 255, 255, 0.1); }
+.ext a img { width: 12px; height: 12px; display: block; flex-shrink: 0; }
 
 /* Avatar */
 .av { flex: none; display: inline-grid; place-items: center; border-radius: 50%; overflow: hidden; font-weight: 800; color: #fff;

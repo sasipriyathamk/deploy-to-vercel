@@ -42,5 +42,6 @@ export function istDateTime(t: number | null | undefined): string {
 }
 export const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 export const gmgnToken = (mint: string) => `https://gmgn.ai/sol/token/${mint}`;
+export const deepnetsToken = (mint: string) => `https://deepnets.ai/token/${mint}`;
 export const pumpToken = (mint: string) => `https://pump.fun/coin/${mint}`;
 export const gmgnWallet = (a: string) => `https://gmgn.ai/sol/address/${a}`;

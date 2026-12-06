@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { gainPct, gmgnToken, pumpToken, tone, xs } from "@/lib/ui/format";
+import { deepnetsToken, gainPct, gmgnToken, pumpToken, tone, xs } from "@/lib/ui/format";
 
 export function GainPill({ x, big = false }: { x: number | null; big?: boolean }) {
   return <span className={`pill ${tone(x)}${big ? " big" : ""}`}>{gainPct(x)}</span>;
@@ -23,8 +23,12 @@ export function ExtLinks({ mint }: { mint: string }) {
   const pump = mint.endsWith("pump");
   return (
     <span className="ext">
-      <a href={gmgnToken(mint)} target="_blank" rel="noreferrer" title="Open on GMGN">GMGN</a>
-      {pump ? <a href={pumpToken(mint)} target="_blank" rel="noreferrer" title="Open on pump.fun">pump</a> : null}
+      <a href={gmgnToken(mint)} target="_blank" rel="noopener noreferrer" title="Open on GMGN">GMGN</a>
+      <a href={deepnetsToken(mint)} target="_blank" rel="noopener noreferrer" title="Deepnets">
+        <img src="/deepnets.svg" alt="" width={12} height={12} />
+        Deepnets
+      </a>
+      {pump ? <a href={pumpToken(mint)} target="_blank" rel="noopener noreferrer" title="Open on pump.fun">pump</a> : null}
     </span>
   );
 }
