@@ -261,3 +261,7 @@ small { font-size: 11.5px; }
 .db-banner.amber { background: rgba(245, 196, 81, 0.16); color: var(--gold); border-bottom: 1px solid rgba(245, 196, 81, 0.35); }
 .db-banner.red { background: rgba(255, 92, 71, 0.16); color: var(--down); border-bottom: 1px solid rgba(255, 92, 71, 0.35); }
 .db-banner.mute { background: var(--bg2); color: var(--dim); border-bottom: 1px solid var(--line); font-weight: 500; }
+
+/* Fresh Tokens: table on desktop, cards on phones — same 760px break as the rest of the app. */
+@media (max-width: 760px) { .fresh-tbl { display: none; } }
+@media (min-width: 761px) { .fresh-cards { display: none; } }
