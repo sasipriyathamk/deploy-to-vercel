@@ -23,6 +23,18 @@ function sslConfig(connectionString) {
   return { rejectUnauthorized: false };
 }
 
+function stripSslMode(connectionString) {
+  return (() => {
+    try {
+      const url = new URL(connectionString);
+      for (const key of ["sslmode", "uselibpqcompat", "channel_binding"]) url.searchParams.delete(key);
+      return url.toString();
+    } catch {
+      return connectionString;
+    }
+  })();
+}
+
 async function apply(exec, all, files) {
   await exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
     filename text PRIMARY KEY,
@@ -52,7 +64,7 @@ async function main() {
   if (databaseUrl) {
     const pg = await import("pg");
     const client = new pg.default.Client({
-      connectionString: databaseUrl,
+      connectionString: stripSslMode(databaseUrl),
       ssl: sslConfig(databaseUrl),
     });
     await client.connect();

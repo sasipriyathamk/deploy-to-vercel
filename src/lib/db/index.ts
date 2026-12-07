@@ -31,12 +31,30 @@ function sslConfig(connectionString: string): pg.ConnectionConfig["ssl"] {
   return { rejectUnauthorized: false };
 }
 
+// pg's URL parser treats sslmode=require as verify-full, which rejects managed-Postgres
+// CAs (e.g. Aiven) that aren't in Node's trust store. Drop it and use sslConfig() instead.
+function stripSslMode(connectionString: string): string {
+  return (() => {
+    try {
+      const url = new URL(connectionString);
+      for (const key of ["sslmode", "uselibpqcompat", "channel_binding"]) url.searchParams.delete(key);
+      return url.toString();
+    } catch {
+      return connectionString;
+    }
+  })();
+}
+
 async function openDatabase(): Promise<DatabaseHandle> {
   const databaseUrl = process.env.DATABASE_URL?.trim();
   if (databaseUrl) {
     const pool = new pg.Pool({
-      connectionString: databaseUrl,
-      max: 3,
+      connectionString: stripSslMode(databaseUrl),
+      // Small pool per serverless instance: Aiven free tier caps connections (~20).
+      max: Number(process.env.PG_POOL_MAX || 2),
+      idleTimeoutMillis: 10_000,
+      connectionTimeoutMillis: 10_000,
+      allowExitOnIdle: true,
       ssl: sslConfig(databaseUrl),
     });
     const db = drizzlePg(pool, { schema });
