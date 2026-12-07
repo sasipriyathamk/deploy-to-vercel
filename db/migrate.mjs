@@ -27,6 +27,13 @@ function sslConfig(connectionString) {
   return { rejectUnauthorized: false };
 }
 
+function connectionStringForPg(connectionString, ssl) {
+  if (!ssl) return connectionString;
+  const url = new URL(connectionString);
+  url.searchParams.delete("sslmode");
+  return url.toString();
+}
+
 async function apply(exec, all, files) {
   await exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
     filename text PRIMARY KEY,
@@ -46,6 +53,26 @@ async function apply(exec, all, files) {
   }
 }
 
+async function connectWithRetry(Client, config) {
+  const retryDelays = [1_000, 2_000, 4_000, 8_000, 16_000];
+
+  for (let attempt = 0; attempt <= retryDelays.length; attempt += 1) {
+    const client = new Client(config);
+    try {
+      await client.connect();
+      return client;
+    } catch (error) {
+      await client.end().catch(() => undefined);
+      const delay = retryDelays[attempt];
+      if (error?.code !== "53300" || delay === undefined) throw error;
+      console.warn(`[migrate] PostgreSQL connection slots exhausted; retrying in ${delay}ms (${attempt + 1}/${retryDelays.length})`);
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+
+  throw new Error("PostgreSQL connection retries exhausted");
+}
+
 async function main() {
   const files = fs
     .readdirSync(migrationsDir)
@@ -55,11 +82,12 @@ async function main() {
 
   if (databaseUrl) {
     const pg = await import("pg");
-    const client = new pg.default.Client({
-      connectionString: databaseUrl,
-      ssl: sslConfig(databaseUrl),
+    const ssl = sslConfig(databaseUrl);
+    const client = await connectWithRetry(pg.default.Client, {
+      connectionString: connectionStringForPg(databaseUrl, ssl),
+      connectionTimeoutMillis: 10_000,
+      ssl,
     });
-    await client.connect();
     try {
       await apply(
         (statement) => client.query(statement),

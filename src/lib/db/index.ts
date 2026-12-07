@@ -31,16 +31,25 @@ function sslConfig(connectionString: string): pg.ConnectionConfig["ssl"] {
   return { rejectUnauthorized: false };
 }
 
+function connectionStringForPg(connectionString: string, ssl: pg.ConnectionConfig["ssl"]) {
+  if (!ssl) return connectionString;
+  const url = new URL(connectionString);
+  url.searchParams.delete("sslmode");
+  return url.toString();
+}
+
 async function openDatabase(): Promise<DatabaseHandle> {
   const databaseUrl = process.env.DATABASE_URL?.trim();
   if (databaseUrl) {
+    const ssl = sslConfig(databaseUrl);
     const pool = new pg.Pool({
-      connectionString: databaseUrl,
-      max: 3,
-      ssl: sslConfig(databaseUrl),
+      connectionString: connectionStringForPg(databaseUrl, ssl),
+      max: 1,
+      idleTimeoutMillis: 10_000,
+      connectionTimeoutMillis: 10_000,
+      ssl,
     });
     const db = drizzlePg(pool, { schema });
-    await applyMigrations(db);
     return { db, mode: "postgres" };
   }
 
