@@ -27,6 +27,13 @@ function sslConfig(connectionString) {
   return { rejectUnauthorized: false };
 }
 
+function connectionStringForPg(connectionString, ssl) {
+  if (!ssl) return connectionString;
+  const url = new URL(connectionString);
+  url.searchParams.delete("sslmode");
+  return url.toString();
+}
+
 async function apply(exec, all, files) {
   await exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
     filename text PRIMARY KEY,
@@ -55,9 +62,10 @@ async function main() {
 
   if (databaseUrl) {
     const pg = await import("pg");
+    const ssl = sslConfig(databaseUrl);
     const client = new pg.default.Client({
-      connectionString: databaseUrl,
-      ssl: sslConfig(databaseUrl),
+      connectionString: connectionStringForPg(databaseUrl, ssl),
+      ssl,
     });
     await client.connect();
     try {
