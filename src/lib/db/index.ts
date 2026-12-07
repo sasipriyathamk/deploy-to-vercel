@@ -4,7 +4,6 @@ import { drizzle as drizzlePg, type NodePgDatabase } from "drizzle-orm/node-post
 import { drizzle as drizzlePglite, type PgliteDatabase } from "drizzle-orm/pglite";
 import pg from "pg";
 import * as schema from "@/lib/db/schema";
-import { applyMigrations } from "@/lib/db/migrate";
 
 export type AppDb = NodePgDatabase<typeof schema> | PgliteDatabase<typeof schema>;
 
@@ -36,11 +35,12 @@ async function openDatabase(): Promise<DatabaseHandle> {
   if (databaseUrl) {
     const pool = new pg.Pool({
       connectionString: databaseUrl,
-      max: 3,
+      max: 1,
+      idleTimeoutMillis: 10_000,
+      connectionTimeoutMillis: 10_000,
       ssl: sslConfig(databaseUrl),
     });
     const db = drizzlePg(pool, { schema });
-    await applyMigrations(db);
     return { db, mode: "postgres" };
   }
 
