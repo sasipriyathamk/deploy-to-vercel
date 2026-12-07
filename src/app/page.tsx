@@ -1,5 +1,7 @@
 import { getDb } from "@/lib/db/index";
 import { CONF_STEPS, confOf, loadCounts, loadList, loadPerformers, tabOf, type ConfStep, type Tab } from "@/lib/ui/data";
+import { DN_FILTERS, DN_FILTER_LABEL, dnFilterOf, filterByDeepnets, type DnFilter } from "@/lib/ui/deepnets";
+import { loadDeepnetsReviews } from "@/lib/ui/deepnets-data";
 import { istTime } from "@/lib/ui/format";
 import { Shell } from "@/components/ui/shell";
 import { Chip } from "@/components/ui/bits";
@@ -17,11 +19,12 @@ const TAB_NOTE: Record<Tab, string> = {
   intel: "Latest 20 Keel Intel entries, newest entry first. Confidence filter uses current confidence. Gain is since the lock MC, else the Intel entry MC.",
 };
 
-function href(tab: Tab, conf: ConfStep, view: "cards" | "table") {
+function href(tab: Tab, conf: ConfStep, view: "cards" | "table", dn: DnFilter) {
   const p = new URLSearchParams();
   if (tab !== "all") p.set("tab", tab);
   if (conf) p.set("conf", String(conf));
   if (view !== "cards") p.set("view", view);
+  if (dn !== "any") p.set("dn", dn);
   const q = p.toString();
   return q ? `/?${q}` : "/";
 }
@@ -31,8 +34,11 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
   const tab = tabOf(sp.tab);
   const conf = confOf(sp.conf);
   const view = sp.view === "table" ? "table" : "cards";
+  const dn = dnFilterOf(sp.dn);
   const db = await getDb();
   const [items, counts, performers] = await Promise.all([loadList(db, tab, conf), loadCounts(db, conf), loadPerformers(db)]);
+  const reviews = await loadDeepnetsReviews(db, items.map((t) => t.mint));
+  const shown = filterByDeepnets(items, reviews, dn);
   // eslint-disable-next-line react-hooks/purity
   const now = Date.now();
   return (
@@ -43,7 +49,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
         <div className="toolbar">
           <div className="tabs" role="tablist">
             {(["all", "locked", "intel"] as Tab[]).map((t) => (
-              <Chip key={t} href={href(t, conf, view)} on={t === tab}>
+              <Chip key={t} href={href(t, conf, view, dn)} on={t === tab}>
                 {TAB_LABEL[t]} <span className="cnt">{counts[t]}</span>
               </Chip>
             ))}
@@ -51,22 +57,27 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
           <div className="tools">
             <div className="seg" aria-label="Confidence">
               {CONF_STEPS.map((c) => (
-                <Chip key={c} href={href(tab, c, view)} on={c === conf}>{c === 0 ? "Any conf" : `${c}+`}</Chip>
+                <Chip key={c} href={href(tab, c, view, dn)} on={c === conf}>{c === 0 ? "Any conf" : `${c}+`}</Chip>
               ))}
             </div>
             <div className="seg" aria-label="View">
-              <Chip href={href(tab, conf, "cards")} on={view === "cards"}>Cards</Chip>
-              <Chip href={href(tab, conf, "table")} on={view === "table"}>Table</Chip>
+              <Chip href={href(tab, conf, "cards", dn)} on={view === "cards"}>Cards</Chip>
+              <Chip href={href(tab, conf, "table", dn)} on={view === "table"}>Table</Chip>
+            </div>
+            <div className="seg" aria-label="Deepnets">
+              {DN_FILTERS.map((d) => (
+                <Chip key={d} href={href(tab, conf, view, d)} on={d === dn}>{DN_FILTER_LABEL[d]}</Chip>
+              ))}
             </div>
           </div>
         </div>
-        <p className="note">{TAB_NOTE[tab]} Showing {items.length} of {counts[tab]}.</p>
-        {items.length === 0 ? (
+        <p className="note">{TAB_NOTE[tab]} Showing {shown.length} of {counts[tab]}{dn !== "any" ? " in this list" : ""}.</p>
+        {shown.length === 0 ? (
           <div className="card empty">No tokens match this filter.</div>
         ) : view === "table" ? (
-          <TokenTable items={items} now={now} />
+          <TokenTable items={shown} now={now} reviews={reviews} />
         ) : (
-          <TokenCards items={items} now={now} />
+          <TokenCards items={shown} now={now} reviews={reviews} />
         )}
       </section>
     </Shell>

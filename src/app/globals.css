@@ -266,3 +266,38 @@ small { font-size: 11.5px; }
 /* Fresh Tokens: table on desktop, cards on phones — same 760px break as the rest of the app. */
 @media (max-width: 760px) { .fresh-tbl { display: none; } }
 @media (min-width: 761px) { .fresh-cards { display: none; } }
+
+/* One-time Deepnets review: checkmark to add, then a locked badge. */
+.dn-wrap { position: relative; display: inline-flex; align-items: center; }
+.dn-btn { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 6px; cursor: pointer; color: var(--dim); border: 1px solid var(--line); background: var(--bg2); }
+.dn-btn:hover, .dn-btn:focus-visible { color: var(--blue); border-color: var(--blue); }
+.dn-badge { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 650; letter-spacing: 0.02em; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+.dn-badge.clean { color: var(--up); background: rgba(46, 224, 127, 0.12); }
+.dn-badge.risky { color: var(--gold); background: rgba(245, 196, 81, 0.14); }
+.dn-badge.dangerous { color: var(--down); background: rgba(255, 92, 71, 0.14); }
+.dn-liq { font-size: 9px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; padding: 1px 5px; border-radius: 4px; }
+.dn-liq.yes { color: var(--up); background: rgba(46, 224, 127, 0.16); }
+.dn-liq.no { color: var(--down); background: rgba(255, 92, 71, 0.16); }
+.dn-pop { position: absolute; right: 0; top: calc(100% + 8px); z-index: 40; width: 280px; padding: 12px; border-radius: 12px; background: var(--bg2); border: 1px solid var(--line); box-shadow: 0 12px 32px rgba(0,0,0,0.45); display: grid; gap: 10px; }
+.dn-pop-h { margin: 0; font-size: 13px; font-weight: 650; }
+.dn-pop-h span { display: block; font-size: 11px; font-weight: 450; color: var(--dim); margin-top: 2px; }
+.dn-seg { display: flex; gap: 4px; }
+.dn-seg button { all: unset; box-sizing: border-box; flex: 1; text-align: center; font-size: 12px; font-weight: 600; padding: 6px 4px; border-radius: 8px; cursor: pointer; color: var(--dim); background: var(--bg); border: 1px solid var(--line); }
+.dn-seg button:hover { color: var(--text); }
+.dn-seg button.on.clean, .dn-seg button.on { color: var(--up); border-color: rgba(46, 224, 127, 0.45); background: rgba(46, 224, 127, 0.1); }
+.dn-seg button.on.risky { color: var(--gold); border-color: rgba(245, 196, 81, 0.45); background: rgba(245, 196, 81, 0.12); }
+.dn-seg button.on.danger, .dn-seg button.on.dangerous { color: var(--down); border-color: rgba(255, 92, 71, 0.45); background: rgba(255, 92, 71, 0.1); }
+.dn-seg.sm { max-width: 160px; }
+.dn-field { display: grid; gap: 4px; font-size: 12px; color: var(--dim); position: relative; }
+.dn-field input { all: unset; box-sizing: border-box; width: 100%; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font-size: 13px; }
+.dn-field input[type="number"] { padding-right: 28px; }
+.dn-unit { position: absolute; right: 10px; bottom: 8px; font-size: 12px; color: var(--dim); }
+.dn-err { margin: 0; font-size: 12px; color: var(--down); }
+.dn-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.dn-cancel, .dn-save { all: unset; box-sizing: border-box; font-size: 12px; font-weight: 650; padding: 6px 12px; border-radius: 8px; cursor: pointer; }
+.dn-cancel { color: var(--dim); }
+.dn-save { color: #0b0c0f; background: var(--blue); }
+.dn-save:disabled { opacity: 0.6; cursor: default; }
+@media (max-width: 760px) {
+  .dn-pop { position: fixed; left: 12px; right: 12px; top: auto; bottom: 12px; width: auto; z-index: 60; }
+}

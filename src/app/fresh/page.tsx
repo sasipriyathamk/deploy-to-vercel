@@ -10,6 +10,8 @@ import { SortTable, type SortCol, type SortRow } from "@/components/ui/sort-tabl
 import { Shell } from "@/components/ui/shell";
 import { Avatar } from "@/components/ui/avatar";
 import { Chip, ConfBadge, ExtLinks, Stat, Tag, XBadge } from "@/components/ui/bits";
+import { DN_FILTERS, DN_FILTER_LABEL, dnFilterOf, filterByDeepnets, type DnFilter } from "@/lib/ui/deepnets";
+import { loadDeepnetsReviews } from "@/lib/ui/deepnets-data";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -37,14 +39,17 @@ export default async function FreshPage({ searchParams }: { searchParams: Promis
   const conf = confOf(sp.conf);
   const hit2x = hit2xOf(sp.hit2x);
   const life = lifeOf(sp.status);
-  const href = (over: Partial<{ stage: Stage; conf: ConfStep; hit2x: boolean; life: Life }>) =>
-    freshHref({ stage, conf, hit2x, life, ...over });
+  const dn = dnFilterOf(sp.dn);
+  const href = (over: Partial<{ stage: Stage; conf: ConfStep; hit2x: boolean; life: Life; dn: DnFilter }>) =>
+    freshHref({ stage, conf, hit2x, life, dn, ...over });
 
   const db = await getDb();
   const { fresh, post } = await loadFresh(db);
   const pre = freshStats(fresh);
   const after = freshStats(post);
-  const rows = filterFresh(fresh, stage, conf, hit2x, life);
+  const filtered = filterFresh(fresh, stage, conf, hit2x, life);
+  const reviews = await loadDeepnetsReviews(db, filtered.map((r) => r.mint));
+  const rows = filterByDeepnets(filtered, reviews, dn);
   // eslint-disable-next-line react-hooks/purity
   const now = Date.now();
 
@@ -82,6 +87,11 @@ export default async function FreshPage({ searchParams }: { searchParams: Promis
               <Chip key={s} href={href({ life: s })} on={s === life}>{LIFE_LABEL[s]}</Chip>
             ))}
           </div>
+          <div className="seg" aria-label="Deepnets">
+            {DN_FILTERS.map((d) => (
+              <Chip key={d} href={href({ dn: d })} on={d === dn}>{DN_FILTER_LABEL[d]}</Chip>
+            ))}
+          </div>
         </div>
       </div>
       <p className="note">Showing {rows.length} of {fresh.length}.</p>
@@ -104,7 +114,7 @@ export default async function FreshPage({ searchParams }: { searchParams: Promis
                 <XBadge key="n" x={r.nowX} />,
                 <span key="b" className="badges">{r.hit2x ? <Tag kind="win">2x</Tag> : null}{r.hit4x ? <Tag kind="win">4x</Tag> : r.hit2x ? null : "—"}</span>,
                 <Tag key="s" kind={r.dead ? "dead" : "open"}>{r.dead ? "dead" : "alive"}</Tag>,
-                <ExtLinks key="l" mint={r.mint} />,
+                <ExtLinks key="l" mint={r.mint} review={reviews[r.mint]} />,
               ],
               sv: [r.symbol, r.conf, r.entryMcap, r.lockAt, r.migratedAt, r.peakX, r.nowX, r.hit4x ? 2 : r.hit2x ? 1 : 0, r.dead ? 0 : 1, null],
             }))} />
@@ -125,7 +135,7 @@ export default async function FreshPage({ searchParams }: { searchParams: Promis
                 </div>
                 <div className="tcard-foot">
                   <span className="dim">{usd(r.entryMcap)} · {istDateTime(r.lockAt)} IST · {migratedLabel(r.migratedAt, r.lockAt)}</span>
-                  <ExtLinks mint={r.mint} />
+                  <ExtLinks mint={r.mint} review={reviews[r.mint]} />
                 </div>
               </article>
             ))}

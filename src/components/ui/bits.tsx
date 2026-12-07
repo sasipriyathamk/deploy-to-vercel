@@ -1,5 +1,7 @@
 import Link from "next/link";
 import { deepnetsToken, gainPct, gmgnToken, pumpToken, tone, xs } from "@/lib/ui/format";
+import type { DeepnetsReview } from "@/lib/ui/deepnets";
+import { DeepnetsMark } from "./deepnets-mark";
 
 export function GainPill({ x, big = false }: { x: number | null; big?: boolean }) {
   return <span className={`pill ${tone(x)}${big ? " big" : ""}`}>{gainPct(x)}</span>;
@@ -19,7 +21,7 @@ export function Tag({ kind, children, title }: { kind: "lock" | "intel" | "grad"
   return <span className={`tag t-${kind}`} title={title}>{children}</span>;
 }
 
-export function ExtLinks({ mint }: { mint: string }) {
+export function ExtLinks({ mint, review }: { mint: string; review?: DeepnetsReview | null }) {
   const pump = mint.endsWith("pump");
   return (
     <span className="ext">
@@ -29,6 +31,7 @@ export function ExtLinks({ mint }: { mint: string }) {
         Deepnets
       </a>
       {pump ? <a href={pumpToken(mint)} target="_blank" rel="noopener noreferrer" title="Open on pump.fun">pump</a> : null}
+      <DeepnetsMark mint={mint} review={review} />
     </span>
   );
 }

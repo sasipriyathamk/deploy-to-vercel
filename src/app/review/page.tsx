@@ -7,6 +7,7 @@ import { SortTable, type SortCol, type SortRow } from "@/components/ui/sort-tabl
 import { Shell } from "@/components/ui/shell";
 import { Avatar } from "@/components/ui/avatar";
 import { Chip, ConfBadge, ExtLinks, GainPill, Stat, Tag, XBadge } from "@/components/ui/bits";
+import { loadDeepnetsReviews } from "@/lib/ui/deepnets-data";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -39,6 +40,7 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
   const byConf = conf ? all.filter((r) => (r.lock?.conf ?? 0) >= conf) : all;
   const s = reviewStats(byConf);
   const rows = f === "all" ? byConf : byConf.filter((r) => r.outcome === f);
+  const reviews = await loadDeepnetsReviews(db, rows.map((r) => r.mint));
   // eslint-disable-next-line react-hooks/purity
   const now = Date.now();
   return (
@@ -70,7 +72,7 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
             <Link key="t" href={`/tokens/${r.mint}`} className="tok"><Avatar src={r.image} label={r.symbol} size={28} /><span><b>{r.symbol}</b>{r.intel ? <Tag kind="intel">Intel</Tag> : null}{r.logOnly ? <Tag kind="muted">log only</Tag> : null}</span></Link>,
             istDateTime(r.lock?.at), <ConfBadge key="c" conf={r.lock?.conf ?? null} title="Confidence at lock" />, usd(r.lock?.entry), <XBadge key="p" x={r.peakX} />,
             r.hit2xAt ? istTime(r.hit2xAt) : r.outcome === "win" ? "yes" : "—", usd(r.mcap), <GainPill key="n" x={r.nowX} />,
-            <Tag key="o" kind={r.outcome}>{r.outcome === "win" ? "2x win" : r.outcome === "loss" ? "lost" : "open"}</Tag>, <ExtLinks key="l" mint={r.mint} />,
+            <Tag key="o" kind={r.outcome}>{r.outcome === "win" ? "2x win" : r.outcome === "loss" ? "lost" : "open"}</Tag>, <ExtLinks key="l" mint={r.mint} review={reviews[r.mint]} />,
           ],
           sv: [r.symbol, r.lock?.at ?? null, r.lock?.conf ?? null, r.lock?.entry ?? null, r.peakX, r.hit2xAt ?? (r.outcome === "win" ? 0 : null), r.mcap, r.nowX, OUTCOME_RANK[r.outcome], null],
         }))} />

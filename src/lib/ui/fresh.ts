@@ -147,12 +147,13 @@ export function migratedLabel(migratedAt: number | null, lockAt: number | null):
   return r ? `${h}h ${r}m after lock` : `${h}h after lock`;
 }
 
-export function freshHref(opts: { stage: Stage; conf: ConfStep; hit2x: boolean; life: Life }): string {
+export function freshHref(opts: { stage: Stage; conf: ConfStep; hit2x: boolean; life: Life; dn?: import("@/lib/ui/deepnets").DnFilter }): string {
   const p = new URLSearchParams();
   if (opts.stage !== "all") p.set("stage", opts.stage);
   if (opts.conf) p.set("conf", String(opts.conf));
   if (opts.hit2x) p.set("hit2x", "1");
   if (opts.life !== "all") p.set("status", opts.life);
+  if (opts.dn && opts.dn !== "any") p.set("dn", opts.dn);
   const q = p.toString();
   return q ? `/fresh?${q}` : "/fresh";
 }

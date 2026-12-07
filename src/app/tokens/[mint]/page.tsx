@@ -9,6 +9,7 @@ import { ago, gainPct, gmgnWallet, istDateTime, istTime, short, usd, xs } from "
 import { Shell } from "@/components/ui/shell";
 import { Avatar } from "@/components/ui/avatar";
 import { ConfBadge, ExtLinks, GainPill, Stat, Tag, XBadge } from "@/components/ui/bits";
+import { loadDeepnetsReviews } from "@/lib/ui/deepnets-data";
 import { McChart } from "@/components/ui/mc-chart";
 import { SortTable, type SortCol, type SortRow } from "@/components/ui/sort-table";
 import { ThesisPanel } from "@/components/ui/thesis-panel";
@@ -36,7 +37,7 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
   const { mint } = await params;
   if (!isSolanaAddress(mint)) notFound();
   const db = await getDb();
-  const [d, life, snaps] = await Promise.all([loadTokenDetail(db, mint), loadLifecycle(db, mint), loadSnapshots(db, mint).catch(() => [] as SnapRow[])]);
+  const [d, life, snaps, reviews] = await Promise.all([loadTokenDetail(db, mint), loadLifecycle(db, mint), loadSnapshots(db, mint).catch(() => [] as SnapRow[]), loadDeepnetsReviews(db, [mint])]);
   if (!d) notFound();
   const t = d.item;
   // eslint-disable-next-line react-hooks/purity
@@ -65,7 +66,7 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
         <div className="hero-mc">
           <span className="big-num">{usd(t.mcap)}</span>
           <span className="hero-sub"><GainPill x={t.nowX} big /> <span className="dim">{t.basis === "lock" ? "since lock" : t.basis === "intel" ? "since Intel entry" : t.basis === "seen" ? "since first seen" : ""}</span></span>
-          <ExtLinks mint={t.mint} />
+          <ExtLinks mint={t.mint} review={reviews[t.mint]} />
         </div>
       </section>
 

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { TokenItem } from "@/lib/ui/data";
+import type { DeepnetsReview } from "@/lib/ui/deepnets";
 import { ago, istTime, usd } from "@/lib/ui/format";
 import { Avatar } from "./avatar";
 import { SortTable, type SortCol, type SortRow } from "./sort-table";
@@ -17,7 +18,7 @@ function Badges({ t }: { t: TokenItem }) {
   );
 }
 
-export function TokenCards({ items, now }: { items: TokenItem[]; now: number }) {
+export function TokenCards({ items, now, reviews }: { items: TokenItem[]; now: number; reviews?: Record<string, DeepnetsReview> }) {
   return (
     <div className="cards">
       {items.map((t) => (
@@ -40,7 +41,7 @@ export function TokenCards({ items, now }: { items: TokenItem[]; now: number }) 
           </div>
           <div className="tcard-foot">
             <span className="dim">{t.basis ? <>{BASIS[t.basis]} · {usd(t.baseMcap)} · peak <XBadge x={t.peakX} /></> : "no entry MC"}</span>
-            <ExtLinks mint={t.mint} />
+            <ExtLinks mint={t.mint} review={reviews?.[t.mint]} />
           </div>
         </article>
       ))}
@@ -48,7 +49,7 @@ export function TokenCards({ items, now }: { items: TokenItem[]; now: number }) 
   );
 }
 
-export function TokenTable({ items, now }: { items: TokenItem[]; now: number }) {
+export function TokenTable({ items, now, reviews }: { items: TokenItem[]; now: number; reviews?: Record<string, DeepnetsReview> }) {
   const cols: SortCol[] = [
     { label: "Token", sort: "text" }, { label: "Age", sort: "num", title: "Time since Keel first saw it" }, { label: "MC", cls: "r", sort: "num" }, { label: "Conf", cls: "c", sort: "num" },
     { label: "Status", sort: "num", title: "Locked tokens first (by lock confidence), then Intel" }, { label: "Entry", cls: "r", sort: "num" }, { label: "Gain", cls: "r", sort: "num" }, { label: "Peak", cls: "r", sort: "num" }, { label: "Links", cls: "r" },
@@ -63,7 +64,7 @@ export function TokenTable({ items, now }: { items: TokenItem[]; now: number }) 
         <span><b>{t.symbol}</b><small>{t.name ?? ""}</small></span>
       </Link>,
       ago(t.seenAt, now), usd(t.mcap), <ConfBadge key="c" conf={t.confidence} />, <Badges key="b" t={t} />,
-      <>{usd(t.baseMcap)}<small className="basis">{t.basis ?? ""}</small></>, <GainPill key="g" x={t.nowX} />, <XBadge key="p" x={t.peakX} />, <ExtLinks key="l" mint={t.mint} />,
+      <>{usd(t.baseMcap)}<small className="basis">{t.basis ?? ""}</small></>, <GainPill key="g" x={t.nowX} />, <XBadge key="p" x={t.peakX} />, <ExtLinks key="l" mint={t.mint} review={reviews?.[t.mint]} />,
     ],
     // Age sorts by first-seen time: high to low is newest first.
     sv: [t.symbol, t.seenAt, t.mcap, t.confidence, t.lock ? 100 + t.lock.conf : t.intel ? 1 : 0, t.baseMcap, t.nowX, t.peakX, null],
