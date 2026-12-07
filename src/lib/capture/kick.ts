@@ -60,3 +60,20 @@ export function kickKeelo(request: Request): void {
     }
   });
 }
+
+/** Fire /api/cron/wallet-follow as its own invocation after poll (own 60s budget, never blocks main poll). */
+export function kickWalletFollow(request: Request): void {
+  const secret = process.env.CRON_SECRET?.trim();
+  const origin = cronOrigin(request);
+  after(async () => {
+    try {
+      await fetch(`${origin}/api/cron/wallet-follow?background=1`, {
+        headers: secret ? cronAuthHeaders(secret) : {},
+        cache: "no-store",
+        signal: AbortSignal.timeout(8_000),
+      });
+    } catch {
+      // Next cron run kicks again.
+    }
+  });
+}
