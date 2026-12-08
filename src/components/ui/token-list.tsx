@@ -1,4 +1,7 @@
 import Link from "next/link";
+import { TokenSocialLinks } from "./token-social-links";
+import type { MentionSummary } from "@/lib/socials/mentions";
+import type { TokenSocialRow } from "@/lib/socials/store";
 import type { TokenItem } from "@/lib/ui/data";
 import type { DeepnetsReview } from "@/lib/ui/deepnets";
 import { ago, istTime, usd } from "@/lib/ui/format";
@@ -18,7 +21,27 @@ function Badges({ t }: { t: TokenItem }) {
   );
 }
 
-export function TokenCards({ items, now, reviews }: { items: TokenItem[]; now: number; reviews?: Record<string, DeepnetsReview> }) {
+type TokenListProps = {
+  items: TokenItem[];
+  now: number;
+  reviews?: Record<string, DeepnetsReview>;
+  socials?: Map<string, TokenSocialRow>;
+  mentions?: Record<string, MentionSummary>;
+};
+
+function SocialSummary({ mint, summary, social }: { mint: string; summary?: MentionSummary; social?: TokenSocialRow }) {
+  const label = summary?.checked
+    ? `${summary.confirmed} mint matches · ${summary.possible} possible`
+    : "Public mentions";
+  return (
+    <div className="token-social-summary">
+      <TokenSocialLinks social={social} />
+      <Link className="mention-link" href={`/tokens/${mint}#socials`}>{label}</Link>
+    </div>
+  );
+}
+
+export function TokenCards({ items, now, reviews, socials, mentions }: TokenListProps) {
   return (
     <div className="cards">
       {items.map((t) => (
@@ -43,13 +66,14 @@ export function TokenCards({ items, now, reviews }: { items: TokenItem[]; now: n
             <span className="dim">{t.basis ? <>{BASIS[t.basis]} · {usd(t.baseMcap)} · peak <XBadge x={t.peakX} /></> : "no entry MC"}</span>
             <ExtLinks mint={t.mint} review={reviews?.[t.mint]} />
           </div>
+          <SocialSummary mint={t.mint} summary={mentions?.[t.mint]} social={socials?.get(t.mint)} />
         </article>
       ))}
     </div>
   );
 }
 
-export function TokenTable({ items, now, reviews }: { items: TokenItem[]; now: number; reviews?: Record<string, DeepnetsReview> }) {
+export function TokenTable({ items, now, reviews, socials, mentions }: TokenListProps) {
   const cols: SortCol[] = [
     { label: "Token", sort: "text" }, { label: "Age", sort: "num", title: "Time since Keel first saw it" }, { label: "MC", cls: "r", sort: "num" }, { label: "Conf", cls: "c", sort: "num" },
     { label: "Status", sort: "num", title: "Locked tokens first (by lock confidence), then Intel" }, { label: "Entry", cls: "r", sort: "num" }, { label: "Gain", cls: "r", sort: "num" }, { label: "Peak", cls: "r", sort: "num" }, { label: "Links", cls: "r" },
@@ -64,7 +88,7 @@ export function TokenTable({ items, now, reviews }: { items: TokenItem[]; now: n
         <span><b>{t.symbol}</b><small>{t.name ?? ""}</small></span>
       </Link>,
       ago(t.seenAt, now), usd(t.mcap), <ConfBadge key="c" conf={t.confidence} />, <Badges key="b" t={t} />,
-      <>{usd(t.baseMcap)}<small className="basis">{t.basis ?? ""}</small></>, <GainPill key="g" x={t.nowX} />, <XBadge key="p" x={t.peakX} />, <ExtLinks key="l" mint={t.mint} review={reviews?.[t.mint]} />,
+      <>{usd(t.baseMcap)}<small className="basis">{t.basis ?? ""}</small></>, <GainPill key="g" x={t.nowX} />, <XBadge key="p" x={t.peakX} />, <div key="l"><ExtLinks mint={t.mint} review={reviews?.[t.mint]} /><SocialSummary mint={t.mint} summary={mentions?.[t.mint]} social={socials?.get(t.mint)} /></div>,
     ],
     // Age sorts by first-seen time: high to low is newest first.
     sv: [t.symbol, t.seenAt, t.mcap, t.confidence, t.lock ? 100 + t.lock.conf : t.intel ? 1 : 0, t.baseMcap, t.nowX, t.peakX, null],
@@ -72,7 +96,7 @@ export function TokenTable({ items, now, reviews }: { items: TokenItem[]; now: n
   return <SortTable cols={cols} rows={rows} />;
 }
 
-export function Performers({ items, now }: { items: TokenItem[]; now: number }) {
+export function Performers({ items, now, socials, mentions }: TokenListProps) {
   return (
     <section className="perf">
       <div className="sec-h">
@@ -84,19 +108,22 @@ export function Performers({ items, now }: { items: TokenItem[]; now: number }) 
       ) : (
         <div className="perf-row">
           {items.map((t, i) => (
-            <Link key={t.mint} href={`/tokens/${t.mint}`} className="card pcard">
-              <span className="rank">#{i + 1}</span>
-              <span className="pcard-top">
-                <Avatar src={t.image} label={t.symbol} size={36} />
-                <span className="pcard-id"><b>{t.symbol}</b><small>locked {ago(t.lock?.at, now)} ago · conf {t.lock?.conf}</small></span>
-              </span>
-              <span className="pcard-x">{t.nowX != null ? `${t.nowX >= 10 ? t.nowX.toFixed(1) : t.nowX.toFixed(2)}x` : "—"}</span>
-              <span className="pcard-bot">
-                <span>{usd(t.lock?.entry)} → <b>{usd(t.mcap)}</b></span>
-                <GainPill x={t.nowX} />
-              </span>
-              <span className="pcard-peak dim">peak <XBadge x={t.peakX} /></span>
-            </Link>
+            <article key={t.mint} className="card pcard">
+              <Link href={`/tokens/${t.mint}`} className="pcard-main">
+                <span className="rank">#{i + 1}</span>
+                <span className="pcard-top">
+                  <Avatar src={t.image} label={t.symbol} size={36} />
+                  <span className="pcard-id"><b>{t.symbol}</b><small>locked {ago(t.lock?.at, now)} ago · conf {t.lock?.conf}</small></span>
+                </span>
+                <span className="pcard-x">{t.nowX != null ? `${t.nowX >= 10 ? t.nowX.toFixed(1) : t.nowX.toFixed(2)}x` : "—"}</span>
+                <span className="pcard-bot">
+                  <span>{usd(t.lock?.entry)} → <b>{usd(t.mcap)}</b></span>
+                  <GainPill x={t.nowX} />
+                </span>
+                <span className="pcard-peak dim">peak <XBadge x={t.peakX} /></span>
+              </Link>
+              <SocialSummary mint={t.mint} summary={mentions?.[t.mint]} social={socials?.get(t.mint)} />
+            </article>
           ))}
         </div>
       )}

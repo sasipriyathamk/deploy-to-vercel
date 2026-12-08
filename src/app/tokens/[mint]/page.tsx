@@ -12,6 +12,10 @@ import { ConfBadge, ExtLinks, GainPill, Stat, Tag, XBadge } from "@/components/u
 import { loadDeepnetsReviews } from "@/lib/ui/deepnets-data";
 import { McChart } from "@/components/ui/mc-chart";
 import { SortTable, type SortCol, type SortRow } from "@/components/ui/sort-table";
+import { PublicMentions } from "@/components/ui/public-mentions";
+import { TokenSocialLinks } from "@/components/ui/token-social-links";
+import { loadMentions } from "@/lib/socials/mention-store";
+import { loadSocial } from "@/lib/socials/store";
 import { ThesisPanel } from "@/components/ui/thesis-panel";
 
 export const dynamic = "force-dynamic";
@@ -37,7 +41,7 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
   const { mint } = await params;
   if (!isSolanaAddress(mint)) notFound();
   const db = await getDb();
-  const [d, life, snaps, reviews] = await Promise.all([loadTokenDetail(db, mint), loadLifecycle(db, mint), loadSnapshots(db, mint).catch(() => [] as SnapRow[]), loadDeepnetsReviews(db, [mint])]);
+  const [d, life, snaps, reviews, social, mentions] = await Promise.all([loadTokenDetail(db, mint), loadLifecycle(db, mint), loadSnapshots(db, mint).catch(() => [] as SnapRow[]), loadDeepnetsReviews(db, [mint]), loadSocial(db, mint), loadMentions(db, mint)]);
   if (!d) notFound();
   const t = d.item;
   // eslint-disable-next-line react-hooks/purity
@@ -67,6 +71,7 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
           <span className="big-num">{usd(t.mcap)}</span>
           <span className="hero-sub"><GainPill x={t.nowX} big /> <span className="dim">{t.basis === "lock" ? "since lock" : t.basis === "intel" ? "since Intel entry" : t.basis === "seen" ? "since first seen" : ""}</span></span>
           <ExtLinks mint={t.mint} review={reviews[t.mint]} />
+          <TokenSocialLinks social={social} />
         </div>
       </section>
 
@@ -144,6 +149,8 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
         ) : <p className="dim">No snapshots stored for this token.</p>}
         <p className="snap-note dim">Values are exactly as stored at each capture. “—” means the field was not captured.</p>
       </section>
+
+      <PublicMentions key={mint} mint={mint} initial={mentions} enabled={Boolean(process.env.MONID_API_KEY?.trim() && process.env.KEEL_WRITE_PASSCODE?.trim())} />
 
       <ThesisPanel mint={mint} symbol={t.symbol} locked={Boolean(t.lock)} />
 
