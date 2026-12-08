@@ -44,7 +44,15 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
   return (
     <Shell current="tokens" updatedAt={`${istTime(now)} IST`}>
       <AutoRefresh seconds={60} />
-      <Performers items={performers} now={now} />
+      <header className="page-h discovery-heading">
+        <div>
+          <p className="eyebrow">KEEL / RESEARCH</p>
+          <h1>Token discovery</h1>
+          <p className="dim">Follow newly surfaced tokens, review conviction locks, and inspect the evidence behind each entry.</p>
+        </div>
+        <div className="render-note"><span className="render-mark" aria-hidden="true" />{items.length} records in this view</div>
+      </header>
+      {performers.length > 0 ? <Performers items={performers} now={now} /> : null}
       <section className="list">
         <div className="toolbar">
           <div className="tabs" role="tablist">

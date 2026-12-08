@@ -75,14 +75,5 @@ export function DbUsageBanner() {
     );
   }
 
-  if (data.computeHint === "add_key") {
-    const storage = data.storage ? `Storage ${formatPercent(data.storage.percent)} · ${formatBytes(data.storage.bytes)}. ` : "";
-    return (
-      <div className="db-banner mute" role="status">
-        {storage}compute: add NEON_API_KEY
-      </div>
-    );
-  }
-
   return null;
 }
