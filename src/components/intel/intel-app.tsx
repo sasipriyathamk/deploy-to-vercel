@@ -129,6 +129,7 @@ function StatsTable({ s }: { s: { all: IntelStatBlock; h24: IntelStatBlock; toda
     <table className="ki-table">
       <thead><tr><th /> {cols.map(([k]) => <th key={k} scope="col">{k}</th>)}</tr></thead>
       <tbody>
+        {row("Reached 2× (all in-band entries)", (b) => ({ v: b.observed2xPct == null ? "—" : `${b.hit2x}/${b.total} · ${plainPct(b.observed2xPct)}` }))}
         {row("Tokens", (b) => ({ v: String(b.total) }))}
         {row("2× win rate (resolved)", (b) => ({ v: b.winRate == null ? "—" : `${b.wins}/${b.scored} · ${plainPct(b.winRate)}` }))}
         {row("Avg gain", (b) => ({ v: pct(b.avgGain), t: b.avgGain }))}
@@ -323,10 +324,10 @@ export function IntelApp({ cards, pending = [], now: serverNow, open }: { cards:
         <section className="ki-stats" aria-label="Stats">
           <div className="ki-hero">
             <div className="ki-hero-main">
-              <label>2× win rate (resolved)</label>
-              <b className={a.winRate == null ? "" : a.winRate >= 50 ? " up" : " dn"}>{a.winRate == null ? "—" : plainPct(a.winRate)}</b>
-              <small>{a.wins} of {a.scored} reached 2× · unresolved signals excluded{stats.logOnly > 0 ? ` · ${stats.logOnly} above $600K logged, not counted` : ""}</small>
-              <div className="ki-bar" aria-hidden="true"><i style={{ width: `${a.winRate ?? 0}%` }} /></div>
+              <label>Reached 2× (all in-band entries)</label>
+              <b>{a.observed2xPct == null ? "—" : plainPct(a.observed2xPct)}</b>
+              <small>{a.hit2x} of {a.total} reached 2×{stats.logOnly > 0 ? ` · ${stats.logOnly} above $600K logged, not counted` : ""}</small>
+              <div className="ki-bar" aria-hidden="true"><i style={{ width: `${a.observed2xPct ?? 0}%` }} /></div>
             </div>
             <div><label>Tokens</label><b>{a.total}</b></div>
             <div><label>Reached 2× (measured)</label><b>{a.hit2x}/{a.measured}</b></div>

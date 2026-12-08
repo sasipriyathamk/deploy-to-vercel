@@ -1152,8 +1152,9 @@ export async function runCron(db: AppDb, route: CronRoute) {
     const polled = route === "poll" ? await pollWallets(db, WALLET_POLL_LIMIT, { deadline: started + POLL_WALLET_BUDGET_MS }) : null;
     // Additive, shadow-only GMGN fields + sub-scores. No-op without GMGN_API_KEY. Never throws.
     // Runs before the queue drain: a full queue used to eat the whole budget so GMGN never ran.
-    const gmgn = route === "poll" ? await runGmgnStep(db, Math.max(started + 36_000, Date.now() + 14_000)) : null;
-    const queue = await drainQueue(db, started);
+    const gmgn = route === "poll" ? await runGmgnStep(db, started + 36_000) : null;
+    // recheck and gains drain queued work. Keep the wallet poll inside its own invocation budget.
+    const queue = route === "poll" ? await emptyQueueRun(db) : await drainQueue(db, started);
     queue.heldLease = true;
     // Multi Intel: buys were just parsed by the queue drain, so recount and alert now (one SQL + at most a few pushes).
     const multi = route === "poll" || route === "gains" ? await runMultiIntelStep(db) : null;

@@ -67,6 +67,7 @@ export function mean(values: number[]): number | null {
 
 export type IntelStatBlock = {
   total: number;
+  observed2xPct: number | null;
   /** resolved tokens (hit 2×, or stopped watching without a 2×); the denominator of the win rate */ scored: number;
   wins: number;
   winRate: number | null;
@@ -127,6 +128,7 @@ export function statBlock(all: IntelCard[], nowMs: number = Date.now()): IntelSt
   }
   return {
     total: cards.length,
+    observed2xPct: cards.length ? (hit2x / cards.length) * 100 : null,
     scored,
     wins,
     winRate: scored ? (wins / scored) * 100 : null,
