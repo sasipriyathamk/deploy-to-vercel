@@ -1,3 +1,4 @@
+import { requireNeonUrl } from "./neon-url.mjs";
 import { neon } from "@neondatabase/serverless";
 import fs from "node:fs";
 import path from "node:path";
@@ -39,10 +40,12 @@ async function main() {
     .readdirSync(migrationsDir)
     .filter((name) => name.endsWith(".sql"))
     .sort();
-  const databaseUrl = process.env.DATABASE_URL_UNPOOLED?.trim() || process.env.DATABASE_URL?.trim();
+  const directUrl = process.env.DATABASE_URL_UNPOOLED?.trim();
+  const databaseUrl = directUrl || process.env.DATABASE_URL?.trim();
 
   if (databaseUrl) {
-    const query = neon(databaseUrl, { fetchOptions: { signal: AbortSignal.timeout(60_000) } });
+    const url = requireNeonUrl(databaseUrl, directUrl ? "DATABASE_URL_UNPOOLED" : "DATABASE_URL");
+    const query = neon(url, { fetchOptions: { signal: AbortSignal.timeout(60_000) } });
     await apply(
       (statement) => query.query(statement),
       (statement) => query.query(statement),

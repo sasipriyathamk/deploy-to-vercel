@@ -1,3 +1,4 @@
+import { requireNeonUrl } from "../../../db/neon-url.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { drizzle as drizzleNeon, type NeonDatabase } from "drizzle-orm/neon-serverless";
@@ -28,7 +29,7 @@ async function openDatabase(): Promise<DatabaseHandle> {
   const databaseUrl = process.env.DATABASE_URL?.trim();
   if (databaseUrl) {
     const pool = new Pool({
-      connectionString: databaseUrl,
+      connectionString: requireNeonUrl(databaseUrl),
       max: 3,
       connectionTimeoutMillis: 10_000,
     });
