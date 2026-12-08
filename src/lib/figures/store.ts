@@ -34,32 +34,43 @@ export type WalletTracking = { address: string; enabled: boolean; followEnabled:
 
 export async function importFigures(db: AppDb, batch: ImportBatch) {
   return db.transaction(async (tx) => {
-    let walletsAdded = 0;
-    let profiles = 0;
-    for (const figure of [...batch.figures].sort((a, b) => a.slug.localeCompare(b.slug))) {
-      const updated = asRows(await tx.execute(sql`
-        INSERT INTO public_figures (slug, name, handle, socials, tokens, observed_at)
-        VALUES (${figure.slug}, ${figure.name}, ${figure.handle}, ${JSON.stringify(figure.socials)}::jsonb,
-          ${JSON.stringify(figure.tokens)}::jsonb, ${batch.observedAt}::timestamptz)
-        ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name, handle = EXCLUDED.handle, socials = EXCLUDED.socials,
-          tokens = EXCLUDED.tokens, observed_at = EXCLUDED.observed_at
-        WHERE public_figures.observed_at <= EXCLUDED.observed_at
-        RETURNING slug
-      `));
-      if (!updated.length) continue;
-      profiles++;
-      await tx.execute(sql`DELETE FROM public_figure_wallets WHERE slug = ${figure.slug}`);
-      for (const wallet of [...figure.wallets].sort((a, b) => a.address.localeCompare(b.address))) {
-        await tx.execute(sql`INSERT INTO public_figure_wallets (slug, address, label)
-          VALUES (${figure.slug}, ${wallet.address}, ${wallet.label})
-          ON CONFLICT (slug, address) DO NOTHING`);
-        const added = asRows(await tx.execute(sql`INSERT INTO wallets (address, label, enabled)
-          VALUES (${wallet.address}, ${figure.name}, false)
-          ON CONFLICT (address) DO NOTHING RETURNING address`));
-        walletsAdded += added.length;
-      }
-    }
-    return { profiles, walletsAdded };
+    const updated = asRows<{ slug: string }>(await tx.execute(sql`
+      INSERT INTO public_figures (slug, name, handle, socials, tokens, observed_at)
+      SELECT slug, name, handle, socials, tokens, ${batch.observedAt}::timestamptz
+      FROM jsonb_to_recordset(${JSON.stringify(batch.figures)}::jsonb)
+        AS figure(slug text, name text, handle text, socials jsonb, tokens jsonb)
+      ORDER BY slug
+      ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name, handle = EXCLUDED.handle, socials = EXCLUDED.socials,
+        tokens = EXCLUDED.tokens, observed_at = EXCLUDED.observed_at
+      WHERE public_figures.observed_at <= EXCLUDED.observed_at
+      RETURNING slug
+    `));
+    if (!updated.length) return { profiles: 0, walletsAdded: 0 };
+
+    const slugs = sql.join(updated.map(({ slug }) => sql`${slug}`), sql`, `);
+    const accepted = new Set(updated.map(({ slug }) => slug));
+    const claims = batch.figures.filter(({ slug }) => accepted.has(slug)).flatMap((figure) =>
+      figure.wallets.map(({ address, label }) => ({ slug: figure.slug, name: figure.name, address, label })),
+    );
+    await tx.execute(sql`DELETE FROM public_figure_wallets WHERE slug IN (${slugs})`);
+    if (!claims.length) return { profiles: updated.length, walletsAdded: 0 };
+
+    const rows = JSON.stringify(claims);
+    await tx.execute(sql`
+      INSERT INTO public_figure_wallets (slug, address, label)
+      SELECT slug, address, label
+      FROM jsonb_to_recordset(${rows}::jsonb) AS claim(slug text, address text, label text)
+      ORDER BY slug, address
+      ON CONFLICT (slug, address) DO NOTHING
+    `);
+    const added = asRows(await tx.execute(sql`
+      INSERT INTO wallets (address, label, enabled)
+      SELECT DISTINCT ON (address) address, name, false
+      FROM jsonb_to_recordset(${rows}::jsonb) AS claim(slug text, address text, name text)
+      ORDER BY address, slug
+      ON CONFLICT (address) DO NOTHING RETURNING address
+    `));
+    return { profiles: updated.length, walletsAdded: added.length };
   });
 }
 
