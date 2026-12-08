@@ -40,7 +40,15 @@ async function openDatabase(): Promise<DatabaseHandle> {
       ssl: sslConfig(databaseUrl),
     });
     const db = drizzlePg(pool, { schema });
-    await applyMigrations(db);
+    // Production runs db/migrate.mjs during the build, before serving requests.
+    if (process.env.NODE_ENV !== "production") {
+      try {
+        await applyMigrations(db);
+      } catch (error) {
+        await pool.end();
+        throw error;
+      }
+    }
     return { db, mode: "postgres" };
   }
 

@@ -66,6 +66,7 @@ describe("Keel Intel stats", () => {
       card({ m: "e", e: null, c: 9 }),
     ]);
     expect(b.total).toBe(5);
+    expect(b.observed2xPct).toBe(40);
     expect(b.scored).toBe(3); // a and c are wins; d is a loss; b is still watched (pending); e has no entry
     expect(b.wins).toBe(2);
     expect(b.winRate).toBeCloseTo(66.667, 2);
@@ -78,7 +79,7 @@ describe("Keel Intel stats", () => {
   });
   it("empty set has null rates, not NaN or 0%", () => {
     const b = statBlock([]);
-    expect(b).toMatchObject({ total: 0, scored: 0, winRate: null, avgGain: null, medGain: null, avgPeak: null, medPeak: null, hit2x: 0 });
+    expect(b).toMatchObject({ total: 0, scored: 0, observed2xPct: null, winRate: null, avgGain: null, medGain: null, avgPeak: null, medPeak: null, hit2x: 0 });
   });
   it("sticky 2x: dump, 1.9x, pre-entry ATH, rug after 2x, missing data", () => {
     // Hit 2x then now -18.8% (Nelson-like) or even -80%: still a win.
