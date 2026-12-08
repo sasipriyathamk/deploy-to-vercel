@@ -1,3 +1,4 @@
+import { postgresConfig } from "./postgres-config.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,13 +15,6 @@ function splitSql(text) {
     .split(";")
     .map((part) => part.trim())
     .filter(Boolean);
-}
-
-function sslConfig(connectionString) {
-  const ca = process.env.DATABASE_CA_CERT?.trim();
-  if (ca) return { ca, rejectUnauthorized: true };
-  if (/localhost|127\.0\.0\.1/.test(connectionString)) return undefined;
-  return { rejectUnauthorized: false };
 }
 
 async function apply(exec, all, files) {
@@ -51,10 +45,7 @@ async function main() {
 
   if (databaseUrl) {
     const pg = await import("pg");
-    const client = new pg.default.Client({
-      connectionString: databaseUrl,
-      ssl: sslConfig(databaseUrl),
-    });
+    const client = new pg.default.Client(postgresConfig(databaseUrl));
     await client.connect();
     try {
       await apply(
