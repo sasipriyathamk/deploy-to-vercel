@@ -19,14 +19,14 @@ npm install
 npm run dev
 ```
 
-Open the printed localhost URL. With no `DATABASE_URL`, Keel uses embedded Postgres in `.data/pglite` so you can click around immediately. Production on Vercel needs a real Postgres URL. SQLite is not used, because it does not persist on serverless.
+Open the printed localhost URL. With no `DATABASE_URL`, Keel uses embedded Postgres in `.data/pglite` so you can click around immediately. Production on Vercel needs a pooled Neon Postgres URL. SQLite is not used, because it does not persist on serverless.
 
 ```bash
 npm test
 npm run build
 ```
 
-`npm run build` applies SQL migrations when `DATABASE_URL` is set, then builds Next.js. You can also migrate by itself:
+`npm run build` applies SQL migrations using `DATABASE_URL_UNPOOLED` when set, or `DATABASE_URL` otherwise, then builds Next.js. Connect each Vercel environment to its intended Neon branch. You can also migrate by itself:
 
 ```bash
 npm run db:migrate
@@ -66,8 +66,8 @@ Copy `.env.example`. Never commit real values.
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
-| `DATABASE_URL` | Production | Postgres connection string |
-| `DATABASE_CA_CERT` | No | PEM CA if the host needs a custom certificate |
+| `DATABASE_URL` | Production | Pooled Neon Postgres connection string |
+| `DATABASE_URL_UNPOOLED` | No | Direct connection to the same Neon branch for migrations |
 | `HELIUS_API_KEY` | No | Free Helius key. Webhooks are the preferred ingest path. When set, the RPC fallback uses Helius instead of the public mainnet endpoint |
 | `HELIUS_WEBHOOK_SECRET` | No | If set, `POST /api/webhooks/helius` requires `Authorization: Bearer <secret>` |
 | `JUPITER_API_KEY` | No | Free Jupiter portal key. Without it, price calls stay at the keyless budget |

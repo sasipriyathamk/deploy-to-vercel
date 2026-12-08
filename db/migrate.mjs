@@ -1,4 +1,5 @@
-import { postgresConfig } from "./postgres-config.mjs";
+import { requireNeonUrl } from "./neon-url.mjs";
+import { neon } from "@neondatabase/serverless";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,7 +18,7 @@ function splitSql(text) {
     .filter(Boolean);
 }
 
-async function apply(exec, all, files) {
+async function apply(exec, all, files, applyFile) {
   await exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
     filename text PRIMARY KEY,
     applied_at timestamptz NOT NULL DEFAULT now()
@@ -27,11 +28,9 @@ async function apply(exec, all, files) {
   for (const file of files) {
     if (applied.has(file)) continue;
     if ((file === "0008_telegram_alerts.sql" || file === "0009_telegram_milestones.sql") && process.env.ALLOW_ALERT_MIGRATIONS !== "1") continue;
-    const sqlText = fs.readFileSync(path.join(migrationsDir, file), "utf8");
-    for (const statement of splitSql(sqlText)) {
-      await exec(statement);
-    }
-    await exec(`INSERT INTO schema_migrations (filename) VALUES ('${file.replace(/'/g, "''")}')`);
+    const statements = splitSql(fs.readFileSync(path.join(migrationsDir, file), "utf8"));
+    const record = `INSERT INTO schema_migrations (filename) VALUES ('${file.replace(/'/g, "''")}')`;
+    await applyFile([...statements, record]);
     console.log(`applied ${file}`);
   }
 }
@@ -41,22 +40,19 @@ async function main() {
     .readdirSync(migrationsDir)
     .filter((name) => name.endsWith(".sql"))
     .sort();
-  const databaseUrl = process.env.DATABASE_URL?.trim();
+  const directUrl = process.env.DATABASE_URL_UNPOOLED?.trim();
+  const databaseUrl = directUrl || process.env.DATABASE_URL?.trim();
 
   if (databaseUrl) {
-    const pg = await import("pg");
-    const client = new pg.default.Client(postgresConfig(databaseUrl));
-    await client.connect();
-    try {
-      await apply(
-        (statement) => client.query(statement),
-        async (statement) => (await client.query(statement)).rows,
-        files,
-      );
-      console.log("migrations applied to DATABASE_URL");
-    } finally {
-      await client.end();
-    }
+    const url = requireNeonUrl(databaseUrl, directUrl ? "DATABASE_URL_UNPOOLED" : "DATABASE_URL");
+    const query = neon(url, { fetchOptions: { signal: AbortSignal.timeout(60_000) } });
+    await apply(
+      (statement) => query.query(statement),
+      (statement) => query.query(statement),
+      files,
+      (statements) => query.transaction(statements.map((statement) => query.query(statement))),
+    );
+    console.log("migrations applied to Neon Postgres");
     return;
   }
 
@@ -74,6 +70,9 @@ async function main() {
       (statement) => db.exec(statement),
       async (statement) => (await db.query(statement)).rows,
       files,
+      (statements) => db.transaction(async (tx) => {
+        for (const statement of statements) await tx.exec(statement);
+      }),
     );
     console.log(`migrations applied to embedded Postgres at ${dir}`);
   } finally {
