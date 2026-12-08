@@ -1,17 +1,16 @@
-import { postgresConfig } from "../../../db/postgres-config.mjs";
 import fs from "node:fs";
 import path from "node:path";
-import { drizzle as drizzlePg, type NodePgDatabase } from "drizzle-orm/node-postgres";
+import { drizzle as drizzleNeon, type NeonDatabase } from "drizzle-orm/neon-serverless";
 import { drizzle as drizzlePglite, type PgliteDatabase } from "drizzle-orm/pglite";
-import pg from "pg";
+import { Pool } from "@neondatabase/serverless";
 import * as schema from "@/lib/db/schema";
 import { applyMigrations } from "@/lib/db/migrate";
 
-export type AppDb = NodePgDatabase<typeof schema> | PgliteDatabase<typeof schema>;
+export type AppDb = NeonDatabase<typeof schema> | PgliteDatabase<typeof schema>;
 
 export class DatabaseNotConfigured extends Error {
   constructor() {
-    super("DATABASE_URL is not set. Add a Postgres connection string before deploying.");
+    super("DATABASE_URL is not set. Add a Neon Postgres connection string before deploying.");
     this.name = "DatabaseNotConfigured";
   }
 }
@@ -28,11 +27,13 @@ const globalState = globalThis as typeof globalThis & {
 async function openDatabase(): Promise<DatabaseHandle> {
   const databaseUrl = process.env.DATABASE_URL?.trim();
   if (databaseUrl) {
-    const pool = new pg.Pool({
-      ...postgresConfig(databaseUrl),
+    const pool = new Pool({
+      connectionString: databaseUrl,
       max: 3,
+      connectionTimeoutMillis: 10_000,
     });
-    const db = drizzlePg(pool, { schema });
+    pool.on("error", (error: Error) => console.error("[keel] idle Neon connection", error.message));
+    const db = drizzleNeon(pool, { schema });
     // Production runs db/migrate.mjs during the build, before serving requests.
     if (process.env.NODE_ENV !== "production") {
       try {

@@ -1,4 +1,4 @@
-import { postgresConfig } from "./postgres-config.mjs";
+import { Client } from "@neondatabase/serverless";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -41,19 +41,18 @@ async function main() {
     .readdirSync(migrationsDir)
     .filter((name) => name.endsWith(".sql"))
     .sort();
-  const databaseUrl = process.env.DATABASE_URL?.trim();
+  const databaseUrl = process.env.DATABASE_URL_UNPOOLED?.trim() || process.env.DATABASE_URL?.trim();
 
   if (databaseUrl) {
-    const pg = await import("pg");
-    const client = new pg.default.Client(postgresConfig(databaseUrl));
-    await client.connect();
+    const client = new Client({ connectionString: databaseUrl, connectionTimeoutMillis: 15_000 });
     try {
+      await client.connect();
       await apply(
         (statement) => client.query(statement),
         async (statement) => (await client.query(statement)).rows,
         files,
       );
-      console.log("migrations applied to DATABASE_URL");
+      console.log("migrations applied to Neon Postgres");
     } finally {
       await client.end();
     }
