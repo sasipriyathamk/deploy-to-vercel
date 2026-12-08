@@ -39,6 +39,8 @@ import {
   copyFirstAlertToEntry,
   sweepStaleJobs,
   tryDrainLease,
+  tryWalletLease,
+  releaseWalletLease,
   updateRawFromRpc,
   updateToken,
   watchedAddressSet,
@@ -1122,14 +1124,14 @@ export async function runCron(db: AppDb, route: CronRoute) {
   let walletPolled: Awaited<ReturnType<typeof pollWallets>> | null = null;
   if (route === "poll") {
     const walletHolder = `wallets:${crypto.randomUUID()}`;
-    if (await tryDrainLease(db, walletHolder, 2, 60)) {
+    if (await tryWalletLease(db, walletHolder)) {
       try {
         const r = await withCronDeadline(() => pollWallets(db, WALLET_POLL_LIMIT, { deadline: Date.now() + POLL_WALLET_BUDGET_MS }), 45_000);
         walletPolled = r.timedOut ? null : r.value;
       } catch (error) {
         console.warn("[keel] wallet poll failed", error instanceof Error ? error.message.slice(0, 120) : "error");
       } finally {
-        await releaseDrainLease(db, walletHolder, 2);
+        await releaseWalletLease(db, walletHolder);
       }
     }
   }

@@ -743,24 +743,24 @@ export async function noteProviderBackoff(db: AppDb, provider: string, waitMs: n
       next_at = GREATEST(provider_slots.next_at, EXCLUDED.next_at)`);
 }
 
-export async function tryDrainLease(db: AppDb, holder: string, lockId = 1, stealSeconds = 150): Promise<boolean> {
-  await db.execute(sql`INSERT INTO pipeline_lock (id) VALUES (${lockId}) ON CONFLICT (id) DO NOTHING`);
+export async function tryDrainLease(db: AppDb, holder: string): Promise<boolean> {
+  await db.execute(sql`INSERT INTO pipeline_lock (id) VALUES (1) ON CONFLICT (id) DO NOTHING`);
   const result = await db.execute(sql`UPDATE pipeline_lock
     SET holder = ${holder}, locked_at = now()
-    WHERE id = ${lockId}
+    WHERE id = 1
       AND (
         holder IS NULL
         OR locked_at IS NULL
-        OR locked_at < now() - (${stealSeconds} * interval '1 second')
+        OR locked_at < now() - interval '150 seconds'
       )
     RETURNING holder`);
   return asRows<{ holder: string }>(result)[0]?.holder === holder;
 }
 
-export async function releaseDrainLease(db: AppDb, holder: string, lockId = 1): Promise<void> {
+export async function releaseDrainLease(db: AppDb, holder: string): Promise<void> {
   await db.execute(sql`UPDATE pipeline_lock
     SET holder = NULL, locked_at = NULL
-    WHERE id = ${lockId} AND holder = ${holder}`);
+    WHERE id = 1 AND holder = ${holder}`);
 }
 
 export async function requeueVersionedParseFailures(db: AppDb): Promise<number> {
@@ -1172,3 +1172,25 @@ export async function watchedAddressSet(db: AppDb): Promise<Set<string>> {
 }
 
 export { and, asc, desc, eq, wallets, tokens, rawEvents };
+
+/** Separate lease for wallet polling (own table: pipeline_lock only allows id 1). Never throws; false means skip. */
+export async function tryWalletLease(db: AppDb, holder: string): Promise<boolean> {
+  try {
+    await db.execute(sql`CREATE TABLE IF NOT EXISTS wallet_poll_lock (id int PRIMARY KEY, holder text, locked_at timestamptz)`);
+    await db.execute(sql`INSERT INTO wallet_poll_lock (id) VALUES (1) ON CONFLICT (id) DO NOTHING`);
+    const result = await db.execute(sql`UPDATE wallet_poll_lock SET holder = ${holder}, locked_at = now()
+      WHERE id = 1 AND (holder IS NULL OR locked_at IS NULL OR locked_at < now() - interval '60 seconds')
+      RETURNING holder`);
+    return asRows<{ holder: string }>(result)[0]?.holder === holder;
+  } catch {
+    return false;
+  }
+}
+
+export async function releaseWalletLease(db: AppDb, holder: string): Promise<void> {
+  try {
+    await db.execute(sql`UPDATE wallet_poll_lock SET holder = NULL, locked_at = NULL WHERE id = 1 AND holder = ${holder}`);
+  } catch {
+    // lease expires on its own after 60s
+  }
+}
