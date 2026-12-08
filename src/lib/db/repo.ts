@@ -743,24 +743,24 @@ export async function noteProviderBackoff(db: AppDb, provider: string, waitMs: n
       next_at = GREATEST(provider_slots.next_at, EXCLUDED.next_at)`);
 }
 
-export async function tryDrainLease(db: AppDb, holder: string): Promise<boolean> {
-  await db.execute(sql`INSERT INTO pipeline_lock (id) VALUES (1) ON CONFLICT (id) DO NOTHING`);
+export async function tryDrainLease(db: AppDb, holder: string, lockId = 1, stealSeconds = 150): Promise<boolean> {
+  await db.execute(sql`INSERT INTO pipeline_lock (id) VALUES (${lockId}) ON CONFLICT (id) DO NOTHING`);
   const result = await db.execute(sql`UPDATE pipeline_lock
     SET holder = ${holder}, locked_at = now()
-    WHERE id = 1
+    WHERE id = ${lockId}
       AND (
         holder IS NULL
         OR locked_at IS NULL
-        OR locked_at < now() - interval '150 seconds'
+        OR locked_at < now() - (${stealSeconds} * interval '1 second')
       )
     RETURNING holder`);
   return asRows<{ holder: string }>(result)[0]?.holder === holder;
 }
 
-export async function releaseDrainLease(db: AppDb, holder: string): Promise<void> {
+export async function releaseDrainLease(db: AppDb, holder: string, lockId = 1): Promise<void> {
   await db.execute(sql`UPDATE pipeline_lock
     SET holder = NULL, locked_at = NULL
-    WHERE id = 1 AND holder = ${holder}`);
+    WHERE id = ${lockId} AND holder = ${holder}`);
 }
 
 export async function requeueVersionedParseFailures(db: AppDb): Promise<number> {
