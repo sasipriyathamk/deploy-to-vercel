@@ -353,3 +353,26 @@ small { font-size: 11.5px; }
   display: grid;
   gap: 10px;
 }
+
+.figures-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+  gap: 1rem;
+}
+.figure-wallet-list {
+  display: grid;
+  gap: .75rem;
+  padding: 0;
+  list-style: none;
+}
+.figure-wallet-list li {
+  display: grid;
+  gap: .3rem;
+  overflow-wrap: anywhere;
+}
+.figure-wallet-control, .figure-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .45rem;
+}

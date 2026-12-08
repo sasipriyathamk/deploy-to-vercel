@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { figureWalletLinks } from "@/lib/figures/store";
+import { FigureWalletToggle } from "@/components/ui/figure-wallet-toggle";
 import { getDb } from "@/lib/db/index";
 import { loadTrackedWallets } from "@/lib/ui/data";
 import { walletReview, walletTokens, windowOf, WINDOWS, type ReviewWindow } from "@/lib/wallets/review";
@@ -33,7 +35,13 @@ export default async function WalletsPage({ searchParams }: { searchParams: Prom
   const sp = await searchParams;
   const win = windowOf(sp.w);
   const db = await getDb();
-  const [review, tracked] = await Promise.all([walletReview(db, win), loadTrackedWallets(db)]);
+  const [review, tracked, figureLinks] = await Promise.all([walletReview(db, win), loadTrackedWallets(db), figureWalletLinks(db)]);
+  const byAddress = new Map<string, typeof figureLinks>();
+  for (const row of figureLinks) {
+    const group = byAddress.get(row.address);
+    if (group) group.push(row);
+    else byAddress.set(row.address, [row]);
+  }
   const meta = new Map(tracked.map((w) => [w.address, w]));
   const ws = [...review.wallets].sort((a, b) => b.tokens - a.tokens || a.label.localeCompare(b.label));
   const sel = sp.wallet ? ws.find((w) => w.address === sp.wallet) ?? null : null;
@@ -46,7 +54,7 @@ export default async function WalletsPage({ searchParams }: { searchParams: Prom
     <Shell current="wallets" updatedAt={`${istTime(now)} IST`}>
       <div className="page-h">
         <h1>Tracked wallets</h1>
-        <p className="dim">Wallets only bring tokens into Keel; they are never judged. These are the tokens each wallet pulled in and how those tokens did. Read only.</p>
+        <p className="dim">Wallets only bring tokens into Keel; they are never judged. These are the tokens each wallet pulled in and how those tokens did.</p>
       </div>
       <section className="stats">
         <Stat label="Wallets" value={tracked.length} sub={`${enabled} on · ${tracked.length - enabled} off`} />
@@ -88,7 +96,15 @@ export default async function WalletsPage({ searchParams }: { searchParams: Prom
           cls: w.address === sel?.address ? "sel" : w.enabled ? undefined : "muted",
           cc: [undefined, "num", "num", "num", "num", "num", "num", undefined, "dim", "dim"],
           cells: [
-            <Link key="w" href={href(win, w.address)} className="tok"><span><b>{w.label}</b><small className="mono">{short(w.address)}{w.enabled ? "" : " · off"}</small></span></Link>,
+            <div key="w"><Link href={href(win, w.address)} className="tok"><span><b>{w.label}</b><small className="mono">{short(w.address)}{w.enabled ? "" : " · off"}</small></span></Link>
+              {byAddress.get(w.address)?.map((f) => <div key={f.slug} className="token-social-links">
+                <Link href={`/figures?figure=${encodeURIComponent(f.slug)}`}>{f.name}</Link>
+                {f.socials.map((social, i) => <a key={`${social.url}-${i}`} href={social.url} target="_blank" rel="noreferrer">{social.label}</a>)}
+              </div>)}
+              {byAddress.has(w.address) ? <FigureWalletToggle key={`${w.address}-${w.enabled}-${byAddress.get(w.address)?.[0]?.follow_enabled}`}
+                address={w.address} enabled={w.enabled} followEnabled={byAddress.get(w.address)?.[0]?.follow_enabled ?? false}
+                conflicted={(byAddress.get(w.address)?.length ?? 0) > 1} /> : null}
+            </div>,
             w.tokens, w.first, w.locks, w.intel,
             <>{w.hit2x} <small className="dim">{pct(w.hit2x, w.scored)}</small></>, <>{w.rugged} <small className="dim">{pct(w.rugged, w.scored)}</small></>,
             <XBadge key="m" x={w.medPeakX} />, w.lastBuyAt ? `${ago(w.lastBuyAt, now)} ago` : "—", meta.get(w.address)?.lastPolledAt ? `${ago(meta.get(w.address)!.lastPolledAt, now)} ago` : "—",
