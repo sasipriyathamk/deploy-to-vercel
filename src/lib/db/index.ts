@@ -1,3 +1,4 @@
+import { postgresConfig } from "../../../db/postgres-config.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { drizzle as drizzlePg, type NodePgDatabase } from "drizzle-orm/node-postgres";
@@ -24,20 +25,12 @@ const globalState = globalThis as typeof globalThis & {
   __keelDb?: Promise<DatabaseHandle>;
 };
 
-function sslConfig(connectionString: string): pg.ConnectionConfig["ssl"] {
-  const ca = process.env.DATABASE_CA_CERT?.trim();
-  if (ca) return { ca, rejectUnauthorized: true };
-  if (/localhost|127\.0\.0\.1/.test(connectionString)) return undefined;
-  return { rejectUnauthorized: false };
-}
-
 async function openDatabase(): Promise<DatabaseHandle> {
   const databaseUrl = process.env.DATABASE_URL?.trim();
   if (databaseUrl) {
     const pool = new pg.Pool({
-      connectionString: databaseUrl,
+      ...postgresConfig(databaseUrl),
       max: 3,
-      ssl: sslConfig(databaseUrl),
     });
     const db = drizzlePg(pool, { schema });
     // Production runs db/migrate.mjs during the build, before serving requests.
