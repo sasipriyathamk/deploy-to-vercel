@@ -842,7 +842,7 @@ export async function markPipelineRun(db: AppDb, route: string, phase: "start" |
   if (phase === "start") {
     await db.execute(sql`INSERT INTO pipeline_runs (route, started_at, finished_at)
       VALUES (${route}, now(), NULL)
-      ON CONFLICT (route) DO UPDATE SET started_at = now()`);
+      ON CONFLICT (route) DO UPDATE SET started_at = now(), finished_at = NULL`);
     return;
   }
   await db.execute(sql`INSERT INTO pipeline_runs (route, started_at, finished_at)
