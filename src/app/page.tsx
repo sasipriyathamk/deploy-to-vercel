@@ -6,6 +6,8 @@ import { istTime } from "@/lib/ui/format";
 import { Shell } from "@/components/ui/shell";
 import { Chip } from "@/components/ui/bits";
 import { Performers, TokenCards, TokenTable } from "@/components/ui/token-list";
+import { loadMentionSummaries } from "@/lib/socials/mention-store";
+import { loadSocials } from "@/lib/socials/store";
 import { AutoRefresh } from "@/components/ui/auto-refresh";
 
 export const dynamic = "force-dynamic";
@@ -39,12 +41,14 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
   const [items, counts, performers] = await Promise.all([loadList(db, tab, conf), loadCounts(db, conf), loadPerformers(db)]);
   const reviews = await loadDeepnetsReviews(db, items.map((t) => t.mint));
   const shown = filterByDeepnets(items, reviews, dn);
+  const mints = [...new Set([...shown, ...performers].map((item) => item.mint))];
+  const [socials, mentions] = await Promise.all([loadSocials(db, mints), loadMentionSummaries(db, mints)]);
   // eslint-disable-next-line react-hooks/purity
   const now = Date.now();
   return (
     <Shell current="tokens" updatedAt={`${istTime(now)} IST`}>
       <AutoRefresh seconds={60} />
-      <Performers items={performers} now={now} />
+      <Performers items={performers} now={now} socials={socials} mentions={mentions} />
       <section className="list">
         <div className="toolbar">
           <div className="tabs" role="tablist">
@@ -75,9 +79,9 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
         {shown.length === 0 ? (
           <div className="card empty">No tokens match this filter.</div>
         ) : view === "table" ? (
-          <TokenTable items={shown} now={now} reviews={reviews} />
+          <TokenTable items={shown} now={now} reviews={reviews} socials={socials} mentions={mentions} />
         ) : (
-          <TokenCards items={shown} now={now} reviews={reviews} />
+          <TokenCards items={shown} now={now} reviews={reviews} socials={socials} mentions={mentions} />
         )}
       </section>
     </Shell>

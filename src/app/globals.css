@@ -301,3 +301,55 @@ small { font-size: 11.5px; }
 @media (max-width: 760px) {
   .dn-pop { position: fixed; left: 12px; right: 12px; top: auto; bottom: 12px; width: auto; z-index: 60; }
 }
+
+.token-social-summary, .token-social-links, .mention-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .4rem .65rem;
+}
+.tcard > .token-social-summary {
+  padding-top: .45rem;
+}
+.token-social-links, .mention-link {
+  font-size: .75rem;
+}
+.mention-link, .token-social-links a, .mention-list a {
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+.public-mentions {
+  scroll-margin-top: 5rem;
+}
+.mention-actions input {
+  margin-inline-start: .4rem;
+  max-width: 100%;
+}
+.mention-platform {
+  margin-block-start: 1rem;
+}
+.mention-platform h3 {
+  font-size: .9rem;
+}
+.mention-list {
+  display: grid;
+  gap: .6rem;
+  margin: .5rem 0;
+  padding: 0;
+  list-style: none;
+}
+.mention-list li {
+  display: grid;
+  gap: .2rem;
+  overflow-wrap: anywhere;
+}
+.mention-list li span {
+  font-size: .8rem;
+}
+.mention-mint {
+  color: #65dcb2;
+}
+.pcard-main {
+  display: grid;
+  gap: 10px;
+}
