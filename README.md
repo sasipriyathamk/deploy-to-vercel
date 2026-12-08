@@ -67,7 +67,7 @@ Copy `.env.example`. Never commit real values.
 | Variable | Required | Purpose |
 | --- | --- | --- |
 | `DATABASE_URL` | Production | Postgres connection string |
-| `DATABASE_CA_CERT` | No | PEM CA if the host needs a custom certificate |
+| `DATABASE_URL_UNPOOLED` | No | Direct Neon Postgres connection for migrations |
 | `HELIUS_API_KEY` | No | Free Helius key. Webhooks are the preferred ingest path. When set, the RPC fallback uses Helius instead of the public mainnet endpoint |
 | `HELIUS_WEBHOOK_SECRET` | No | If set, `POST /api/webhooks/helius` requires `Authorization: Bearer <secret>` |
 | `JUPITER_API_KEY` | No | Free Jupiter portal key. Without it, price calls stay at the keyless budget |

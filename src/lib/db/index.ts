@@ -1,16 +1,17 @@
+import { requireNeonUrl } from "../../../db/neon-url.mjs";
 import fs from "node:fs";
 import path from "node:path";
-import { drizzle as drizzlePg, type NodePgDatabase } from "drizzle-orm/node-postgres";
+import { drizzle as drizzleNeon, type NeonDatabase } from "drizzle-orm/neon-serverless";
 import { drizzle as drizzlePglite, type PgliteDatabase } from "drizzle-orm/pglite";
-import pg from "pg";
+import { Pool } from "@neondatabase/serverless";
 import * as schema from "@/lib/db/schema";
 import { applyMigrations } from "@/lib/db/migrate";
 
-export type AppDb = NodePgDatabase<typeof schema> | PgliteDatabase<typeof schema>;
+export type AppDb = NeonDatabase<typeof schema> | PgliteDatabase<typeof schema>;
 
 export class DatabaseNotConfigured extends Error {
   constructor() {
-    super("DATABASE_URL is not set. Add a Postgres connection string before deploying.");
+    super("DATABASE_URL is not set. Add a Neon Postgres connection string before deploying.");
     this.name = "DatabaseNotConfigured";
   }
 }
@@ -24,41 +25,27 @@ const globalState = globalThis as typeof globalThis & {
   __keelDb?: Promise<DatabaseHandle>;
 };
 
-function sslConfig(connectionString: string): pg.ConnectionConfig["ssl"] {
-  const ca = process.env.DATABASE_CA_CERT?.trim();
-  if (ca) return { ca, rejectUnauthorized: true };
-  if (/localhost|127\.0\.0\.1/.test(connectionString)) return undefined;
-  return { rejectUnauthorized: false };
-}
-
-// pg's URL parser treats sslmode=require as verify-full, which rejects managed-Postgres
-// CAs (e.g. Aiven) that aren't in Node's trust store. Drop it and use sslConfig() instead.
-function stripSslMode(connectionString: string): string {
-  return (() => {
-    try {
-      const url = new URL(connectionString);
-      for (const key of ["sslmode", "uselibpqcompat", "channel_binding"]) url.searchParams.delete(key);
-      return url.toString();
-    } catch {
-      return connectionString;
-    }
-  })();
-}
-
 async function openDatabase(): Promise<DatabaseHandle> {
   const databaseUrl = process.env.DATABASE_URL?.trim();
   if (databaseUrl) {
-    const pool = new pg.Pool({
-      connectionString: stripSslMode(databaseUrl),
-      // Small pool per serverless instance: Aiven free tier caps connections (~20).
+    const pool = new Pool({
+      connectionString: requireNeonUrl(databaseUrl),
       max: Number(process.env.PG_POOL_MAX || 2),
       idleTimeoutMillis: 10_000,
-      connectionTimeoutMillis: 10_000,
       allowExitOnIdle: true,
-      ssl: sslConfig(databaseUrl),
+      connectionTimeoutMillis: 10_000,
     });
-    const db = drizzlePg(pool, { schema });
-    await applyMigrations(db);
+    pool.on("error", (error: Error) => console.error("[keel] idle Neon connection", error.message));
+    const db = drizzleNeon(pool, { schema });
+    // Production runs db/migrate.mjs during the build, before serving requests.
+    if (process.env.NODE_ENV !== "production") {
+      try {
+        await applyMigrations(db);
+      } catch (error) {
+        await pool.end();
+        throw error;
+      }
+    }
     return { db, mode: "postgres" };
   }
 

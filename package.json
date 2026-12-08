@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.5.16",
+    "@neondatabase/serverless": "^1.2.2",
     "@radix-ui/react-slot": "^1.2.4",
     "ai": "^7.1.1",
     "class-variance-authority": "^0.7.1",
@@ -21,7 +22,6 @@
     "drizzle-orm": "^0.45.4",
     "lucide-react": "^1.70.0",
     "next": "16.4.6",
-    "pg": "^8.23.1",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "tailwind-merge": "^3.7.0",
@@ -30,7 +30,6 @@
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^22.20.5",
-    "@types/pg": "^8.16.0",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
