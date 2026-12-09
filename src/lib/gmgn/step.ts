@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
 import { asRows } from "@/lib/db/rows";
-import { countProviderCalls, recordProviderCall } from "@/lib/db/repo";
+import { countProviderCalls, enqueueRankMoveRechecks, recordProviderCall } from "@/lib/db/repo";
 import { metricsFromInfo, metricsFromRank, snapshot, type GmgnSnapshot } from "@/lib/gmgn/scores";
 import { MAX_MCAP_USD, exceedsMaxMcap } from "@/lib/market-bands";
 
@@ -48,7 +48,7 @@ export async function watchDue(db: AppDb, limit: number): Promise<{ mint: string
       ) x GROUP BY mint
     ), s AS (
       SELECT w.mint, w.since, t.last_mcap_usd, t.mint_revoked, t.freeze_revoked, t.gmgn_at, t.status,
-        (SELECT MAX(h.observed_at) FROM token_score_history h WHERE h.mint = w.mint) AS last_obs
+        (SELECT MAX(h.observed_at) FROM token_score_history h WHERE h.mint = w.mint AND h.source <> 'refresh') AS last_obs
       FROM w JOIN tokens t ON t.mint = w.mint
       WHERE (t.last_mcap_usd IS NULL OR t.last_mcap_usd <= ${MAX_MCAP_USD})
         AND (w.since > now() - interval '24 hours' OR t.status = 'watching')
@@ -206,7 +206,7 @@ export async function runGmgnWatch(db: AppDb, deadline: number): Promise<{ calls
   }
 }
 
-export type GmgnStepResult = { calls: number; listed: number; enriched: number; history: number; watched?: number; note?: string };
+export type GmgnStepResult = { calls: number; listed: number; enriched: number; history: number; watched?: number; rankRechecks?: number; note?: string };
 
 export async function runGmgnStep(db: AppDb, deadline: number): Promise<GmgnStepResult> {
   const result: GmgnStepResult = { calls: 0, listed: 0, enriched: 0, history: 0 };
@@ -237,6 +237,13 @@ export async function runGmgnStep(db: AppDb, deadline: number): Promise<GmgnStep
         const writes = known.map((k) => ({ mint: k.mint, snap: snapshot(metricsFromRank(byMint.get(k.mint)!)), history: Boolean(k.stale) })).filter((w) => !exceedsMaxMcap(w.snap.mcapUsd));
         result.listed = writes.length;
         result.history += await persist(db, writes);
+        // Rank trigger: a locked / conf >= 78 token whose GMGN MC moved 30%+ from our last Dex MC gets a deduped recheck.
+        try {
+          const moved = await enqueueRankMoveRechecks(db, writes.map((w) => ({ mint: w.mint, mcap: w.snap.mcapUsd })));
+          result.rankRechecks = moved.length;
+        } catch (error) {
+          console.warn(`[keel] gmgn rank trigger ${error instanceof Error ? error.message.slice(0, 120) : "error"}`);
+        }
       }
     }
 
