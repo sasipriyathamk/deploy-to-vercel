@@ -2,13 +2,24 @@ import { z } from "zod";
 import { httpsLink, type Mention, type Platform } from "./mentions";
 
 const BASE = "https://api.monid.ai/v1";
-const FREE_PRICE = z.object({ amount: z.literal(0), flatFee: z.literal(0).nullish() });
+// Monid now sends prices as { type, amount: { value, currency } } instead of a bare number.
+const money = z.union([z.number(), z.object({ value: z.number() }).passthrough()]).nullish();
+const isZero = (value: z.infer<typeof money>) => value == null || (typeof value === "number" ? value === 0 : value.value === 0);
+const FREE_PRICE = z.object({ amount: money, flatFee: money })
+  .refine((price) => price.amount != null && isZero(price.amount) && isZero(price.flatFee));
 const endpointSchema = z.object({ provider: z.string().min(1), endpoint: z.string(), price: FREE_PRICE });
+const schemaPart = z.object({
+  properties: z.record(z.object({ type: z.string().optional(), default: z.unknown() }).passthrough()),
+  required: z.array(z.string()).optional(),
+}).passthrough();
 const inspectSchema = endpointSchema.extend({
-  inputSchema: z.object({
-    properties: z.record(z.object({ type: z.string().optional(), default: z.unknown() }).passthrough()),
-    required: z.array(z.string()).optional(),
-  }),
+  // Legacy flat schema, and the current structured `input` ({ body, queryParams, pathParams }).
+  inputSchema: schemaPart.optional(),
+  input: z.object({
+    body: schemaPart.optional(),
+    queryParams: schemaPart.optional(),
+    pathParams: schemaPart.optional(),
+  }).passthrough().optional(),
 });
 const runSchema = z.object({
   status: z.string(),
@@ -102,6 +113,12 @@ export function normalizeMentions(output: unknown, platform: Platform, token: { 
   return [...unique.values()].sort((a, b) => Number(b.confirmed) - Number(a.confirmed)).slice(0, 10);
 }
 
+class MonidHttpError extends Error {
+  constructor(readonly status: number, readonly payload: unknown) {
+    super(`Monid request returned HTTP ${status}`);
+  }
+}
+
 async function monid(path: "/discover" | "/inspect" | "/run", key: string, body: unknown): Promise<unknown> {
   const response = await fetch(`${BASE}${path}`, {
     method: "POST",
@@ -111,8 +128,9 @@ async function monid(path: "/discover" | "/inspect" | "/run", key: string, body:
     cache: "no-store",
     redirect: "error",
   });
-  if (response.status !== 200) throw new Error(`Monid request returned HTTP ${response.status}`);
-  return response.json();
+  const payload = await response.json().catch(() => null);
+  if (response.status !== 200) throw new MonidHttpError(response.status, payload);
+  return payload;
 }
 
 export async function searchMentions(key: string, platform: Platform, query: string): Promise<unknown> {
@@ -127,18 +145,31 @@ export async function searchMentions(key: string, platform: Platform, query: str
   const provider = match.data.provider;
   const inspected = inspectSchema.parse(await monid("/inspect", key, { provider, endpoint }));
   if (inspected.endpoint !== endpoint || inspected.provider !== provider) throw new Error("Monid endpoint mismatch");
-  const properties = inspected.inputSchema.properties;
+  const location = (["body", "queryParams", "pathParams"] as const).find((part) =>
+    Object.keys(inspected.input?.[part]?.properties ?? {}).length > 0) ?? null;
+  const schema = location ? inspected.input![location]! : inspected.inputSchema;
+  if (!schema) throw new Error("Monid search input schema changed");
+  const properties = schema.properties;
   const queryField = ["query", "keyword", "keywords", "q", "search", "search_query", "searchQuery", "search_term", "searchTerm"]
     .find((name) => ["string", "array"].includes(properties[name]?.type ?? ""));
   if (!queryField) throw new Error("Monid search input schema changed");
-  const input: RecordData = { [queryField]: properties[queryField]?.type === "array" ? [query] : query };
-  for (const key of inspected.inputSchema.required ?? []) {
-    if (Object.hasOwn(input, key)) continue;
+  const fields: RecordData = { [queryField]: properties[queryField]?.type === "array" ? [query] : query };
+  for (const key of schema.required ?? []) {
+    if (Object.hasOwn(fields, key)) continue;
     const value = properties[key]?.default;
     if (value === undefined) throw new Error("Monid search requires an unsupported parameter");
-    input[key] = value;
+    fields[key] = value;
   }
-  const run = runSchema.parse(await monid("/run", key, { provider, endpoint, input }));
+  const input = location ? { [location]: fields } : fields;
+  let run: z.infer<typeof runSchema>;
+  try {
+    run = runSchema.parse(await monid("/run", key, { provider, endpoint, input }));
+  } catch (error) {
+    // The free search tools answer 404 when nothing matches: that is an empty result, not an outage.
+    const body = error instanceof MonidHttpError ? object(error.payload) : undefined;
+    if (error instanceof MonidHttpError && error.status === 404 && body && typeof body.runId === "string") return [];
+    throw error;
+  }
   if (run.status !== "COMPLETED" || !run.providerResponse) throw new Error("Monid search did not complete");
   if (run.output == null && run.resultCount === 0) return [];
   return run.output;

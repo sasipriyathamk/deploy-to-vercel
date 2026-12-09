@@ -82,3 +82,31 @@ describe("mentions cache", () => {
   });
 
 });
+
+describe("current Monid response shapes", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("accepts nested prices and the structured input, and treats a no-match 404 as empty", async () => {
+    const { searchMentions } = await import("@/lib/socials/monid");
+    const price = { type: "PER_CALL", amount: { value: 0, currency: "USD" } };
+    const endpoint = { provider: "sft", endpoint: "/free/reddit/search", price };
+    const runs: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, options: RequestInit) => {
+      if (url.endsWith("/discover")) return Response.json({ results: [endpoint] });
+      if (url.endsWith("/inspect")) {
+        return Response.json({ ...endpoint, input: { body: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } } });
+      }
+      runs.push(JSON.parse(String(options.body)));
+      return Response.json({ runId: "r1", status: "COMPLETED", providerResponse: { httpStatus: 404 } }, { status: 404 });
+    }));
+    await expect(searchMentions("k", "reddit", "Ocean Cat")).resolves.toEqual([]);
+    expect(runs).toEqual([{ provider: "sft", endpoint: "/free/reddit/search", input: { body: { query: "Ocean Cat" } } }]);
+  });
+
+  it("still refuses a paid endpoint", async () => {
+    const { searchMentions } = await import("@/lib/socials/monid");
+    const endpoint = { provider: "sft", endpoint: "/free/reddit/search", price: { type: "PER_CALL", amount: { value: 0.001, currency: "USD" } } };
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ results: [endpoint] })));
+    await expect(searchMentions("k", "reddit", "x")).rejects.toThrow("not found");
+  });
+});
