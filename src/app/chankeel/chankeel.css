@@ -1,0 +1,91 @@
+.chankeel {
+  color-scheme: light;
+  --ink: #17233a;
+  --quiet: #53637a;
+  --stroke: #dce4ef;
+  --accent: #284fa8;
+  min-height: 100vh;
+  background: #f5f7fb;
+  color: var(--ink);
+}
+.chankeel :is(h1, h2, h3, p, dl) { margin: 0; }
+.chankeel h1 { font-size: clamp(1.65rem, 4vw, 2.45rem); line-height: 1.14; overflow-wrap: anywhere; }
+.chankeel h2 { font-size: 1.12rem; }
+.chankeel h3 { font-size: .9rem; }
+.chankeel :is(button, input, select, textarea) { font: inherit; color: inherit; }
+.chankeel :is(input:not([type="checkbox"]), select, textarea) {
+  width: 100%; min-width: 0; min-height: 42px; padding: .55rem .65rem;
+  border: 1px solid #bbc9db; border-radius: 8px; background: #fff;
+}
+.chankeel :is(button, input, select, textarea, a, summary):focus-visible { outline: 2px solid #4571d7; outline-offset: 3px; }
+.chankeel button { cursor: pointer; padding: .6rem .85rem; border-radius: 8px; border: 1px solid #bbc9db; background: white; }
+.chankeel button:disabled { opacity: .55; cursor: default; }
+.chankeel-shell { width: min(1480px, 100%); min-width: 0; margin-inline: auto; padding-inline: clamp(12px, 3vw, 40px); }
+main.shell { display: grid; align-content: start; gap: 15px; padding-block: clamp(20px, 4vw, 42px); }
+.chankeel-header { border-bottom: 1px solid var(--stroke); background: white; }
+.chankeel-header .chankeel-shell, .chankeel-header nav { display: flex; align-items: center; gap: clamp(10px, 2vw, 25px); flex-wrap: wrap; }
+.chankeel-header .chankeel-shell { justify-content: space-between; padding-block: .8rem; }
+.chankeel-header a:hover, .chankeel-links a:hover, .chankeel-back:hover { text-decoration: underline; }
+.chankeel-brand { display: inline-flex; align-items: center; gap: .65rem; font-size: 1.18rem; font-weight: 780; }
+.chankeel-brand span { display: grid; place-items: center; width: 33px; height: 33px; border-radius: 10px; background: #284fa8; color: white; }
+.chankeel-title { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.chankeel-title p, .chankeel-muted { color: var(--quiet); }
+.chankeel-title p { margin-top: 6px; }
+.chankeel-panel, .chankeel-table-wrap { background: #fff; border: 1px solid var(--stroke); border-radius: 12px; min-width: 0; }
+.chankeel-panel { padding: 14px; display: grid; align-content: start; gap: 12px; }
+.chankeel-panel summary { cursor: pointer; font-weight: 700; }
+.chankeel-panel details[open] > summary, details.panel[open] > summary { margin-bottom: 10px; }
+.chankeel-panel fieldset { border: 1px solid var(--stroke); border-radius: 8px; min-width: 0; margin: 0; padding: 8px; }
+.chankeel-panel legend { padding-inline: 5px; color: var(--quiet); }
+.chankeel-panel label { display: grid; gap: 4px; font-size: .83rem; font-weight: 620; }
+.chankeel-search, .chankeel-key-row { display: flex; align-items: end; flex-wrap: wrap; gap: 9px; }
+.chankeel-search label, .chankeel-key-row label { flex: 1 1 220px; min-width: 0; }
+.chankeel-search button, .chankeel .chankeel-primary { background: var(--accent); border-color: var(--accent); color: #fff; min-height: 42px; }
+.chankeel-search a, .chankeel-links a, .chankeel-back { display: inline-flex; color: var(--accent); padding: .6rem; }
+.chankeel-choices { display: flex; flex-wrap: wrap; gap: 10px; }
+.chankeel-choices label { display: flex; align-items: center; }
+.chankeel-ranges { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 190px),1fr)); gap: 8px; }
+details .chankeel-ranges { margin-top: 8px; }
+.chankeel-ranges fieldset { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.chankeel-table-wrap { overflow: auto; }
+.chankeel table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.chankeel :is(th, td) { padding: .66rem .8rem; text-align: left; border-bottom: 1px solid #e9edf5; white-space: nowrap; }
+.chankeel th { background: #edf2fb; color: #435674; font-size: .78rem; }
+.chankeel tbody tr:hover { background: #f5f8ff; }
+.chankeel .chankeel-table-wrap tbody tr:last-child td { border-bottom: 0; }
+.chankeel-token { display: flex; align-items: center; gap: 9px; color: var(--ink); min-width: 0; }
+.chankeel-token strong { display: block; color: var(--accent); }
+.chankeel-token small { display: block; color: var(--quiet); }
+.chankeel-table-wrap td:first-child .chankeel-token { max-width: 245px; }
+.chankeel-table-wrap td:first-child .chankeel-token > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.chankeel-badge { display: inline-block; padding: 3px 8px; border-radius: 99px; font-size: .75rem; background: #eaf1ff; color: #2a4a88; }
+.chankeel-percent { color: #176340; }
+.chankeel-percent[data-negative="true"] { color: #a02d38; }
+.chankeel-pagination, .chankeel-links, .chankeel-tabs { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.chankeel-pagination { justify-content: flex-end; }
+.chankeel-pagination a, .chankeel-tabs a { display: inline-flex; padding: .48rem .75rem; border: 1px solid var(--stroke); border-radius: 8px; background: white; color: var(--accent); }
+.chankeel-tabs [aria-current="page"] { background: #e6efff; border-color: #7f9ed9; font-weight: 700; }
+.chankeel-metrics, .chankeel-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 163px), 1fr)); gap: 8px; }
+.chankeel-metrics > div, .chankeel-fields > div { padding: 10px; border: 1px solid var(--stroke); border-radius: 8px; background: #f8fafd; min-width: 0; }
+.chankeel-metrics span, .chankeel-fields dt { display: block; color: var(--quiet); }
+.chankeel-metrics strong { display: block; font-size: 1.12rem; }
+.chankeel-fields dd { margin: .2rem 0 0; overflow-wrap: anywhere; }
+.chankeel-fields > div:has(pre) { grid-column: 1 / -1; }
+.chankeel-address, .chankeel code { overflow-wrap: anywhere; }
+.chankeel pre { max-height: 520px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; padding: 10px; border-radius: 8px; background: #eff3fa; font-size: .8rem; }
+.chankeel-tools-grid { display: grid; grid-template-columns: minmax(240px, 340px) minmax(0,1fr); gap: 14px; align-items: start; }
+.chankeel-tool-main { display: grid; gap: 12px; min-width: 0; }
+.chankeel-endpoint-list { display: grid; gap: 6px; max-height: 570px; overflow-y: auto; padding: 3px; }
+.chankeel-endpoint-list button { text-align: left; display: grid; gap: 3px; min-width: 0; }
+.chankeel-endpoint-list button[aria-pressed="true"] { background: #eaf1ff; border-color: #7594d0; }
+.chankeel-endpoint-list code { font-size: .74rem; color: var(--quiet); }
+.chankeel .chankeel-response-cell { min-width: 90px; max-width: 250px; white-space: normal; overflow-wrap: anywhere; vertical-align: top; }
+@media (max-width: 680px) {
+  .chankeel-tools-grid { grid-template-columns: minmax(0, 1fr); }
+  .chankeel-endpoint-list { max-height: 250px; }
+  .chankeel-directory-table :is(th, td):first-child { position: sticky; left: 0; box-shadow: 1px 0 var(--stroke); }
+  .chankeel .chankeel-directory-table td:first-child { background: white; }
+  .chankeel-table-wrap .chankeel-directory-table td:first-child .chankeel-token { max-width: 160px; }
+  .chankeel-pagination { justify-content: flex-start; }
+  .chankeel :is(th, td) { padding: .55rem; }
+}
