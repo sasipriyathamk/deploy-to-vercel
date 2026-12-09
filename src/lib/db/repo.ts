@@ -1,3 +1,4 @@
+import { isProConfidence, recordProConfidence } from "@/lib/pro-alerts/readings";
 import { alertsEnabled, recordCheckAlert, captureObservation } from "@/lib/alerts/store";
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
@@ -288,6 +289,13 @@ export type TokenPatch = Partial<{
 export async function updateToken(db: AppDb, mint: string, patch: TokenPatch): Promise<void> {
   patch = await keepConf80Waiting(db, mint, patch);
   if (Object.keys(patch).length === 0) return;
+  if (isProConfidence(patch.confidence)) {
+    await db.transaction(async (tx) => {
+      await tx.update(tokens).set(patch).where(eq(tokens.mint, mint));
+      await recordProConfidence(tx, mint, patch.lastCheckedAt ?? new Date(), patch.lastMcapUsd ?? null);
+    });
+    return;
+  }
   await db.update(tokens).set(patch).where(eq(tokens.mint, mint));
 }
 
@@ -390,6 +398,9 @@ export async function persistMarketCheck(db: AppDb, mint: string, patch: TokenPa
   await db.transaction(async tx => {
     await tx.update(tokens).set(patch).where(eq(tokens.mint,mint));
     const [check] = await tx.insert(tokenChecks).values({mint:row.mint,stage:row.stage,passed:row.passed,flags:row.flags,payload:row.payload,checkedAt:row.checkedAt ?? new Date()}).returning();
+    if (isProConfidence(patch.confidence)) {
+      await recordProConfidence(tx, mint, patch.lastCheckedAt ?? check.checkedAt, patch.lastMcapUsd ?? null);
+    }
     if (alertsEnabled()) await recordCheckAlert(tx,check);
   });
 }

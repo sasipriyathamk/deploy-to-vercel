@@ -1,3 +1,5 @@
+import { loadProAlert } from "@/lib/pro-alerts/store";
+import { ProAlertCard } from "@/components/ui/pro-alert-card";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getDb } from "@/lib/db/index";
@@ -41,7 +43,8 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
   const { mint } = await params;
   if (!isSolanaAddress(mint)) notFound();
   const db = await getDb();
-  const [d, life, snaps, reviews, social, mentions] = await Promise.all([loadTokenDetail(db, mint), loadLifecycle(db, mint), loadSnapshots(db, mint).catch(() => [] as SnapRow[]), loadDeepnetsReviews(db, [mint]), loadSocial(db, mint), loadMentions(db, mint)]);
+  const pro = loadProAlert(db, mint);
+  const [d, life, snaps, reviews, social, mentions, proAlert] = await Promise.all([pro.then((alert) => loadTokenDetail(db, mint, Boolean(alert))), loadLifecycle(db, mint), loadSnapshots(db, mint).catch(() => [] as SnapRow[]), loadDeepnetsReviews(db, [mint]), loadSocial(db, mint), loadMentions(db, mint), pro]);
   if (!d) notFound();
   const t = d.item;
   // eslint-disable-next-line react-hooks/purity
@@ -74,6 +77,8 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
           <TokenSocialLinks social={social} />
         </div>
       </section>
+
+      {proAlert ? <ProAlertCard alert={proAlert} /> : null}
 
       <section className="stats s8">
         <Stat label="Lock MC" value={usd(t.lock?.entry)} sub={t.lock ? `${istDateTime(t.lock.at)} IST` : "not locked"} />

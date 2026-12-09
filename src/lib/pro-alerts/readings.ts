@@ -1,0 +1,23 @@
+import { sql } from "drizzle-orm";
+import type { AppDb } from "@/lib/db";
+
+export function isProConfidence(value: number | null | undefined): boolean {
+  return value != null && value > 90 && value <= 100;
+}
+
+/** Use the quote and metrics stored alongside the published score. */
+export const tokenMetrics = sql`jsonb_build_object(
+  'safety', t.gmgn->'safety', 'momentum', t.gmgn->'momentum', 'flow', t.gmgn->'flow',
+  'liq', t.last_liq_usd, 'holders', COALESCE(NULLIF(t.gmgn->'holderCount', 'null'::jsonb), to_jsonb(t.total_holders)),
+  'bundler', CASE WHEN jsonb_typeof(t.gmgn->'bundlerRate') = 'number' THEN (t.gmgn->>'bundlerRate')::numeric * 100 END, 'top10', t.top10_pct,
+  'insiders', t.insider_supply_pct, 'dev', CASE WHEN jsonb_typeof(t.gmgn->'devHoldRate') = 'number' THEN (t.gmgn->>'devHoldRate')::numeric * 100 END,
+  'kol', t.gmgn->'renowned', 'smart', t.gmgn->'smartDegen', 'chgH1', t.last_price_change_h1,
+  'volMc', CASE WHEN t.last_mcap_usd > 0 THEN t.last_vol_h1 / t.last_mcap_usd END)`;
+
+export async function recordProConfidence(db: Pick<AppDb, "execute">, mint: string, at: Date, mcap: number | null) {
+  await db.execute(sql`INSERT INTO pro_confidence_readings (mint, at, confidence, mcap, snapshot)
+    SELECT t.mint, ${at}, t.confidence, ${mcap}::float8, ${tokenMetrics}
+    FROM tokens t WHERE t.mint = ${mint} AND t.confidence BETWEEN 91 AND 100
+      AND NOT EXISTS (SELECT 1 FROM pro_confidence_readings r WHERE r.mint = t.mint)
+    ON CONFLICT (mint) DO NOTHING`);
+}
