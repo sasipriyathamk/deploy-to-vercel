@@ -3,7 +3,8 @@ import { Shell } from "@/components/ui/shell";
 import { getDb } from "@/lib/db";
 import { HttpError } from "@/lib/http";
 import { loadProStats, parseProStatsQuery, type ProStatsSummary } from "@/lib/pro-alerts/stats";
-import { istDateTime, short, usd, xs } from "@/lib/ui/format";
+import { gmgnToken, istDateTime, short, usd, xs } from "@/lib/ui/format";
+import { proSourceLabels } from "@/lib/pro-alerts/store";
 import "./pro-stats.css";
 
 export const dynamic = "force-dynamic";
@@ -43,6 +44,7 @@ function Filters({ query }: { query: URLSearchParams }) {
     <div className="pro-stats-fields">
       <Select name="days" label="Alert window" query={query}
         choices={{ "": "All time", "1": "Last 24 hours", "7": "Last 7 days", "14": "Last 14 days", "30": "Last 30 days", "90": "Last 90 days" }} fallback="" />
+      <Select name="coverage" label="Evidence filter" query={query} choices={{ all: "All sources", intel: "Keel Intel tokens", snapshot: "Token snapshots" }} fallback="all" />
       <Select name="group" label="Group by" query={query} choices={GROUPS} fallback="day" />
       <Select name="groupSort" label="Sort groups by" query={query} choices={GROUP_SORTS} fallback="bucket" />
       <Select name="groupOrder" label="Group metric order" query={query} choices={DIRECTIONS} fallback="desc" />
@@ -95,6 +97,19 @@ function Results({ data, query, offset, limit }: {
         <h2>{m.label}</h2><strong data-tone={m.tone}>{m.value}</strong><p>{m.detail}</p>
       </article>)}
     </section>
+    <section className="card pro-stats-panel" aria-labelledby="pro-stats-coverage">
+      <div className="pro-stats-section-head">
+        <h2 id="pro-stats-coverage">Confidence 90+ coverage</h2>
+        {data.lastSweepAt ? <span className="dim">Last sweep {istDateTime(new Date(data.lastSweepAt).getTime())} IST</span> : null}
+      </div>
+      <dl className="pro-stats-coverage">
+        <div><dt>Found in storage</dt><dd>{count(s.alerts)}</dd></div>
+        <div><dt>With qualifying snapshots</dt><dd>{count(s.snapshot_alerts)}</dd></div>
+        <div><dt>In Keel Intel</dt><dd>{count(s.intel_alerts)}</dd></div>
+        <div><dt>Outcomes processed</dt><dd>{count(s.indexed_alerts)} / {count(s.alerts)}</dd></div>
+      </dl>
+      {s.indexed_alerts < s.alerts ? <p className="dim">Qualifying tokens appear immediately. The backfill calculates their outcomes in batches.</p> : null}
+    </section>
     <section className="card pro-stats-panel" aria-labelledby="pro-stats-groups">
       <h2 id="pro-stats-groups">Performance by {GROUPS[data.group].toLowerCase().replace("(ist)", "(IST)")}</h2>
       {data.groups.length ? <div className="pro-stats-table" role="region" aria-label="Grouped performance" tabIndex={0}>
@@ -113,11 +128,15 @@ function Results({ data, query, offset, limit }: {
         <span className="dim">{data.trades.length ? `${count(offset + 1)}–${count(offset + data.trades.length)} of ${count(s.alerts)}` : `${count(s.alerts)} alerts`}</span>
       </div>
       {data.trades.length ? <div className="pro-stats-table" role="region" aria-label="Alert history" tabIndex={0}>
-        <table><thead><tr>{["Token", "Alert time (IST)", "Confidence", "Age at alert", "Entry MC", "Latest MC", "Outcome", "Exit return", "Peak", "Time to peak"].map((label) => <th scope="col" key={label}>{label}</th>)}</tr></thead>
+        <table><thead><tr>{["Token", "Alert time (IST)", "Confidence", "First evidence", "Age at alert", "Entry MC", "Latest MC", "Outcome", "Exit return", "Peak", "Time to peak"].map((label) => <th scope="col" key={label}>{label}</th>)}</tr></thead>
           <tbody>{data.trades.map((t) => <tr key={t.mint}>
-            <th scope="row"><Link href={`/tokens/${encodeURIComponent(t.mint)}`} prefetch={false}>{t.name || t.symbol || short(t.mint)}</Link>
+            <th scope="row">{t.in_directory
+              ? <Link href={`/tokens/${encodeURIComponent(t.mint)}`} prefetch={false}>{t.name || t.symbol || short(t.mint)}</Link>
+              : <a href={gmgnToken(t.mint)} target="_blank" rel="noreferrer">{t.name || t.symbol || short(t.mint)}</a>}
               <small>{[t.symbol, short(t.mint)].filter(Boolean).join(" · ")}</small></th>
-            <td>{istDateTime(Date.parse(t.entry_at))}</td><td>{t.confidence}</td><td>{duration(t.age_hours)}</td>
+            <td>{istDateTime(Date.parse(t.entry_at))}</td><td>{t.confidence}</td>
+            <td>{proSourceLabels[t.source] ?? t.source}{t.in_intel && t.source !== "intel" ? <small className="pro-stats-evidence">Keel Intel</small> : null}</td>
+            <td>{duration(t.age_hours)}</td>
             <td>{usd(t.entry_mcap)}</td><td>{usd(t.latest_mcap)}</td>
             <td><span className="pro-stats-status" data-tone={t.outcome === "win" ? "up" : t.outcome === "loss" ? "down" : undefined}>{OUTCOMES[t.outcome]}</span></td>
             <td data-tone={tone(t.return_pct)}>{percent(t.return_pct, true)}</td><td>{xs(t.peak_multiple)}</td><td>{duration(t.time_to_peak_hours)}</td>

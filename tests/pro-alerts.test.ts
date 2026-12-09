@@ -22,11 +22,11 @@ async function capture(mint: string, minute: number, conf: number, mcap: number)
 }
 
 describe("PRO Suggested Alerts", () => {
-  it("backfills archived triggers, excludes exactly 90 and pre-alert highs, and preserves the baseline and peak", async () => {
+  it("backfills archived triggers, includes exactly 90 and excludes pre-alert highs, and preserves the baseline and peak", async () => {
     await db.execute(sql`INSERT INTO tokens (mint, status, confidence, last_checked_at, last_mcap_usd, ath_at, ath_mcap_usd, price_at)
       VALUES ('archived', 'archived', 82, ${at(60)}, 4000, ${at(4)}, 900000, ${at(60)}),
         ('exactly90', 'candidate', 90, ${at(5)}, 16000, NULL, NULL, NULL)`);
-    await capture("archived", 10, 90, 18000);
+    await capture("archived", 10, 89, 18000);
     await capture("archived", 20, 93, 67000);
     await capture("archived", 30, 96, 116000);
     await capture("archived", 50, 82, 200000);
@@ -36,7 +36,7 @@ describe("PRO Suggested Alerts", () => {
       entryMcap: 67000, peakMcap: 200000, latestMcap: 4000, metrics: { safety: 70, momentum: 83, holders: 2098, liq: 16000, bundler: 1.3 } });
     expect(alert?.peakMultiple).toBeCloseTo(200000 / 67000);
     expect(alert?.latestMultiple).toBeCloseTo(4000 / 67000);
-    expect(await loadProAlert(db, "exactly90")).toBeNull();
+    expect(await loadProAlert(db, "exactly90")).toMatchObject({ confidence: 90 });
     await db.execute(sql`DELETE FROM capture_snapshots WHERE mint = 'archived'`);
     const rerun = await sweepProAlerts(db);
     expect(rerun.changed).toBe(0);

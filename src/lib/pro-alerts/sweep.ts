@@ -2,130 +2,98 @@ import { sql, type SQL } from "drizzle-orm";
 import type { AppDb } from "@/lib/db";
 import { asRows } from "@/lib/db/rows";
 import { PRO_STOP_MULTIPLE, PRO_TAKE_PROFIT_MULTIPLE } from "./paper-rules";
-import { tokenMetrics } from "./readings";
+import { PRO_MIN_CONFIDENCE } from "./readings";
+import { captureAt, captureConfidence, captureMc, jsonNumber, proEvidence, proEvidenceOrder } from "./evidence";
 
 const BATCH_SIZE = 300;
-const jsonNumber = (v: SQL) => sql`CASE WHEN jsonb_typeof(${v}) = 'number' THEN (${v})::numeric END`;
-const captureAt = sql`s.completed_at`;
-const captureMc = sql`COALESCE(${jsonNumber(sql`s.fields->'mcap_usd'->'v'`)},
-  ${jsonNumber(sql`s.keel_state->'mcap_usd'`)})::float8`;
 
-async function refreshBatch(db: Pick<AppDb, "execute">, mints: string[]) {
+async function refreshBatch(db: Pick<AppDb, "execute">, mints: string[], evidence: SQL) {
   if (!mints.length) return 0;
   const rows = await db.execute(sql`
-    WITH refreshed AS (
-      SELECT t.mint, entry.*, peak.at AS peak_at, peak.mc AS peak_mcap,
+    WITH evidence AS NOT MATERIALIZED (${evidence}), refreshed AS (
+      SELECT w.mint, entry.at AS entry_at, entry.confidence, entry.source, entry.rank, entry.ref,
+        entry.mcap AS entry_mcap, entry.snapshot, peak.at AS peak_at, peak.mc AS peak_mcap,
         latest.at AS latest_at, latest.mc AS latest_mcap,
         target.at AS target_at, target.mc AS target_mcap, stop.at AS stop_at, stop.mc AS stop_mcap,
-        COALESCE(old.outcomes_checked_at, now()) AS outcomes_checked_at
-      FROM tokens t
-      LEFT JOIN pro_suggested_alerts old ON old.mint = t.mint
-      LEFT JOIN conf80_locks c ON c.mint = t.mint
-      LEFT JOIN intel_entries e ON e.mint = t.mint
-      LEFT JOIN intel_live l ON l.mint = t.mint
+        COALESCE(old.outcomes_checked_at, now()) AS outcomes_checked_at,
+        COALESCE(t.symbol, entry.symbol, old.symbol) AS symbol,
+        COALESCE(t.name, entry.name, old.name) AS name,
+        (e.mint IS NOT NULL OR COALESCE(old.was_intel, false)) AS was_intel,
+        (entry.source = 'capture' OR COALESCE(old.had_snapshot, false) OR EXISTS (
+          SELECT 1 FROM capture_snapshots s WHERE s.mint = w.mint AND ${captureConfidence} BETWEEN ${PRO_MIN_CONFIDENCE} AND 100
+            AND trunc(${captureConfidence}) = ${captureConfidence} AND ${captureAt} <= now()
+        )) AS had_snapshot
+      FROM (SELECT unnest(ARRAY[${sql.join(mints.map((mint) => sql`${mint}::text`), sql`, `)}]) AS mint) w
+      LEFT JOIN tokens t ON t.mint = w.mint
+      LEFT JOIN pro_suggested_alerts old ON old.mint = w.mint
+      LEFT JOIN conf80_locks c ON c.mint = w.mint
+      LEFT JOIN intel_entries e ON e.mint = w.mint
+      LEFT JOIN intel_live l ON l.mint = w.mint
       CROSS JOIN LATERAL (
-        SELECT at AS entry_at, conf::int AS confidence, source, rank, ref,
-          CASE WHEN mc > 0 AND mc < 'Infinity'::float8 THEN mc END AS entry_mcap, snapshot
-        FROM (
-          SELECT ${captureAt} AS at, ${jsonNumber(sql`s.keel_state->'confidence'`)} AS conf,
-            'capture' AS source, 0 AS rank, s.id AS ref, ${captureMc} AS mc,
-            jsonb_build_object('kind', s.kind, 'fields', s.fields, 'keel_state', s.keel_state) AS snapshot, false AS retained
-          FROM capture_snapshots s WHERE s.mint = t.mint AND s.completed_at IS NOT NULL
-          UNION ALL
-          SELECT h.observed_at, h.confidence, 'score_history', 1, h.id, h.mcap_usd,
-            jsonb_build_object('safety', h.safety, 'momentum', h.momentum, 'flow', h.flow,
-              'liq', h.liq_usd, 'holders', h.holder_count, 'bundler', h.bundler_rate * 100,
-              'top10', h.top10_rate * 100, 'insiders', h.insider_rate * 100, 'dev', h.dev_hold_rate * 100,
-              'kol', h.renowned_count, 'smart', h.smart_degen_count, 'chgH1', h.change_1h, 'volMc', h.vol_mcap), false
-          FROM token_score_history h WHERE h.mint = t.mint AND h.confidence > 90
-          UNION ALL
-          SELECT c.locked_at, c.entry_confidence, 'lock', 2, 0, c.entry_mcap_usd,
-            jsonb_build_object('safety', c.entry_safety, 'momentum', c.entry_momentum, 'flow', c.entry_flow,
-              'liq', c.entry_liq_usd), false
-          UNION ALL
-          SELECT e.entry_at, ${jsonNumber(sql`e.snapshot->'conf'`)}, 'intel', 3, 0,
-            CASE WHEN NOT e.approx THEN e.entry_mcap_usd END, e.snapshot, false
-          UNION ALL
-          SELECT r.at, r.confidence, 'published', 4, 0, r.mcap, r.snapshot, false
-          FROM pro_confidence_readings r WHERE r.mint = t.mint
-          UNION ALL
-          SELECT r.ready_at, r.ready_confidence, 'lock_ready', 5, 0, r.ready_mcap_usd, '{}'::jsonb, false
-          FROM conf80_ready r WHERE r.mint = t.mint AND r.ready_confidence > 90
-          UNION ALL
-          SELECT w.read_at, w.conf, w.source, w.rank, 0, w.mc, w.snapshot, false
-          FROM wallet_follow_tokens f
-          CROSS JOIN LATERAL (VALUES
-            (f.market_at, f.confidence, 'wallet_follow', 7, f.current_mcap_usd,
-              jsonb_build_object('safety', f.safety, 'momentum', f.momentum, 'flow', f.flow, 'liq', f.liq_usd, 'holders', f.holders)),
-            (f.sv_checked_at, f.sv_confidence, 'wallet_survivor', 8, f.sv_mcap_usd,
-              jsonb_build_object('safety', f.sv_safety, 'momentum', f.sv_momentum, 'flow', f.sv_flow, 'liq', f.liq_usd, 'holders', f.holders))
-          ) w(read_at, conf, source, rank, mc, snapshot)
-          WHERE f.mint = t.mint AND (f.confidence > 90 OR f.sv_confidence > 90)
-          UNION ALL
-          SELECT t.last_checked_at, t.confidence, 'token', 9, 0, t.last_mcap_usd, ${tokenMetrics}, false
-          UNION ALL
-          SELECT old.entry_at, old.confidence, old.source, old.rank, old.ref, old.entry_mcap, old.snapshot, true
-        ) candidates
-        WHERE conf BETWEEN 91 AND 100 AND at <= now()
-        ORDER BY at, rank, ref, (mc > 0 AND mc < 'Infinity'::float8) DESC NULLS LAST, retained DESC, mc DESC NULLS LAST
-        LIMIT 1
+        SELECT at, confidence, source, rank, ref, mcap, snapshot, symbol, name
+        FROM evidence o WHERE o.mint = w.mint ORDER BY ${proEvidenceOrder} LIMIT 1
       ) entry
       LEFT JOIN LATERAL (
         WITH later_quotes AS MATERIALIZED (
           SELECT at, mc
           FROM (
             SELECT ${captureAt} AS at, ${captureMc} AS mc
-            FROM capture_snapshots s WHERE s.mint = t.mint AND s.completed_at > entry.entry_at
+            FROM capture_snapshots s WHERE s.mint = w.mint AND s.completed_at > entry.at
             UNION ALL
             SELECT observed_at, mcap_usd FROM token_score_history
-            WHERE mint = t.mint AND observed_at > entry.entry_at
+            WHERE mint = w.mint AND observed_at > entry.at
             UNION ALL
-            SELECT at, mcap_usd FROM intel_events WHERE mint = t.mint AND NOT approx AND at > entry.entry_at
+            SELECT at, mcap_usd FROM intel_events WHERE mint = w.mint AND NOT approx AND at > entry.at
             UNION ALL
             SELECT k.checked_at, COALESCE(
               ${jsonNumber(sql`k.payload->'snap'->'mcapUsd'`)},
               ${jsonNumber(sql`k.payload->'mcapUsd'`)})::float8
-            FROM token_checks k WHERE k.mint = t.mint AND k.checked_at > entry.entry_at
+            FROM token_checks k WHERE k.mint = w.mint AND k.checked_at > entry.at
             UNION ALL
-            SELECT at, mc FROM (VALUES (t.price_at, t.last_mcap_usd), (l.price_at, l.mcap_usd),
+            SELECT q.at, q.mc FROM wallet_follow_tokens f
+            CROSS JOIN LATERAL (VALUES (f.market_at, f.current_mcap_usd), (f.sv_checked_at, f.sv_mcap_usd)) q(at, mc)
+            WHERE f.mint = w.mint AND q.at > entry.at
+            UNION ALL
+            SELECT at, mc FROM (VALUES (e.entry_at, CASE WHEN NOT e.approx THEN e.entry_mcap_usd END),
+              (c.locked_at, c.entry_mcap_usd), (t.price_at, t.last_mcap_usd), (l.price_at, l.mcap_usd),
               (old.latest_at, old.latest_mcap)) AS recent(at, mc)
-          ) q WHERE at > entry.entry_at AND at <= now() AND mc > 0 AND mc < 'Infinity'::float8
+          ) q WHERE at > entry.at AND at <= now() AND mc > 0 AND mc < 'Infinity'::float8
         ), high_quotes AS MATERIALIZED (
           SELECT at, mc FROM later_quotes
           UNION ALL
           SELECT at, mc FROM (VALUES (t.ath_at, t.ath_mcap_usd), (c.peak_at, c.peak_mcap_usd),
             (l.peak_at, l.peak_mcap_usd), (old.peak_at, old.peak_mcap), (old.target_at, old.target_mcap)) AS highs(at, mc)
-          WHERE at > entry.entry_at AND at <= now() AND mc > 0 AND mc < 'Infinity'::float8
+          WHERE at > entry.at AND at <= now() AND mc > 0 AND mc < 'Infinity'::float8
         )
         SELECT (SELECT to_jsonb(q) FROM later_quotes q ORDER BY at DESC, mc DESC LIMIT 1) AS latest,
           (SELECT to_jsonb(q) FROM (
             SELECT at, mc FROM high_quotes
-            UNION ALL SELECT entry.entry_at, entry.entry_mcap WHERE entry.entry_mcap IS NOT NULL
+            UNION ALL SELECT entry.at, entry.mcap WHERE entry.mcap IS NOT NULL
           ) q ORDER BY mc DESC, at LIMIT 1) AS peak,
-          (SELECT to_jsonb(q) FROM high_quotes q WHERE mc >= entry.entry_mcap * ${PRO_TAKE_PROFIT_MULTIPLE}::float8
+          (SELECT to_jsonb(q) FROM high_quotes q WHERE mc >= entry.mcap * ${PRO_TAKE_PROFIT_MULTIPLE}::float8
             ORDER BY at, mc ASC LIMIT 1) AS target,
           (SELECT to_jsonb(q) FROM (
             SELECT at, mc FROM later_quotes
-            UNION ALL SELECT old.stop_at, old.stop_mcap WHERE old.stop_at > entry.entry_at
-          ) q WHERE mc <= entry.entry_mcap * ${PRO_STOP_MULTIPLE}::float8
+            UNION ALL SELECT old.stop_at, old.stop_mcap WHERE old.stop_at > entry.at
+          ) q WHERE mc <= entry.mcap * ${PRO_STOP_MULTIPLE}::float8
             ORDER BY at, mc ASC LIMIT 1) AS stop
       ) quotes ON true
       LEFT JOIN LATERAL jsonb_to_record(quotes.latest) AS latest(at timestamptz, mc float8) ON true
       LEFT JOIN LATERAL jsonb_to_record(quotes.peak) AS peak(at timestamptz, mc float8) ON true
       LEFT JOIN LATERAL jsonb_to_record(quotes.target) AS target(at timestamptz, mc float8) ON true
       LEFT JOIN LATERAL jsonb_to_record(quotes.stop) AS stop(at timestamptz, mc float8) ON true
-      WHERE t.mint IN (${sql.join(mints.map((mint) => sql`${mint}`), sql`, `)})
     ), saved AS (
       INSERT INTO pro_suggested_alerts AS a
         (mint, entry_at, confidence, source, rank, ref, entry_mcap, snapshot, peak_at, peak_mcap, latest_at, latest_mcap,
-          target_at, target_mcap, stop_at, stop_mcap, outcomes_checked_at)
+          target_at, target_mcap, stop_at, stop_mcap, outcomes_checked_at, symbol, name, was_intel, had_snapshot)
       SELECT * FROM refreshed
       ON CONFLICT (mint) DO UPDATE SET entry_at = EXCLUDED.entry_at, confidence = EXCLUDED.confidence,
         source = EXCLUDED.source, rank = EXCLUDED.rank, ref = EXCLUDED.ref,
         entry_mcap = EXCLUDED.entry_mcap, snapshot = EXCLUDED.snapshot, peak_at = EXCLUDED.peak_at,
         peak_mcap = EXCLUDED.peak_mcap, latest_at = EXCLUDED.latest_at, latest_mcap = EXCLUDED.latest_mcap,
         target_at = EXCLUDED.target_at, target_mcap = EXCLUDED.target_mcap, stop_at = EXCLUDED.stop_at,
-        stop_mcap = EXCLUDED.stop_mcap, outcomes_checked_at = EXCLUDED.outcomes_checked_at
+        stop_mcap = EXCLUDED.stop_mcap, outcomes_checked_at = EXCLUDED.outcomes_checked_at,
+        symbol = EXCLUDED.symbol, name = EXCLUDED.name, was_intel = EXCLUDED.was_intel, had_snapshot = EXCLUDED.had_snapshot
       WHERE a IS DISTINCT FROM EXCLUDED
       RETURNING 1
     )
@@ -140,14 +108,21 @@ export async function sweepProAlerts(db: AppDb, limit = BATCH_SIZE) {
     const state = asRows<{ cursor_mint: string }>(await tx.execute(sql`
       SELECT cursor_mint FROM pro_alert_sweep WHERE id = 1 FOR UPDATE SKIP LOCKED`))[0];
     if (!state) return { busy: true, scanned: 0, changed: 0 };
-    const batch = await tx.execute(sql`SELECT mint FROM tokens WHERE mint > ${state.cursor_mint} ORDER BY mint LIMIT ${limit}`);
-    const newReadings = await tx.execute(sql`SELECT r.mint FROM pro_confidence_readings r WHERE NOT EXISTS (
-        SELECT 1 FROM pro_suggested_alerts a WHERE a.mint = r.mint
-      ) ORDER BY r.at DESC, r.mint LIMIT 60`);
-    const scanned = asRows<{ mint: string }>(batch).map(({ mint }) => mint);
-    const mints = [...new Set([...scanned, ...asRows<{ mint: string }>(newReadings).map(({ mint }) => mint)])];
-    const changed = await refreshBatch(tx, mints);
-    await tx.execute(sql`UPDATE pro_alert_sweep SET cursor_mint = ${scanned.length < limit ? "" : scanned.at(-1)!} WHERE id = 1`);
-    return { busy: false, scanned: mints.length, changed };
+    const evidence = await proEvidence(tx);
+    const backlog = asRows<{ mint: string }>(await tx.execute(sql`
+      SELECT o.mint FROM (${evidence}) o
+      LEFT JOIN pro_suggested_alerts a ON a.mint = o.mint
+      WHERE a.mint IS NULL OR (o.at, o.rank, o.ref) < (a.entry_at, a.rank, a.ref)
+        OR (o.at, o.rank, o.ref) = (a.entry_at, a.rank, a.ref) AND a.entry_mcap IS NULL AND o.mcap IS NOT NULL
+      GROUP BY o.mint ORDER BY min(o.at), o.mint LIMIT ${limit}
+    `)).map(({ mint }) => mint);
+    const refreshLimit = Math.max(1, Math.floor(limit / 5), limit - backlog.length);
+    const scanned = asRows<{ mint: string }>(await tx.execute(sql`
+      SELECT mint FROM pro_suggested_alerts WHERE mint > ${state.cursor_mint} ORDER BY mint LIMIT ${refreshLimit}
+    `)).map(({ mint }) => mint);
+    const mints = [...new Set([...backlog, ...scanned])];
+    const changed = await refreshBatch(tx, mints, evidence);
+    await tx.execute(sql`UPDATE pro_alert_sweep SET cursor_mint = ${scanned.length < refreshLimit ? "" : scanned.at(-1)!} , last_success_at = now() WHERE id = 1`);
+    return { busy: false, scanned: mints.length, discovered: backlog.length, changed };
   });
 }

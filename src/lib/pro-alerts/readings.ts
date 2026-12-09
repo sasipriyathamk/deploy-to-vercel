@@ -1,8 +1,10 @@
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db";
 
+export const PRO_MIN_CONFIDENCE = 90;
+
 export function isProConfidence(value: number | null | undefined): boolean {
-  return value != null && value > 90 && value <= 100;
+  return value != null && value >= PRO_MIN_CONFIDENCE && value <= 100;
 }
 
 /** Use the quote and metrics stored alongside the published score. */
@@ -17,7 +19,8 @@ export const tokenMetrics = sql`jsonb_build_object(
 export async function recordProConfidence(db: Pick<AppDb, "execute">, mint: string, at: Date, mcap: number | null) {
   await db.execute(sql`INSERT INTO pro_confidence_readings (mint, at, confidence, mcap, snapshot)
     SELECT t.mint, ${at}, t.confidence, ${mcap}::float8, ${tokenMetrics}
-    FROM tokens t WHERE t.mint = ${mint} AND t.confidence BETWEEN 91 AND 100
-      AND NOT EXISTS (SELECT 1 FROM pro_confidence_readings r WHERE r.mint = t.mint)
-    ON CONFLICT (mint) DO NOTHING`);
+    FROM tokens t WHERE t.mint = ${mint} AND t.confidence BETWEEN ${PRO_MIN_CONFIDENCE} AND 100
+    ON CONFLICT (mint) DO UPDATE SET at = EXCLUDED.at, confidence = EXCLUDED.confidence,
+      mcap = EXCLUDED.mcap, snapshot = EXCLUDED.snapshot
+    WHERE EXCLUDED.at < pro_confidence_readings.at`);
 }
