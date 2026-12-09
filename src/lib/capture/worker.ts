@@ -1,3 +1,5 @@
+import { captureAt, captureConfidence } from "@/lib/pro-alerts/evidence";
+import { PRO_MIN_CONFIDENCE } from "@/lib/pro-alerts/readings";
 /**
  * Capture worker: schedules snapshots (discovery, lock, follow-ups, triggers, manual), pulls every
  * source with per-source retry, merges fields with completeness status, and prunes raw payloads.
@@ -423,7 +425,13 @@ export async function pruneCapture(db: AppDb): Promise<number> {
       RETURNING 1)
     SELECT count(*)::int AS n FROM u`));
   const b = asRows<{ n: unknown }>(await db.execute(sql`WITH d AS (
-      DELETE FROM capture_snapshots WHERE kind IN ('f15', 'f60', 'f360', 'trigger') AND created_at < now() - interval '60 days' RETURNING 1)
+      DELETE FROM capture_snapshots s
+      WHERE s.kind IN ('f15', 'f60', 'f360', 'trigger') AND s.created_at < now() - interval '60 days'
+        AND (NOT COALESCE(${captureConfidence} BETWEEN ${PRO_MIN_CONFIDENCE} AND 100
+          AND trunc(${captureConfidence}) = ${captureConfidence}, false)
+          OR EXISTS (SELECT 1 FROM pro_suggested_alerts a WHERE a.mint = s.mint AND a.had_snapshot
+            AND a.entry_at <= ${captureAt}))
+      RETURNING 1)
     SELECT count(*)::int AS n FROM d`));
   return (Number(a[0]?.n) || 0) + (Number(b[0]?.n) || 0);
 }

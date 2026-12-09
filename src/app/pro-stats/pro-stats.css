@@ -54,3 +54,7 @@
   .pro-stats-table :is(th, td):first-child { position: sticky; inset-inline-start: 0; background: var(--card); }
   .pro-stats-table tbody th { max-width: 145px; }
 }
+.pro-stats-coverage { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 12px; margin: 12px 0 0; }
+.pro-stats-coverage dt, .pro-stats-evidence { color: var(--dim); }
+.pro-stats-coverage dd { margin: 3px 0 0; font-size: 1.15rem; font-weight: 700; }
+.pro-stats-evidence { display: block; }

@@ -2,6 +2,8 @@ import { sql, type SQL } from "drizzle-orm";
 import type { AppDb } from "@/lib/db";
 import { asJson, asRows } from "@/lib/db/rows";
 import { HttpError } from "@/lib/http";
+import { proEvidence, proEvidenceOrder } from "./evidence";
+import { PRO_MIN_CONFIDENCE } from "./readings";
 import { PRO_PAPER_OUTCOMES, PRO_STOP_MULTIPLE, PRO_TAKE_PROFIT_MULTIPLE } from "./paper-rules";
 
 const GROUPS = {
@@ -83,6 +85,9 @@ export function parseProStatsQuery(query: URLSearchParams) {
     if (lower != null) filter.push(sql`${column} >= ${lower}`);
     if (upper != null) filter.push(sql`${column} <= ${upper}`);
   }
+  const coverage = choose(query.get("coverage"), ["all", "intel", "snapshot"] as const, "all");
+  if (coverage === "intel") filter.push(sql`in_intel`);
+  if (coverage === "snapshot") filter.push(sql`has_snapshot`);
   const outcomes = query.getAll("outcome").map((value) => choose(value, PRO_PAPER_OUTCOMES, "open"));
   if (outcomes.length) filter.push(sql`outcome IN (${sql.join([...new Set(outcomes)].map((o) => sql`${o}`), sql`, `)})`);
   return {
@@ -105,6 +110,9 @@ const aggregate = sql`
   count(*) FILTER (WHERE outcome = 'pending')::int AS pending,
   count(*) FILTER (WHERE outcome = 'ambiguous')::int AS ambiguous,
   count(*) FILTER (WHERE target_at IS NOT NULL)::int AS hit_2x,
+  count(*) FILTER (WHERE in_intel)::int AS intel_alerts,
+  count(*) FILTER (WHERE has_snapshot)::int AS snapshot_alerts,
+  count(*) FILTER (WHERE outcomes_checked_at IS NOT NULL)::int AS indexed_alerts,
   100.0 * count(*) FILTER (WHERE outcome = 'win') / NULLIF(count(return_pct), 0) AS win_rate,
   avg(return_pct) AS average_return_pct,
   avg(return_pct) FILTER (WHERE outcome = 'win') AS average_win_pct,
@@ -119,6 +127,7 @@ const aggregate = sql`
 
 export type ProStatsSummary = {
   alerts: number; closed: number; wins: number; losses: number; open: number;
+  intel_alerts: number; snapshot_alerts: number; indexed_alerts: number;
   unpriced: number; pending: number; ambiguous: number; hit_2x: number; win_rate: number | null;
   average_return_pct: number | null; average_win_pct: number | null; average_loss_pct: number | null;
   profit_factor: number | null; average_holding_hours: number | null; average_peak_gain_pct: number | null;
@@ -127,6 +136,7 @@ export type ProStatsSummary = {
 
 type ProStatsTrade = {
   mint: string; symbol: string | null; name: string | null; entry_at: string;
+  in_intel: boolean; has_snapshot: boolean; in_directory: boolean; source: string;
   confidence: number; entry_mcap: number | null; latest_mcap: number | null;
   age_hours: number | null; outcome: typeof PRO_PAPER_OUTCOMES[number]; return_pct: number | null;
   peak_multiple: number | null; time_to_peak_hours: number | null;
@@ -134,24 +144,43 @@ type ProStatsTrade = {
 
 export async function loadProStats(db: AppDb, options: ReturnType<typeof parseProStatsQuery>) {
   const { group, filter, sorting, bucketSort, limit, offset } = options;
-  const row = asRows<{ summary: unknown; groups: unknown; trades: unknown }>(await db.execute(sql`
-    WITH classified AS (
-      SELECT a.mint, t.symbol, t.name, a.entry_at, a.confidence, a.entry_mcap, a.source,
-        a.target_at, a.target_mcap, a.stop_at, a.stop_mcap, a.latest_at, a.latest_mcap,
-        a.peak_at, a.peak_mcap, a.peak_mcap / NULLIF(a.entry_mcap, 0) AS peak_multiple,
-        CASE WHEN a.peak_at > a.entry_at THEN extract(epoch FROM (a.peak_at - a.entry_at))::float8 / 3600 END AS time_to_peak_hours,
-        extract(epoch FROM (a.entry_at - COALESCE(
-          CASE WHEN t.pair_created_at <= a.entry_at THEN t.pair_created_at END,
-          CASE WHEN t.first_seen_at <= a.entry_at THEN t.first_seen_at END)))::float8 / 3600 AS age_hours,
+  const evidence = await proEvidence(db);
+  const row = asRows<{ summary: unknown; groups: unknown; trades: unknown; last_sweep_at: Date | string | null }>(await db.execute(sql`
+    WITH evidence AS MATERIALIZED (
+      SELECT mint, at, confidence, source, rank, ref, mcap, symbol, name, retained FROM (${evidence}) e
+    ), first_observed AS (
+      SELECT DISTINCT ON (mint) mint, at, confidence, source, rank, ref, mcap, symbol, name
+      FROM evidence ORDER BY mint, ${proEvidenceOrder}
+    ), snapshot_coverage AS (
+      SELECT DISTINCT mint FROM evidence WHERE source = 'capture'
+    ), classified AS (
+      SELECT q.mint, COALESCE(t.symbol, q.symbol, a.symbol) AS symbol,
+        COALESCE(t.name, q.name, a.name) AS name,
+        q.at AS entry_at, q.confidence, q.mcap AS entry_mcap, q.source,
+        (i.mint IS NOT NULL OR COALESCE(saved.was_intel, false)) AS in_intel,
+        (s.mint IS NOT NULL OR COALESCE(saved.had_snapshot, false)) AS has_snapshot,
+        (t.mint IS NOT NULL) AS in_directory,
+        a.outcomes_checked_at, a.target_at, a.target_mcap, a.stop_at, a.stop_mcap, a.latest_at, a.latest_mcap,
+        a.peak_at, a.peak_mcap, a.peak_mcap / NULLIF(q.mcap, 0) AS peak_multiple,
+        CASE WHEN a.peak_at > q.at THEN extract(epoch FROM (a.peak_at - q.at))::float8 / 3600 END AS time_to_peak_hours,
+        extract(epoch FROM (q.at - COALESCE(
+          CASE WHEN t.pair_created_at <= q.at THEN t.pair_created_at END,
+          CASE WHEN t.first_seen_at <= q.at THEN t.first_seen_at END)))::float8 / 3600 AS age_hours,
         CASE
-          WHEN a.entry_mcap IS NULL THEN 'unpriced'
+          WHEN q.mcap IS NULL THEN 'unpriced'
           WHEN a.outcomes_checked_at IS NULL THEN 'pending'
           WHEN a.target_at IS NOT NULL AND a.target_at = a.stop_at THEN 'ambiguous'
           WHEN a.target_at IS NOT NULL AND (a.stop_at IS NULL OR a.target_at < a.stop_at) THEN 'win'
           WHEN a.stop_at IS NOT NULL THEN 'loss'
           ELSE 'open'
         END AS outcome
-      FROM pro_suggested_alerts a JOIN tokens t ON t.mint = a.mint
+      FROM first_observed q
+      LEFT JOIN pro_suggested_alerts a ON a.mint = q.mint AND (a.entry_at, a.rank, a.ref) = (q.at, q.rank, q.ref)
+        AND a.entry_mcap IS NOT DISTINCT FROM q.mcap
+      LEFT JOIN tokens t ON t.mint = q.mint
+      LEFT JOIN pro_suggested_alerts saved ON saved.mint = q.mint
+      LEFT JOIN intel_entries i ON i.mint = q.mint
+      LEFT JOIN snapshot_coverage s ON s.mint = q.mint
     ), exits AS (
       SELECT *,
         CASE outcome WHEN 'win' THEN target_at WHEN 'loss' THEN stop_at END AS exit_at,
@@ -167,6 +196,7 @@ export async function loadProStats(db: AppDb, options: ReturnType<typeof parsePr
       FROM selected GROUP BY bucket
     )
     SELECT
+      (SELECT last_success_at FROM pro_alert_sweep WHERE id = 1) AS last_sweep_at,
       (SELECT to_jsonb(s) FROM (SELECT ${aggregate} FROM selected) s) AS summary,
       (SELECT jsonb_agg(to_jsonb(b) - 'bucket_order' ORDER BY ${bucketSort}) FROM buckets b) AS groups,
       (SELECT jsonb_agg(to_jsonb(t) - 'bucket' ORDER BY ${sorting}) FROM (
@@ -175,9 +205,9 @@ export async function loadProStats(db: AppDb, options: ReturnType<typeof parsePr
   `))[0]!;
   const summary = asJson<ProStatsSummary>(row.summary)!;
   return {
-    rules: { threshold: "first_observed_boundary", takeProfitMultiple: PRO_TAKE_PROFIT_MULTIPLE, stopMultiple: PRO_STOP_MULTIPLE,
+    rules: { minConfidence: PRO_MIN_CONFIDENCE, threshold: "first_observed_boundary", takeProfitMultiple: PRO_TAKE_PROFIT_MULTIPLE, stopMultiple: PRO_STOP_MULTIPLE,
       returnBasis: "observed_market_cap", tokenAgeBasis: "pair_created_at_or_first_seen_at", timeZone: "Asia/Kolkata" },
-    group, summary, groups: asJson<(ProStatsSummary & { bucket: string })[]>(row.groups) ?? [],
+    lastSweepAt: row.last_sweep_at, group, summary, groups: asJson<(ProStatsSummary & { bucket: string })[]>(row.groups) ?? [],
     trades: asJson<ProStatsTrade[]>(row.trades) ?? [],
     nextOffset: Number(summary.alerts) > offset + limit ? offset + limit : null,
   };
