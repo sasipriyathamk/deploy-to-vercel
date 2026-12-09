@@ -1,9 +1,11 @@
 import Link from "next/link";
+import { Avatar } from "@/components/ui/avatar";
+import { CopyAddress } from "./copy-address";
 import { Shell } from "@/components/ui/shell";
 import { getDb } from "@/lib/db";
 import { HttpError } from "@/lib/http";
 import { loadProStats, parseProStatsQuery, type ProStatsSummary } from "@/lib/pro-alerts/stats";
-import { gmgnToken, istDateTime, short, usd, xs } from "@/lib/ui/format";
+import { deepnetsToken, gmgnToken, istDateTime, short, usd, xs } from "@/lib/ui/format";
 import { proSourceLabels } from "@/lib/pro-alerts/store";
 import "./pro-stats.css";
 
@@ -127,20 +129,49 @@ function Results({ data, query, offset, limit }: {
       <div className="pro-stats-section-head"><h2 id="pro-stats-alerts">Alert history</h2>
         <span className="dim">{data.trades.length ? `${count(offset + 1)}–${count(offset + data.trades.length)} of ${count(s.alerts)}` : `${count(s.alerts)} alerts`}</span>
       </div>
-      {data.trades.length ? <div className="pro-stats-table" role="region" aria-label="Alert history" tabIndex={0}>
-        <table><thead><tr>{["Token", "Alert time (IST)", "Confidence", "First evidence", "Age at alert", "Entry MC", "Latest MC", "Outcome", "Exit return", "Peak", "Time to peak"].map((label) => <th scope="col" key={label}>{label}</th>)}</tr></thead>
-          <tbody>{data.trades.map((t) => <tr key={t.mint}>
-            <th scope="row">{t.in_directory
-              ? <Link href={`/tokens/${encodeURIComponent(t.mint)}`} prefetch={false}>{t.name || t.symbol || short(t.mint)}</Link>
-              : <a href={gmgnToken(t.mint)} target="_blank" rel="noreferrer">{t.name || t.symbol || short(t.mint)}</a>}
-              <small>{[t.symbol, short(t.mint)].filter(Boolean).join(" · ")}</small></th>
-            <td>{istDateTime(Date.parse(t.entry_at))}</td><td>{t.confidence}</td>
-            <td>{proSourceLabels[t.source] ?? t.source}{t.in_intel && t.source !== "intel" ? <small className="pro-stats-evidence">Keel Intel</small> : null}</td>
-            <td>{duration(t.age_hours)}</td>
-            <td>{usd(t.entry_mcap)}</td><td>{usd(t.latest_mcap)}</td>
-            <td><span className="pro-stats-status" data-tone={t.outcome === "win" ? "up" : t.outcome === "loss" ? "down" : undefined}>{OUTCOMES[t.outcome]}</span></td>
-            <td data-tone={tone(t.return_pct)}>{percent(t.return_pct, true)}</td><td>{xs(t.peak_multiple)}</td><td>{duration(t.time_to_peak_hours)}</td>
-          </tr>)}</tbody>
+      {data.trades.length ? <div className="pro-stats-table pro-alert-table" role="region" aria-label="Alert history" tabIndex={0}>
+        <table><thead><tr>{["Token", "Alert (IST)", "Market cap", "Result", "Peak"].map((label) => <th scope="col" key={label}>{label}</th>)}</tr></thead>
+          <tbody>{data.trades.map((t) => {
+            const name = t.name || t.symbol || short(t.mint);
+            const mint = encodeURIComponent(t.mint);
+            const evidence = proSourceLabels[t.source] ?? t.source;
+            return <tr key={t.mint}>
+              <th scope="row">
+                <div className="pro-alert-token">
+                  <Avatar key={t.image_url} src={t.image_url} label={t.symbol || name} size={32} />
+                  <div className="pro-alert-identity">
+                    <div className="pro-alert-name">
+                      {t.in_directory
+                        ? <Link href={`/tokens/${mint}`} title={name} prefetch={false}>{name}</Link>
+                        : <a href={gmgnToken(mint)} title={name} target="_blank" rel="noreferrer">{name}</a>}
+                      {t.symbol && t.symbol !== name ? <small title={t.symbol}>{t.symbol}</small> : null}
+                    </div>
+                    <div className="pro-alert-links">
+                      <CopyAddress key={t.mint} name={name} mint={t.mint} />
+                      <a href={gmgnToken(mint)} target="_blank" rel="noreferrer" aria-label={`Open ${name} on GMGN`}>GMGN</a>
+                      <a href={deepnetsToken(mint)} target="_blank" rel="noreferrer" aria-label={`Open ${name} on Deepnets`}>Deepnets</a>
+                    </div>
+                  </div>
+                </div>
+              </th>
+              <td>
+                <span className="pro-alert-confidence" title={`Confidence • ${evidence}`}>{t.confidence}</span>
+                <small>{istDateTime(Date.parse(t.entry_at))}</small>
+                <small title={`Age at alert ${duration(t.age_hours)}`}>
+                  {evidence}{t.in_intel && t.source !== "intel" ? " · Keel Intel" : ""}
+                </small>
+              </td>
+              <td>
+                <span>{usd(t.entry_mcap)} <small className="pro-alert-inline">entry</small></span>
+                <small>{usd(t.latest_mcap)} now</small>
+              </td>
+              <td>
+                <span className="pro-stats-status" data-tone={t.outcome === "win" ? "up" : t.outcome === "loss" ? "down" : undefined}>{OUTCOMES[t.outcome]}</span>
+                {t.return_pct != null ? <small data-tone={tone(t.return_pct)}>{percent(t.return_pct, true)} exit</small> : null}
+              </td>
+              <td><span>{xs(t.peak_multiple)}</span><small>{duration(t.time_to_peak_hours)}</small></td>
+            </tr>;
+          })}</tbody>
         </table>
       </div> : <p className="dim">{s.alerts ? "No alerts on this page." : "No alerts match these filters."}</p>}
       {offset > 0 || data.nextOffset != null ? <nav className="pro-stats-actions" aria-label="Alert pages">

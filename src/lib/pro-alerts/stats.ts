@@ -2,6 +2,7 @@ import { sql, type SQL } from "drizzle-orm";
 import type { AppDb } from "@/lib/db";
 import { asJson, asRows } from "@/lib/db/rows";
 import { HttpError } from "@/lib/http";
+import { blankToNull, httpsUrl } from "@/lib/logic/metadata";
 import { proEvidence, proEvidenceOrder } from "./evidence";
 import { PRO_MIN_CONFIDENCE } from "./readings";
 import { PRO_PAPER_OUTCOMES, PRO_STOP_MULTIPLE, PRO_TAKE_PROFIT_MULTIPLE } from "./paper-rules";
@@ -135,7 +136,7 @@ export type ProStatsSummary = {
 };
 
 type ProStatsTrade = {
-  mint: string; symbol: string | null; name: string | null; entry_at: string;
+  mint: string; symbol: string | null; name: string | null; image_url: string | null; entry_at: string;
   in_intel: boolean; has_snapshot: boolean; in_directory: boolean; source: string;
   confidence: number; entry_mcap: number | null; latest_mcap: number | null;
   age_hours: number | null; outcome: typeof PRO_PAPER_OUTCOMES[number]; return_pct: number | null;
@@ -155,7 +156,7 @@ export async function loadProStats(db: AppDb, options: ReturnType<typeof parsePr
       SELECT DISTINCT mint FROM evidence WHERE source = 'capture'
     ), classified AS (
       SELECT q.mint, COALESCE(t.symbol, q.symbol, a.symbol) AS symbol,
-        COALESCE(t.name, q.name, a.name) AS name,
+        COALESCE(t.name, q.name, a.name) AS name, t.image_url,
         q.at AS entry_at, q.confidence, q.mcap AS entry_mcap, q.source,
         (i.mint IS NOT NULL OR COALESCE(saved.was_intel, false)) AS in_intel,
         (s.mint IS NOT NULL OR COALESCE(saved.had_snapshot, false)) AS has_snapshot,
@@ -199,16 +200,25 @@ export async function loadProStats(db: AppDb, options: ReturnType<typeof parsePr
       (SELECT last_success_at FROM pro_alert_sweep WHERE id = 1) AS last_sweep_at,
       (SELECT to_jsonb(s) FROM (SELECT ${aggregate} FROM selected) s) AS summary,
       (SELECT jsonb_agg(to_jsonb(b) - 'bucket_order' ORDER BY ${bucketSort}) FROM buckets b) AS groups,
-      (SELECT jsonb_agg(to_jsonb(t) - 'bucket' ORDER BY ${sorting}) FROM (
+      (SELECT jsonb_agg((to_jsonb(p) - 'bucket') || jsonb_build_object(
+        'symbol', COALESCE(NULLIF(btrim(p.symbol), ''), NULLIF(btrim(m.payload->>'symbol'), '')),
+        'name', COALESCE(NULLIF(btrim(p.name), ''), NULLIF(btrim(m.payload->>'name'), '')),
+        'cached_image_url', m.payload->>'imageUrl'
+      ) ORDER BY ${sorting}) FROM (
         SELECT * FROM selected ORDER BY ${sorting} LIMIT ${limit} OFFSET ${offset}
-      ) t) AS trades
+      ) p LEFT JOIN market_cache m ON m.cache_key = 'dex:' || p.mint) AS trades
   `))[0]!;
   const summary = asJson<ProStatsSummary>(row.summary)!;
   return {
     rules: { minConfidence: PRO_MIN_CONFIDENCE, threshold: "first_observed_boundary", takeProfitMultiple: PRO_TAKE_PROFIT_MULTIPLE, stopMultiple: PRO_STOP_MULTIPLE,
       returnBasis: "observed_market_cap", tokenAgeBasis: "pair_created_at_or_first_seen_at", timeZone: "Asia/Kolkata" },
     lastSweepAt: row.last_sweep_at, group, summary, groups: asJson<(ProStatsSummary & { bucket: string })[]>(row.groups) ?? [],
-    trades: asJson<ProStatsTrade[]>(row.trades) ?? [],
+    trades: (asJson<(ProStatsTrade & { cached_image_url: string | null })[]>(row.trades) ?? [])
+      .map(({ cached_image_url, ...trade }) => ({
+        ...trade,
+        name: blankToNull(trade.name), symbol: blankToNull(trade.symbol),
+        image_url: httpsUrl(trade.image_url) ?? httpsUrl(cached_image_url),
+      })),
     nextOffset: Number(summary.alerts) > offset + limit ? offset + limit : null,
   };
 }
