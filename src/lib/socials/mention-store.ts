@@ -82,9 +82,16 @@ export async function refreshMentions(db: AppDb, key: string, mint: string) {
   for (const [index, result] of results.entries()) {
     const platform = platforms[index]!;
     if (result.status === "fulfilled") updates[platform] = result.value;
-    else unavailable.push(platform);
+    else {
+      unavailable.push(platform);
+      // Reason only (HTTP status / schema message); never includes the key.
+      const reason = result.reason instanceof Error ? result.reason.message : "unknown";
+      console.warn(`[keel] public mentions ${platform} failed: ${reason.slice(0, 160)}`);
+    }
   }
   if (unavailable.length === platforms.length) {
+    // A failed search shouldn't use up this token's once-an-hour check.
+    await db.execute(sql`UPDATE token_public_mentions SET attempted_at = now() - interval '1 hour' WHERE mint = ${mint}`).catch(() => undefined);
     throw new HttpError(502, "Public mentions search is temporarily unavailable. Saved results are still available.");
   }
   await db.execute(sql`UPDATE token_public_mentions SET sources = sources || ${JSON.stringify(updates)}::jsonb WHERE mint = ${mint}`);

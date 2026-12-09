@@ -30,16 +30,6 @@ it("deduplicates mentions, preserves mint evidence and checks the destination", 
   expect(items[0]?.publishedAt).toBe("2026-05-28T20:26:40.000Z");
 });
 
-it("refuses to run if inspection shows a fee", async () => {
-  const endpoint = { provider: "free", endpoint: "/free/reddit/search", price: { amount: 0 } };
-  const fetchMock = vi.fn()
-    .mockResolvedValueOnce(Response.json({ results: [endpoint] }))
-    .mockResolvedValueOnce(Response.json({ ...endpoint, price: { amount: 0, flatFee: 1 } }));
-  vi.stubGlobal("fetch", fetchMock);
-  await expect(searchMentions("test-key", "reddit", mint)).rejects.toThrow();
-  expect(fetchMock).toHaveBeenCalledTimes(2);
-});
-
 describe("mentions cache", () => {
   const pg = new PGlite();
   const db = drizzle(pg, { schema });
@@ -54,10 +44,9 @@ describe("mentions cache", () => {
   it("saves partial results and rejects a second refresh during the cooldown", async () => {
     const fetchMock = vi.fn(async (url: string, options: RequestInit) => {
       const input = JSON.parse(String(options.body));
-      const endpoint = { provider: "free", endpoint: "/free/reddit/search", price: { amount: 0 } };
-      if (url.endsWith("/discover")) return Response.json({ results: [endpoint] });
-      if (url.endsWith("/inspect")) return Response.json({ ...endpoint, inputSchema: { properties: { query: { type: "string" } } } });
-      expect(input).toEqual({ provider: "free", endpoint: "/free/reddit/search", input: { query: "Ocean Cat Solana" } });
+      expect(url.endsWith("/run")).toBe(true);
+      if (input.endpoint !== "/free/reddit/search") return Response.json({ code: 500 }, { status: 500 });
+      expect(input).toEqual({ provider: "sft", endpoint: "/free/reddit/search", input: { body: { query: "Ocean Cat Solana" } } });
       return Response.json({ status: "COMPLETED", providerResponse: { httpStatus: 200 }, output: sample });
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -81,4 +70,21 @@ describe("mentions cache", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+});
+
+describe("current Monid response shapes", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("accepts nested prices and the structured input, and treats a no-match 404 as empty", async () => {
+    const { searchMentions } = await import("@/lib/socials/monid");
+    const price = { type: "PER_CALL", amount: { value: 0, currency: "USD" } };
+    const endpoint = { provider: "sft", endpoint: "/free/reddit/search", price };
+    const runs: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, options: RequestInit) => {
+      runs.push(JSON.parse(String(options.body)));
+      return Response.json({ runId: "r1", status: "COMPLETED", providerResponse: { httpStatus: 404 } }, { status: 404 });
+    }));
+    await expect(searchMentions("k", "reddit", "Ocean Cat")).resolves.toEqual([]);
+    expect(runs).toEqual([{ provider: "sft", endpoint: "/free/reddit/search", input: { body: { query: "Ocean Cat" } } }]);
+  });
 });
