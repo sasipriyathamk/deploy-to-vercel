@@ -29,6 +29,13 @@ export async function withDb(run: (db: AppDb) => Promise<unknown>): Promise<Next
   }
 }
 
+/** Public read APIs: let the CDN serve repeats for a minute so visitors don't re-run heavy queries on the database. */
+export async function withDbCached(run: (db: AppDb) => Promise<unknown>, seconds = 60): Promise<NextResponse> {
+  const response = await withDb(run);
+  if (response.ok) response.headers.set("Cache-Control", `public, s-maxage=${seconds}, stale-while-revalidate=${seconds * 5}`);
+  return response;
+}
+
 /** Header our server-side kicks send so chained crons stay authorized without looking like Vercel Cron. */
 export const CRON_KICK_HEADER = "x-keel-cron-kick";
 

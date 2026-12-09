@@ -39,6 +39,8 @@ import {
   copyFirstAlertToEntry,
   sweepStaleJobs,
   tryDrainLease,
+  tryWalletLease,
+  releaseWalletLease,
   updateRawFromRpc,
   updateToken,
   watchedAddressSet,
@@ -1118,12 +1120,27 @@ export async function runCron(db: AppDb, route: CronRoute) {
   await markPipelineRun(db, route, "start");
   const started = Date.now();
   const holder = `${route}:${crypto.randomUUID()}`;
+  // Wallet polling has its own lease (pipeline_lock id 2) and a hard 45s budget, so slow recheck/gains runs holding the shared lease can never skip a wallet poll.
+  let walletPolled: Awaited<ReturnType<typeof pollWallets>> | null = null;
+  if (route === "poll") {
+    const walletHolder = `wallets:${crypto.randomUUID()}`;
+    if (await tryWalletLease(db, walletHolder)) {
+      try {
+        const r = await withCronDeadline(() => pollWallets(db, WALLET_POLL_LIMIT, { deadline: Date.now() + POLL_WALLET_BUDGET_MS }), 45_000);
+        walletPolled = r.timedOut ? null : r.value;
+      } catch (error) {
+        console.warn("[keel] wallet poll failed", error instanceof Error ? error.message.slice(0, 120) : "error");
+      } finally {
+        await releaseWalletLease(db, walletHolder);
+      }
+    }
+  }
   const held = await tryDrainLease(db, holder);
   if (!held) {
     const queue = await emptyQueueRun(db);
     queue.heldLease = false;
     await markPipelineRun(db, route, "finish");
-    return { route, heldLease: false, polled: null, queue };
+    return { route, heldLease: false, polled: walletPolled, queue };
   }
   try {
     const raced = await withCronDeadline(async () => {
@@ -1155,7 +1172,7 @@ export async function runCron(db: AppDb, route: CronRoute) {
       return { route, heldLease: true, polled: null, mainPoll, prices, multi, queue, conf80, lifecycle, ntfy, aplus, watch, purge };
     }
     // Poll is capped at 20s so a backfill can't starve the steps below.
-    const polled = route === "poll" ? await pollWallets(db, WALLET_POLL_LIMIT, { deadline: started + POLL_WALLET_BUDGET_MS }) : null;
+    const polled = walletPolled;
     // Additive, shadow-only GMGN fields + sub-scores. No-op without GMGN_API_KEY. Never throws.
     // Runs before the queue drain: a full queue used to eat the whole budget so GMGN never ran.
     const gmgn = route === "poll" ? await runGmgnStep(db, Math.max(started + 36_000, Date.now() + 14_000)) : null;

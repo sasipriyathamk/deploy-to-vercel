@@ -1,11 +1,11 @@
-import { HttpError, withDb } from "@/lib/http";
+import { HttpError, withDbCached } from "@/lib/http";
 import { listProAlerts } from "@/lib/pro-alerts/store";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   const query = new URL(request.url).searchParams;
-  return withDb((db) => {
+  return withDbCached((db) => {
     const limit = Number(query.get("limit") ?? 40);
     const offset = Number(query.get("offset") ?? 0);
     if (!Number.isInteger(limit) || limit < 1 || limit > 100 || !Number.isSafeInteger(offset) || offset < 0 || offset > 100_000) {
