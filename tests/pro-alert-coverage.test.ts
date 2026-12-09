@@ -32,7 +32,16 @@ it("shows all qualifying mints before batching, including snapshot-only and Keel
   await updateToken(db, "transient", { confidence: 60, lastCheckedAt: new Date("2025-01-06") });
 
   await pruneCapture(db);
+  await db.execute(sql`UPDATE tokens SET image_url = 'https://example.com/stored.png' WHERE mint = 'z-archived'`);
+  await db.execute(sql`INSERT INTO market_cache (cache_key, payload) VALUES
+    ('dex:intel-only', '{"imageUrl":"https://example.com/cached.png","name":"Intel metadata","symbol":"INT"}'),
+    ('dex:z-archived', '{"imageUrl":"https://example.com/unused.png","name":"Alternate name"}')`);
   const before = await stats();
+  expect(before.trades).toEqual(expect.arrayContaining([
+    expect.objectContaining({ mint: "intel-only", image_url: "https://example.com/cached.png", name: "Intel metadata", symbol: "INT" }),
+    expect.objectContaining({ mint: "z-archived", image_url: "https://example.com/stored.png", name: "Historic capture" }),
+    expect.objectContaining({ mint: "z-archive-only", image_url: null }),
+  ]));
   expect(before.summary).toMatchObject({ alerts: 4, snapshot_alerts: 2, intel_alerts: 2, indexed_alerts: 0, pending: 4 });
   expect((await stats("coverage=intel")).summary.alerts).toBe(2);
   expect((await stats("coverage=snapshot")).summary.alerts).toBe(2);

@@ -55,6 +55,31 @@
   .pro-stats-table tbody th { max-width: 145px; }
 }
 .pro-stats-coverage { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 12px; margin: 12px 0 0; }
-.pro-stats-coverage dt, .pro-stats-evidence { color: var(--dim); }
+.pro-stats-coverage dt { color: var(--dim); }
 .pro-stats-coverage dd { margin: 3px 0 0; font-size: 1.15rem; font-weight: 700; }
-.pro-stats-evidence { display: block; }
+.pro-alert-table table { min-width: 570px; }
+.pro-alert-table :is(th, td) { padding-block: 7px; vertical-align: middle; }
+.pro-alert-table tbody tr:last-child > * { border-bottom: 0; }
+.pro-alert-table tbody tr:hover { background-color: var(--card2); }
+.pro-alert-table tbody th { width: 34%; max-width: 230px; overflow: visible; }
+.pro-alert-table td small { display: block; margin-top: 2px; color: var(--dim); font-size: .72rem; }
+.pro-alert-table td .pro-alert-inline { display: inline; }
+.pro-alert-table .pro-alert-confidence { color: var(--pro-accent); font-weight: 750; }
+.pro-alert-token { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.pro-alert-identity { min-width: 0; }
+.pro-alert-name { display: flex; align-items: baseline; gap: 6px; }
+.pro-alert-name > a, .pro-alert-name > small { overflow: hidden; text-overflow: ellipsis; }
+.pro-alert-name > small { max-width: 58px; flex: 0 0 auto; }
+.pro-alert-links { display: flex; flex-wrap: wrap; gap: 2px 5px; align-items: center; margin-top: 2px; }
+.pro-alert-links :is(a, button) { display: inline-flex; align-items: center; gap: 3px; min-height: 26px; border-radius: 5px; padding: 0 3px; font-size: .7rem; }
+.pro-alert-links button { border: 0; background: transparent; color: var(--dim); font-family: ui-monospace, monospace; cursor: pointer; }
+.pro-alert-links button:hover { color: var(--text); background: var(--card2); }
+.pro-alert-address { position: relative; }
+.pro-alert-address input { position: absolute; top: 100%; inset-inline-start: 0; z-index: 2; width: min(230px, 64vw); font-family: ui-monospace, monospace; }
+.pro-alert-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (max-width: 540px) {
+  .pro-alert-table tbody th { width: 195px; max-width: 195px; z-index: 1; }
+  .pro-alert-token { gap: 5px; }
+  .pro-alert-table :is(th, td) { padding-inline: 7px; }
+  .pro-alert-links { gap: 2px; }
+}
