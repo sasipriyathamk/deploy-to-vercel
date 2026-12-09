@@ -1,3 +1,5 @@
+import { isMajorMint } from "@/lib/logic/majors";
+
 /** Editable hard-drop list. Add mint addresses that should never enter the funnel. */
 export const DENYLIST: readonly string[] = [
   "JunkMintDenylist11111111111111111111111111",
@@ -15,11 +17,12 @@ export const QUOTE_MINTS: readonly string[] = [
 const deny = new Set(DENYLIST);
 const quotes = new Set(QUOTE_MINTS);
 
-export type JunkReason = "denylist" | "quote_asset";
+export type JunkReason = "denylist" | "quote_asset" | "major";
 
 export function junkReason(mint: string): JunkReason | null {
   if (quotes.has(mint)) return "quote_asset";
   if (deny.has(mint)) return "denylist";
+  if (isMajorMint(mint)) return "major";
   return null;
 }
 
@@ -29,13 +32,13 @@ export function isQuoteMint(mint: string): boolean {
 
 export type DiscoveryPlan =
   | { action: "ignore"; reason: "quote_asset" }
-  | { action: "reject"; reason: "denylist" }
+  | { action: "reject"; reason: "denylist" | "major" }
   | { action: "track" };
 
 /** Quote mints are not tokens. Denylist mints are stored as rejected_junk. */
 export function planDiscovery(mint: string): DiscoveryPlan {
   const reason = junkReason(mint);
   if (reason === "quote_asset") return { action: "ignore", reason };
-  if (reason === "denylist") return { action: "reject", reason };
+  if (reason === "denylist" || reason === "major") return { action: "reject", reason };
   return { action: "track" };
 }

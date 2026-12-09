@@ -104,6 +104,7 @@ export const CONF80_EFF_MCAP_SQL = `(CASE WHEN ${TOKEN_MCAP_FRESH_SQL} THEN t.la
   ORDER BY s.completed_at DESC LIMIT 1) END)`;
 /** Every Conf80 condition except the $11K minimum and the holder-data hold. */
 const CONF80_BASE_SQL = `t.confidence > 80
+          AND COALESCE(t.archive_reason, '') <> 'major'
           AND (t.last_mcap_usd IS NULL OR t.last_mcap_usd <= ${MAX_MCAP_USD})
           AND ${CONF80_LOCK_VETO_SQL}
           AND NOT EXISTS (SELECT 1 FROM conf80_locks c WHERE c.mint = t.mint)`;
