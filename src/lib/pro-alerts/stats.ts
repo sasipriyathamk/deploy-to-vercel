@@ -1,0 +1,168 @@
+import { sql, type SQL } from "drizzle-orm";
+import type { AppDb } from "@/lib/db";
+import { asJson, asRows } from "@/lib/db/rows";
+import { HttpError } from "@/lib/http";
+import { PRO_PAPER_OUTCOMES, PRO_STOP_MULTIPLE, PRO_TAKE_PROFIT_MULTIPLE } from "./paper-rules";
+
+const GROUPS = {
+  day: sql`to_char(entry_at AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD')`,
+  confidence: sql`confidence::text`,
+  marketCap: sql`CASE WHEN entry_mcap IS NULL THEN 'Unknown' WHEN entry_mcap < 10000 THEN '0–10K'
+    WHEN entry_mcap < 25000 THEN '10–25K' WHEN entry_mcap < 50000 THEN '25–50K'
+    WHEN entry_mcap < 100000 THEN '50–100K' WHEN entry_mcap < 250000 THEN '100–250K'
+    WHEN entry_mcap < 500000 THEN '250–500K' ELSE '500K+' END`,
+  age: sql`CASE WHEN age_hours IS NULL THEN 'Unknown' WHEN age_hours < 1 THEN 'Under 1h'
+    WHEN age_hours < 6 THEN '1–6h' WHEN age_hours < 24 THEN '6–24h'
+    WHEN age_hours < 72 THEN '1–3d' WHEN age_hours < 168 THEN '3–7d' ELSE '7d+' END`,
+};
+const GROUP_ORDER = {
+  day: sql`bucket DESC`,
+  confidence: sql`max(confidence) DESC`,
+  marketCap: sql`min(entry_mcap) ASC NULLS LAST`,
+  age: sql`min(age_hours) ASC NULLS LAST`,
+};
+const TRADE_SORT = {
+  entryAt: sql`entry_at`, confidence: sql`confidence`, marketCap: sql`entry_mcap`,
+  age: sql`age_hours`, exitAt: sql`exit_at`, return: sql`return_pct`,
+  peak: sql`peak_multiple`, timeToPeak: sql`time_to_peak_hours`, holdTime: sql`holding_hours`, outcome: sql`outcome`,
+};
+const BUCKET_SORT = {
+  winRate: sql`win_rate`, alerts: sql`alerts`, closed: sql`closed`, wins: sql`wins`,
+  losses: sql`losses`, averageReturn: sql`average_return_pct`, profitFactor: sql`profit_factor`,
+};
+
+function numeric(query: URLSearchParams, key: string, min: number, max: number, integer = false) {
+  const value = query.get(key);
+  if (value == null) return null;
+  const parsed = Number(value);
+  if (!value.trim() || !Number.isFinite(parsed) || parsed < min || parsed > max || (integer && !Number.isInteger(parsed))) {
+    throw new HttpError(400, `Invalid ${key}.`);
+  }
+  return parsed;
+}
+
+function choose<T extends string>(value: string | null, options: readonly T[], fallback: T): T {
+  if (value == null) return fallback;
+  if (!(options as readonly string[]).includes(value)) throw new HttpError(400, `Invalid selection: ${value}.`);
+  return value as T;
+}
+
+function day(value: string | null, name: string) {
+  if (value == null) return null;
+  const parsed = new Date(value + "T00:00:00Z");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || !Number.isFinite(parsed.valueOf()) || parsed.toISOString().slice(0, 10) !== value || value.startsWith("0000")) {
+    throw new HttpError(400, `Use YYYY-MM-DD for ${name}.`);
+  }
+  return value;
+}
+
+function keys<T extends Record<string, unknown>>(value: T) { return Object.keys(value) as (keyof T & string)[]; }
+
+export function parseProStatsQuery(query: URLSearchParams) {
+  const filter: SQL[] = [];
+  const group = choose(query.get("group"), keys(GROUPS), "day");
+  const sort = choose(query.get("sort"), keys(TRADE_SORT), "entryAt");
+  const groupSort = choose(query.get("groupSort"), ["bucket", ...keys(BUCKET_SORT)] as const, "bucket");
+  const order = choose(query.get("order"), ["asc", "desc"] as const, "desc");
+  const groupOrder = choose(query.get("groupOrder"), ["asc", "desc"] as const, "desc");
+  const from = day(query.get("from"), "from");
+  const to = day(query.get("to"), "to");
+  const days = numeric(query, "days", 1, 3650, true);
+  if (from && to && from > to) throw new HttpError(400, "from must be on or before to.");
+  if (days != null) filter.push(sql`entry_at >= now() - ${days}::int * interval '1 day'`);
+  if (from) filter.push(sql`entry_at >= (${from}::date::timestamp AT TIME ZONE 'Asia/Kolkata')`);
+  if (to) filter.push(sql`entry_at < ((${to}::date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata')`);
+  for (const [name, column, min, max, integer] of [
+    ["Confidence", sql`confidence`, 0, 100, true],
+    ["MarketCap", sql`entry_mcap`, 0, 1e15, false],
+    ["AgeHours", sql`age_hours`, 0, 1e6, false],
+  ] as const) {
+    const lower = numeric(query, `min${name}`, min, max, integer);
+    const upper = numeric(query, `max${name}`, min, max, integer);
+    if (lower != null && upper != null && lower > upper) throw new HttpError(400, `Invalid ${name} range.`);
+    if (lower != null) filter.push(sql`${column} >= ${lower}`);
+    if (upper != null) filter.push(sql`${column} <= ${upper}`);
+  }
+  const outcomes = query.getAll("outcome").map((value) => choose(value, PRO_PAPER_OUTCOMES, "open"));
+  if (outcomes.length) filter.push(sql`outcome IN (${sql.join([...new Set(outcomes)].map((o) => sql`${o}`), sql`, `)})`);
+  return {
+    group, filter, sorting: sql`${TRADE_SORT[sort]} ${order === "asc" ? sql`ASC` : sql`DESC`} NULLS LAST, mint ASC`,
+    // Group aggregates are ordered after computing them, across the full selection.
+    bucketSort: groupSort === "bucket" ? sql`bucket_order ASC, bucket ASC` :
+      sql`${BUCKET_SORT[groupSort]} ${groupOrder === "asc" ? sql`ASC` : sql`DESC`} NULLS LAST, bucket ASC`,
+    limit: numeric(query, "limit", 1, 100, true) ?? 40,
+    offset: numeric(query, "offset", 0, 100_000, true) ?? 0,
+  };
+}
+
+const aggregate = sql`
+  count(*)::int AS alerts,
+  count(*) FILTER (WHERE outcome IN ('win', 'loss'))::int AS closed,
+  count(*) FILTER (WHERE outcome = 'win')::int AS wins,
+  count(*) FILTER (WHERE outcome = 'loss')::int AS losses,
+  count(*) FILTER (WHERE outcome = 'open')::int AS open,
+  count(*) FILTER (WHERE outcome = 'unpriced')::int AS unpriced,
+  count(*) FILTER (WHERE outcome = 'pending')::int AS pending,
+  count(*) FILTER (WHERE outcome = 'ambiguous')::int AS ambiguous,
+  count(*) FILTER (WHERE target_at IS NOT NULL)::int AS hit_2x,
+  100.0 * count(*) FILTER (WHERE outcome = 'win') / NULLIF(count(return_pct), 0) AS win_rate,
+  avg(return_pct) AS average_return_pct,
+  avg(return_pct) FILTER (WHERE outcome = 'win') AS average_win_pct,
+  avg(return_pct) FILTER (WHERE outcome = 'loss') AS average_loss_pct,
+  COALESCE(sum(return_pct) FILTER (WHERE outcome = 'win'), 0) /
+    NULLIF(abs(sum(return_pct) FILTER (WHERE outcome = 'loss')), 0) AS profit_factor,
+  avg(holding_hours) AS average_holding_hours,
+  avg((peak_multiple - 1) * 100) AS average_peak_gain_pct,
+  avg(time_to_peak_hours) AS average_time_to_peak_hours,
+  percentile_cont(0.5) WITHIN GROUP (ORDER BY peak_multiple) AS median_peak_multiple
+`;
+
+export async function loadProStats(db: AppDb, options: ReturnType<typeof parseProStatsQuery>) {
+  const { group, filter, sorting, bucketSort, limit, offset } = options;
+  const row = asRows<{ summary: Record<string, number | null>; groups: unknown; trades: unknown }>(await db.execute(sql`
+    WITH classified AS (
+      SELECT a.mint, t.symbol, t.name, a.entry_at, a.confidence, a.entry_mcap, a.source,
+        a.target_at, a.target_mcap, a.stop_at, a.stop_mcap, a.latest_at, a.latest_mcap,
+        a.peak_at, a.peak_mcap, a.peak_mcap / NULLIF(a.entry_mcap, 0) AS peak_multiple,
+        CASE WHEN a.peak_at > a.entry_at THEN extract(epoch FROM (a.peak_at - a.entry_at))::float8 / 3600 END AS time_to_peak_hours,
+        extract(epoch FROM (a.entry_at - COALESCE(
+          CASE WHEN t.pair_created_at <= a.entry_at THEN t.pair_created_at END,
+          CASE WHEN t.first_seen_at <= a.entry_at THEN t.first_seen_at END)))::float8 / 3600 AS age_hours,
+        CASE
+          WHEN a.entry_mcap IS NULL THEN 'unpriced'
+          WHEN a.outcomes_checked_at IS NULL THEN 'pending'
+          WHEN a.target_at IS NOT NULL AND a.target_at = a.stop_at THEN 'ambiguous'
+          WHEN a.target_at IS NOT NULL AND (a.stop_at IS NULL OR a.target_at < a.stop_at) THEN 'win'
+          WHEN a.stop_at IS NOT NULL THEN 'loss'
+          ELSE 'open'
+        END AS outcome
+      FROM pro_suggested_alerts a JOIN tokens t ON t.mint = a.mint
+    ), exits AS (
+      SELECT *,
+        CASE outcome WHEN 'win' THEN target_at WHEN 'loss' THEN stop_at END AS exit_at,
+        CASE outcome WHEN 'win' THEN target_mcap WHEN 'loss' THEN stop_mcap END AS exit_mcap
+      FROM classified
+    ), selected AS MATERIALIZED (
+      SELECT *, ${GROUPS[group]} AS bucket,
+        (exit_mcap / NULLIF(entry_mcap, 0) - 1) * 100 AS return_pct,
+        extract(epoch FROM exit_at - entry_at)::float8 / 3600 AS holding_hours
+      FROM exits ${filter.length ? sql`WHERE ${sql.join(filter, sql` AND `)}` : sql``}
+    ), buckets AS (
+      SELECT bucket, row_number() OVER (ORDER BY ${GROUP_ORDER[group]}) AS bucket_order, ${aggregate}
+      FROM selected GROUP BY bucket
+    )
+    SELECT
+      (SELECT to_jsonb(s) FROM (SELECT ${aggregate} FROM selected) s) AS summary,
+      (SELECT jsonb_agg(to_jsonb(b) - 'bucket_order' ORDER BY ${bucketSort}) FROM buckets b) AS groups,
+      (SELECT jsonb_agg(to_jsonb(t) - 'bucket' ORDER BY ${sorting}) FROM (
+        SELECT * FROM selected ORDER BY ${sorting} LIMIT ${limit} OFFSET ${offset}
+      ) t) AS trades
+  `))[0]!;
+  const summary = asJson<Record<string, number | null>>(row.summary)!;
+  return {
+    rules: { threshold: "first_observed_boundary", takeProfitMultiple: PRO_TAKE_PROFIT_MULTIPLE, stopMultiple: PRO_STOP_MULTIPLE,
+      returnBasis: "observed_market_cap", tokenAgeBasis: "pair_created_at_or_first_seen_at", timeZone: "Asia/Kolkata" },
+    group, summary, groups: asJson<unknown[]>(row.groups) ?? [], trades: asJson<unknown[]>(row.trades) ?? [],
+    nextOffset: Number(summary.alerts) > offset + limit ? offset + limit : null,
+  };
+}

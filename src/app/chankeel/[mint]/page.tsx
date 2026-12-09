@@ -1,3 +1,5 @@
+import { loadProAlert } from "@/lib/pro-alerts/store";
+import { ProAlertCard } from "@/components/ui/pro-alert-card";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Avatar } from "@/components/ui/avatar";
@@ -23,7 +25,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   const section = value === "overview" ? null : value && Object.hasOwn(SECTIONS, value) ? value as Section : "captures";
   const page = pageOf(query.page);
   const db = await getDb();
-  const [{ token, summary }, records] = await Promise.all([tokenSummary(db, mint), section ? tokenSection(db, mint, section, page) : null]);
+  const [{ token, summary }, records, proAlert] = await Promise.all([tokenSummary(db, mint), section ? tokenSection(db, mint, section, page) : null, loadProAlert(db, mint)]);
   if (!token || !summary) notFound();
   const name = summary.name ?? summary.symbol ?? mint;
   const href = (s: Section | "overview", n = 1) => `/chankeel/${encodeURIComponent(mint)}?section=${s}&page=${n}`;
@@ -39,6 +41,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
         ["Confidence", summary.confidence ?? "—"], ["Status", summary.status], ["Updated (IST)", istDateTime(asDate(summary.latest_at)?.getTime())]].map(([label, val]) =>
           <div key={label}><span>{label}</span><strong>{val}</strong></div>)}
     </div>
+    {proAlert ? <ProAlertCard alert={proAlert} /> : null}
     <nav className="chankeel-tabs" aria-label="Token data">
       <Link href={href("overview")} aria-current={!section ? "page" : undefined} prefetch={false}>Token record</Link>
       {(Object.entries(SECTIONS) as [Section, { label: string }][]).map(([key, config]) =>

@@ -239,7 +239,7 @@ export type TokenDetail = {
   chart: ChartPoint[];
 };
 
-export async function loadTokenDetail(db: AppDb, mint: string): Promise<TokenDetail | null> {
+export async function loadTokenDetail(db: AppDb, mint: string, showLowMarketCap = false): Promise<TokenDetail | null> {
   const r = asRows<Record<string, unknown>>(await db.execute(sql.raw(`
     SELECT ${ITEM_SELECT}, t.last_liq_usd, t.last_vol_h1, t.last_vol_h24, t.total_holders, t.gmgn->>'holderCount' AS gmgn_holders,
       t.top10_pct, t.last_buys_h1, t.last_sells_h1, t.last_price_change_h1, t.ath_at, t.venue, t.sniper_wallet, w.label AS sniper_label,
@@ -248,7 +248,7 @@ export async function loadTokenDetail(db: AppDb, mint: string): Promise<TokenDet
     LEFT JOIN wallets w ON w.address = t.sniper_wallet
     WHERE t.mint = '${mint.replace(/[^1-9A-HJ-NP-Za-km-z]/g, "")}'`)))[0];
   if (!r) return null;
-  { const cur = itemFromRow(r).mcap; if (cur != null && cur < DEAD_MC_USD) return null; }
+  if (!showLowMarketCap) { const cur = itemFromRow(r).mcap; if (cur != null && cur < DEAD_MC_USD) return null; }
   const [hist, buys] = await Promise.all([
     db.execute(sql`SELECT observed_at, mcap_usd FROM token_score_history WHERE mint = ${mint} AND mcap_usd > 0 ORDER BY observed_at DESC LIMIT 400`),
     db.execute(sql`SELECT r.wallet, COALESCE(w.label, '') AS label, min(COALESCE(r.block_time, r.ingested_at)) AS at, sum(abs(r.sol_delta)) AS sol

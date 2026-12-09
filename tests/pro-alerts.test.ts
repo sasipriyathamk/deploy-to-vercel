@@ -1,0 +1,79 @@
+import { PGlite } from "@electric-sql/pglite";
+import { drizzle } from "drizzle-orm/pglite";
+import { sql } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { applyMigrations } from "@/lib/db/migrate";
+import { updateToken, persistMarketCheck } from "@/lib/db/repo";
+import * as schema from "@/lib/db/schema";
+import { sweepProAlerts } from "@/lib/pro-alerts/sweep";
+import { listProAlerts, loadProAlert } from "@/lib/pro-alerts/store";
+
+const client = new PGlite();
+const db = drizzle(client, { schema });
+const at = (minute: number) => new Date(Date.UTC(2024, 11, 9, 0, minute));
+beforeAll(async () => { await applyMigrations(db); });
+afterAll(async () => { await client.close(); });
+
+async function capture(mint: string, minute: number, conf: number, mcap: number) {
+  await db.execute(sql`INSERT INTO capture_snapshots (mint, kind, created_at, completed_at, status, fields, keel_state)
+    VALUES (${mint}, 'trigger', ${at(minute)}, ${at(minute)}, 'complete',
+      ${JSON.stringify({ mcap_usd: { v: mcap }, liq_usd: { v: 16000 }, bundler_pct: { v: 1.3 } })}::jsonb,
+      ${JSON.stringify({ confidence: conf, gmgn: { safety: 70, momentum: 83 }, total_holders: 2098 })}::jsonb)`);
+}
+
+describe("PRO Suggested Alerts", () => {
+  it("backfills archived triggers, excludes exactly 90 and pre-alert highs, and preserves the baseline and peak", async () => {
+    await db.execute(sql`INSERT INTO tokens (mint, status, confidence, last_checked_at, last_mcap_usd, ath_at, ath_mcap_usd, price_at)
+      VALUES ('archived', 'archived', 82, ${at(60)}, 4000, ${at(4)}, 900000, ${at(60)}),
+        ('exactly90', 'candidate', 90, ${at(5)}, 16000, NULL, NULL, NULL)`);
+    await capture("archived", 10, 90, 18000);
+    await capture("archived", 20, 93, 67000);
+    await capture("archived", 30, 96, 116000);
+    await capture("archived", 50, 82, 200000);
+    await sweepProAlerts(db);
+    let alert = await loadProAlert(db, "archived");
+    expect(alert).toMatchObject({ source: "capture", label: "Trigger", confidence: 93, entryAt: at(20).getTime(),
+      entryMcap: 67000, peakMcap: 200000, latestMcap: 4000, metrics: { safety: 70, momentum: 83, holders: 2098, liq: 16000, bundler: 1.3 } });
+    expect(alert?.peakMultiple).toBeCloseTo(200000 / 67000);
+    expect(alert?.latestMultiple).toBeCloseTo(4000 / 67000);
+    expect(await loadProAlert(db, "exactly90")).toBeNull();
+    await db.execute(sql`DELETE FROM capture_snapshots WHERE mint = 'archived'`);
+    const rerun = await sweepProAlerts(db);
+    expect(rerun.changed).toBe(0);
+    alert = await loadProAlert(db, "archived");
+    expect(alert).toMatchObject({ entryMcap: 67000, peakMcap: 200000, latestMcap: 4000 });
+  });
+
+  it("retains a published >90 reading after a dip and finds older backfill evidence", async () => {
+    await db.execute(sql`INSERT INTO tokens (mint, confidence) VALUES ('temporary', 87)`);
+    await updateToken(db, "temporary", { confidence: 94, lastCheckedAt: at(25), lastMcapUsd: 50000 });
+    await persistMarketCheck(db, "temporary", { confidence: 82, lastCheckedAt: at(40), lastMcapUsd: 25000 }, {
+      mint: "temporary", checkedAt: at(40), stage: "test", flags: null, passed: true, payload: { snap: { mcapUsd: 25000 } },
+    });
+    await sweepProAlerts(db);
+    expect(await loadProAlert(db, "temporary")).toMatchObject({ source: "published", confidence: 94, entryMcap: 50000, latestMultiple: 0.5 });
+    await db.execute(sql`INSERT INTO token_score_history (mint, observed_at, confidence, mcap_usd, source)
+      VALUES ('temporary', ${at(12)}, 91, 20000, 'watch')`);
+    await sweepProAlerts(db);
+    expect(await loadProAlert(db, "temporary")).toMatchObject({ source: "score_history", confidence: 91, entryMcap: 20000, peakMultiple: 2.5, latestMultiple: 1.25 });
+    const { alerts, nextOffset } = await listProAlerts(db, 1, 0);
+    expect(alerts).toHaveLength(1);
+    expect(nextOffset).toBe(1);
+  });
+
+  it("backfills lock + Intel references and withholds multiples without an anchored market cap", async () => {
+    await db.execute(sql`INSERT INTO tokens (mint, confidence) VALUES ('locked', 84), ('intel', 70), ('wallet', 77)`);
+    await db.execute(sql`INSERT INTO conf80_locks (mint, locked_at, entry_confidence, entry_mcap_usd)
+      VALUES ('locked', ${at(2)}, 92, NULL)`);
+    await db.execute(sql`INSERT INTO intel_entries (mint, entry_at, snapshot, entry_mcap_usd)
+      VALUES ('intel', ${at(4)}, '{"conf":95,"smart":2,"chg1h":12}', 50000)`);
+    await db.execute(sql`INSERT INTO wallet_follow_tokens (mint, wallet, market_at, confidence, current_mcap_usd)
+      VALUES ('wallet', 'w', ${at(3)}, 94, 31000)`);
+    await db.execute(sql`INSERT INTO token_score_history (mint, observed_at, confidence, mcap_usd, source)
+      VALUES ('locked', ${at(23)}, 83, 140000, 'watch')`);
+    for (let i = 0; i < 7; i++) await sweepProAlerts(db, 1);
+    expect(await loadProAlert(db, "locked")).toMatchObject({ source: "lock", confidence: 92, entryMcap: null, peakMcap: 140000, peakMultiple: null });
+    expect(await loadProAlert(db, "intel")).toMatchObject({ source: "intel", confidence: 95, entryMcap: 50000, metrics: { smart: 2, chgH1: 12 } });
+    expect(await loadProAlert(db, "wallet")).toMatchObject({ source: "wallet_follow", confidence: 94, entryMcap: 31000 });
+  });
+});
