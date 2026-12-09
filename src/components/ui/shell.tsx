@@ -1,11 +1,12 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 
-type Section = "tokens" | "fresh" | "review" | "wallets" | "figures";
+type Section = "tokens" | "fresh" | "review" | "wallets" | "figures" | "pro-stats";
 const NAV: { key: Section; href: string; label: string }[] = [
   { key: "tokens", href: "/", label: "Tokens" },
   { key: "fresh", href: "/fresh", label: "Fresh Tokens" },
   { key: "review", href: "/review", label: "Review" },
+  { key: "pro-stats", href: "/pro-stats", label: "PRO Stats" },
   { key: "wallets", href: "/wallets", label: "Wallets" },
   { key: "figures", href: "/figures", label: "Public Figures" },
 ];

@@ -117,9 +117,24 @@ const aggregate = sql`
   percentile_cont(0.5) WITHIN GROUP (ORDER BY peak_multiple) AS median_peak_multiple
 `;
 
+export type ProStatsSummary = {
+  alerts: number; closed: number; wins: number; losses: number; open: number;
+  unpriced: number; pending: number; ambiguous: number; hit_2x: number; win_rate: number | null;
+  average_return_pct: number | null; average_win_pct: number | null; average_loss_pct: number | null;
+  profit_factor: number | null; average_holding_hours: number | null; average_peak_gain_pct: number | null;
+  average_time_to_peak_hours: number | null; median_peak_multiple: number | null;
+};
+
+type ProStatsTrade = {
+  mint: string; symbol: string | null; name: string | null; entry_at: string;
+  confidence: number; entry_mcap: number | null; latest_mcap: number | null;
+  age_hours: number | null; outcome: typeof PRO_PAPER_OUTCOMES[number]; return_pct: number | null;
+  peak_multiple: number | null; time_to_peak_hours: number | null;
+};
+
 export async function loadProStats(db: AppDb, options: ReturnType<typeof parseProStatsQuery>) {
   const { group, filter, sorting, bucketSort, limit, offset } = options;
-  const row = asRows<{ summary: Record<string, number | null>; groups: unknown; trades: unknown }>(await db.execute(sql`
+  const row = asRows<{ summary: unknown; groups: unknown; trades: unknown }>(await db.execute(sql`
     WITH classified AS (
       SELECT a.mint, t.symbol, t.name, a.entry_at, a.confidence, a.entry_mcap, a.source,
         a.target_at, a.target_mcap, a.stop_at, a.stop_mcap, a.latest_at, a.latest_mcap,
@@ -158,11 +173,12 @@ export async function loadProStats(db: AppDb, options: ReturnType<typeof parsePr
         SELECT * FROM selected ORDER BY ${sorting} LIMIT ${limit} OFFSET ${offset}
       ) t) AS trades
   `))[0]!;
-  const summary = asJson<Record<string, number | null>>(row.summary)!;
+  const summary = asJson<ProStatsSummary>(row.summary)!;
   return {
     rules: { threshold: "first_observed_boundary", takeProfitMultiple: PRO_TAKE_PROFIT_MULTIPLE, stopMultiple: PRO_STOP_MULTIPLE,
       returnBasis: "observed_market_cap", tokenAgeBasis: "pair_created_at_or_first_seen_at", timeZone: "Asia/Kolkata" },
-    group, summary, groups: asJson<unknown[]>(row.groups) ?? [], trades: asJson<unknown[]>(row.trades) ?? [],
+    group, summary, groups: asJson<(ProStatsSummary & { bucket: string })[]>(row.groups) ?? [],
+    trades: asJson<ProStatsTrade[]>(row.trades) ?? [],
     nextOffset: Number(summary.alerts) > offset + limit ? offset + limit : null,
   };
 }
