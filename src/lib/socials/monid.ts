@@ -100,7 +100,7 @@ class MonidHttpError extends Error {
   }
 }
 
-async function monid(path: "/run", key: string, body: unknown, timeoutMs = 20_000): Promise<unknown> {
+async function monid(path: "/run", key: string, body: unknown, timeoutMs = 50_000): Promise<unknown> {
   const response = await fetch(`${BASE}${path}`, {
     method: "POST",
     headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
