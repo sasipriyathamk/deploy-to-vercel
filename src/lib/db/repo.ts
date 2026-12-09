@@ -1115,7 +1115,10 @@ export async function gainRefreshMints(db: AppDb, limit: number): Promise<string
         -- A token locked in the last 24h that dipped under $5K stays in the round-robin so a recovery is seen.
         OR EXISTS (SELECT 1 FROM conf80_locks c WHERE c.mint = t.mint AND c.locked_at > now() - interval '24 hours')
       )
-    ORDER BY (m.mint IS NOT NULL) DESC, (r.mint IS NOT NULL) DESC, t.last_checked_at ASC NULLS FIRST, t.score DESC, t.mint ASC
+    ORDER BY (m.mint IS NOT NULL) DESC, (r.mint IS NOT NULL) DESC,
+      -- In-band tokens before slow-lane (dust / >$50M) tokens that came due, so dust never eats the budget.
+      (t.last_mcap_usd IS NOT NULL AND (t.last_mcap_usd < ${SLOW_LANE_MIN_MCAP_USD} OR t.last_mcap_usd > ${SLOW_LANE_MAX_MCAP_USD})) ASC,
+      t.last_checked_at ASC NULLS FIRST, t.score DESC, t.mint ASC
     LIMIT ${limit}`);
   return asRows<{ mint: string }>(result).map((row) => row.mint);
 }

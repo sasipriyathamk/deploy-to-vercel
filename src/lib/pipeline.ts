@@ -1253,9 +1253,10 @@ async function refreshPricesFirst(db: AppDb, route: CronRoute, started: number):
     const multi = await multiIntelMints(db, 40);
     const ready = await conf80ReadyMints(db);
     const hot = await hotLaneMints(db);
-    const mints = [...new Set([...multi, ...ready.slice(0, 60), ...hot])].slice(0, 140);
+    // Order matters when the time budget runs out: ready-to-lock, then the hot lane (locked first), then Multi Intel.
+    const mints = [...new Set([...ready.slice(0, 40), ...hot, ...multi])].slice(0, 140);
     if (!mints.length) return { updated: 0, ready: 0 };
-    const r = await refreshGains(db, { mints, deadline: Date.now() + 22_000, reserveMs: 4_000 });
+    const r = await refreshGains(db, { mints, deadline: Date.now() + 28_000, reserveMs: 4_000 });
     return { updated: r.updated, ready: mints.length };
   } catch (error) {
     console.warn(`[keel] price refresh failed ${error instanceof Error ? error.message.slice(0, 120) : "error"}`);
