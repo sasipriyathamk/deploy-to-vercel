@@ -66,6 +66,7 @@ import {
   type FirstAlertFields,
   type GainResult,
 } from "@/lib/logic/gains";
+import { settleQuote } from "@/lib/logic/quote-tick";
 import {
   buildConfidence,
   isClearDeadMarket,
@@ -128,6 +129,32 @@ import {
 } from "@/lib/market";
 
 const HOUR = 60 * 60_000;
+
+/** Last price/mcap written to the token. An unconfirmed jump stays in quote_hold_* instead. */
+function quoteFields(token: TokenRecord, snap: MarketSnapshot): Pick<TokenPatch, "lastPriceUsd" | "lastMcapUsd" | "quoteHoldPriceUsd" | "quoteHoldMcapUsd" | "quoteHoldAt"> {
+  if (positive(snap.priceUsd) == null && positive(snap.mcapUsd) == null) {
+    return { lastPriceUsd: snap.priceUsd, lastMcapUsd: snap.mcapUsd };
+  }
+  const nextAt = snap.observedAt ? Date.parse(snap.observedAt) : null;
+  const settled = settleQuote({
+    price: token.lastPriceUsd,
+    mcap: token.lastMcapUsd,
+    holdPrice: token.quoteHoldPriceUsd,
+    holdMcap: token.quoteHoldMcapUsd,
+    holdAt: token.quoteHoldAt?.getTime() ?? null,
+    nextPrice: snap.priceUsd,
+    nextMcap: snap.mcapUsd,
+    nextAt: nextAt != null && Number.isFinite(nextAt) ? nextAt : null,
+    liqUsd: snap.liqUsd,
+  });
+  return {
+    lastPriceUsd: settled.price,
+    lastMcapUsd: settled.mcap,
+    quoteHoldPriceUsd: settled.holdPrice,
+    quoteHoldMcapUsd: settled.holdMcap,
+    quoteHoldAt: settled.holdAt != null ? new Date(settled.holdAt) : null,
+  };
+}
 
 function defined<T extends Record<string, unknown>>(patch: T): TokenPatch {
   const next: Record<string, unknown> = {};
@@ -257,10 +284,12 @@ function marketPatch(
     entryMcapUsd: token.entryMcapUsd,
     ...alert,
   });
-  const priced = options.keepPerformance || !anchor ? null : performanceOf(token, snap, now, anchor);
+  const published = quoteFields(token, snap);
+  const perfSnap: MarketSnapshot = { ...snap, priceUsd: published.lastPriceUsd ?? null, mcapUsd: published.lastMcapUsd ?? null };
+  const priced = options.keepPerformance || !anchor ? null : performanceOf(token, perfSnap, now, anchor);
   const entryForScore = token.entryAt ?? alert.firstAlertAt;
   const athPrice = priced?.athPriceUsd ?? token.athPriceUsd;
-  const score = scoreFrom(token, snap, rug, now, entryForScore, athPrice);
+  const score = scoreFrom(token, perfSnap, rug, now, entryForScore, athPrice);
   const publishedScore = publishReading({
     established: token.scoreBreakdown != null,
     current: token.score,
@@ -268,8 +297,8 @@ function marketPatch(
     next: score.total,
     force: switched,
   });
-  const observedPrice = positive(snap.priceUsd);
-  const observedMcap = positive(snap.mcapUsd);
+  const observedPrice = positive(published.lastPriceUsd);
+  const observedMcap = positive(published.lastMcapUsd);
   const sinceAlertGain = resolveGain({
     lastPrice: observedPrice,
     entryPrice: alert.firstAlertPriceUsd,
@@ -320,8 +349,11 @@ function marketPatch(
     sniperBuyPriceUsd: token.sniperBuyPriceUsd ?? positive(snap.priceUsd),
     sniperBuyMcapUsd: token.sniperBuyMcapUsd ?? positive(snap.mcapUsd),
     weakSince: nextWeakSince(token.weakSince, snap.liqUsd ?? token.lastLiqUsd, snap.volH1 ?? token.lastVolH1, now),
-    lastPriceUsd: snap.priceUsd,
-    lastMcapUsd: snap.mcapUsd,
+    lastPriceUsd: published.lastPriceUsd,
+    lastMcapUsd: published.lastMcapUsd,
+    quoteHoldPriceUsd: published.quoteHoldPriceUsd,
+    quoteHoldMcapUsd: published.quoteHoldMcapUsd,
+    quoteHoldAt: published.quoteHoldAt,
     lastLiqUsd: snap.liqUsd,
     lastVolM5: snap.volM5,
     lastVolH1: snap.volH1,
@@ -875,8 +907,7 @@ async function runTradeRecheck(db: AppDb, mint: string): Promise<void> {
     if (!shouldRevive(snap.volH1, snap.liqUsd)) {
       await updateToken(db, mint, {
         lastCheckedAt: now,
-        lastPriceUsd: snap.priceUsd,
-        lastMcapUsd: snap.mcapUsd,
+        ...quoteFields(token, snap),
         lastLiqUsd: snap.liqUsd,
         lastVolH1: snap.volH1,
         lastVolM5: snap.volM5,
@@ -1504,7 +1535,7 @@ export async function runArchiveAndRevive(
         lastCheckedAt: new Date(),
         lastLiqUsd: snap.liqUsd,
         lastVolH1: snap.volH1,
-        lastPriceUsd: snap.priceUsd,
+        ...quoteFields(token, snap),
         ...missingMetadata(token, snap),
       });
       continue;
@@ -1515,8 +1546,7 @@ export async function runArchiveAndRevive(
       reviveCount: token.reviveCount + 1,
       revivedAt: now,
       lastCheckedAt: now,
-      lastPriceUsd: snap.priceUsd,
-      lastMcapUsd: snap.mcapUsd,
+      ...quoteFields(token, snap),
       lastLiqUsd: snap.liqUsd,
       lastVolH1: snap.volH1,
       lastVolM5: snap.volM5,

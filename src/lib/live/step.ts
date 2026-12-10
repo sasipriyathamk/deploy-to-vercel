@@ -3,6 +3,7 @@ import type { AppDb } from "@/lib/db/index";
 import { asRows } from "@/lib/db/rows";
 import { refreshLockStats } from "@/lib/conf80/book";
 import { positive, resolveGain, updateAth } from "@/lib/logic/gains";
+import { settleQuote } from "@/lib/logic/quote-tick";
 import { RateLimitError, getDexSnapshots } from "@/lib/market";
 import { fetchPoolOhlcv, peakSince } from "@/lib/live/ohlcv";
 
@@ -61,6 +62,9 @@ type Target = {
   nextTryAt: Date | null;
   lastPrice: number | null;
   lastMcap: number | null;
+  holdPrice: number | null;
+  holdMcap: number | null;
+  holdAt: Date | null;
 };
 
 const asDate = (v: unknown): Date | null => (v ? new Date(v as string) : null);
@@ -79,6 +83,7 @@ export async function loadLiveTargets(db: AppDb, mints?: string[]): Promise<Targ
   const rows = asRows<Record<string, unknown>>(await db.execute(sql`
     SELECT t.mint, t.entry_at, t.first_alert_at, t.entry_price_usd, t.entry_mcap_usd, t.first_alert_price_usd, t.first_alert_mcap_usd,
       t.gain_pct, t.gain_basis, t.ath_price_usd, t.ath_mcap_usd, t.ath_at, t.last_price_usd, t.last_mcap_usd,
+      t.quote_hold_price_usd, t.quote_hold_mcap_usd, t.quote_hold_at,
       c.locked_at,
       p.pool_address, p.status, p.last_candle_at, p.high_usd, p.high_at, p.lock_high_usd, p.lock_high_at, p.ohlcv_checked_at, p.next_try_at
     FROM tokens t
@@ -118,6 +123,9 @@ export async function loadLiveTargets(db: AppDb, mints?: string[]): Promise<Targ
       nextTryAt: asDate(r.next_try_at),
       lastPrice: asNum(r.last_price_usd),
       lastMcap: asNum(r.last_mcap_usd),
+      holdPrice: asNum(r.quote_hold_price_usd),
+      holdMcap: asNum(r.quote_hold_mcap_usd),
+      holdAt: asDate(r.quote_hold_at),
     });
   }
   return out;
@@ -175,11 +183,24 @@ async function pricePhase(
     }
     for (const t of batch) {
       const snap = snaps.get(t.mint);
-      const price = positive(snap?.priceUsd);
-      if (!snap || price == null) continue;
+      const rawPrice = positive(snap?.priceUsd);
+      if (!snap || rawPrice == null) continue;
       if (snap.poolAddress) pools.set(t.mint, snap.poolAddress);
-      const mcap = positive(snap.mcapUsd);
+      const rawMcap = positive(snap.mcapUsd);
       const observed = snap.observedAt ? new Date(snap.observedAt) : now;
+      const settled = settleQuote({
+        price: t.lastPrice,
+        mcap: t.lastMcap,
+        holdPrice: t.holdPrice,
+        holdMcap: t.holdMcap,
+        holdAt: t.holdAt?.getTime() ?? null,
+        nextPrice: rawPrice,
+        nextMcap: rawMcap,
+        nextAt: observed.getTime(),
+        liqUsd: positive(snap.liqUsd),
+      });
+      const price = settled.price;
+      const mcap = settled.mcap;
       const gain = resolveGain({ lastPrice: price, entryPrice: t.anchorPrice, lastMcap: mcap, entryMcap: t.anchorMcap });
       const gainPct = gain.gainPct ?? t.gainPct;
       const gainBasis = gain.gainPct != null ? gain.basis : t.gainBasis;
@@ -197,7 +218,10 @@ async function pricePhase(
       await db.execute(sql`UPDATE tokens SET
           last_price_usd = ${price},
           last_mcap_usd = COALESCE(${mcap}, last_mcap_usd),
-          last_liq_usd = COALESCE(${positive(snap.liqUsd)}, last_liq_usd),
+          quote_hold_price_usd = ${settled.holdPrice},
+          quote_hold_mcap_usd = ${settled.holdMcap},
+          quote_hold_at = ${settled.holdAt != null ? new Date(settled.holdAt).toISOString() : null},
+          last_liq_usd = COALESCE(${settled.acceptedNext ? positive(snap.liqUsd) : null}, last_liq_usd),
           price_at = ${observed.toISOString()},
           gain_pct = COALESCE(${gainPct}, gain_pct),
           gain_basis = COALESCE(${gainBasis}, gain_basis),

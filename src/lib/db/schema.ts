@@ -74,6 +74,10 @@ export const tokens = pgTable(
     scoreBreakdown: jsonb("score_breakdown").$type<ScoreBreakdown>(),
     lastPriceUsd: doublePrecision("last_price_usd"),
     lastMcapUsd: doublePrecision("last_mcap_usd"),
+    /** Absurd one-tick quote waiting for the next reading. Not a peak and not the published price. */
+    quoteHoldPriceUsd: doublePrecision("quote_hold_price_usd"),
+    quoteHoldMcapUsd: doublePrecision("quote_hold_mcap_usd"),
+    quoteHoldAt: timestamp("quote_hold_at", { withTimezone: true, mode: "date" }),
     lastLiqUsd: doublePrecision("last_liq_usd"),
     lastVolM5: doublePrecision("last_vol_m5"),
     lastVolH1: doublePrecision("last_vol_h1"),

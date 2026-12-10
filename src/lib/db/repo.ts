@@ -47,6 +47,9 @@ export type TokenRecord = {
   scoreBreakdown: ScoreBreakdown | null;
   lastPriceUsd: number | null;
   lastMcapUsd: number | null;
+  quoteHoldPriceUsd: number | null;
+  quoteHoldMcapUsd: number | null;
+  quoteHoldAt: Date | null;
   lastLiqUsd: number | null;
   lastVolM5: number | null;
   lastVolH1: number | null;
@@ -129,6 +132,9 @@ export function mapToken(row: TokenRow | Record<string, unknown>): TokenRecord {
     scoreBreakdown: asJson<ScoreBreakdown>(source.scoreBreakdown ?? source.score_breakdown),
     lastPriceUsd: asNumber(source.lastPriceUsd ?? source.last_price_usd),
     lastMcapUsd: asNumber(source.lastMcapUsd ?? source.last_mcap_usd),
+    quoteHoldPriceUsd: asNumber(source.quoteHoldPriceUsd ?? source.quote_hold_price_usd),
+    quoteHoldMcapUsd: asNumber(source.quoteHoldMcapUsd ?? source.quote_hold_mcap_usd),
+    quoteHoldAt: asDate(source.quoteHoldAt ?? source.quote_hold_at),
     lastLiqUsd: asNumber(source.lastLiqUsd ?? source.last_liq_usd),
     lastVolM5: asNumber(source.lastVolM5 ?? source.last_vol_m5),
     lastVolH1: asNumber(source.lastVolH1 ?? source.last_vol_h1),
@@ -233,6 +239,9 @@ export type TokenPatch = Partial<{
   sniperBuyMcapUsd: number | null;
   lastPriceUsd: number | null;
   lastMcapUsd: number | null;
+  quoteHoldPriceUsd: number | null;
+  quoteHoldMcapUsd: number | null;
+  quoteHoldAt: Date | null;
   lastLiqUsd: number | null;
   lastVolM5: number | null;
   lastVolH1: number | null;

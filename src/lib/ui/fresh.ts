@@ -3,6 +3,7 @@
  * (`pre_graduation`). No writes.
  */
 import { sql } from "drizzle-orm";
+import { correctedPeaks } from "@/lib/logic/quote-read";
 import type { AppDb } from "@/lib/db/index";
 import { asDate, asNumber, asRows } from "@/lib/db/rows";
 import { MC_OK_SQL, confOf, type ConfStep } from "@/lib/ui/data";
@@ -106,9 +107,24 @@ export async function loadFresh(db: AppDb): Promise<{ fresh: FreshRow[]; post: F
     SELECT ${SELECT} ${FROM}
     WHERE ${MC_OK_SQL}
     ORDER BY COALESCE(c.first_locked_at, c.locked_at) DESC`)));
+  const paired = rows.map((r) => ({ pre: bool(r.pre_graduation), row: rowFrom(r) }));
+  const fixes = await correctedPeaks(db, paired.map(({ row }) => ({
+    mint: row.mint,
+    peak: row.peakX != null && row.entryMcap != null ? row.peakX * row.entryMcap : null,
+    entry: row.entryMcap,
+    current: row.nowX != null && row.entryMcap != null ? row.nowX * row.entryMcap : null,
+  })));
+  for (const { row } of paired) {
+    const next = fixes.get(row.mint);
+    if (next == null || !(row.entryMcap && row.entryMcap > 0)) continue;
+    const peakX = Math.max(next / row.entryMcap, row.nowX ?? 0);
+    row.peakX = peakX;
+    row.hit2x = peakX >= 2;
+    row.hit4x = peakX >= 4;
+  }
   const fresh: FreshRow[] = [];
   const post: FreshRow[] = [];
-  for (const r of rows) (bool(r.pre_graduation) ? fresh : post).push(rowFrom(r));
+  for (const { pre, row } of paired) (pre ? fresh : post).push(row);
   return { fresh, post };
 }
 
