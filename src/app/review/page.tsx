@@ -46,7 +46,10 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
   return (
     <Shell current="review" updatedAt={`${istTime(now)} IST`}>
       <div className="page-h">
-        <h1>Lock review</h1>
+        <div className="sec-h">
+          <h1>Lock review</h1>
+          <Link href="/review/playground" className="chip">Playground</Link>
+        </div>
         <p className="dim">Every Conf80 lock and how it did since the lock MC. Hit 2x is sticky (a later dump does not undo it). Lost = never hit 2x and now at or below 0.15x, or under $5K. Stats leave out entries above $600K (log only).</p>
       </div>
       <section className="stats">
