@@ -17,6 +17,13 @@ import {
   failJob,
   finishJob,
   gainRefreshMints,
+  GAINS_BOOK_LIMIT,
+  applySlowLaneQuotes,
+  isSlowLaneMcap,
+  mcapStillSlow,
+  SLOW_LANE_FULL_CONF,
+  stampSlowLaneMisses,
+  tokenRefreshLanes,
   conf80ReadyMints,
   excludeMajors,
   hotLaneMints,
@@ -1233,8 +1240,9 @@ async function refreshPricesFirst(db: AppDb, route: CronRoute, started: number):
   if (route === "archive") return null;
   try {
     if (route === "gains") {
-      // Whole watch list (Conf80-ready first), ~10 batched Dex calls; leaves the rest of the run for the queue.
-      const r = await refreshGains(db, { limit: 450, deadline: started + 40_000, reserveMs: 4_000 });
+      // In-band first (full refresh), then due dust. Dust quotes are one batched write, so the same
+      // ~36s window can cover the hourly dust book after the in-band prefix. The deadline still stops the pass.
+      const r = await refreshGains(db, { limit: GAINS_BOOK_LIMIT, deadline: started + 40_000, reserveMs: 4_000 });
       return { updated: r.updated };
     }
     // Poll/recheck: Conf80 "ready, waiting for $11K" tokens every tick (one batched Dex call per 30),
@@ -1353,19 +1361,47 @@ export async function refreshGains(
       }
     }
     if (snaps.size === 0 && dexError && !dexLimited) throw dexError;
-    // Persist each batch before fetching another; don't accumulate a run's writes
-    // after its time budget has expired. Provider gates continue to enforce quotas.
+    // Persist each batch before fetching another. Quoted prices are not written after the
+    // deadline. A slow-lane miss only stamps slow_checked_at (no MC), including misses already
+    // fetched when the clock runs out, so the same no-quote rows are not first again next tick.
+    const lanes = await tokenRefreshLanes(db, batchMints);
+    const misses: string[] = [];
+    const cheap: Parameters<typeof applySlowLaneQuotes>[1] = [];
     for (const mint of batchMints) {
-      if (Date.now() + 1_000 >= deadline) break;
       const snap = snaps.get(mint);
-      // An empty response is not a successful market observation.
-      if (!snap || (positive(snap.priceUsd) == null && positive(snap.mcapUsd) == null)) {
+      const noQuote = !snap || (positive(snap.priceUsd) == null && positive(snap.mcapUsd) == null);
+      const lane = lanes.get(mint);
+      const slow = !!lane && lane.priority === false && isSlowLaneMcap(lane.mcap);
+      // A 90+ name under $5K is still scored on the hourly pass. Ordinary dust only needs the MC.
+      const scoreDust = (lane?.confidence ?? 0) >= SLOW_LANE_FULL_CONF;
+      if (noQuote && slow && snap && !dexLimited) {
+        misses.push(mint);
+        continue;
+      }
+      if (Date.now() + 1_000 >= deadline) continue;
+      // An empty response is not a successful market observation. Priority and in-band misses
+      // stay unstamped so the next tick retries them.
+      if (noQuote) {
         await insertCheck(db,{mint,stage:"gain_refresh_unavailable",passed:false,flags:{missingQuote:true},payload:{snap:emptySnapshot("unavailable")}});
+        continue;
+      }
+      if (slow && !scoreDust && mcapStillSlow(positive(snap.mcapUsd))) {
+        cheap.push({
+          mint,
+          price: positive(snap.priceUsd),
+          mcap: positive(snap.mcapUsd),
+          liq: positive(snap.liqUsd),
+          pairs: snap.pairCount,
+          at: snap.observedAt ?? new Date().toISOString(),
+        });
+        updated += 1;
         continue;
       }
       await applyRefresh(db, mint, snap, "gain_refresh");
       updated += 1;
     }
+    if (misses.length) await stampSlowLaneMisses(db, misses);
+    if (cheap.length) await applySlowLaneQuotes(db, cheap);
     await flushAlerts(db, deadline);
     if (dexLimited) break;
   }
