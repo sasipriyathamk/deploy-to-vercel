@@ -2,6 +2,7 @@
  * Age archetype, volume wake-up, wallet conviction, two-sided flow,
  * and compact lifecycle memory. Pure functions only — no DB, no RPC.
  */
+import { holdUnconfirmedMcap, quoteConfirmedFlags, quoteNeedsConfirm } from "@/lib/logic/quote-tick";
 
 export const FRESH_HOURS = 24;
 export const YOUNG_DAYS = 30;
@@ -131,6 +132,11 @@ export type LifeObs = {
   /** conf80_locks.peak_mcap_usd / peak_at: the after-lock peak (live tick only, never during history replay). */
   lockPeakMcap?: number | null;
   lockPeakAt?: Date | null;
+  /**
+   * Set when a later reading repeats this market cap. An upward jump without it does not move
+   * the peak, milestones, or swing high.
+   */
+  quoteConfirmed?: boolean;
 };
 
 const emptyCursor = (): LifeCursor => ({
@@ -407,7 +413,10 @@ export function peakDrawdownDeathApplies(locked: boolean, mcapUsd: number | null
   return mcapUsd != null && Number.isFinite(mcapUsd) && mcapUsd < lockEntryMcap;
 }
 
-export function applyObservation(prev: LifeState | null, obs: LifeObs): LifeState {
+export function applyObservation(prev: LifeState | null, raw: LifeObs): LifeState {
+  const basePeek = prev ?? emptyLifeState();
+  const heldMcap = holdUnconfirmedMcap(basePeek.cursor.lastMcap, raw.mcapUsd, raw.quoteConfirmed === true);
+  const obs: LifeObs = heldMcap === raw.mcapUsd ? raw : { ...raw, mcapUsd: heldMcap };
   const now = obs.now;
   const at = iso(now);
   const base = prev ?? emptyLifeState();
@@ -470,8 +479,15 @@ export function applyObservation(prev: LifeState | null, obs: LifeObs): LifeStat
     obs.mcapUsd == null || obs.peakMcapUsd <= obs.mcapUsd * 1.01
   ) ? obs.peakMcapUsd : null;
   // The lock's own after-entry peak is already printed (stamped by the live/gains step), so it can lift the peak on the live tick.
-  const lockPeak = lockReached && obs.lockPeakMcap != null && obs.lockPeakMcap > 0 &&
+  let lockPeak = lockReached && obs.lockPeakMcap != null && obs.lockPeakMcap > 0 &&
     (obs.lockPeakAt == null || obs.lockPeakAt.getTime() <= now.getTime() + 1000) ? obs.lockPeakMcap : null;
+  // A stored lock peak that is an absurd jump above every accepted reading is a bad print, not a high.
+  const peakAnchor = [obs.mcapUsd, base.cursor.lastMcap, base.peakMc, base.postLockPeakMc, entryMc]
+    .filter((n): n is number => n != null && n > 0)
+    .reduce((hi, n) => Math.max(hi, n), 0);
+  if (lockPeak != null && peakAnchor > 0 && quoteNeedsConfirm({ price: null, mcap: peakAnchor }, { price: null, mcap: lockPeak })) {
+    lockPeak = null;
+  }
   const lockPeakIso = lockPeak != null ? (obs.lockPeakAt ? iso(obs.lockPeakAt) : at) : null;
   const observedPeak = [peakMc, printedPeak, lockPeak, obs.mcapUsd].filter((n): n is number => n != null && n > 0);
   const nextPeak = observedPeak.length ? Math.max(...observedPeak) : null;
@@ -677,7 +693,9 @@ export function applyObservation(prev: LifeState | null, obs: LifeObs): LifeStat
 
 
 export function applyHistory(obsList: LifeObs[], seed: LifeState | null = null): LifeState {
-  return obsList.reduce<LifeState>((state, obs) => applyObservation(state, obs), seed ?? emptyLifeState());
+  const flags = quoteConfirmedFlags(obsList.map((obs) => obs.mcapUsd));
+  const marked = obsList.map((obs, index) => (flags[index] ? { ...obs, quoteConfirmed: true } : obs));
+  return marked.reduce<LifeState>((state, obs) => applyObservation(state, obs), seed ?? emptyLifeState());
 }
 
 export type LifePublic = {

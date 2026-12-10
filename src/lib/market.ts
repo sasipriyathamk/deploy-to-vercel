@@ -77,6 +77,7 @@ function enqueueProvider<T>(provider: string, task: () => Promise<T>): Promise<T
 export function resetProviderGatesForTests(): void {
   providerTail.clear();
   inFlight.clear();
+  memory.clear();
 }
 
 export function redactSecrets(message: string): string {

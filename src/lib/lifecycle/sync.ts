@@ -15,6 +15,7 @@ import {
   sortMilestones,
   type Milestone,
 } from "@/lib/logic/lifecycle";
+import { quoteNeedsConfirm } from "@/lib/logic/quote-tick";
 
 type MemoryBlob = {
   milestones?: Milestone[];
@@ -202,7 +203,8 @@ async function save(db: AppDb, mint: string, state: LifeState): Promise<void> {
       memory = EXCLUDED.memory, updated_at = now()`);
 }
 
-export async function syncTokenLifecycle(db: AppDb, mint: string, opts: { rescore?: boolean } = {}): Promise<LifePublic | null> {
+/** Rebuild lifecycle from stored samples. Does not write. */
+async function replayTokenLifecycle(db: AppDb, mint: string): Promise<{ state: LifeState; row: Record<string, unknown> } | null> {
   const row = await loadRow(db, mint);
   if (!row) return null;
   const now = new Date();
@@ -211,6 +213,13 @@ export async function syncTokenLifecycle(db: AppDb, mint: string, opts: { rescor
   const hist = withLockPeak(await historyObs(db, mint, current), current.lockPeakMcap ?? null, current.lockPeakAt ?? null, now);
   let state = hist.length ? applyHistory(hist) : emptyLifeState();
   state = applyObservation(state, current);
+  return { state, row };
+}
+
+export async function syncTokenLifecycle(db: AppDb, mint: string, opts: { rescore?: boolean } = {}): Promise<LifePublic | null> {
+  const replayed = await replayTokenLifecycle(db, mint);
+  if (!replayed) return null;
+  const { state, row } = replayed;
   await save(db, mint, state);
   rememberScoreContext(mint, {
     recentVolM5: state.recentVolM5 ?? [],
@@ -359,9 +368,24 @@ export async function loadLifecycleMap(db: AppDb, mints: string[]): Promise<Map<
   return map;
 }
 
+/** A stored peak this far above the last market cap is replayed for display. The row is not rewritten here. */
+function storedPeakIsWild(state: LifeState): boolean {
+  const current = state.currentMcap ?? state.cursor.lastMcap;
+  const peak = state.peakMc ?? state.postLockPeakMc ?? null;
+  return quoteNeedsConfirm({ price: null, mcap: current }, { price: null, mcap: peak });
+}
+
 export async function loadLifecycle(db: AppDb, mint: string): Promise<LifePublic | null> {
   const existing = asRows<Record<string, unknown>>(await db.execute(sql`SELECT * FROM token_lifecycle WHERE mint = ${mint}`))[0] ?? null;
   const state = parseState(existing);
+  if (state && storedPeakIsWild(state)) {
+    try {
+      const replayed = await replayTokenLifecycle(db, mint);
+      if (replayed) return toPublic(replayed.state);
+    } catch (error) {
+      console.warn("[keel] lifecycle read", mint, error instanceof Error ? error.message : "failed");
+    }
+  }
   return state ? toPublic(state) : null;
 }
 

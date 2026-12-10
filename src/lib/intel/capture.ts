@@ -11,6 +11,7 @@ import { asDate, asJson, asNumber, asRows } from "@/lib/db/rows";
 import { getDexSnapshots } from "@/lib/market";
 import { fetchPoolOhlcv, peakSince } from "@/lib/live/ohlcv";
 import { supplyOf } from "@/lib/live/step";
+import { settleQuote } from "@/lib/logic/quote-tick";
 import { INTEL_LOCK_MAX_AGE_MIN, INTEL_LOCK_MIN_CONF, INTEL_MIN_CONF, INTEL_MIN_MCAP_USD, evaluateGate, lockFromMs, type GateResult } from "./gate";
 import type { IntelSnapshot } from "./types";
 
@@ -307,16 +308,22 @@ export type IntelLiveOptions = {
   nowMs?: number;
 };
 
-type Tracked = { mint: string; entryAt: number; entryMcap: number | null; nextCandleAt: number | null; candleAt: number | null; pool: string | null; price: number | null; mcap: number | null; peak: number | null };
+type Tracked = {
+  mint: string; entryAt: number; entryMcap: number | null; nextCandleAt: number | null; candleAt: number | null;
+  pool: string | null; price: number | null; mcap: number | null; peak: number | null;
+  holdPrice: number | null; holdMcap: number | null; holdAt: number | null;
+};
 
 async function trackedMints(db: AppDb): Promise<Tracked[]> {
   const rows = asRows<Record<string, unknown>>(await db.execute(sql`
     SELECT e.mint, e.entry_at, e.entry_mcap_usd, l.next_candle_at, l.candle_at, l.price_usd, l.mcap_usd, l.peak_mcap_usd,
-      COALESCE(l.pool_address, p.pool_address, e.snapshot->>'poolAddress') AS pool
+      COALESCE(l.pool_address, p.pool_address, e.snapshot->>'poolAddress') AS pool,
+      t.quote_hold_price_usd, t.quote_hold_mcap_usd, t.quote_hold_at
     FROM intel_entries e
     LEFT JOIN multi_intel m ON m.mint = e.mint
     LEFT JOIN intel_live l ON l.mint = e.mint
     LEFT JOIN price_tracker p ON p.mint = e.mint
+    LEFT JOIN tokens t ON t.mint = e.mint
     WHERE e.excluded_at IS NULL AND (e.entry_source = 'lock' OR m.wallet_count >= 2)
     ORDER BY e.entry_at DESC`));
   return rows.map((r) => ({
@@ -329,6 +336,9 @@ async function trackedMints(db: AppDb): Promise<Tracked[]> {
     price: asNumber(r.price_usd),
     mcap: asNumber(r.mcap_usd),
     peak: asNumber(r.peak_mcap_usd),
+    holdPrice: asNumber(r.quote_hold_price_usd),
+    holdMcap: asNumber(r.quote_hold_mcap_usd),
+    holdAt: asDate(r.quote_hold_at)?.getTime() ?? null,
   }));
 }
 
@@ -382,24 +392,39 @@ export async function refreshIntelLive(db: AppDb, opts: IntelLiveOptions = {}): 
     }
     for (const [mint, s] of snaps) {
       const t = byMint.get(mint);
-      const price = s.priceUsd ?? null;
-      if (!t || price == null || !(price > 0)) continue;
-      const mcap = s.mcapUsd ?? (supplyOf(mint, null, price) != null ? price * supplyOf(mint, null, price)! : null);
+      const rawPrice = s.priceUsd ?? null;
+      if (!t || rawPrice == null || !(rawPrice > 0)) continue;
+      const rawMcap = s.mcapUsd ?? (supplyOf(mint, null, rawPrice) != null ? rawPrice * supplyOf(mint, null, rawPrice)! : null);
       const at = s.observedAt ? new Date(s.observedAt) : new Date(now);
+      const settled = settleQuote({
+        price: t.price, mcap: t.mcap, holdPrice: t.holdPrice, holdMcap: t.holdMcap, holdAt: t.holdAt,
+        nextPrice: rawPrice, nextMcap: rawMcap, nextAt: at.getTime(), liqUsd: s.liqUsd,
+      });
+      const price = settled.price;
+      const mcap = settled.mcap;
       const afterEntry = at.getTime() >= t.entryAt;
+      const raisePeak = settled.acceptedNext && afterEntry && mcap != null && mcap > 0;
       await db.execute(sql`
         INSERT INTO intel_live (mint, price_usd, mcap_usd, liq_usd, price_at, peak_mcap_usd, peak_price_usd, peak_at, pool_address, updated_at)
-        VALUES (${mint}, ${price}, ${mcap}, ${s.liqUsd ?? null}, ${at},
-          ${afterEntry ? mcap : null}, ${afterEntry ? price : null}, ${afterEntry && mcap != null ? at : null}, ${s.poolAddress ?? null}, now())
+        VALUES (${mint}, ${price}, ${mcap}, ${settled.acceptedNext ? s.liqUsd ?? null : null}, ${at},
+          ${raisePeak ? mcap : null}, ${raisePeak ? price : null}, ${raisePeak ? at : null}, ${s.poolAddress ?? null}, now())
         ON CONFLICT (mint) DO UPDATE SET
-          price_usd = EXCLUDED.price_usd, mcap_usd = EXCLUDED.mcap_usd, liq_usd = EXCLUDED.liq_usd, price_at = EXCLUDED.price_at,
+          price_usd = COALESCE(EXCLUDED.price_usd, intel_live.price_usd),
+          mcap_usd = COALESCE(EXCLUDED.mcap_usd, intel_live.mcap_usd),
+          liq_usd = COALESCE(EXCLUDED.liq_usd, intel_live.liq_usd), price_at = EXCLUDED.price_at,
           pool_address = COALESCE(EXCLUDED.pool_address, intel_live.pool_address),
           peak_mcap_usd = CASE WHEN EXCLUDED.peak_mcap_usd IS NOT NULL AND EXCLUDED.peak_mcap_usd > COALESCE(intel_live.peak_mcap_usd, 0) THEN EXCLUDED.peak_mcap_usd ELSE intel_live.peak_mcap_usd END,
           peak_price_usd = CASE WHEN EXCLUDED.peak_mcap_usd IS NOT NULL AND EXCLUDED.peak_mcap_usd > COALESCE(intel_live.peak_mcap_usd, 0) THEN EXCLUDED.peak_price_usd ELSE intel_live.peak_price_usd END,
           peak_at = CASE WHEN EXCLUDED.peak_mcap_usd IS NOT NULL AND EXCLUDED.peak_mcap_usd > COALESCE(intel_live.peak_mcap_usd, 0) THEN EXCLUDED.peak_at ELSE intel_live.peak_at END,
           updated_at = now()`);
+      await db.execute(sql`UPDATE tokens SET quote_hold_price_usd = ${settled.holdPrice}, quote_hold_mcap_usd = ${settled.holdMcap},
+        quote_hold_at = ${settled.holdAt != null ? new Date(settled.holdAt).toISOString() : null} WHERE mint = ${mint}`);
       t.price = price;
       t.mcap = mcap;
+      t.holdPrice = settled.holdPrice;
+      t.holdMcap = settled.holdMcap;
+      t.holdAt = settled.holdAt;
+      if (raisePeak && mcap != null && (t.peak == null || mcap > t.peak)) t.peak = mcap;
       if (s.poolAddress && !t.pool) t.pool = s.poolAddress;
       out.priced += 1;
     }

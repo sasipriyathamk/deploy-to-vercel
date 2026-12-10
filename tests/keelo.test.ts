@@ -61,7 +61,7 @@ describe("Keelo run (pglite): no double buy, cash from fills", () => {
   it("lease blocks overlap; one position per mint even across runs; cash = bankroll - buys", async () => {
     const now = Date.now();
     await db.execute(sql`INSERT INTO tokens (mint, symbol, status, pair_created_at) VALUES ('MINTA', 'AAA', 'candidate', ${new Date(now - 2 * 3_600_000)}) ON CONFLICT DO NOTHING`);
-    await db.execute(sql`INSERT INTO intel_entries (mint, entry_at, entry_mcap_usd, entry_source, snapshot) VALUES ('MINTA', ${new Date(now - 5 * 60_000)}, 50000, 'lock', ${JSON.stringify({ momentum: 90, flow: 40, safety: 75, chg1h: 50 })}::jsonb)`);
+    await db.execute(sql`INSERT INTO intel_entries (mint, entry_at, entry_mcap_usd, entry_source, snapshot) VALUES ('MINTA', ${new Date(now - 5 * 60_000)}, 50000, 'lock', ${JSON.stringify({ conf: 85, momentum: 90, flow: 40, safety: 75, chg1h: 50 })}::jsonb)`);
     const prices = async () => new Map([["MINTA", { price: 0.00005, mcap: 50_000, liq: 20_000, at: Date.now(), symbol: "AAA" }]]);
     expect(await tryKeeloLease(db, 0)).toBe(true);
     expect((await runKeelo(db, { prices, gapSec: 0 })).skipped).toBeTruthy(); // overlapping run refused

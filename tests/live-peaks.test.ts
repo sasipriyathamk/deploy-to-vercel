@@ -60,6 +60,7 @@ describe("live peaks step", () => {
   const NP = "NoPoolMint11111111111111111111111111111pump"; // curve-only: GT 404
   const RL = "RateLimited111111111111111111111111111111pump";
   const calls: string[] = [];
+  let quoteOverride: Record<string, { price: string; mcap: number }> = {};
   let ohlcv: Record<string, unknown> = {};
   let gtStatus: Record<string, number> = {};
   const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
@@ -71,8 +72,11 @@ describe("live peaks step", () => {
     const url = String(input instanceof Request ? input.url : input);
     calls.push(url);
     if (url.includes("api.dexscreener.com/tokens/v1/solana/")) {
-      const mints = url.split("/").pop()!.split(",");
-      const pairs = mints.map((m) => pair(m, `POOL_${m.slice(0, 6)}`, m === SP ? "0.0001" : "0.00002", m === SP ? 100_000 : 20_000));
+      const mints = decodeURIComponent(url.split("/").pop()!.split("?")[0]!).split(",");
+      const pairs = mints.map((m) => {
+        const over = quoteOverride[m];
+        return pair(m, `POOL_${m.slice(0, 6)}`, over?.price ?? (m === SP ? "0.0001" : "0.00002"), over?.mcap ?? (m === SP ? 100_000 : 20_000));
+      });
       return json(pairs);
     }
     const m = url.match(/pools\/POOL_([^/]+)\/ohlcv/);
@@ -95,6 +99,7 @@ describe("live peaks step", () => {
   beforeEach(async () => {
     resetProviderGatesForTests();
     calls.length = 0;
+    quoteOverride = {};
     gtStatus = {};
     await db.execute(sql`DELETE FROM provider_slots`);
     await db.execute(sql`DELETE FROM provider_calls`);
@@ -223,6 +228,47 @@ describe("live peaks step", () => {
     expect(run.priced).toBe(1);
     expect(calls.some((u) => u.includes("ohlcv"))).toBe(false);
     expect(Number((await token(SP)).last_price_usd)).toBe(0.0001);
+  });
+
+  async function priceAgain() {
+    resetProviderGatesForTests();
+    await db.execute(sql`DELETE FROM provider_slots`);
+    await db.execute(sql`DELETE FROM provider_calls`);
+    await db.execute(sql`DELETE FROM market_cache`);
+    return runLiveStep(db, { mints: [SP], priceOnly: true, deadline: Date.now() + 30_000 });
+  }
+
+  it("holds one absurd price print, then accepts a fast jump once the next print agrees", async () => {
+    quoteOverride[SP] = { price: "1", mcap: 999_991_030 };
+    await priceAgain();
+    const held = await token(SP);
+    expect(Number(held.last_price_usd)).toBeCloseTo(0.00009, 8);
+    expect(Number(held.last_mcap_usd)).toBe(90_000);
+    expect(Number(held.quote_hold_price_usd)).toBe(1);
+    expect(Number(held.quote_hold_mcap_usd)).toBe(999_991_030);
+    expect(Number((await lock(SP)).peak_price_usd)).toBeCloseTo(0.00019, 8);
+    expect(Number((await lock(SP)).peak_mcap_usd)).toBe(190_000);
+
+    quoteOverride[SP] = { price: "0.00011", mcap: 110_000 };
+    await priceAgain();
+    const back = await token(SP);
+    expect(Number(back.last_price_usd)).toBeCloseTo(0.00011, 8);
+    expect(back.quote_hold_mcap_usd).toBeNull();
+    expect(Number((await lock(SP)).peak_mcap_usd)).toBe(190_000);
+
+    quoteOverride[SP] = { price: "0.004", mcap: 4_000_000 };
+    await priceAgain();
+    expect(Number((await token(SP)).last_mcap_usd)).toBe(110_000);
+    expect(Number((await token(SP)).quote_hold_mcap_usd)).toBe(4_000_000);
+    expect(Number((await lock(SP)).peak_mcap_usd)).toBe(190_000);
+
+    quoteOverride[SP] = { price: "0.0038", mcap: 3_800_000 };
+    await priceAgain();
+    const confirmed = await token(SP);
+    expect(Number(confirmed.last_mcap_usd)).toBe(3_800_000);
+    expect(confirmed.quote_hold_mcap_usd).toBeNull();
+    expect(Number((await lock(SP)).peak_mcap_usd)).toBe(3_800_000);
+    expect(Number((await lock(SP)).peak_price_usd)).toBeCloseTo(0.0038, 8);
   });
 
   it("orders never-checked locks first, then most overdue; skips tokens not yet due", () => {

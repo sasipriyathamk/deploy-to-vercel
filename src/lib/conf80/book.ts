@@ -6,6 +6,7 @@ import { CONF80_MCAP_FRESH_MIN, CONF80_MIN_MCAP_USD, MAX_MCAP_USD, MCAP_BANDS, e
 import { CONF80_LOCK_VETO_SQL, INSIDER_COUNT_NEEDS_SHARE } from "@/lib/logic/lock-vetoes";
 import { isBelowDeadMc } from "@/lib/logic/lifecycle";
 import { winRateOutcome } from "@/lib/intel/stats";
+import { correctedPeaks } from "@/lib/logic/quote-read";
 
 function num(value: unknown): number | null {
   if (value == null) return null;
@@ -212,6 +213,7 @@ export async function syncConf80(db: AppDb): Promise<{ locked: number; updated: 
           cur_price_usd = t.last_price_usd,
           cur_mcap_usd = t.last_mcap_usd,
           gain_pct = ${GAIN_SQL},
+          -- last_* is the last accepted quote. An unconfirmed jump is held on tokens.quote_hold_* and cannot raise the peak.
           peak_price_usd = CASE
             WHEN t.last_price_usd IS NOT NULL AND (c.peak_price_usd IS NULL OR t.last_price_usd > c.peak_price_usd) THEN t.last_price_usd
             ELSE c.peak_price_usd
@@ -428,6 +430,16 @@ export async function conf80Summary(db: AppDb): Promise<Conf80Summary> {
       aPlusAtLock: row.a_plus_at_lock == null ? null : row.a_plus_at_lock === true || row.a_plus_at_lock === "t",
     };
   }).filter((r) => !exceedsMaxMcap(r.curMcapUsd, r.entryMcapUsd));
+  const fixes = await correctedPeaks(db, rows.map((r) => ({ mint: r.mint, peak: r.peakMcapUsd, entry: r.entryMcapUsd, current: r.curMcapUsd })));
+  if (fixes.size) {
+    for (const row of rows) {
+      const next = fixes.get(row.mint);
+      if (next == null || !(row.entryMcapUsd && row.entryMcapUsd > 0)) continue;
+      row.peakMcapUsd = next;
+      row.peakGainPct = (next / row.entryMcapUsd - 1) * 100;
+    }
+    rows.sort((a, b) => (b.peakGainPct ?? -Infinity) - (a.peakGainPct ?? -Infinity) || (b.gainPct ?? -Infinity) - (a.gainPct ?? -Infinity));
+  }
   const all = rows;
   const firsts = all.filter((r) => !r.relock);
   const gains = firsts.map((r) => r.gainPct).filter((n): n is number => n != null);

@@ -8,6 +8,8 @@ import { asDate, asNumber, asRows } from "@/lib/db/rows";
 import { WALLET_ORIGIN_SQL } from "@/lib/sources/enabled";
 import { INTEL_MAX_MCAP_USD, INTEL_MIN_CONF } from "@/lib/intel/gate";
 import { DEAD_MC_USD } from "@/lib/logic/lifecycle";
+import { correctedPeaks } from "@/lib/logic/quote-read";
+import { acceptedMcapSeries, peakWithoutSpike } from "@/lib/logic/quote-tick";
 
 export type Tab = "all" | "locked" | "intel";
 export const TABS: Tab[] = ["all", "locked", "intel"];
@@ -149,7 +151,7 @@ export async function loadList(db: AppDb, tab: Tab, conf: ConfStep): Promise<Tok
     SELECT ${ITEM_SELECT} ${ITEM_JOINS}
     WHERE ${where} ${confSql} AND ${WALLET_ORIGIN_SQL} AND ${NOT_MAJOR_SQL} AND ${MC_OK_SQL}
     ORDER BY ${order} NULLS LAST LIMIT ${LIST_LIMIT}`)));
-  return rows.map(itemFromRow);
+  return correctLockPeaks(db, rows.map(itemFromRow));
 }
 
 /** Tab counts (whole DB, wallet-origin) for the current confidence step. */
@@ -174,7 +176,8 @@ export async function loadPerformers(db: AppDb, limit = 8): Promise<TokenItem[]>
     SELECT ${ITEM_SELECT} ${ITEM_JOINS}
     WHERE c.mint IS NOT NULL AND c.entry_mcap_usd > 0 AND c.entry_mcap_usd <= ${INTEL_MAX_MCAP_USD} AND ${WALLET_ORIGIN_SQL} AND ${NOT_MAJOR_SQL} AND ${MC_OK_SQL}`)));
   const cutoff = Date.now() - LIVE_FRESH_MS;
-  return rows.map(itemFromRow)
+  const items = await correctLockPeaks(db, rows.map(itemFromRow));
+  return items
     .filter((t) => t.nowX != null && t.nowX > 1 && t.mcap != null && t.mcap >= DEAD_MC_USD && (t.priceAt ?? 0) >= cutoff)
     .sort((a, b) => b.nowX! - a.nowX!)
     .slice(0, limit);
@@ -195,18 +198,36 @@ export async function loadReview(db: AppDb): Promise<ReviewRow[]> {
     SELECT ${ITEM_SELECT}, c.peak_at AS lock_peak_at, c.hit_2x_at AS lock_hit2x_at, c.relock, c.pre_graduation ${ITEM_JOINS}
     WHERE c.mint IS NOT NULL AND ${WALLET_ORIGIN_SQL} AND ${NOT_MAJOR_SQL} AND ${MC_OK_SQL}
     ORDER BY c.locked_at DESC`)));
-  return rows.map((r) => {
-    const it = itemFromRow(r);
+  const mapped = await correctLockPeaks(db, rows.map(itemFromRow));
+  return mapped.map((it, i) => {
     const entry = it.lock?.entry ?? null;
+    const storedHit = rows[i]?.lock_hit2x != null;
     return {
       ...it,
       outcome: outcomeOf(entry, it.mcap, it.peakX, it.lock?.hit2x ?? false),
       logOnly: entry != null && entry > INTEL_MAX_MCAP_USD,
-      peakAt: ms(r.lock_peak_at),
-      hit2xAt: ms(r.lock_hit2x_at),
-      relock: bool(r.relock),
-      preGrad: bool(r.pre_graduation),
+      peakAt: ms(rows[i]?.lock_peak_at),
+      hit2xAt: it.lock?.hit2x === false && storedHit && (it.peakX == null || it.peakX < 2) ? null : ms(rows[i]?.lock_hit2x_at),
+      relock: bool(rows[i]?.relock),
+      preGrad: bool(rows[i]?.pre_graduation),
     };
+  });
+}
+
+/** Drop a stored lock peak that score history shows was a single unconfirmed print. */
+async function correctLockPeaks(db: AppDb, items: TokenItem[]): Promise<TokenItem[]> {
+  const fixes = await correctedPeaks(db, items.map((it) => ({
+    mint: it.mint,
+    peak: it.lock?.peak ?? null,
+    entry: it.lock?.entry ?? it.baseMcap,
+    current: it.mcap,
+  })));
+  if (fixes.size === 0) return items;
+  return items.map((it) => {
+    const peak = fixes.get(it.mint);
+    if (peak == null || !it.lock || !(it.baseMcap && it.baseMcap > 0)) return it;
+    const peakX = Math.max(peak, it.mcap ?? 0) / it.baseMcap;
+    return { ...it, lock: { ...it.lock, peak, hit2x: peakX >= 2 }, peakX };
   });
 }
 
@@ -258,19 +279,25 @@ export async function loadTokenDetail(db: AppDb, mint: string, showLowMarketCap 
       WHERE r.mint = ${mint} AND r.side = 'buy' AND NOT COALESCE(r.err, false)
       GROUP BY r.wallet, w.label ORDER BY at ASC LIMIT 20`),
   ]);
-  const chart = asRows<Record<string, unknown>>(hist)
+  const rawChart = asRows<Record<string, unknown>>(hist)
     .map((h) => ({ t: ms(h.observed_at) ?? 0, mc: asNumber(h.mcap_usd) ?? 0 }))
     .filter((p) => p.t > 0 && p.mc > 0)
     .reverse();
+  const accepted = acceptedMcapSeries(rawChart.map((p) => p.mc));
+  const chart = rawChart.map((p, i) => ({ t: p.t, mc: accepted[i] && accepted[i]! > 0 ? accepted[i]! : p.mc }));
+  const [item] = await correctLockPeaks(db, [itemFromRow(r)]);
+  const ath = peakWithoutSpike(asNumber(r.ath_mcap_usd), rawChart.map((p) => p.mc));
   return {
-    item: itemFromRow(r),
+    item: item ?? itemFromRow(r),
     liq: asNumber(r.last_liq_usd), volH1: asNumber(r.last_vol_h1), volH24: asNumber(r.last_vol_h24),
     holders: asNumber(r.gmgn_holders) ?? asNumber(r.total_holders), top10: asNumber(r.top10_pct),
     buysH1: asNumber(r.last_buys_h1), sellsH1: asNumber(r.last_sells_h1), chgH1: asNumber(r.last_price_change_h1),
-    firstSeenMcap: asNumber(r.first_seen_mcap_usd), athMcap: asNumber(r.ath_mcap_usd), athAt: ms(r.ath_at),
+    firstSeenMcap: asNumber(r.first_seen_mcap_usd), athMcap: ath, athAt: ath != null && ath < (asNumber(r.ath_mcap_usd) ?? 0) * 0.99 ? null : ms(r.ath_at),
     venue: str(r.venue), sniperWallet: str(r.sniper_wallet), sniperLabel: str(r.sniper_label),
     walletBuys: asRows<Record<string, unknown>>(buys).map((b) => ({ wallet: String(b.wallet), label: String(b.label || String(b.wallet).slice(0, 4)), at: ms(b.at) ?? 0, sol: asNumber(b.sol) })),
-    lockPeakAt: ms(r.lock_peak_at), lockHit2xAt: ms(r.lock_hit2x_at), preGrad: bool(r.pre_graduation),
+    lockPeakAt: item?.lock?.hit2x === false && r.lock_hit2x != null ? null : ms(r.lock_peak_at),
+    lockHit2xAt: item?.lock?.hit2x ? ms(r.lock_hit2x_at) : null,
+    preGrad: bool(r.pre_graduation),
     chart,
   };
 }
