@@ -104,6 +104,10 @@ describe("bounded refresh coverage", () => {
     expect(freshness).toMatchObject({total:2,neverChecked:1,stale30m:2});
     expect(freshness.p50CheckAgeSeconds).toBeGreaterThan(7100);
     await db.execute(sql`TRUNCATE token_checks,tokens CASCADE`);
-    expect(await watchingFreshness(db)).toEqual({total:0,neverChecked:0,stale30m:0,p50CheckAgeSeconds:null,p95CheckAgeSeconds:null});
+    const emptyBand = { total: 0, stale30m: 0, p50AgeSeconds: null, p95AgeSeconds: null };
+    expect(await watchingFreshness(db)).toEqual({
+      total: 0, neverChecked: 0, stale30m: 0, p50CheckAgeSeconds: null, p95CheckAgeSeconds: null,
+      bands: { hot: emptyBand, inBand: emptyBand, dust: emptyBand },
+    });
   });
 });

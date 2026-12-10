@@ -84,6 +84,8 @@ export const tokens = pgTable(
     lastSellsH1: integer("last_sells_h1"),
     lastBuyersEstimate: integer("last_buyers_estimate"),
     lastCheckedAt: timestamp("last_checked_at", { withTimezone: true, mode: "date" }),
+    /** Slow-lane attempt when a dust / >$50M token got no quote. Not a market observation. */
+    slowCheckedAt: timestamp("slow_checked_at", { withTimezone: true, mode: "date" }),
     gainPct: doublePrecision("gain_pct"),
     gainBasis: text("gain_basis"),
     athPriceUsd: doublePrecision("ath_price_usd"),
