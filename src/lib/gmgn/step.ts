@@ -148,7 +148,7 @@ async function persist(db: AppDb, writes: Write[]): Promise<number> {
     metrics: s,
   }));
   if (hist.length) {
-    const capture = process.env.KEEL_BQ_JOURNAL === "1";
+    const capture = process.env.VERCEL_ENV === "production";
     const inserted = await db.execute(sql`INSERT INTO token_score_history (
         mint, source, confidence, safety, momentum, flow, price_usd, mcap_usd, liq_usd, holder_count,
         bundler_rate, insider_rate, dev_hold_rate, top10_rate, rug_ratio, smart_degen_count, renowned_count,
