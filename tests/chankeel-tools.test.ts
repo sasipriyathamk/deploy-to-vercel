@@ -49,7 +49,7 @@ describe("MadeOnSol tools proxy", () => {
 
   it("calls MadeOnSol with only the server key and redacts that key from the response", async () => {
     vi.stubEnv("MADEONSOL_API_KEY", `Bearer ${serverKey}`);
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({
       quota: 1,
       echoed: serverKey,
       ignored: browserKey,
@@ -59,8 +59,9 @@ describe("MadeOnSol tools proxy", () => {
     const response = await call({ endpoint: "GET /me", params: {} }, { authorization: `Bearer ${browserKey}` });
     expect(response.status).toBe(200);
     expect(fetchMock).toHaveBeenCalledOnce();
-    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const [url, init] = fetchMock.mock.calls[0]!;
     expect(url).toBe("https://madeonsol.com/api/v1/me");
+    if (!init) throw new Error("MadeOnSol request was missing init.");
     const sent = new Headers(init.headers);
     expect(sent.get("authorization")).toBe(`Bearer ${serverKey}`);
     expect(JSON.stringify(init.headers)).not.toContain(browserKey);
