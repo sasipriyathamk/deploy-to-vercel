@@ -78,6 +78,7 @@ Copy `.env.example`. Never commit real values.
 | `FOMO_PRIVY_REFRESH_TOKEN` | No | Privy refresh token for the fomo.family thesis feed |
 | `AI_VERDICT_MODEL` | No | Default `google/gemini-2.5-flash`. Unsupported ids fall back to `google/gemini-3.6-flash` |
 | `AI_VERDICT_DAILY_CAP` | No | Model calls per IST day. Default `60` |
+| `MADEONSOL_API_KEY` | No | Server-side MadeOnSol key for `/chankeel/tools`. The browser does not send a key |
 
 There is no login in v1. Do not expose the deployment on the public internet unless you add a password in front of it.
 

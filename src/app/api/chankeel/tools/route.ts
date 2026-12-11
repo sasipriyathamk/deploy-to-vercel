@@ -5,6 +5,13 @@ import { isSolanaAddress } from "@/lib/logic/address";
 const base = "https://madeonsol.com/api/v1";
 const headers = { "Cache-Control": "private, no-store" };
 const respond = (body: unknown, status = 200) => Response.json(body, { status, headers });
+const missingKey = { error: "MadeOnSol API key is not configured on the server." };
+
+/** Server-only MadeOnSol key. A browser Authorization header is never used. */
+function madeOnSolKey(): string | null {
+  const value = process.env.MADEONSOL_API_KEY?.replace(/^Bearer\s+/i, "").trim() ?? "";
+  return value.length >= 8 ? value : null;
+}
 
 const inputSchema = z.object({
   endpoint: z.string().max(160),
@@ -17,8 +24,8 @@ const maxBytes = 750_000;
 
 export async function POST(request: Request) {
   if (request.headers.get("sec-fetch-site") === "cross-site") return respond({ error: "Cross-site requests are disabled." }, 403);
-  const auth = request.headers.get("authorization") ?? "";
-  if (!/^Bearer msk_[a-zA-Z0-9_-]{5,250}$/.test(auth)) return respond({ error: "Enter a valid MadeOnSol API key." }, 401);
+  const key = madeOnSolKey();
+  if (!key) return respond(missingKey, 503);
 
   const raw = await request.text();
   if (raw.length > 18000) return respond({ error: "Request is too large." }, 413);
@@ -55,7 +62,7 @@ export async function POST(request: Request) {
   try {
     const upstream = await fetch(url, {
       method: operation.method, body, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(15000),
-      headers: { Authorization: auth, Accept: "application/json", ...(body ? { "Content-Type": "application/json" } : {}) },
+      headers: { Authorization: `Bearer ${key}`, Accept: "application/json", ...(body ? { "Content-Type": "application/json" } : {}) },
     });
     const reader = upstream.body?.getReader();
     const decoder = new TextDecoder();
@@ -74,7 +81,7 @@ export async function POST(request: Request) {
       }
       payload += decoder.decode();
     }
-    const redacted = payload.replaceAll(auth.slice(7), "[redacted]");
+    const redacted = payload.replaceAll(key, "[redacted]");
     let data: unknown;
     try { data = JSON.parse(redacted); } catch { data = redacted.trim() || null; }
     return respond({ upstreamStatus: upstream.status, retryAfter: upstream.headers.get("retry-after"), data });
