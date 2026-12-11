@@ -1,0 +1,21 @@
+.card { padding: 1.125rem; min-width: 0; }
+.header { display: flex; justify-content: space-between; align-items: center; gap: .75rem; flex-wrap: wrap; }
+.header h2 { margin: 0; font-size: 1rem; }
+.header select { min-height: 44px; max-width: 100%; color: inherit; background: #15191e; border: 1px solid #43515d; border-radius: 8px; padding: .25rem .5rem; }
+.score { display: flex; flex-wrap: wrap; gap: .45rem; align-items: baseline; margin-block: .5rem; font-variant-numeric: tabular-nums; }
+.score strong { font-size: clamp(1.4rem, 4vw, 2.65rem); line-height: 1.15; }
+.score small { color: #afbac4; margin-inline-start: auto; }
+.warning { color: #fac783; }
+.bars { display: grid; gap: .5rem; }
+.bars label { display: grid; grid-template-columns: 1fr auto; gap: .25rem 1rem; font-size: .85rem; }
+.bars meter { width: 100%; grid-column: 1 / -1; accent-color: #78c496; }
+.evidence { margin-top: .75rem; border-top: 1px solid #303940; }
+.evidence summary { min-height: 44px; padding-block: .75rem; cursor: pointer; }
+.evidence dl { margin: 0; }
+.evidence dl div { display: flex; justify-content: space-between; gap: .75rem; padding-block: .4rem; }
+.evidence dd { margin: 0; text-align: end; font-variant-numeric: tabular-nums; }
+.layout { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 1rem; align-items: start; }
+.layout > section { min-width: 0; }
+@media (max-width: 760px) {
+  .layout { grid-template-columns: minmax(0, 1fr); }
+}
