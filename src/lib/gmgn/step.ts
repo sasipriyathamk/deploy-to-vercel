@@ -148,7 +148,8 @@ async function persist(db: AppDb, writes: Write[]): Promise<number> {
     metrics: s,
   }));
   if (hist.length) {
-    await db.execute(sql`INSERT INTO token_score_history (
+    const capture = process.env.KEEL_BQ_JOURNAL === "1";
+    const inserted = await db.execute(sql`INSERT INTO token_score_history (
         mint, source, confidence, safety, momentum, flow, price_usd, mcap_usd, liq_usd, holder_count,
         bundler_rate, insider_rate, dev_hold_rate, top10_rate, rug_ratio, smart_degen_count, renowned_count,
         change_5m, change_1h, buy_pressure, vol_mcap, metrics)
@@ -159,7 +160,13 @@ async function persist(db: AppDb, writes: Write[]): Promise<number> {
         mint text, source text, safety int, momentum int, flow int, price_usd float8, mcap_usd float8, liq_usd float8,
         holder_count int, bundler_rate float8, insider_rate float8, dev_hold_rate float8, top10_rate float8, rug_ratio float8,
         smart_degen_count int, renowned_count int, change_5m float8, change_1h float8, buy_pressure float8, vol_mcap float8, metrics jsonb)
-      JOIN tokens t ON t.mint = h.mint`);
+      JOIN tokens t ON t.mint = h.mint ${capture ? sql`RETURNING id` : sql.empty()}`);
+    if (capture) {
+      try {
+        const { journal } = await import("../buyer-quality/worker");
+        await journal(db, asRows<{id:string}>(inserted).map(r=>String(r.id)));
+      } catch { console.error("Buyer Quality journal failed"); }
+    }
   }
   return hist.length;
 }
