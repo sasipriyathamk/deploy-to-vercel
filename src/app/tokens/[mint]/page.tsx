@@ -1,3 +1,6 @@
+import buyerQualityStyles from "@/components/ui/buyer-quality-card.module.css";
+import { BuyerQualityCard } from "@/components/ui/buyer-quality-card";
+import { loadBuyerQuality } from "@/lib/buyer-quality/read";
 import { loadProAlert } from "@/lib/pro-alerts/store";
 import { ProAlertCard } from "@/components/ui/pro-alert-card";
 import Link from "next/link";
@@ -43,8 +46,9 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
   const { mint } = await params;
   if (!isSolanaAddress(mint)) notFound();
   const db = await getDb();
+  const showBuyerQuality = process.env.KEEL_BUYER_QUALITY_CARD === "1";
   const pro = loadProAlert(db, mint);
-  const [d, life, snaps, reviews, social, mentions, proAlert] = await Promise.all([pro.then((alert) => loadTokenDetail(db, mint, Boolean(alert))), loadLifecycle(db, mint), loadSnapshots(db, mint).catch(() => [] as SnapRow[]), loadDeepnetsReviews(db, [mint]), loadSocial(db, mint), loadMentions(db, mint), pro]);
+  const [d, life, snaps, reviews, social, mentions, proAlert, quality] = await Promise.all([pro.then((alert) => loadTokenDetail(db, mint, Boolean(alert))), loadLifecycle(db, mint), loadSnapshots(db, mint).catch(() => [] as SnapRow[]), loadDeepnetsReviews(db, [mint]), loadSocial(db, mint), loadMentions(db, mint), pro, showBuyerQuality ? loadBuyerQuality(db, mint).catch(() => null) : null]);
   if (!d) notFound();
   const t = d.item;
   // eslint-disable-next-line react-hooks/purity
@@ -91,10 +95,13 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
         <Stat label="ATH MC" value={usd(d.athMcap)} sub={d.athAt ? `${istDateTime(d.athAt)} IST` : undefined} />
       </section>
 
-      <section className="card pad">
-        <div className="sec-h"><h2>Market cap</h2><span className="dim">{d.chart.length} stored snapshots{d.chart.length ? ` · ${istTime(d.chart[0]!.t)}–${istTime(d.chart[d.chart.length - 1]!.t)} IST` : ""}</span></div>
-        <McChart points={d.chart} lockAt={t.lock?.at ?? null} lockMc={t.lock?.entry ?? null} />
-      </section>
+      <div className={showBuyerQuality ? buyerQualityStyles.layout : undefined}>
+        <section className="card pad">
+          <div className="sec-h"><h2>Market cap</h2><span className="dim">{d.chart.length} stored snapshots{d.chart.length ? ` · ${istTime(d.chart[0]!.t)}–${istTime(d.chart[d.chart.length - 1]!.t)} IST` : ""}</span></div>
+          <McChart points={d.chart} lockAt={t.lock?.at ?? null} lockMc={t.lock?.entry ?? null} />
+        </section>
+        {showBuyerQuality ? <BuyerQualityCard data={quality} /> : null}
+      </div>
 
       <div className="two">
         <section className="card pad">
