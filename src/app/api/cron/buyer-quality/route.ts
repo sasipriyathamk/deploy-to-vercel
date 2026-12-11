@@ -8,5 +8,7 @@ export async function GET(request:Request) {
   const revision=process.env.KEEL_BQ_REVISION;
   if (!revision || process.env.KEEL_BQ_WORKER !== "1" || process.env.KEEL_BQ_JOURNAL !== "1"
       || process.env.KEEL_BQ_ENROLL !== "1") return Response.json({disabled:true});
-  return Response.json({enrolled:await enroll(await getDb(),revision)});
+  const enrolled=await enroll(await getDb(),revision);
+  console.info("Buyer Quality enrollment completed", {enrolled});
+  return Response.json({enrolled});
 }
