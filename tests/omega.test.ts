@@ -1,3 +1,4 @@
+import { pageOf } from "@/lib/omega/board";
 import { it, expect } from "vitest";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
@@ -106,6 +107,23 @@ it("counts distinct enabled buyers, excludes failed or future trades and redacts
  insert into keel_deepnets_reviews(mint,status,note) values ('mint','clean','private note');`);
     const result = await loadOmega(db);
     expect(result.items).toHaveLength(1);
+    const sample = {
+      ...result,
+      items: Array.from({ length: 32 }, (_, i) => ({
+        ...result.items[0],
+        mint: "sample" + i,
+        buyers: i + 1,
+      })),
+    };
+    const view = pageOf(sample, new URLSearchParams("page=1&sort=Wallets"));
+    expect(view.items.map((t) => t.buyers)).toEqual([2, 1]);
+    expect(pageOf(sample, new URLSearchParams("q=sample29"))).toMatchObject({
+      observed: 32,
+      matched: 1,
+    });
+    expect(pageOf(sample, new URLSearchParams("state=Priority"))).toMatchObject(
+      { matched: 0 },
+    );
     expect(result.items[0]).toMatchObject({
       buyers: 1,
       recent: 1,
