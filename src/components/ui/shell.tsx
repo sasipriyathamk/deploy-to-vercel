@@ -1,9 +1,10 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 
-type Section = "tokens" | "fresh" | "review" | "wallets" | "figures" | "pro-stats" | "quality";
+type Section = "tokens" | "fresh" | "review" | "wallets" | "figures" | "pro-stats" | "quality" | "omega";
 const NAV: { key: Section; href: string; label: string }[] = [
   { key: "tokens", href: "/", label: "Tokens" },
+  { key: "omega", href: "/omega", label: "Omega Score" },
   { key: "fresh", href: "/fresh", label: "Fresh Tokens" },
   { key: "review", href: "/review", label: "Review" },
   { key: "pro-stats", href: "/pro-stats", label: "PRO Stats" },
