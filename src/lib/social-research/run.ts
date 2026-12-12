@@ -43,7 +43,7 @@ function markCrowd(posts: RawPost[], project: ProjectRef): RawPost[] {
 }
 
 async function freePosts(key: string, platform: Platform, mint: string, token: { name: string | null; symbol: string | null }, fetchImpl: typeof fetch): Promise<RawPost[]> {
-  const output = await searchMentions(key, platform, mint, 12_000, fetchImpl);
+  const output = await searchMentions(key, platform, mint, 25_000, fetchImpl);
   const seenAt = new Date().toISOString();
   return normalizeMentions(output, platform, { mint, name: token.name, symbol: token.symbol }, seenAt).map((item) => ({
     platform,
@@ -170,7 +170,7 @@ export async function fetchSocialResearch(db: AppDb, key: string, mint: string, 
     }).catch((error) => note(notes, "Telegram channel", "error", safeError(error)))
     : Promise.resolve(note(notes, "Telegram channel", "skipped", telegram.unreadable ? "The Telegram link is an invite, so its posts were not read." : "No linked Telegram on this token."));
 
-  const tgSearch = runMonid(key, telegramSearchCall(mint), fetchImpl).then((result) => {
+  const tgSearch = runMonid(key, telegramSearchCall(mint), fetchImpl, 40_000).then((result) => {
     addCost(result.costUsd);
     const found = markCrowd(parsePosts(result.output, "telegram", true), project);
     note(notes, "Telegram search", "ok", `${found.length} posts`);

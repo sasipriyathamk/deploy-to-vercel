@@ -4,11 +4,13 @@ import { httpsLink, type Mention, type Platform } from "./mentions";
 const BASE = "https://api.monid.ai/v1";
 const FREE_PRICE = z.object({ amount: z.union([z.literal(0), z.object({ value: z.literal(0) }).passthrough()]), flatFee: z.literal(0).nullish() });
 const endpointSchema = z.object({ provider: z.string().min(1), endpoint: z.string(), price: FREE_PRICE });
+const inputShape = z.object({
+  properties: z.record(z.object({ type: z.string().optional(), default: z.unknown() }).passthrough()),
+  required: z.array(z.string()).optional(),
+}).passthrough();
 const inspectSchema = endpointSchema.extend({
-  inputSchema: z.object({
-    properties: z.record(z.object({ type: z.string().optional(), default: z.unknown() }).passthrough()),
-    required: z.array(z.string()).optional(),
-  }),
+  inputSchema: inputShape.optional(),
+  input: z.object({ body: inputShape.optional() }).passthrough().optional(),
 });
 const runSchema = z.object({
   status: z.string(),
@@ -111,6 +113,11 @@ async function monid(path: "/discover" | "/inspect" | "/run", key: string, body:
     cache: "no-store",
     redirect: "error",
   });
+  if (response.status === 404 && path === "/run") {
+    const missing = await response.json().catch(() => null) as { providerResponse?: { httpStatus?: number } } | null;
+    if (missing?.providerResponse?.httpStatus === 404) return { status: "COMPLETED", output: null, resultCount: 0, providerResponse: { httpStatus: 200 } };
+    throw new Error("Monid request returned HTTP 404");
+  }
   if (response.status !== 200 && response.status !== 202) throw new Error(`Monid request returned HTTP ${response.status}`);
   let out = await response.json() as { status?: string; runId?: string; id?: string };
   const pending = (b: { status?: string } | null) => ["RUNNING", "PENDING", "QUEUED", "STARTED", "IN_PROGRESS"].includes(String(b?.status ?? "").toUpperCase());
@@ -149,12 +156,14 @@ export async function searchMentions(key: string, platform: Platform, query: str
   const provider = match.data.provider;
   const inspected = inspectSchema.parse(await monid("/inspect", key, { provider, endpoint }, timeoutMs, fetchImpl));
   if (inspected.endpoint !== endpoint || inspected.provider !== provider) throw new Error("Monid endpoint mismatch");
-  const properties = inspected.inputSchema.properties;
+  const shape = inspected.inputSchema ?? inspected.input?.body;
+  if (!shape) throw new Error("Monid search input schema changed");
+  const properties = shape.properties;
   const queryField = ["query", "keyword", "keywords", "q", "search", "search_query", "searchQuery", "search_term", "searchTerm"]
     .find((name) => ["string", "array"].includes(properties[name]?.type ?? ""));
   if (!queryField) throw new Error("Monid search input schema changed");
   const input: RecordData = { [queryField]: properties[queryField]?.type === "array" ? [query] : query };
-  for (const key of inspected.inputSchema.required ?? []) {
+  for (const key of shape.required ?? []) {
     if (Object.hasOwn(input, key)) continue;
     const value = properties[key]?.default;
     if (value === undefined) throw new Error("Monid search requires an unsupported parameter");
