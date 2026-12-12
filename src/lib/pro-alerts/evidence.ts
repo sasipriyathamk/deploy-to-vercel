@@ -46,6 +46,8 @@ export async function proEvidence(db: Pick<AppDb, "execute">) {
           'kol', h.renowned_count, 'smart', h.smart_degen_count, 'chgH1', h.change_1h, 'volMc', h.vol_mcap),
         NULL, NULL, false
       FROM token_score_history h WHERE h.confidence BETWEEN ${PRO_MIN_CONFIDENCE} AND 100
+        -- 'refresh' rows mirror the same DexScreener reading that pro_confidence_readings ('published') already stores.
+        AND h.source <> 'refresh'
       UNION ALL
       SELECT c.mint, c.locked_at, c.entry_confidence, 'lock', 2, 0, c.entry_mcap_usd,
         jsonb_build_object('safety', c.entry_safety, 'momentum', c.entry_momentum, 'flow', c.entry_flow,

@@ -18,6 +18,8 @@ import {
   finishJob,
   gainRefreshMints,
   conf80ReadyMints,
+  excludeMajors,
+  hotLaneMints,
   getRawEvent,
   getToken,
   insertCheck,
@@ -77,6 +79,7 @@ import {
   type MarketSnapshot,
 } from "@/lib/logic/funnel";
 import { planDiscovery } from "@/lib/logic/junk";
+import { isMajor } from "@/lib/logic/majors";
 import { tradeFollowup } from "@/lib/logic/trade-touch";
 import { runConf80Step } from "@/lib/conf80/book";
 import { runGmgnStep, runGmgnWatch } from "@/lib/gmgn/step";
@@ -610,6 +613,12 @@ async function runT0(db: AppDb, mint: string, retried: boolean): Promise<void> {
   const token = await getToken(db, mint);
   if (!token || token.status === "rejected_junk" || token.status === "archived") return;
   const snap = await loadMarket(db, mint, true);
+  if (isMajor(mint, snap.name ?? token.name, snap.symbol ?? token.symbol)) {
+    // Wrapped / stable / LST / tokenized stock / protocol token: not a memecoin, stop tracking (row kept).
+    await updateToken(db, mint, { status: "rejected_junk", archiveReason: "major", lastCheckedAt: new Date() });
+    await insertCheck(db, { mint, stage: "t0", passed: false, flags: { reason: "major" }, payload: snap });
+    return;
+  }
   const rug = await safeRug(db, mint);
   const now = new Date();
   const decision = decideT0({ pairCount: snap.pairCount, retried, firstSeenAt: token.firstSeenAt, now });
@@ -1231,10 +1240,23 @@ async function refreshPricesFirst(db: AppDb, route: CronRoute, started: number):
     // Poll/recheck: Conf80 "ready, waiting for $11K" tokens every tick (one batched Dex call per 30),
     // so the lock fires on the first tick their MC crosses the minimum.
     // Multi Intel tokens (2+ tracked wallets bought) ride the same priority refresh, first.
+    // Hot lane: tokens locked in the last 24h and watching tokens at conf >= 78 / MC >= $8K, stalest first (cap 60),
+    // so a locked runner's confidence is recomputed every 3-7 min instead of waiting for the 15-min round-robin.
+    if (route === "recheck") {
+      try {
+        const majors = await excludeMajors(db);
+        if (majors) console.info(`[keel] majors excluded ${majors}`);
+      } catch (error) {
+        console.warn(`[keel] majors sweep failed ${error instanceof Error ? error.message.slice(0, 120) : "error"}`);
+      }
+    }
     const multi = await multiIntelMints(db, 40);
-    const mints = [...new Set([...multi, ...(await conf80ReadyMints(db))])].slice(0, 60);
+    const ready = await conf80ReadyMints(db);
+    const hot = await hotLaneMints(db);
+    // Order matters when the time budget runs out: ready-to-lock, then the hot lane (locked first), then Multi Intel.
+    const mints = [...new Set([...ready.slice(0, 40), ...hot, ...multi])].slice(0, 140);
     if (!mints.length) return { updated: 0, ready: 0 };
-    const r = await refreshGains(db, { mints, deadline: Date.now() + 12_000, reserveMs: 4_000 });
+    const r = await refreshGains(db, { mints, deadline: Date.now() + 28_000, reserveMs: 4_000 });
     return { updated: r.updated, ready: mints.length };
   } catch (error) {
     console.warn(`[keel] price refresh failed ${error instanceof Error ? error.message.slice(0, 120) : "error"}`);
