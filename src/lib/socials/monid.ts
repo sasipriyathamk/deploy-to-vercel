@@ -112,10 +112,10 @@ async function monid(path: "/discover" | "/inspect" | "/run", key: string, body:
     redirect: "error",
   });
   if (response.status !== 200 && response.status !== 202) throw new Error(`Monid request returned HTTP ${response.status}`);
-  let body = await response.json() as { status?: string; runId?: string; id?: string };
+  let out = await response.json() as { status?: string; runId?: string; id?: string };
   const pending = (b: { status?: string } | null) => ["RUNNING", "PENDING", "QUEUED", "STARTED", "IN_PROGRESS"].includes(String(b?.status ?? "").toUpperCase());
-  if (path === "/run" && (response.status === 202 || pending(body))) {
-    const runId = body?.runId ?? body?.id;
+  if (path === "/run" && (response.status === 202 || pending(out))) {
+    const runId = out?.runId ?? out?.id;
     if (!runId || !/^[\w-]{1,120}$/.test(runId)) throw new Error("Monid run still pending without a run id");
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
@@ -129,8 +129,8 @@ async function monid(path: "/discover" | "/inspect" | "/run", key: string, body:
       });
       if (poll.status === 202) continue;
       if (poll.status !== 200) throw new Error(`Monid request returned HTTP ${poll.status}`);
-      body = await poll.json() as typeof body;
-      if (!pending(body)) return body;
+      out = await poll.json() as typeof out;
+      if (!pending(out)) return out;
     }
     throw new Error("Monid run timed out");
   }
