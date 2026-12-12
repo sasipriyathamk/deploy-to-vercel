@@ -320,9 +320,45 @@ small { font-size: 11.5px; }
   text-decoration: underline;
   text-underline-offset: .2em;
 }
-.public-mentions {
+.public-mentions, .social-research {
   scroll-margin-top: 5rem;
 }
+.heat-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .35rem 1rem;
+  margin-top: .8rem;
+}
+.heat-num {
+  margin: 0;
+  font-size: 2rem;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+}
+.subscore {
+  display: grid;
+  gap: .25rem .75rem;
+  margin: .7rem 0;
+}
+.subscore div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 2.5rem 2.5rem;
+  gap: .4rem;
+}
+.social-story {
+  display: grid;
+  gap: .35rem;
+  margin-top: .8rem;
+}
+.social-story h3, .mention-platform h3 {
+  font-size: .9rem;
+  margin: .8rem 0 .2rem;
+}
+.cls-good { color: #65dcb2; }
+.cls-shill { color: var(--gold); }
+.cls-spam { color: var(--down); }
+.score-note { margin-top: 1rem; }
 .mention-actions input {
   margin-inline-start: .4rem;
   max-width: 100%;

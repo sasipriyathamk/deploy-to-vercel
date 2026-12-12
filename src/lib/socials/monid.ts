@@ -102,12 +102,12 @@ export function normalizeMentions(output: unknown, platform: Platform, token: { 
   return [...unique.values()].sort((a, b) => Number(b.confirmed) - Number(a.confirmed)).slice(0, 10);
 }
 
-async function monid(path: "/discover" | "/inspect" | "/run", key: string, body: unknown): Promise<unknown> {
-  const response = await fetch(`${BASE}${path}`, {
+async function monid(path: "/discover" | "/inspect" | "/run", key: string, body: unknown, timeoutMs = 5_000, fetchImpl: typeof fetch = fetch): Promise<unknown> {
+  const response = await fetchImpl(`${BASE}${path}`, {
     method: "POST",
     headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(5_000),
+    signal: AbortSignal.timeout(timeoutMs),
     cache: "no-store",
     redirect: "error",
   });
@@ -115,17 +115,17 @@ async function monid(path: "/discover" | "/inspect" | "/run", key: string, body:
   return response.json();
 }
 
-export async function searchMentions(key: string, platform: Platform, query: string): Promise<unknown> {
+export async function searchMentions(key: string, platform: Platform, query: string, timeoutMs = 5_000, fetchImpl: typeof fetch = fetch): Promise<unknown> {
   const endpoint = `/free/${platform}/search`;
   const discovery = z.object({ results: z.array(z.unknown()) }).parse(await monid("/discover", key, {
     query: `Monid Free Social API exact endpoint ${endpoint} search ${platform}`,
     limit: 10,
-  }));
+  }, timeoutMs, fetchImpl));
   const match = discovery.results.map((item) => endpointSchema.safeParse(item))
     .find((item) => item.success && item.data.endpoint === endpoint);
   if (!match?.success) throw new Error("Monid free search endpoint was not found");
   const provider = match.data.provider;
-  const inspected = inspectSchema.parse(await monid("/inspect", key, { provider, endpoint }));
+  const inspected = inspectSchema.parse(await monid("/inspect", key, { provider, endpoint }, timeoutMs, fetchImpl));
   if (inspected.endpoint !== endpoint || inspected.provider !== provider) throw new Error("Monid endpoint mismatch");
   const properties = inspected.inputSchema.properties;
   const queryField = ["query", "keyword", "keywords", "q", "search", "search_query", "searchQuery", "search_term", "searchTerm"]
@@ -138,7 +138,7 @@ export async function searchMentions(key: string, platform: Platform, query: str
     if (value === undefined) throw new Error("Monid search requires an unsupported parameter");
     input[key] = value;
   }
-  const run = runSchema.parse(await monid("/run", key, { provider, endpoint, input }));
+  const run = runSchema.parse(await monid("/run", key, { provider, endpoint, input }, timeoutMs, fetchImpl));
   if (run.status !== "COMPLETED" || !run.providerResponse) throw new Error("Monid search did not complete");
   if (run.output == null && run.resultCount === 0) return [];
   return run.output;
