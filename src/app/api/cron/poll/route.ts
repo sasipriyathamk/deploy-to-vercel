@@ -6,7 +6,7 @@ import { kickSocials } from "@/lib/socials/kick";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 300;
+export const maxDuration = 240;
 
 export async function GET(request: Request) {
   if (!cronAuthorized(request)) return unauthorized();
