@@ -25,12 +25,9 @@ export function Evidence({
         )}
       </div>
       <p>
-        {t.earned} points earned · {t.coverage}% evidence coverage ·{" "}
-        {t.score == null
-          ? "Needs a fresh market cap, a first observation and 50% coverage."
-          : t.score < t.earned
-            ? "Risk cap applied."
-            : "Missing inputs earn no points."}
+        {t.earned} points earned · {t.realCoverage}% from real data
+        {t.fallbackPoints > 0 ? " · " + t.fallbackPoints + " points from labelled fallbacks" : ""} ·{" "}
+        {t.score == null ? "Not enough inputs yet." : t.score < t.earned ? "Risk cap applied." : "All inputs filled."}
       </p>
       {t.catalysts.length > 0 && (
         <p className="om-catalysts">
@@ -42,7 +39,10 @@ export function Evidence({
         {t.factors.map((f) => (
           <div key={f.name}>
             <div className="om-heading">
-              <strong>{f.name}</strong>
+              <strong>
+                {f.name}
+                {f.tag !== "real" && <em className="om-tag" data-tag={f.tag}>{f.tag}</em>}
+              </strong>
               <b>
                 {f.points ?? "—"} / {f.max}
               </b>

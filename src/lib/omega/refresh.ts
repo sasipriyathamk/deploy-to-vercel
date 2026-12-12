@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db";
 import { asRows } from "@/lib/db/rows";
-import { providerFetch, snapshotFromPairs } from "@/lib/market";
+import { getAccountData, providerFetch, snapshotFromPairs } from "@/lib/market";
 import { refreshGains } from "@/lib/pipeline";
 
 type DexPairs = Parameters<typeof snapshotFromPairs>[1];
@@ -9,24 +9,25 @@ const BATCH = 30;
 export const FULL_REFRESH_LIMIT = 120;
 
 /**
- * Tokens Omega ranks (successful buys by enabled wallets in the last 24h), in Omega's priority order:
+ * Tokens Omega ranks: only Keel conf80-locked tokens, in Omega's priority order:
  * recent buyers first, then more Intel wallets, then the stalest reading. Reads only, one statement.
  */
 export async function omegaWindow(db: AppDb): Promise<{ mint: string; checked: number | null }[]> {
   const rows = asRows<{ mint: string; checked: string | null }>(
     await db.execute(sql`
-      select t.mint, extract(epoch from t.last_checked_at)::float8 * 1000 checked from tokens t
-      join (
+      select t.mint, extract(epoch from t.last_checked_at)::float8 * 1000 checked
+      from conf80_locks c join tokens t on t.mint = c.mint
+      left join (
         select r.mint, max(r.block_time) last_buy, count(distinct r.wallet) buyers
         from raw_events r join wallets w on w.address = r.wallet and w.enabled
         where not r.err and r.side = 'buy' and r.mint is not null
           and r.block_time > now() - interval '24 hours' and r.block_time <= now()
+          and r.mint in (select mint from conf80_locks)
         group by r.mint
       ) f on f.mint = t.mint
       left join multi_intel m on m.mint = t.mint
-      where t.status in ('watching', 'candidate')
-      order by (f.last_buy > now() - interval '30 minutes') desc,
-               greatest(f.buyers, coalesce(m.wallet_count, 0)) desc,
+      order by (f.last_buy > now() - interval '30 minutes') desc nulls last,
+               greatest(coalesce(f.buyers, 0), coalesce(m.wallet_count, 0)) desc,
                t.last_checked_at asc nulls first, t.mint`),
   );
   return rows.map((r) => ({ mint: r.mint, checked: r.checked == null ? null : Number(r.checked) }));
@@ -36,6 +37,7 @@ export async function omegaWindow(db: AppDb): Promise<{ mint: string; checked: n
 async function lightPrices(db: AppDb, mints: string[], deadline: number) {
   let priced = 0;
   let calls = 0;
+  const curve: { mint: string; pool: string }[] = [];
   for (let i = 0; i < mints.length && Date.now() + 8_000 < deadline; i += BATCH) {
     const batch = mints.slice(i, i + BATCH);
     let pairs: DexPairs;
@@ -54,6 +56,10 @@ async function lightPrices(db: AppDb, mints: string[], deadline: number) {
       .map((mint) => ({ mint, snap: snapshotFromPairs(mint, pairs) }))
       .filter((x) => (x.snap.priceUsd ?? 0) > 0)
       .map((x) => ({ mint: x.mint, price: x.snap.priceUsd, mcap: (x.snap.mcapUsd ?? 0) > 0 ? x.snap.mcapUsd : null, liq: (x.snap.liqUsd ?? 0) > 0 ? x.snap.liqUsd : null, at }));
+    for (const x of batch.map((mint) => ({ mint, snap: snapshotFromPairs(mint, pairs) }))) {
+      const dex = (x.snap.dexId ?? "").toLowerCase();
+      if ((x.snap.liqUsd ?? 0) <= 0 && x.snap.poolAddress && (dex === "pumpfun" || dex === "pump.fun")) curve.push({ mint: x.mint, pool: x.snap.poolAddress });
+    }
     if (!rows.length) continue;
     await db.execute(sql`
       update tokens t set
@@ -67,7 +73,52 @@ async function lightPrices(db: AppDb, mints: string[], deadline: number) {
       where t.mint = v.mint and (t.price_at is null or t.price_at <= v.at)`);
     priced += rows.length;
   }
-  return { priced, calls };
+  return { priced, calls, curve };
+}
+
+const CURVE_PER_RUN = 40;
+const CURVE_REAL_SOL_OFFSET = 32; // pump.fun BondingCurve: 8-byte discriminator, then virtual token, virtual SOL, real token, real SOL (u64 LE)
+
+/**
+ * Liquidity fallback for pump.fun tokens DexScreener gives no liquidity for: SOL actually held by the bonding curve,
+ * read with one getAccountInfo each (Helius, inside the shared gate), converted at the live SOL price.
+ */
+async function curveLiquidity(db: AppDb, candidates: { mint: string; pool: string }[], deadline: number) {
+  const due = new Set(
+    asRows<{ mint: string }>(
+      await db.execute(sql`select t.mint from tokens t left join omega_curve_liq c on c.mint = t.mint
+        where t.mint = any(${candidates.map((c) => c.mint)}::text[]) and (c.at is null or c.at < now() - interval '25 minutes')`),
+    ).map((r) => r.mint),
+  );
+  const todo = candidates.filter((c) => due.has(c.mint)).slice(0, CURVE_PER_RUN);
+  if (!todo.length) return 0;
+  let solUsd = 0;
+  try {
+    const res = await providerFetch(db, "dexscreener", "https://api.dexscreener.com/tokens/v1/solana/So11111111111111111111111111111111111111112");
+    const pairs = (await res.json()) as { priceUsd?: string; liquidity?: { usd?: number } }[];
+    const best = [...pairs].sort((a, b) => (b.liquidity?.usd ?? 0) - (a.liquidity?.usd ?? 0))[0];
+    solUsd = Number(best?.priceUsd ?? 0);
+  } catch {
+    return 0;
+  }
+  if (!(solUsd > 0)) return 0;
+  const out: { mint: string; liq: number; sol: number }[] = [];
+  for (const c of todo) {
+    if (Date.now() + 4_000 > deadline) break;
+    try {
+      const data = await getAccountData(db, c.pool);
+      if (!data || data.length < 49) continue;
+      const sol = Number(data.readBigUInt64LE(CURVE_REAL_SOL_OFFSET)) / 1e9;
+      if (Number.isFinite(sol) && sol >= 0) out.push({ mint: c.mint, liq: sol * solUsd, sol });
+    } catch {
+      break; // rate-limited: remaining tokens use the estimate until the next run
+    }
+  }
+  if (out.length)
+    await db.execute(sql`insert into omega_curve_liq (mint, liq_usd, sol, source, at)
+      select mint, liq, sol, 'pump_curve', now() from jsonb_to_recordset(${JSON.stringify(out)}::jsonb) as v(mint text, liq float8, sol float8)
+      on conflict (mint) do update set liq_usd = excluded.liq_usd, sol = excluded.sol, at = excluded.at`);
+  return out.length;
 }
 
 /**
@@ -80,11 +131,12 @@ export async function refreshOmegaInputs(db: AppDb, deadline: number) {
   const window = await omegaWindow(db);
   if (!window.length) return { window: 0, priced: 0, full: 0 };
   const light = await lightPrices(db, window.map((w) => w.mint), deadline - 25_000);
+  const curveRead = light.curve.length ? await curveLiquidity(db, light.curve, deadline - 20_000) : 0;
   const stale = window
     .filter((w) => w.checked == null || w.checked < Date.now() - 20 * 60_000)
     .sort((a, b) => (a.checked ?? 0) - (b.checked ?? 0))
     .slice(0, FULL_REFRESH_LIMIT)
     .map((w) => w.mint);
   const full = stale.length ? await refreshGains(db, { mints: stale, deadline, reserveMs: 6_000 }) : { updated: 0 };
-  return { window: window.length, priced: light.priced, dexCalls: light.calls, full: full.updated };
+  return { window: window.length, priced: light.priced, dexCalls: light.calls, curveLiq: curveRead, full: full.updated };
 }

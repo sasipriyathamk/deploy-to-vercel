@@ -181,3 +181,7 @@
   .om-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .om-foot { padding: 12px; }
 }
+
+.om-tag { font-style: normal; font-size: 10px; text-transform: uppercase; letter-spacing: .05em; margin-left: 8px; padding: 2px 6px; border-radius: 4px; border: 1px solid #6b7280; color: #cbd5e1; }
+.om-tag[data-tag="est"], .om-tag[data-tag="fallback"] { border-color: #d4a017; color: #f2c75c; }
+.om-tag[data-tag="proxy"], .om-tag[data-tag="curve"] { border-color: #4f8fd6; color: #8fc1f5; }

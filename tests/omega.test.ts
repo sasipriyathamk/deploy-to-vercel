@@ -36,6 +36,9 @@ const base: Evidence = {
   confidenceAt: now,
   buyers: 3,
   intel: 3,
+  smartOverlap: 0,
+  curveLiq: null,
+  curveLiqAt: null,
   recent: 3,
   sellers: 0,
   ranks: [rank, { ...rank, at: now - 1800000, holders: 150, smart: 15 }],
@@ -85,13 +88,15 @@ it("excludes stale or future readings, aliases and duplicate URLs", () => {
     },
   });
   expect(r).toMatchObject({
-    coverage: 70, // expired review falls back to the Intel default
+    coverage: 100,
     state: "Watch",
     mentions: 1,
     rankAt: null,
   });
-  expect(omega({ ...base, priceAt: now - 1300000 }).score).toBeNull();
-  expect(omega({ ...base, first: null }).score).toBeNull();
+  const stalePrice = omega({ ...base, priceAt: now - 1300000 });
+  expect(stalePrice.score).not.toBeNull();
+  expect(stalePrice.factors.find((f) => f.name === "Distance from discovery")).toMatchObject({ points: 5, tag: "fallback" });
+  expect(omega({ ...base, first: null }).score).not.toBeNull();
 });
 it("counts distinct enabled buyers, excludes failed or future trades and redacts notes", async () => {
   const c = new PGlite();
@@ -135,13 +140,33 @@ it("defaults Deepnets from Intel wallet count when there is no review", () => {
   expect(pts({ ...none, intel: 3 }, "Deepnets")).toBe(10);
   expect(pts({ ...none, intel: 5 }, "Deepnets")).toBe(10);
   expect(pts({ ...none, intel: 2 }, "Deepnets")).toBe(5);
-  expect(pts({ ...none, intel: 1 }, "Deepnets")).toBeNull();
+  expect(pts({ ...none, intel: 1 }, "Deepnets")).toBe(5);
 });
 it("defaults public research from Keel confidence when no search exists", () => {
   expect(pts({ ...none, confidence: 90 }, "Public research")).toBe(3);
   expect(pts({ ...none, confidence: 87 }, "Public research")).toBe(2.25);
-  expect(pts({ ...none, confidence: 84 }, "Public research")).toBeNull();
+  expect(pts({ ...none, confidence: 84 }, "Public research")).toBe(1.5);
 });
 it("defaults never unlock Priority", () => {
   expect(omega({ ...none, intel: 3, confidence: 95 }).state).not.toBe("Priority");
+});
+
+it("every missing input gets a tagged fallback so nothing stays pending", () => {
+  const bare = omega({
+    ...none, intel: 1, buyers: 1, recent: 1, mc: null, first: null, priceAt: null, liquidity: null, liquidityAt: null,
+    confidence: null, confidenceAt: null, authors: null, authorsAt: null,
+  });
+  expect(bare.score).not.toBeNull();
+  expect(bare.state).not.toBe("Pending");
+  const tags = Object.fromEntries(bare.factors.map((f) => [f.name, f.tag]));
+  expect(tags).toMatchObject({
+    "Keel confidence": "fallback", "Buyer quality": "proxy", "Distance from discovery": "fallback",
+    Liquidity: "est", Deepnets: "fallback", "Public research": "fallback", "FOMO authors": "fallback",
+  });
+  expect(bare.realCoverage).toBeLessThan(bare.coverage);
+});
+it("uses bonding-curve SOL when there is no pool liquidity, and never blocks on it", () => {
+  const r = omega({ ...none, liquidity: null, liquidityAt: null, curveLiq: 4000, curveLiqAt: now, mc: 36000 });
+  expect(r.factors.find((f) => f.name === "Liquidity")).toMatchObject({ tag: "curve", points: 11 > 10 ? 10 : 11 });
+  expect(r.state).not.toBe("Blocked");
 });
