@@ -30,6 +30,10 @@
     {
       "path": "/api/cron/buyer-quality",
       "schedule": "4,14,24,34,44,54 * * * *"
+    },
+    {
+      "path": "/api/cron/omega",
+      "schedule": "*/2 * * * *"
     }
   ]
 }
