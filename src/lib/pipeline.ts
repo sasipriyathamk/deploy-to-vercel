@@ -1126,7 +1126,7 @@ export async function runCron(db: AppDb, route: CronRoute) {
     const walletHolder = `wallets:${crypto.randomUUID()}`;
     if (await tryWalletLease(db, walletHolder)) {
       try {
-        const r = await withCronDeadline(() => pollWallets(db, WALLET_POLL_LIMIT, { deadline: Date.now() + POLL_WALLET_BUDGET_MS }), 55_000);
+        const r = await withCronDeadline(() => pollWallets(db, WALLET_POLL_LIMIT, { deadline: Date.now() + POLL_WALLET_BUDGET_MS }), 130_000);
         walletPolled = r.timedOut ? null : r.value;
       } catch (error) {
         console.warn("[keel] wallet poll failed", error instanceof Error ? error.message.slice(0, 120) : "error");

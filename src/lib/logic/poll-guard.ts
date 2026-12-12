@@ -13,7 +13,7 @@ export function signaturePageSize(cursor: string | null): number {
 }
 export const PARSE_RPC_CEILING = 300;
 export const STALE_PARSE_RPC_MINUTES = 30;
-export const POLL_WALLET_BUDGET_MS = 45_000;
+export const POLL_WALLET_BUDGET_MS = 120_000;
 /** Enough for 100 enabled wallets in one tick; leftovers rotate by last_polled_at. */
 export const WALLET_POLL_LIMIT = 500;
 /** Parallel getSignaturesForAddress calls. One credit each; no extra calls per wallet. */
