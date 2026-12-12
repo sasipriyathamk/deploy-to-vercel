@@ -1,6 +1,10 @@
 import Link from "next/link";
 import { getDb } from "@/lib/db/index";
-import { confOf, CONF_STEPS, loadReview, reviewStats, type ConfStep, type Outcome } from "@/lib/ui/data";
+import { confOf, CONF_STEPS, loadReview, reviewStats, type Outcome } from "@/lib/ui/data";
+import {
+  LOCK_MC_RANGES, OUTCOME_FILTERS, OUTCOME_LABEL, lockMcOf, outcomeOfParam, reviewHref, reviewScopeLabel, reviewStatRows, reviewVisible,
+  type LockMcKey, type OutcomeFilter,
+} from "@/lib/ui/review-filter";
 import { istDateTime, istTime, usd, xs } from "@/lib/ui/format";
 import { loadPurgeCounts } from "@/lib/purge/sub5k";
 import { SortTable, type SortCol, type SortRow } from "@/components/ui/sort-table";
@@ -13,33 +17,24 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 export const metadata = { title: "Keel · Review" };
 
-type Filter = "all" | Outcome;
-const FILTERS: Filter[] = ["all", "win", "open", "loss"];
-const F_LABEL: Record<Filter, string> = { all: "All", win: "Hit 2x", open: "Open", loss: "Lost" };
-
 const OUTCOME_RANK: Record<Outcome, number> = { win: 2, open: 1, loss: 0 };
 const REVIEW_COLS: SortCol[] = [
   { label: "Token", sort: "text" }, { label: "Locked (IST)", sort: "num" }, { label: "Conf", cls: "c", sort: "num" }, { label: "Lock MC", cls: "r", sort: "num" }, { label: "Peak", cls: "r", sort: "num" },
   { label: "Hit 2x", sort: "num" }, { label: "Now MC", cls: "r", sort: "num" }, { label: "Now", cls: "r", sort: "num" }, { label: "Result", sort: "num" }, { label: "Links", cls: "r" },
 ];
 
-function href(f: Filter, conf: ConfStep) {
-  const p = new URLSearchParams();
-  if (f !== "all") p.set("o", f);
-  if (conf) p.set("conf", String(conf));
-  const q = p.toString();
-  return q ? `/review?${q}` : "/review";
-}
-
 export default async function ReviewPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
-  const f: Filter = FILTERS.includes(sp.o as Filter) ? (sp.o as Filter) : "all";
+  const f: OutcomeFilter = outcomeOfParam(sp.o);
   const conf = confOf(sp.conf);
+  const mc: LockMcKey = lockMcOf(sp.mc);
   const db = await getDb();
   const [all, purged] = await Promise.all([loadReview(db), loadPurgeCounts(db).catch(() => null)]);
-  const byConf = conf ? all.filter((r) => (r.lock?.conf ?? 0) >= conf) : all;
-  const s = reviewStats(byConf);
-  const rows = f === "all" ? byConf : byConf.filter((r) => r.outcome === f);
+  const statRows = reviewStatRows(all, { conf, mc });
+  const s = reviewStats(statRows);
+  const rows = reviewVisible(all, { outcome: f, conf, mc });
+  const outcomeCount = (x: OutcomeFilter) => reviewVisible(all, { outcome: x, conf, mc }).length;
+  const mcCount = (key: LockMcKey) => reviewVisible(all, { outcome: f, conf, mc: key }).length;
   const reviews = await loadDeepnetsReviews(db, rows.map((r) => r.mint));
   // eslint-disable-next-line react-hooks/purity
   const now = Date.now();
@@ -50,7 +45,7 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
         <p className="dim">Every Conf80 lock and how it did since the lock MC. Hit 2x is sticky (a later dump does not undo it). Lost = never hit 2x and now at or below 0.15x, or under $5K. Stats leave out entries above $600K (log only).</p>
       </div>
       <section className="stats">
-        <Stat label="Locks" value={s.locks} sub={conf ? `lock conf ${conf}+` : "all confidence"} />
+        <Stat label="Locks" value={s.locks} sub={reviewScopeLabel(conf, mc)} />
         <Stat label="Hit 2x" value={s.win} sub={s.locks ? `${Math.round((s.win / s.locks) * 100)}% of locks` : undefined} />
         <Stat label="Win rate" value={s.winRate != null ? `${Math.round(s.winRate * 100)}%` : "—"} sub={`${s.win} won · ${s.loss} lost · ${s.open} open`} />
         <Stat label="Lost" value={s.loss} />
@@ -60,8 +55,12 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
       </section>
       {purged && purged.rugged + purged.ranThenRugged > 0 ? <p className="dim purged-note">Purged under $5K: {purged.rugged} rugged, {purged.ranThenRugged} ran then rugged.</p> : null}
       <div className="toolbar">
-        <div className="tabs">{FILTERS.map((x) => <Chip key={x} href={href(x, conf)} on={x === f}>{F_LABEL[x]} <span className="cnt">{x === "all" ? byConf.length : byConf.filter((r) => r.outcome === x).length}</span></Chip>)}</div>
-        <div className="seg">{CONF_STEPS.map((c) => <Chip key={c} href={href(f, c)} on={c === conf}>{c === 0 ? "Any conf" : `${c}+`}</Chip>)}</div>
+        <div className="tabs" aria-label="Outcome">{OUTCOME_FILTERS.map((x) => <Chip key={x} href={reviewHref(x, conf, mc)} on={x === f}>{OUTCOME_LABEL[x]} <span className="cnt">{outcomeCount(x)}</span></Chip>)}</div>
+        <div className="seg" aria-label="Confidence">{CONF_STEPS.map((c) => <Chip key={c} href={reviewHref(f, c, mc)} on={c === conf}>{c === 0 ? "Any conf" : `${c}+`}</Chip>)}</div>
+        <div className="tabs lock-mc" aria-label="Lock MC">
+          <span className="range-k" title="Market cap at lock">Lock MC</span>
+          {LOCK_MC_RANGES.map((band) => <Chip key={band.key} href={reviewHref(f, conf, band.key)} on={band.key === mc}>{band.label} <span className="cnt">{mcCount(band.key)}</span></Chip>)}
+        </div>
       </div>
       <div className="tbl-wrap card">
         <SortTable wrap={null} cols={REVIEW_COLS} rows={rows.map((r): SortRow => ({

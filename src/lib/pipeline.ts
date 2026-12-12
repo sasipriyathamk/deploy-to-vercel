@@ -17,7 +17,16 @@ import {
   failJob,
   finishJob,
   gainRefreshMints,
+  GAINS_BOOK_LIMIT,
+  applySlowLaneQuotes,
+  isSlowLaneMcap,
+  mcapStillSlow,
+  SLOW_LANE_FULL_CONF,
+  stampSlowLaneMisses,
+  tokenRefreshLanes,
   conf80ReadyMints,
+  excludeMajors,
+  hotLaneMints,
   getRawEvent,
   getToken,
   insertCheck,
@@ -77,6 +86,7 @@ import {
   type MarketSnapshot,
 } from "@/lib/logic/funnel";
 import { planDiscovery } from "@/lib/logic/junk";
+import { isMajor } from "@/lib/logic/majors";
 import { tradeFollowup } from "@/lib/logic/trade-touch";
 import { runConf80Step } from "@/lib/conf80/book";
 import { runGmgnStep, runGmgnWatch } from "@/lib/gmgn/step";
@@ -610,6 +620,12 @@ async function runT0(db: AppDb, mint: string, retried: boolean): Promise<void> {
   const token = await getToken(db, mint);
   if (!token || token.status === "rejected_junk" || token.status === "archived") return;
   const snap = await loadMarket(db, mint, true);
+  if (isMajor(mint, snap.name ?? token.name, snap.symbol ?? token.symbol)) {
+    // Wrapped / stable / LST / tokenized stock / protocol token: not a memecoin, stop tracking (row kept).
+    await updateToken(db, mint, { status: "rejected_junk", archiveReason: "major", lastCheckedAt: new Date() });
+    await insertCheck(db, { mint, stage: "t0", passed: false, flags: { reason: "major" }, payload: snap });
+    return;
+  }
   const rug = await safeRug(db, mint);
   const now = new Date();
   const decision = decideT0({ pairCount: snap.pairCount, retried, firstSeenAt: token.firstSeenAt, now });
@@ -1224,17 +1240,31 @@ async function refreshPricesFirst(db: AppDb, route: CronRoute, started: number):
   if (route === "archive") return null;
   try {
     if (route === "gains") {
-      // Whole watch list (Conf80-ready first), ~10 batched Dex calls; leaves the rest of the run for the queue.
-      const r = await refreshGains(db, { limit: 450, deadline: started + 40_000, reserveMs: 4_000 });
+      // In-band first (full refresh), then due dust. Dust quotes are one batched write, so the same
+      // ~36s window can cover the hourly dust book after the in-band prefix. The deadline still stops the pass.
+      const r = await refreshGains(db, { limit: GAINS_BOOK_LIMIT, deadline: started + 40_000, reserveMs: 4_000 });
       return { updated: r.updated };
     }
     // Poll/recheck: Conf80 "ready, waiting for $11K" tokens every tick (one batched Dex call per 30),
     // so the lock fires on the first tick their MC crosses the minimum.
     // Multi Intel tokens (2+ tracked wallets bought) ride the same priority refresh, first.
+    // Hot lane: tokens locked in the last 24h and watching tokens at conf >= 78 / MC >= $8K, stalest first (cap 60),
+    // so a locked runner's confidence is recomputed every 3-7 min instead of waiting for the 15-min round-robin.
+    if (route === "recheck") {
+      try {
+        const majors = await excludeMajors(db);
+        if (majors) console.info(`[keel] majors excluded ${majors}`);
+      } catch (error) {
+        console.warn(`[keel] majors sweep failed ${error instanceof Error ? error.message.slice(0, 120) : "error"}`);
+      }
+    }
     const multi = await multiIntelMints(db, 40);
-    const mints = [...new Set([...multi, ...(await conf80ReadyMints(db))])].slice(0, 60);
+    const ready = await conf80ReadyMints(db);
+    const hot = await hotLaneMints(db);
+    // Order matters when the time budget runs out: ready-to-lock, then the hot lane (locked first), then Multi Intel.
+    const mints = [...new Set([...ready.slice(0, 40), ...hot, ...multi])].slice(0, 140);
     if (!mints.length) return { updated: 0, ready: 0 };
-    const r = await refreshGains(db, { mints, deadline: Date.now() + 12_000, reserveMs: 4_000 });
+    const r = await refreshGains(db, { mints, deadline: Date.now() + 28_000, reserveMs: 4_000 });
     return { updated: r.updated, ready: mints.length };
   } catch (error) {
     console.warn(`[keel] price refresh failed ${error instanceof Error ? error.message.slice(0, 120) : "error"}`);
@@ -1331,19 +1361,47 @@ export async function refreshGains(
       }
     }
     if (snaps.size === 0 && dexError && !dexLimited) throw dexError;
-    // Persist each batch before fetching another; don't accumulate a run's writes
-    // after its time budget has expired. Provider gates continue to enforce quotas.
+    // Persist each batch before fetching another. Quoted prices are not written after the
+    // deadline. A slow-lane miss only stamps slow_checked_at (no MC), including misses already
+    // fetched when the clock runs out, so the same no-quote rows are not first again next tick.
+    const lanes = await tokenRefreshLanes(db, batchMints);
+    const misses: string[] = [];
+    const cheap: Parameters<typeof applySlowLaneQuotes>[1] = [];
     for (const mint of batchMints) {
-      if (Date.now() + 1_000 >= deadline) break;
       const snap = snaps.get(mint);
-      // An empty response is not a successful market observation.
-      if (!snap || (positive(snap.priceUsd) == null && positive(snap.mcapUsd) == null)) {
+      const noQuote = !snap || (positive(snap.priceUsd) == null && positive(snap.mcapUsd) == null);
+      const lane = lanes.get(mint);
+      const slow = !!lane && lane.priority === false && isSlowLaneMcap(lane.mcap);
+      // A 90+ name under $5K is still scored on the hourly pass. Ordinary dust only needs the MC.
+      const scoreDust = (lane?.confidence ?? 0) >= SLOW_LANE_FULL_CONF;
+      if (noQuote && slow && snap && !dexLimited) {
+        misses.push(mint);
+        continue;
+      }
+      if (Date.now() + 1_000 >= deadline) continue;
+      // An empty response is not a successful market observation. Priority and in-band misses
+      // stay unstamped so the next tick retries them.
+      if (noQuote) {
         await insertCheck(db,{mint,stage:"gain_refresh_unavailable",passed:false,flags:{missingQuote:true},payload:{snap:emptySnapshot("unavailable")}});
+        continue;
+      }
+      if (slow && !scoreDust && mcapStillSlow(positive(snap.mcapUsd))) {
+        cheap.push({
+          mint,
+          price: positive(snap.priceUsd),
+          mcap: positive(snap.mcapUsd),
+          liq: positive(snap.liqUsd),
+          pairs: snap.pairCount,
+          at: snap.observedAt ?? new Date().toISOString(),
+        });
+        updated += 1;
         continue;
       }
       await applyRefresh(db, mint, snap, "gain_refresh");
       updated += 1;
     }
+    if (misses.length) await stampSlowLaneMisses(db, misses);
+    if (cheap.length) await applySlowLaneQuotes(db, cheap);
     await flushAlerts(db, deadline);
     if (dexLimited) break;
   }

@@ -8,6 +8,7 @@ import { PRO_MIN_CONFIDENCE } from "@/lib/pro-alerts/readings";
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
 import { asRows } from "@/lib/db/rows";
+import { enqueueTradeRecheck } from "@/lib/db/repo";
 import { RateLimitError, redactSecrets } from "@/lib/market";
 import {
   MAX_SOURCE_ATTEMPTS,
@@ -136,7 +137,29 @@ export async function ensureSnapshots(db: AppDb): Promise<{ discovery: number; l
       LIMIT ${r.maxPerRun}
       RETURNING mint)
     SELECT count(*)::int AS n FROM ins`));
+  try {
+    await recheckStaleCaptures(db);
+  } catch (error) {
+    console.warn(`[keel] capture recheck ${error instanceof Error ? error.message.slice(0, 120) : "error"}`);
+  }
   return { discovery: Number(discovery) || 0, lock: Number(lock) || 0, followups, triggers: Number(triggers) || 0 };
+}
+
+/**
+ * Capture-time recompute: a just-scheduled snapshot of a hot token (locked, or conf >= 78) whose last DexScreener
+ * check is over 5 min old enqueues the existing deduped trade recheck, so confidence is recomputed right away.
+ */
+async function recheckStaleCaptures(db: AppDb): Promise<number> {
+  const rows = asRows<{ mint: string }>(await db.execute(sql`SELECT DISTINCT s.mint FROM capture_snapshots s
+    JOIN tokens t ON t.mint = s.mint
+    LEFT JOIN conf80_locks c ON c.mint = s.mint
+    WHERE s.created_at > now() - interval '2 minutes' AND s.kind IN ('lock', 'trigger', 'f15', 'f60', 'f360')
+      AND t.status IN ('watching', 'candidate') AND (c.mint IS NOT NULL OR t.confidence >= 78)
+      AND (t.last_checked_at IS NULL OR t.last_checked_at < now() - interval '5 minutes')
+    LIMIT 10`));
+  let queued = 0;
+  for (const row of rows) if (await enqueueTradeRecheck(db, row.mint)) queued += 1;
+  return queued;
 }
 
 /** Called by the Conf80 step for freshly locked mints: freezes Keel's own state at the lock instant. */

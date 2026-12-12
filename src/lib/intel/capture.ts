@@ -54,7 +54,7 @@ export async function sampleAround(db: AppDb, mint: string, atMs: number): Promi
   const histWide = asRows<Record<string, unknown>>(await db.execute(sql`
     SELECT observed_at, confidence, safety, momentum, flow, price_usd, mcap_usd, liq_usd, holder_count, smart_degen_count,
       renowned_count, change_1h, metrics
-    FROM token_score_history WHERE mint = ${mint} AND observed_at BETWEEN ${new Date(atMs - SCORE_LAG_MS)} AND ${new Date(atMs + SCORE_LAG_MS)}
+    FROM token_score_history WHERE mint = ${mint} AND source <> 'refresh' AND observed_at BETWEEN ${new Date(atMs - SCORE_LAG_MS)} AND ${new Date(atMs + SCORE_LAG_MS)}
     ORDER BY abs(extract(epoch FROM (observed_at - ${at}))) LIMIT 1`))[0];
   const wideAt = asDate(histWide?.observed_at)?.getTime() ?? null;
   // Market numbers (MC, liquidity, 1h flow) only from a sample within MAX_LAG; the score may come from further out.

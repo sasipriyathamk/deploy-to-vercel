@@ -16,6 +16,7 @@ import type { ScoreBreakdown } from "@/lib/logic/score";
 import type { NormalizedEvent } from "@/lib/logic/parse";
 import { positive } from "@/lib/logic/gains";
 import { planDiscovery, isQuoteMint } from "@/lib/logic/junk";
+import { majorSql } from "@/lib/logic/majors";
 import { blankToNull, httpsUrl } from "@/lib/logic/metadata";
 import { parseSocials, type TokenSocials } from "@/lib/logic/quality";
 import { JOB_PRIORITY_SQL } from "@/lib/logic/queue";
@@ -289,14 +290,53 @@ export type TokenPatch = Partial<{
 export async function updateToken(db: AppDb, mint: string, patch: TokenPatch): Promise<void> {
   patch = await keepConf80Waiting(db, mint, patch);
   if (Object.keys(patch).length === 0) return;
-  if (isProConfidence(patch.confidence)) {
+  if (isProConfidence(patch.confidence) || crossingCandidate(patch.confidence)) {
     await db.transaction(async (tx) => {
+      const prev = await priorConfidence(tx, mint, patch.confidence);
       await tx.update(tokens).set(patch).where(eq(tokens.mint, mint));
-      await recordProConfidence(tx, mint, patch.lastCheckedAt ?? new Date(), patch.lastMcapUsd ?? null);
+      if (isProConfidence(patch.confidence)) await recordProConfidence(tx, mint, patch.lastCheckedAt ?? new Date(), patch.lastMcapUsd ?? null);
+      await recordConfidenceCrossing(tx, mint, prev, patch.confidence, patch.lastCheckedAt ?? new Date());
     });
     return;
   }
   await db.update(tokens).set(patch).where(eq(tokens.mint, mint));
+}
+
+/** Score-history marks: a refresh that lifts confidence across one of these writes a 'refresh' row at that moment. */
+export const CONFIDENCE_CROSSINGS = [85, 90] as const;
+
+function crossingCandidate(next: number | null | undefined): boolean {
+  return typeof next === "number" && Number.isFinite(next) && next >= CONFIDENCE_CROSSINGS[0];
+}
+
+export function crossedConfidence(prev: number | null, next: number | null | undefined): number | null {
+  if (typeof next !== "number" || !Number.isFinite(next)) return null;
+  let hit: number | null = null;
+  for (const mark of CONFIDENCE_CROSSINGS) if (next >= mark && (prev == null || prev < mark)) hit = mark;
+  return hit;
+}
+
+type SqlTx = Pick<AppDb, "execute">;
+
+async function priorConfidence(tx: SqlTx, mint: string, next: number | null | undefined): Promise<number | null> {
+  if (!crossingCandidate(next)) return null;
+  const rows = asRows<{ confidence: unknown }>(await tx.execute(sql`SELECT confidence FROM tokens WHERE mint = ${mint}`));
+  return asNumber(rows[0]?.confidence);
+}
+
+/**
+ * Fresh-confidence score-history row when a DexScreener refresh crosses 85 or 90, so 90+ times are exact
+ * (GMGN rows copy tokens.confidence and can lag). GMGN safety/momentum/flow are carried from tokens.gmgn.
+ */
+async function recordConfidenceCrossing(tx: SqlTx, mint: string, prev: number | null, next: number | null | undefined, at: Date): Promise<void> {
+  if (!crossingCandidate(next) || crossedConfidence(prev, next) == null) return;
+  const num = (key: string) => sql.raw(`CASE WHEN jsonb_typeof(t.gmgn->'${key}') = 'number' THEN (t.gmgn->>'${key}')::float8 END`);
+  await tx.execute(sql`INSERT INTO token_score_history (mint, observed_at, source, confidence, safety, momentum, flow, price_usd, mcap_usd, liq_usd, holder_count, metrics)
+    SELECT t.mint, ${at}, 'refresh', t.confidence,
+      round(${num("safety")})::int, round(${num("momentum")})::int, round(${num("flow")})::int,
+      t.last_price_usd, t.last_mcap_usd, t.last_liq_usd, round(${num("holderCount")})::int,
+      jsonb_build_object('crossed', ${crossedConfidence(prev, next)}::int, 'prevConfidence', ${prev}::float8)
+    FROM tokens t WHERE t.mint = ${mint}`);
 }
 
 /** "Ready, waiting for $11K" tokens are never aged out while they pass every other Conf80 check. */
@@ -396,11 +436,13 @@ export async function insertCheck(
 export async function persistMarketCheck(db: AppDb, mint: string, patch: TokenPatch, row: Parameters<typeof insertCheck>[1]): Promise<void> {
   patch = await keepConf80Waiting(db, mint, patch);
   await db.transaction(async tx => {
+    const prev = await priorConfidence(tx, mint, patch.confidence);
     await tx.update(tokens).set(patch).where(eq(tokens.mint,mint));
     const [check] = await tx.insert(tokenChecks).values({mint:row.mint,stage:row.stage,passed:row.passed,flags:row.flags,payload:row.payload,checkedAt:row.checkedAt ?? new Date()}).returning();
     if (isProConfidence(patch.confidence)) {
       await recordProConfidence(tx, mint, patch.lastCheckedAt ?? check.checkedAt, patch.lastMcapUsd ?? null);
     }
+    await recordConfidenceCrossing(tx, mint, prev, patch.confidence, patch.lastCheckedAt ?? check.checkedAt);
     if (alertsEnabled()) await recordCheckAlert(tx,check);
   });
 }
@@ -977,36 +1019,264 @@ export async function walletRows(db: AppDb) {
   return asRows<Record<string, unknown>>(result);
 }
 
-/** Check age is a monitoring proxy, not proof of upstream quote freshness. */
+export type FreshnessBand = {
+  total: number;
+  stale30m: number;
+  p50AgeSeconds: number | null;
+  p95AgeSeconds: number | null;
+};
+
+/**
+ * Check age is a monitoring proxy. A watching token counts as fresh when either the gains
+ * check (`last_checked_at`) or the live price pass (`price_at`) is recent. The live cron
+ * writes `price_at` and does not touch `last_checked_at`.
+ */
 export async function watchingFreshness(db: AppDb) {
-  const result = await db.execute(sql`SELECT
+  const result = await db.execute(sql`WITH w AS (
+    SELECT
+      t.last_checked_at,
+      t.price_at,
+      GREATEST(t.last_checked_at, t.price_at) AS seen_at,
+      CASE
+        WHEN (
+          (c.mint IS NOT NULL AND COALESCE(t.last_mcap_usd, c.entry_mcap_usd, 0) >= ${SLOW_LANE_MIN_MCAP_USD}
+            AND (t.last_mcap_usd IS NULL OR t.last_mcap_usd <= ${SLOW_LANE_MAX_MCAP_USD}))
+          OR (t.confidence >= ${HOT_LANE_MIN_CONF} AND t.last_mcap_usd >= ${HOT_LANE_MIN_MCAP_USD}
+            AND t.last_mcap_usd <= ${SLOW_LANE_MAX_MCAP_USD})
+        ) THEN 'hot'
+        WHEN t.last_mcap_usd BETWEEN ${SLOW_LANE_MIN_MCAP_USD} AND ${SLOW_LANE_MAX_MCAP_USD} THEN 'in_band'
+        ELSE 'dust'
+      END AS band
+    FROM tokens t
+    LEFT JOIN conf80_locks c ON c.mint = t.mint AND c.locked_at > now() - interval '24 hours'
+    WHERE t.status = 'watching'
+  )
+  SELECT
     count(*)::int AS total,
-    (count(*) FILTER (WHERE last_checked_at IS NULL))::int AS never_checked,
-    (count(*) FILTER (WHERE last_checked_at IS NULL OR last_checked_at < now() - interval '30 minutes'))::int AS stale_30m,
-    percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM now() - last_checked_at)) AS p50_age_seconds,
-    percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch FROM now() - last_checked_at)) AS p95_age_seconds
-    FROM tokens WHERE status = 'watching'`);
-  const row = asRows<Record<string, unknown>>(result)[0];
+    (count(*) FILTER (WHERE last_checked_at IS NULL AND price_at IS NULL))::int AS never_checked,
+    (count(*) FILTER (WHERE seen_at IS NULL OR seen_at < now() - interval '30 minutes'))::int AS stale_30m,
+    percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM now() - seen_at)) AS p50_age_seconds,
+    percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch FROM now() - seen_at)) AS p95_age_seconds,
+    (count(*) FILTER (WHERE band = 'hot'))::int AS hot_total,
+    (count(*) FILTER (WHERE band = 'hot' AND (seen_at IS NULL OR seen_at < now() - interval '30 minutes')))::int AS hot_stale_30m,
+    percentile_cont(0.5) WITHIN GROUP (ORDER BY CASE WHEN band = 'hot' THEN extract(epoch FROM now() - seen_at) END) AS hot_p50,
+    percentile_cont(0.95) WITHIN GROUP (ORDER BY CASE WHEN band = 'hot' THEN extract(epoch FROM now() - seen_at) END) AS hot_p95,
+    (count(*) FILTER (WHERE band = 'in_band'))::int AS in_band_total,
+    (count(*) FILTER (WHERE band = 'in_band' AND (seen_at IS NULL OR seen_at < now() - interval '30 minutes')))::int AS in_band_stale_30m,
+    percentile_cont(0.5) WITHIN GROUP (ORDER BY CASE WHEN band = 'in_band' THEN extract(epoch FROM now() - seen_at) END) AS in_band_p50,
+    percentile_cont(0.95) WITHIN GROUP (ORDER BY CASE WHEN band = 'in_band' THEN extract(epoch FROM now() - seen_at) END) AS in_band_p95,
+    (count(*) FILTER (WHERE band = 'dust'))::int AS dust_total,
+    (count(*) FILTER (WHERE band = 'dust' AND (seen_at IS NULL OR seen_at < now() - interval '30 minutes')))::int AS dust_stale_30m,
+    percentile_cont(0.5) WITHIN GROUP (ORDER BY CASE WHEN band = 'dust' THEN extract(epoch FROM now() - seen_at) END) AS dust_p50,
+    percentile_cont(0.95) WITHIN GROUP (ORDER BY CASE WHEN band = 'dust' THEN extract(epoch FROM now() - seen_at) END) AS dust_p95
+  FROM w`);
+  const row = asRows<Record<string, unknown>>(result)[0] ?? {};
+  const band = (prefix: string): FreshnessBand => ({
+    total: asNumber(row[`${prefix}_total`]) ?? 0,
+    stale30m: asNumber(row[`${prefix}_stale_30m`]) ?? 0,
+    p50AgeSeconds: asNumber(row[`${prefix}_p50`]),
+    p95AgeSeconds: asNumber(row[`${prefix}_p95`]),
+  });
   return {
-    total: asNumber(row?.total) ?? 0,
-    neverChecked: asNumber(row?.never_checked) ?? 0,
-    stale30m: asNumber(row?.stale_30m) ?? 0,
-    p50CheckAgeSeconds: asNumber(row?.p50_age_seconds),
-    p95CheckAgeSeconds: asNumber(row?.p95_age_seconds),
+    total: asNumber(row.total) ?? 0,
+    neverChecked: asNumber(row.never_checked) ?? 0,
+    stale30m: asNumber(row.stale_30m) ?? 0,
+    p50CheckAgeSeconds: asNumber(row.p50_age_seconds),
+    p95CheckAgeSeconds: asNumber(row.p95_age_seconds),
+    bands: { hot: band("hot"), inBand: band("in_band"), dust: band("dust") },
   };
+}
+
+export const SLOW_LANE_MIN_MCAP_USD = 5_000;
+export const SLOW_LANE_MAX_MCAP_USD = 50_000_000;
+export const SLOW_LANE_MINUTES = 60;
+export const HOT_LANE_LIMIT = 60;
+export const HOT_LANE_MIN_CONF = 78;
+export const HOT_LANE_MIN_MCAP_USD = 8_000;
+/** A hot token checked this recently is skipped by the hot lane (poll and recheck ticks are 3 to 7 min apart). */
+export const HOT_LANE_FRESH_MINUTES = 4;
+/**
+ * Mints one gains-cron price pass may select. In-band tokens are ordered first and fully refreshed.
+ * The tail is due dust. The cron deadline still stops the pass; this cap is only there so the
+ * hourly dust book is not cut off after the in-band prefix.
+ */
+export const GAINS_BOOK_LIMIT = 1200;
+/** Dust at or above this confidence is fully scored on its hourly pass. This is not a lock or alert floor. */
+export const SLOW_LANE_FULL_CONF = 90;
+
+/** Stored MC is on the hourly lane. Unknown MC stays on the every-pass lane. */
+export function isSlowLaneMcap(mcap: number | null | undefined): boolean {
+  if (mcap == null || !Number.isFinite(mcap)) return false;
+  return mcap < SLOW_LANE_MIN_MCAP_USD || mcap > SLOW_LANE_MAX_MCAP_USD;
+}
+
+/**
+ * A quote with no positive MC does not prove the token climbed back into $5K–$50M.
+ * Exactly $5K and exactly $50M are in band.
+ */
+export function mcapStillSlow(mcap: number | null | undefined): boolean {
+  if (mcap == null || !Number.isFinite(mcap) || mcap <= 0) return true;
+  return mcap < SLOW_LANE_MIN_MCAP_USD || mcap > SLOW_LANE_MAX_MCAP_USD;
+}
+
+/**
+ * Hot lane, refreshed on every poll and recheck tick: tokens locked in the last 24h (still above dust) and
+ * watching tokens at conf >= 78 with MC >= $8K. Locked first, then stalest first. Majors never qualify.
+ */
+export async function hotLaneMints(db: AppDb, limit = HOT_LANE_LIMIT): Promise<string[]> {
+  const result = await db.execute(sql`SELECT t.mint FROM tokens t
+    LEFT JOIN conf80_locks c ON c.mint = t.mint AND c.locked_at > now() - interval '24 hours'
+    WHERE t.status IN ('watching', 'candidate')
+      AND (t.last_mcap_usd IS NULL OR t.last_mcap_usd <= ${SLOW_LANE_MAX_MCAP_USD})
+      AND (
+        (c.mint IS NOT NULL AND COALESCE(t.last_mcap_usd, c.entry_mcap_usd, 0) >= ${SLOW_LANE_MIN_MCAP_USD})
+        OR (t.status = 'watching' AND t.confidence >= ${HOT_LANE_MIN_CONF} AND t.last_mcap_usd >= ${HOT_LANE_MIN_MCAP_USD})
+      )
+      AND (t.last_checked_at IS NULL OR t.last_checked_at < now() - (${HOT_LANE_FRESH_MINUTES} * interval '1 minute'))
+    ORDER BY (c.mint IS NOT NULL) DESC, t.last_checked_at ASC NULLS FIRST, t.mint ASC
+    LIMIT ${limit}`);
+  return asRows<{ mint: string }>(result).map((row) => row.mint);
+}
+
+/**
+ * Stop tracking non-memecoin majors (wrapped, stables, LSTs, tokenized stocks, protocol tokens): status
+ * rejected_junk + archive_reason 'major'. Idempotent; rows and history are kept.
+ */
+export async function excludeMajors(db: AppDb): Promise<number> {
+  const result = await db.execute(sql.raw(`UPDATE tokens t SET status = 'rejected_junk', archive_reason = 'major',
+      archived_at = COALESCE(t.archived_at, now())
+    WHERE t.status <> 'rejected_junk' AND ${majorSql("t")}
+    RETURNING t.mint`));
+  return asRows<{ mint: string }>(result).length;
+}
+
+/**
+ * GMGN rank trigger: rank-list tokens that are locked or at conf >= 78 whose GMGN MC is 30%+ away from our
+ * last DexScreener MC get the existing deduped trade recheck (GMGN MC is only the trigger, never scored).
+ */
+export async function enqueueRankMoveRechecks(db: AppDb, ranked: { mint: string; mcap: number | null }[], limit = 10): Promise<string[]> {
+  const rows = ranked.filter((r) => r.mcap != null && Number.isFinite(r.mcap) && r.mcap > 0);
+  if (!rows.length) return [];
+  const payload = JSON.stringify(rows.map((r) => ({ mint: r.mint, mc: r.mcap })));
+  const due = asRows<{ mint: string }>(await db.execute(sql`SELECT t.mint FROM jsonb_to_recordset(${payload}::jsonb) AS v(mint text, mc float8)
+    JOIN tokens t ON t.mint = v.mint
+    LEFT JOIN conf80_locks c ON c.mint = t.mint
+    WHERE t.status IN ('watching', 'candidate') AND (c.mint IS NOT NULL OR t.confidence >= ${HOT_LANE_MIN_CONF})
+      AND t.last_mcap_usd > 0 AND (v.mc >= t.last_mcap_usd * 1.3 OR v.mc <= t.last_mcap_usd * 0.7)
+      AND (t.last_checked_at IS NULL OR t.last_checked_at < now() - interval '2 minutes')
+    ORDER BY abs(ln(v.mc / t.last_mcap_usd)) DESC
+    LIMIT ${limit}`));
+  const queued: string[] = [];
+  for (const row of due) if (await enqueueTradeRecheck(db, row.mint)) queued.push(row.mint);
+  return queued;
 }
 
 /** Conf80-ready tokens first, then stalest watching tokens (gain refresh order). */
 export async function gainRefreshMints(db: AppDb, limit: number): Promise<string[]> {
-  // Conf80 "ready, waiting for $11K" tokens first (any status), then the stalest watching tokens.
-  // Multi Intel (2+ tracked wallets bought) first, then Conf80-ready, then the stalest watching tokens.
+  // Multi Intel, then Conf80-ready, then in-band and recently-locked tokens, then due slow-lane tokens.
+  // Dust (< $5K) and >$50M refresh about hourly. A no-quote attempt stamps slow_checked_at so the same
+  // rows do not sit at the head of every tick. A lock from the last 24h that dipped under $5K stays in
+  // the round-robin (with in-band), so a recovery is scored on the next gains pass.
   const result = await db.execute(sql`SELECT t.mint FROM tokens t
     LEFT JOIN conf80_ready r ON r.mint = t.mint AND r.locked_at IS NULL AND r.passing
     LEFT JOIN multi_intel m ON m.mint = t.mint AND m.wallet_count >= 2
-    WHERE t.status = 'watching' OR r.mint IS NOT NULL OR (m.mint IS NOT NULL AND t.status = 'candidate')
-    ORDER BY (m.mint IS NOT NULL) DESC, (r.mint IS NOT NULL) DESC, t.last_checked_at ASC NULLS FIRST, t.score DESC, t.mint ASC
+    LEFT JOIN conf80_locks lk ON lk.mint = t.mint AND lk.locked_at > now() - interval '24 hours'
+    WHERE (t.status = 'watching' OR r.mint IS NOT NULL OR (m.mint IS NOT NULL AND t.status = 'candidate'))
+      AND (
+        m.mint IS NOT NULL OR r.mint IS NOT NULL OR lk.mint IS NOT NULL
+        OR t.last_mcap_usd IS NULL OR t.last_mcap_usd BETWEEN ${SLOW_LANE_MIN_MCAP_USD} AND ${SLOW_LANE_MAX_MCAP_USD}
+        OR GREATEST(t.last_checked_at, t.slow_checked_at) IS NULL
+        OR GREATEST(t.last_checked_at, t.slow_checked_at) < now() - (${SLOW_LANE_MINUTES} * interval '1 minute')
+      )
+    ORDER BY (m.mint IS NOT NULL) DESC, (r.mint IS NOT NULL) DESC,
+      -- Unlocked dust / >$50M after in-band, so dust never eats the budget. A 24h lock sorts with in-band.
+      (lk.mint IS NULL AND t.last_mcap_usd IS NOT NULL AND (t.last_mcap_usd < ${SLOW_LANE_MIN_MCAP_USD} OR t.last_mcap_usd > ${SLOW_LANE_MAX_MCAP_USD})) ASC,
+      GREATEST(t.last_checked_at, t.slow_checked_at) ASC NULLS FIRST, t.score DESC, t.mint ASC
     LIMIT ${limit}`);
   return asRows<{ mint: string }>(result).map((row) => row.mint);
+}
+
+export type RefreshLane = { mcap: number | null; priority: boolean; confidence: number | null };
+
+function asFlag(value: unknown): boolean | null {
+  if (typeof value === "boolean") return value;
+  if (value === 1 || value === "1" || value === "t" || value === "true") return true;
+  if (value === 0 || value === "0" || value === "f" || value === "false") return false;
+  return null;
+}
+
+/** Stored MC plus whether this mint must take the full score refresh (lock, Conf80-ready, or Multi Intel). */
+export async function tokenRefreshLanes(db: AppDb, mints: string[]): Promise<Map<string, RefreshLane>> {
+  const out = new Map<string, RefreshLane>();
+  if (!mints.length) return out;
+  const rows = asRows<{ mint: string; last_mcap_usd: unknown; confidence: unknown; priority: unknown }>(await db.execute(sql`
+    SELECT t.mint, t.last_mcap_usd, t.confidence,
+      (
+        EXISTS (SELECT 1 FROM conf80_locks c WHERE c.mint = t.mint AND c.locked_at > now() - interval '24 hours')
+        OR EXISTS (SELECT 1 FROM conf80_ready r WHERE r.mint = t.mint AND r.locked_at IS NULL AND r.passing)
+        OR EXISTS (SELECT 1 FROM multi_intel m WHERE m.mint = t.mint AND m.wallet_count >= 2)
+      ) AS priority
+    FROM tokens t
+    WHERE t.mint IN (SELECT jsonb_array_elements_text(${JSON.stringify(mints)}::jsonb))`));
+  for (const row of rows) {
+    // Unknown priority fails open onto the full refresh. A false flag is the cheap slow lane.
+    const priority = asFlag(row.priority);
+    out.set(row.mint, {
+      mcap: asNumber(row.last_mcap_usd),
+      priority: priority !== false,
+      confidence: asNumber(row.confidence),
+    });
+  }
+  return out;
+}
+
+/**
+ * Record a slow-lane attempt that returned no quote. Does not change last_checked_at, price_at, or MC,
+ * and refuses priority tokens (24h lock, Conf80-ready, Multi Intel) so they stay at the front until a real read.
+ */
+export async function stampSlowLaneMisses(db: AppDb, mints: string[]): Promise<void> {
+  if (!mints.length) return;
+  await db.execute(sql`UPDATE tokens AS t SET slow_checked_at = now()
+    WHERE t.mint IN (SELECT jsonb_array_elements_text(${JSON.stringify(mints)}::jsonb))
+      AND t.last_mcap_usd IS NOT NULL
+      AND (t.last_mcap_usd < ${SLOW_LANE_MIN_MCAP_USD} OR t.last_mcap_usd > ${SLOW_LANE_MAX_MCAP_USD})
+      AND NOT EXISTS (SELECT 1 FROM conf80_locks c WHERE c.mint = t.mint AND c.locked_at > now() - interval '24 hours')
+      AND NOT EXISTS (SELECT 1 FROM conf80_ready r WHERE r.mint = t.mint AND r.locked_at IS NULL AND r.passing)
+      AND NOT EXISTS (SELECT 1 FROM multi_intel m WHERE m.mint = t.mint AND m.wallet_count >= 2)`);
+}
+
+export type SlowLaneQuote = {
+  mint: string;
+  price: number | null;
+  mcap: number | null;
+  liq: number | null;
+  pairs: number | null;
+  at: string;
+};
+
+/**
+ * One write for slow-lane quotes that are still outside $5K–$50M. No score, no token_checks row.
+ * The WHERE guard refuses an in-band MC, a priority token, or a row whose stored MC already left the slow lane.
+ */
+export async function applySlowLaneQuotes(db: AppDb, rows: SlowLaneQuote[]): Promise<void> {
+  if (!rows.length) return;
+  const payload = JSON.stringify(rows);
+  await db.execute(sql`UPDATE tokens AS t SET
+      last_price_usd = COALESCE(v.price, t.last_price_usd),
+      last_mcap_usd = COALESCE(v.mcap, t.last_mcap_usd),
+      last_liq_usd = COALESCE(v.liq, t.last_liq_usd),
+      pair_count = COALESCE(v.pairs, t.pair_count),
+      price_at = COALESCE(v.at, now()),
+      last_checked_at = now()
+    FROM jsonb_to_recordset(${payload}::jsonb) AS v(mint text, price float8, mcap float8, liq float8, pairs int, at timestamptz)
+    WHERE t.mint = v.mint
+      AND t.last_mcap_usd IS NOT NULL
+      AND (t.last_mcap_usd < ${SLOW_LANE_MIN_MCAP_USD} OR t.last_mcap_usd > ${SLOW_LANE_MAX_MCAP_USD})
+      AND (v.mcap IS NULL OR v.mcap < ${SLOW_LANE_MIN_MCAP_USD} OR v.mcap > ${SLOW_LANE_MAX_MCAP_USD})
+      AND (t.confidence IS NULL OR t.confidence < ${SLOW_LANE_FULL_CONF})
+      AND NOT EXISTS (SELECT 1 FROM conf80_locks c WHERE c.mint = t.mint AND c.locked_at > now() - interval '24 hours')
+      AND NOT EXISTS (SELECT 1 FROM conf80_ready r WHERE r.mint = t.mint AND r.locked_at IS NULL AND r.passing)
+      AND NOT EXISTS (SELECT 1 FROM multi_intel m WHERE m.mint = t.mint AND m.wallet_count >= 2)`);
 }
 
 export async function archiveCandidates(db: AppDb, limit: number): Promise<string[]> {
