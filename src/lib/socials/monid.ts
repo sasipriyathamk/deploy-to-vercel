@@ -114,7 +114,7 @@ async function monid(path: "/discover" | "/inspect" | "/run", key: string, body:
   if (response.status !== 200 && response.status !== 202) throw new Error(`Monid request returned HTTP ${response.status}`);
   let out = await response.json() as { status?: string; runId?: string; id?: string };
   const pending = (b: { status?: string } | null) => ["RUNNING", "PENDING", "QUEUED", "STARTED", "IN_PROGRESS"].includes(String(b?.status ?? "").toUpperCase());
-  if (path === "/run" && (response.status === 202 || pending(out))) {
+  if (response.status === 202 || pending(out)) {
     const runId = out?.runId ?? out?.id;
     if (!runId || !/^[\w-]{1,120}$/.test(runId)) throw new Error("Monid run still pending without a run id");
     const deadline = Date.now() + timeoutMs;
