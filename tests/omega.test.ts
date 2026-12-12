@@ -105,10 +105,11 @@ it("counts distinct enabled buyers, excludes failed or future trades and redacts
     await applyMigrations(db);
     await c.exec(`insert into wallets(address,enabled) values('w',true),('off',false);
  insert into tokens(mint,symbol,first_seen_at,first_seen_mcap_usd,last_mcap_usd,price_at,last_checked_at,confidence,last_liq_usd)
- values ('mint','SAMPLE',now(),30000,45000,now(),now(),83,11000);
+ values ('mint','SAMPLE',now(),30000,45000,now(),now(),83,11000),('other','OTHER',now(),30000,45000,now(),now(),83,11000);
+ insert into conf80_locks(mint,symbol,locked_at,entry_confidence) values ('mint','SAMPLE',now(),80);
  insert into raw_events(signature,wallet,mint,side,block_time,err) values
  ('a','w','mint','buy',now(),false),('b','w','mint','buy',now(),false),('c','off','mint','buy',now(),false),
- ('d','w','mint','sell',now(),true),('e','w','mint','sell',now()+interval '1 hour',false);
+ ('d','w','mint','sell',now(),true),('e','w','mint','sell',now()+interval '1 hour',false),('f','w','other','buy',now(),false);
  insert into keel_deepnets_reviews(mint,status,note) values ('mint','clean','private note');`);
     const result = await loadOmega(db);
     expect(result.items).toHaveLength(1);
@@ -128,7 +129,11 @@ it("counts distinct enabled buyers, excludes failed or future trades and redacts
     expect(JSON.stringify(result)).not.toContain("private note");
     expect((await loadOmega(db, "missing")).items).toHaveLength(0);
     await c.exec("update wallets set enabled=false where address='w'");
-    expect((await loadOmega(db)).items).toHaveLength(0);
+    // Locked token stays on the board with a filled score even when no enabled wallet buys it; unlocked tokens never appear.
+    const after = (await loadOmega(db)).items;
+    expect(after).toHaveLength(1);
+    expect(after[0]).toMatchObject({ mint: "mint", buyers: 0 });
+    expect(after[0].score).not.toBeNull();
   } finally {
     await c.close();
   }
