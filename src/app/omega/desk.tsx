@@ -5,7 +5,6 @@ import { Avatar } from "@/components/ui/avatar";
 import type { Board, Item } from "@/lib/omega/read";
 import { ago, usd, xs, istTime, short } from "@/lib/ui/format";
 import { Evidence } from "./evidence";
-import css from "./omega.module.css";
 
 const order: Record<string, (t: Item) => number> = {
   "Omega Score": (t) => t.score ?? -1,
@@ -78,33 +77,33 @@ export function Desk({ initial }: { initial: Board | null }) {
     ["Risk flags", all.filter((t) => t.risks.length).length, "Includes blocked", ShieldAlert],
   ];
   return (
-    <div className={css.desk}>
-      <div className={css.heading}>
-        <div className={css.title}>
+    <div className="om-desk">
+      <div className="om-heading">
+        <div className="om-title">
           <h1>
             <span>Ω</span> Omega Score
           </h1>
           <p>Tokens bought by tracked wallets in the last 24 hours, ranked for review. Open a row to inspect the evidence.</p>
         </div>
-        <span className={css.feed}>
-          <i className={!paused && !failed ? css.lit : undefined} />
+        <span className="om-feed">
+          <i className={!paused && !failed ? "om-lit" : undefined} />
           {paused ? "Paused" : failed ? "Retrying" : "Live · 20s"}
         </span>
-        <button className={css.outline} onClick={() => pause(!paused)} aria-label={paused ? "Resume live updates" : "Pause live updates"}>
+        <button className="om-outline" onClick={() => pause(!paused)} aria-label={paused ? "Resume live updates" : "Pause live updates"}>
           {paused ? <Play size={15} /> : <Pause size={15} />}
           {paused ? "Resume" : "Pause"}
         </button>
-        <button className={css.outline} aria-label="Refresh scores" onClick={() => reload(tick + 1)}>
+        <button className="om-outline" aria-label="Refresh scores" onClick={() => reload(tick + 1)}>
           <RefreshCw size={15} />
           {now ? istTime(now) + " IST" : "Refresh"}
         </button>
       </div>
       {failed && (
-        <p role="alert" className={css.warn}>
+        <p role="alert" className="om-warn">
           Refresh failed. {board ? "Showing the last successful reading." : "Scores unavailable."}
         </p>
       )}
-      <div className={css.stats}>
+      <div className="om-stats">
         {stats.map(([label, n, hint, Icon]) => (
           <div key={label}>
             <span>
@@ -116,9 +115,9 @@ export function Desk({ initial }: { initial: Board | null }) {
           </div>
         ))}
       </div>
-      <div className={css.board}>
-        <div className={css.toolbar}>
-          <div className={css.modes} role="group" aria-label="Filter by status">
+      <div className="om-board">
+        <div className="om-toolbar">
+          <div className="om-modes" role="group" aria-label="Filter by status">
             {STATES.map((st) => (
               <button key={st} aria-pressed={filter === st} onClick={() => select(st)}>
                 {st}
@@ -126,8 +125,8 @@ export function Desk({ initial }: { initial: Board | null }) {
               </button>
             ))}
           </div>
-          <div className={css.tools}>
-            <label className={css.search}>
+          <div className="om-tools">
+            <label className="om-search">
               <Search size={15} />
               <input placeholder="Symbol or mint" aria-label="Search tokens" value={search} onChange={(e) => query(e.target.value)} />
             </label>
@@ -138,8 +137,8 @@ export function Desk({ initial }: { initial: Board | null }) {
             </select>
           </div>
         </div>
-        <div className={css.list}>
-          <div className={css.row + " " + css.head}>
+        <div className="om-list">
+          <div className={"om-row om-head"}>
             {["Token", "Omega", "Status", "Market cap", "Since first seen", "Buyers · 24h", "Last buy", ""].map((x, i) => (
               <small key={i}>
                 {x}
@@ -149,15 +148,15 @@ export function Desk({ initial }: { initial: Board | null }) {
           </div>
           {rows.slice(0, limit).map((t) => (
             <details key={t.mint}>
-              <summary className={css.row}>
-                <div className={css.token}>
+              <summary className="om-row">
+                <div className="om-token">
                   <Avatar label={t.symbol} src={t.image} size={36} />
                   <div>
                     <strong>{t.symbol}</strong>
                     <small>{short(t.mint)}</small>
                   </div>
                 </div>
-                <div className={css.score}>
+                <div className="om-score">
                   <b>{t.score ?? "—"}</b>
                   <i>
                     <em style={{ width: (t.score ?? 0) + "%" }} />
@@ -165,45 +164,45 @@ export function Desk({ initial }: { initial: Board | null }) {
                   <small>{t.coverage}% inputs</small>
                 </div>
                 <span data-state={t.state}>{t.state}</span>
-                <div>
+                <div data-label="Market cap">
                   {usd(t.mc)}
                   <small>{ago(t.priceAt, now)} old</small>
                 </div>
-                <div className={t.ratio == null ? undefined : t.ratio >= 1 ? css.up : css.down}>
+                <div data-label="Since first seen" className={t.ratio == null ? undefined : t.ratio >= 1 ? "om-up" : "om-down"}>
                   {xs(t.ratio)}
                   <small>From {usd(t.first)}</small>
                 </div>
-                <div>
+                <div data-label="Buyers · 24h">
                   {t.buyers}
                   <small>{t.recent} in 30m</small>
                 </div>
-                <div>{ago(t.lastBuy, now)}</div>
+                <div data-label="Last buy">{ago(t.lastBuy, now)}</div>
                 <ChevronDown size={15} />
               </summary>
               <Evidence item={t} now={now} />
             </details>
           ))}
           {!rows.length && (
-            <div className={css.empty}>
+            <div className="om-empty">
               <Inbox size={22} />
               <strong>{board ? "No tracked buys match this view" : "Scores unavailable"}</strong>
               <small>{board ? "Try another status or clear the search." : "The board retries every 20 seconds."}</small>
               {board && (filter !== "All" || search) ? (
-                <button className={css.outline} onClick={() => { select("All"); query(""); }}>Clear filters</button>
+                <button className="om-outline" onClick={() => { select("All"); query(""); }}>Clear filters</button>
               ) : null}
             </div>
           )}
         </div>
-        <div className={css.foot}>
+        <div className="om-foot">
           <small>
             Showing {Math.min(limit, rows.length)} of {rows.length} {rows.length === 1 ? "token" : "tokens"}
           </small>
           {rows.length > limit && (
-            <button className={css.outline} onClick={() => more(limit + 30)}>Show more</button>
+            <button className="om-outline" onClick={() => more(limit + 30)}>Show more</button>
           )}
         </div>
       </div>
-      <details className={css.guide}>
+      <details className="om-guide">
         <summary>How Omega v1 works</summary>
         <p>
           Research ranking out of 100. Wallet demand contributes 20, Keel confidence 15, buyer quality 30, timing and liquidity 20, manual Deepnets reviews 10 and confirmed posts plus FOMO authors 5. Missing points stay missing. Price and market evidence expire after 20 minutes. Positive reviews and social evidence expire after 24 hours.

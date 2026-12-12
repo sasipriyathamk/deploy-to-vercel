@@ -1,3 +1,4 @@
+@import "./omega-global.css";
 /* Keel — dark, FOMO-style app theme. Plain CSS (no Tailwind utilities used). */
 :root {
   color-scheme: dark;
