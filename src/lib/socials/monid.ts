@@ -134,7 +134,7 @@ async function monid(path: "/discover" | "/inspect" | "/run", key: string, body:
     }
     throw new Error("Monid run timed out");
   }
-  return body;
+  return out;
 }
 
 export async function searchMentions(key: string, platform: Platform, query: string, timeoutMs = 5_000, fetchImpl: typeof fetch = fetch): Promise<unknown> {
