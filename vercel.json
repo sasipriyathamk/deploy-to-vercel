@@ -33,7 +33,7 @@
     },
     {
       "path": "/api/cron/omega",
-      "schedule": "*/2 * * * *"
+      "schedule": "*/10 * * * *"
     }
   ]
 }

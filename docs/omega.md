@@ -4,7 +4,7 @@ Omega ranks tokens for human review. Its thresholds are provisional. A score of 
 
 ## Data path
 
-The server renders /omega from the same read model as GET /api/omega. The visible dashboard refreshes every 20 seconds. The shared response may be cached for ten seconds. Source providers keep their own schedules. Pausing the dashboard leaves upstream collection running.
+The server renders /omega from the same read model as GET /api/omega. The visible dashboard refreshes every 60 seconds. The shared response may be cached for forty-five seconds. Source providers keep their own schedules. Pausing the dashboard leaves upstream collection running.
 
 A single SQL statement reads successful buys with a block time in the last 24 hours from currently enabled wallets. The mint must have a Keel token record with a first-seen timestamp. The observed count is the number of distinct eligible mints, including pending and risky rows. Transfers, failed transactions, unknown block times, purged tokens and untracked wallets cannot enter. Distinct addresses may be controlled by the same person.
 

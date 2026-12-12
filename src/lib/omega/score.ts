@@ -24,6 +24,8 @@ export type Evidence = {
   mentions: MentionSources;
   authors: number | null;
   authorsAt: number | null;
+  /** Distinct tracked (Intel) wallets that bought: max of 24h buyers and the Multi Intel count. */
+  intel: number;
 };
 function social(e: Evidence) {
   const links = new Set<string>();
@@ -63,8 +65,9 @@ export function omega(e: Evidence) {
     price && fresh(e.liquidityAt) && e.liquidity != null && e.liquidity >= 0
       ? e.liquidity
       : null;
+  // Confidence is recomputed by Keel's own refresh for a few tokens per run, so it keeps a 2h window.
   const confidence =
-    fresh(e.confidenceAt) &&
+    fresh(e.confidenceAt, 120 * min) &&
     e.confidence != null &&
     e.confidence >= 0 &&
     e.confidence <= 100
@@ -148,17 +151,21 @@ export function omega(e: Evidence) {
         : Math.min(10, Math.floor((100 * liq) / e.mc!)),
     liq == null ? "No fresh depth" : usd(liq) + " pool liquidity",
   );
+  // No Deepnets data is available: default from Intel wallet count (3+ = full, 2 = half, fewer = unused).
+  const deepnetsDefault = !reviewed ? (e.intel >= 3 ? 10 : e.intel === 2 ? 5 : null) : null;
   add(
     "Deepnets",
     10,
     !reviewed
-      ? null
+      ? deepnetsDefault
       : e.review === "clean" && e.safe !== false
         ? e.safe
           ? 10
           : 6
         : 0,
-    e.review
+    !reviewed && deepnetsDefault != null
+      ? "Default · " + e.intel + " Intel wallets, no Deepnets review"
+      : e.review
       ? [
           e.review,
           e.safe === false
@@ -173,12 +180,19 @@ export function omega(e: Evidence) {
           .join(" · ")
       : "Unreviewed",
   );
+  // Social research failed or missing: default from Keel confidence (90+ = full, 85-89 = 75%).
+  const socialDefault =
+    mentions == null && confidence != null
+      ? confidence >= 90 ? 3 : confidence >= 85 ? 2.25 : null
+      : null;
   add(
     "Public research",
     3,
-    mentions == null ? null : Math.min(3, mentions),
+    mentions == null ? socialDefault : Math.min(3, mentions),
     mentions == null
-      ? "No recent search"
+      ? socialDefault != null
+        ? "Default · " + (confidence! >= 90 ? "100" : "75") + "% from Keel confidence " + confidence
+        : "No recent search"
       : mentions + " confirmed posts in 24h",
   );
   add(
@@ -206,7 +220,7 @@ export function omega(e: Evidence) {
     e.review === "dangerous" || e.safe === false || (liq != null && liq < 5000);
   const score =
     price && coverage >= 50
-      ? Math.min(earned, blocked ? 29 : risks.length ? 59 : 100)
+      ? Math.round(Math.min(earned, blocked ? 29 : risks.length ? 59 : 100))
       : null;
   const state = blocked
     ? "Blocked"

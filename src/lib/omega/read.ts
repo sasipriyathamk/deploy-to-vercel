@@ -25,9 +25,9 @@ export async function loadOmega(db: AppDb, mint?: string) {
  select now() stamp,t.mint,t.symbol,t.image_url,t.first_seen_mcap_usd,flow.buyers,flow.recent,flow.sellers,flow.last_buy,
  quote.mc,quote.at price_at,t.last_checked_at,t.last_liq_usd,t.confidence,
  d.status,d.wallet_supply_pct,d.safe_liquidity,d.updated_at review_at,p.sources,f.pre_lock_authors,f.captured_at,
- ranks.readings,captures.path
+ ranks.readings,captures.path,mi.wallet_count intel,greatest(t.last_checked_at,t.price_at) liq_at
  from flow join tokens t on t.mint=flow.mint
- left join intel_live l on l.mint=t.mint left join conf80_locks c on c.mint=t.mint
+ left join multi_intel mi on mi.mint=t.mint left join intel_live l on l.mint=t.mint left join conf80_locks c on c.mint=t.mint
  left join lateral (select * from (values (t.last_mcap_usd,greatest(t.price_at,case when t.pair_count>0 then t.last_checked_at end)),(l.mcap_usd,l.price_at),(c.cur_mcap_usd,c.last_updated_at)) v(mc,at)
  where at<=now() and mc>0 order by at desc limit 1) quote on true
  left join keel_deepnets_reviews d on d.mint=t.mint and d.updated_at<=now()
@@ -68,7 +68,7 @@ export async function loadOmega(db: AppDb, mint?: string) {
       const [liquidity, liquidityAt] = latest(
         "liq",
         r.last_liq_usd,
-        r.last_checked_at,
+        r.liq_at,
       );
       const [confidence, confidenceAt] = latest(
         "conf",
@@ -91,6 +91,7 @@ export async function loadOmega(db: AppDb, mint?: string) {
         supply: num(r.wallet_supply_pct),
         reviewAt: ms(r.review_at),
         authorsAt: ms(r.captured_at),
+        intel: Math.max(Number(r.buyers), num(r.intel) ?? 0),
       };
       return {
         mint: String(r.mint),

@@ -35,6 +35,7 @@ const base: Evidence = {
   confidence: 100,
   confidenceAt: now,
   buyers: 3,
+  intel: 3,
   recent: 3,
   sellers: 0,
   ranks: [rank, { ...rank, at: now - 1800000, holders: 150, smart: 15 }],
@@ -84,7 +85,7 @@ it("excludes stale or future readings, aliases and duplicate URLs", () => {
     },
   });
   expect(r).toMatchObject({
-    coverage: 60,
+    coverage: 70, // expired review falls back to the Intel default
     state: "Watch",
     mentions: 1,
     rankAt: null,
@@ -127,3 +128,20 @@ it("counts distinct enabled buyers, excludes failed or future trades and redacts
     await c.close();
   }
 }, 30000);
+
+const none = { ...base, review: null, safe: null, reviewAt: null, mentions: {}, ranks: [] };
+const pts = (e: Evidence, name: string) => omega(e).factors.find((f) => f.name === name)?.points ?? null;
+it("defaults Deepnets from Intel wallet count when there is no review", () => {
+  expect(pts({ ...none, intel: 3 }, "Deepnets")).toBe(10);
+  expect(pts({ ...none, intel: 5 }, "Deepnets")).toBe(10);
+  expect(pts({ ...none, intel: 2 }, "Deepnets")).toBe(5);
+  expect(pts({ ...none, intel: 1 }, "Deepnets")).toBeNull();
+});
+it("defaults public research from Keel confidence when no search exists", () => {
+  expect(pts({ ...none, confidence: 90 }, "Public research")).toBe(3);
+  expect(pts({ ...none, confidence: 87 }, "Public research")).toBe(2.25);
+  expect(pts({ ...none, confidence: 84 }, "Public research")).toBeNull();
+});
+it("defaults never unlock Priority", () => {
+  expect(omega({ ...none, intel: 3, confidence: 95 }).state).not.toBe("Priority");
+});

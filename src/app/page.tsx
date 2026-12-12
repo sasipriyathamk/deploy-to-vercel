@@ -1,17 +1,13 @@
 import { Shell } from "@/components/ui/shell";
-import { getDb } from "@/lib/db";
-import { loadOmega } from "@/lib/omega/read";
 import { Desk } from "./omega/desk";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 export const metadata = { title: "Omega Score" };
-export default async function Home() {
-  const data = await getDb()
-    .then((db) => loadOmega(db))
-    .catch(() => null);
+// The board loads from the CDN-cached /api/omega so opening the page does not run the heavy query itself.
+export default function Home() {
   return (
     <Shell current="omega">
-      <Desk initial={data} />
+      <Desk initial={null} />
     </Shell>
   );
 }

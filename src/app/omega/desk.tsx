@@ -15,7 +15,7 @@ const order: Record<string, (t: Item) => number> = {
 };
 export function Desk({ initial }: { initial: Board | null }) {
   const [board, set] = useState(initial),
-    [failed, fail] = useState(!initial),
+    [failed, fail] = useState(false),
     [paused, pause] = useState(false),
     [tick, reload] = useState(0);
   const [filter, select] = useState("All"),
@@ -49,7 +49,7 @@ export function Desk({ initial }: { initial: Board | null }) {
     }
     if (tick || (!paused && !initial)) void update();
     if (!paused) document.addEventListener("visibilitychange", update);
-    const id = paused ? undefined : setInterval(update, 20000);
+    const id = paused ? undefined : setInterval(update, 60000);
     return () => {
       clearInterval(id);
       document.removeEventListener("visibilitychange", update);
@@ -87,7 +87,7 @@ export function Desk({ initial }: { initial: Board | null }) {
         </div>
         <span className="om-feed">
           <i className={!paused && !failed ? "om-lit" : undefined} />
-          {paused ? "Paused" : failed ? "Retrying" : "Live · 20s"}
+          {paused ? "Paused" : failed ? "Retrying" : "Live · 60s"}
         </span>
         <button className="om-outline" onClick={() => pause(!paused)} aria-label={paused ? "Resume live updates" : "Pause live updates"}>
           {paused ? <Play size={15} /> : <Pause size={15} />}
@@ -185,8 +185,8 @@ export function Desk({ initial }: { initial: Board | null }) {
           {!rows.length && (
             <div className="om-empty">
               <Inbox size={22} />
-              <strong>{board ? "No tracked buys match this view" : "Scores unavailable"}</strong>
-              <small>{board ? "Try another status or clear the search." : "The board retries every 20 seconds."}</small>
+              <strong>{board ? "No tracked buys match this view" : failed ? "Scores unavailable" : "Loading scores…"}</strong>
+              <small>{board ? "Try another status or clear the search." : "The board retries every minute."}</small>
               {board && (filter !== "All" || search) ? (
                 <button className="om-outline" onClick={() => { select("All"); query(""); }}>Clear filters</button>
               ) : null}
