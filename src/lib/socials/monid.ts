@@ -2,7 +2,7 @@ import { z } from "zod";
 import { httpsLink, type Mention, type Platform } from "./mentions";
 
 const BASE = "https://api.monid.ai/v1";
-const FREE_PRICE = z.object({ amount: z.literal(0), flatFee: z.literal(0).nullish() });
+const FREE_PRICE = z.object({ amount: z.union([z.literal(0), z.object({ value: z.literal(0) }).passthrough()]), flatFee: z.literal(0).nullish() });
 const endpointSchema = z.object({ provider: z.string().min(1), endpoint: z.string(), price: FREE_PRICE });
 const inspectSchema = endpointSchema.extend({
   inputSchema: z.object({
@@ -111,8 +111,30 @@ async function monid(path: "/discover" | "/inspect" | "/run", key: string, body:
     cache: "no-store",
     redirect: "error",
   });
-  if (response.status !== 200) throw new Error(`Monid request returned HTTP ${response.status}`);
-  return response.json();
+  if (response.status !== 200 && response.status !== 202) throw new Error(`Monid request returned HTTP ${response.status}`);
+  let body = await response.json() as { status?: string; runId?: string; id?: string };
+  const pending = (b: { status?: string } | null) => ["RUNNING", "PENDING", "QUEUED", "STARTED", "IN_PROGRESS"].includes(String(b?.status ?? "").toUpperCase());
+  if (path === "/run" && (response.status === 202 || pending(body))) {
+    const runId = body?.runId ?? body?.id;
+    if (!runId || !/^[\w-]{1,120}$/.test(runId)) throw new Error("Monid run still pending without a run id");
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      const poll = await fetchImpl(`${BASE}/runs/${runId}`, {
+        method: "GET",
+        headers: { authorization: `Bearer ${key}` },
+        signal: AbortSignal.timeout(Math.max(1_000, Math.min(timeoutMs, deadline - Date.now()))),
+        cache: "no-store",
+        redirect: "error",
+      });
+      if (poll.status === 202) continue;
+      if (poll.status !== 200) throw new Error(`Monid request returned HTTP ${poll.status}`);
+      body = await poll.json() as typeof body;
+      if (!pending(body)) return body;
+    }
+    throw new Error("Monid run timed out");
+  }
+  return body;
 }
 
 export async function searchMentions(key: string, platform: Platform, query: string, timeoutMs = 5_000, fetchImpl: typeof fetch = fetch): Promise<unknown> {

@@ -6,7 +6,7 @@
  * (the catalog's body / queryParams, flattened the same way `/free/.../search` sends `query`).
  *
  * Catalog (inspected Dec 2026):
- * - anyapi POST /twitter.search body { query, queryType: "Latest", route: "giraffe", max_cost_usd: 0.0005 } — $0.00039
+ * - anyapi POST /twitter.search body { query, queryType: "Latest", max_cost_usd: 0.0005 } — $0.00039
  * - everyinfra POST /twitter/user_about body { username } — $0.000806
  * - crawl4ai POST /x/profile body { username, timeout: 15 } — $0.00014
  * - crawl4ai POST /x/user-tweets body { username, limit: 10, timeout: 15 } — $0.00013
@@ -31,7 +31,7 @@ export function xSearchCall(query: string): MonidCall {
   return {
     provider: "anyapi",
     endpoint: "/twitter.search",
-    input: { query, queryType: "Latest", route: "giraffe", max_cost_usd: 0.0005 },
+    input: { query, queryType: "Latest", max_cost_usd: 0.0005 },
     maxCost: 0.0005,
     listPrice: MONID_LIST_PRICES.xSearch,
   };
@@ -121,8 +121,36 @@ export async function runMonid(key: string, call: MonidCall, fetchImpl: typeof f
   } catch (error) {
     throw new Error(safeError(error));
   }
-  if (response.status !== 200) throw new Error(`Monid returned HTTP ${response.status}`);
-  const body = await response.json() as { status?: string; output?: unknown; providerResponse?: { httpStatus?: number; error?: unknown } };
+  if (response.status !== 200 && response.status !== 202) throw new Error(`Monid returned HTTP ${response.status}`);
+  type RunBody = { status?: string; runId?: string; id?: string; output?: unknown; providerResponse?: { httpStatus?: number; error?: unknown } };
+  let body = await response.json() as RunBody;
+  const pending = (b: RunBody) => ["RUNNING", "PENDING", "QUEUED", "STARTED", "IN_PROGRESS"].includes(String(b.status ?? "").toUpperCase());
+  if (response.status === 202 || pending(body)) {
+    const runId = body.runId ?? body.id;
+    if (!runId || !/^[\w-]{1,120}$/.test(runId)) throw new Error("Monid run still pending without a run id");
+    const deadline = Date.now() + timeoutMs;
+    let done = false;
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      let poll: Response;
+      try {
+        poll = await fetchImpl(`${BASE}/runs/${runId}`, {
+          method: "GET",
+          headers: { authorization: `Bearer ${key}` },
+          signal: AbortSignal.timeout(Math.max(1_000, Math.min(timeoutMs, deadline - Date.now()))),
+          cache: "no-store",
+          redirect: "error",
+        });
+      } catch (error) {
+        throw new Error(safeError(error));
+      }
+      if (poll.status === 202) continue;
+      if (poll.status !== 200) throw new Error(`Monid returned HTTP ${poll.status}`);
+      body = await poll.json() as RunBody;
+      if (!pending(body)) { done = true; break; }
+    }
+    if (!done) throw new Error("Monid run timed out");
+  }
   if (body.status === "BLOCKED") throw new Error("Monid blocked the call. The workspace budget or balance stopped it.");
   if (body.status !== "COMPLETED") throw new Error(`Monid status ${body.status ?? "unknown"}`);
   const httpStatus = body.providerResponse?.httpStatus;

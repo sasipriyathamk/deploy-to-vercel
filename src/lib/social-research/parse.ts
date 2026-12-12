@@ -59,7 +59,7 @@ function walk(value: unknown, depth: number, out: Row[]): void {
   }
   if (!isRow(value)) return;
   out.push(value);
-  for (const key of ["data", "items", "posts", "tweets", "results", "user", "profile", "output", "messages"]) {
+  for (const key of ["data", "items", "posts", "tweets", "results", "user", "profile", "output", "messages", "rows"]) {
     if (key in value) walk(value[key], depth + 1, out);
   }
 }
