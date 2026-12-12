@@ -38,8 +38,8 @@ main.shell { display: grid; align-content: start; gap: 15px; padding-block: clam
 .chankeel-panel fieldset { border: 1px solid var(--stroke); border-radius: 8px; min-width: 0; margin: 0; padding: 8px; }
 .chankeel-panel legend { padding-inline: 5px; color: var(--quiet); }
 .chankeel-panel label { display: grid; gap: 4px; font-size: .83rem; font-weight: 620; }
-.chankeel-search, .chankeel-key-row { display: flex; align-items: end; flex-wrap: wrap; gap: 9px; }
-.chankeel-search label, .chankeel-key-row label { flex: 1 1 220px; min-width: 0; }
+.chankeel-search { display: flex; align-items: end; flex-wrap: wrap; gap: 9px; }
+.chankeel-search label { flex: 1 1 220px; min-width: 0; }
 .chankeel-search button, .chankeel .chankeel-primary { background: var(--accent); border-color: var(--accent); color: #fff; min-height: 42px; }
 .chankeel-search a, .chankeel-links a, .chankeel-back { display: inline-flex; color: var(--accent); padding: .6rem; }
 .chankeel-choices { display: flex; flex-wrap: wrap; gap: 10px; }

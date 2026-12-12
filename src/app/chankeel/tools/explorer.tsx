@@ -33,7 +33,6 @@ function ResultData({ data }: { data: unknown }) {
 }
 
 export function Explorer({ mint }: { mint: string }) {
-  const [key, setKey] = useState("");
   const [search, setSearch] = useState("");
   const [group, setGroup] = useState<typeof groups[number]>("All");
   const [selected, setSelected] = useState<Endpoint>(endpoints.find((e) => mint ? e.path === "/token/{mint}" : e.path === "/me")!);
@@ -52,7 +51,7 @@ export function Explorer({ mint }: { mint: string }) {
     try {
       const response = await fetch("/api/chankeel/tools", {
         method: "POST", signal: AbortSignal.timeout(20000),
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${key.trim()}` },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ endpoint: endpointId(selected), params, batch }),
       });
       setResult(await response.json() as Result);
@@ -75,11 +74,7 @@ export function Explorer({ mint }: { mint: string }) {
     <div className="chankeel-tool-main">
       <form className="chankeel-panel" onSubmit={run} autoComplete="off">
         <h2>{selected.title}</h2><code>{endpointId(selected)}</code>
-        <div className="chankeel-key-row">
-          <label>MadeOnSol API key<input type="password" value={key} onChange={(e) => setKey(e.target.value)} required placeholder="msk_…" autoComplete="off" spellCheck={false} /></label>
-          <button type="button" onClick={() => { setKey(""); setResult(null); }} disabled={!key || busy}>Clear key</button>
-        </div>
-        <p className="chankeel-muted">The key stays in memory until you leave or reload this page.</p>
+        <p className="chankeel-muted">The MadeOnSol API key is stored on the server.</p>
         <fieldset key={endpointId(selected)} disabled={busy} className="chankeel-ranges">
           <legend>Request parameters</legend>
           {selected.params.map((param) => <label key={param.name} title={param.description}>
