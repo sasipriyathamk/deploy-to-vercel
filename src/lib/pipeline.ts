@@ -1552,7 +1552,7 @@ async function storePolledSignatures(
   db: AppDb,
   wallet: string,
   rows: SignatureRow[],
-  room: number,
+  _room: number,
 ): Promise<{ signatures: number; queued: number }> {
   let signatures = 0;
   let queued = 0;
@@ -1578,7 +1578,8 @@ async function storePolledSignatures(
     });
     if (!inserted) continue;
     signatures += 1;
-    if (!err && queued < room) {
+    // Never drop a polled signature: every fresh, non-error signature gets a parse job (newest first, rows arrive newest first).
+    if (!err) {
       await enqueueJob(db, "parse_rpc", { signature: row.signature }, new Date());
       queued += 1;
     }
@@ -1594,7 +1595,12 @@ export async function pollWallets(
   const deadline = options?.deadline ?? Date.now() + POLL_WALLET_BUDGET_MS;
   const concurrency = Math.max(1, options?.concurrency ?? WALLET_POLL_CONCURRENCY);
   await dropStaleParseRpc(db, STALE_PARSE_RPC_MINUTES);
-  const rows = await enabledWallets(db, walletLimit, options?.only);
+  let rows = await enabledWallets(db, walletLimit, options?.only);
+  if (!options?.only) {
+    // Main wallet is polled first on every run as the fallback to the Helius webhook; raw_events dedupes by signature.
+    const main = rows.find((w) => w.address === MAIN_WALLET) ?? (await enabledWallets(db, 1, [MAIN_WALLET]))[0];
+    if (main) rows = [main, ...rows.filter((w) => w.address !== MAIN_WALLET)];
+  }
   let signatures = 0;
   let queued = 0;
   let throttled = 0;
