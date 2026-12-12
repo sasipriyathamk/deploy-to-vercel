@@ -6,7 +6,6 @@ import { FigureWalletToggle } from "@/components/ui/figure-wallet-toggle";
 import { getDb } from "@/lib/db/index";
 import { FIGURE_FILTERS, searchFigures, type FigureFilter } from "@/lib/figures/store";
 import { gmgnWallet } from "@/lib/ui/format";
-import styles from "./directory.module.css";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Keel · Public Figures" };
@@ -40,34 +39,34 @@ export default async function FiguresPage({ searchParams }: { searchParams: Prom
 
   return (
     <Shell current="figures">
-      <div className={styles.page}>
-        <header className={styles.head}>
+      <div className="pf-page">
+        <header className="pf-head">
           <h1>Public Figures</h1>
           <p>{total.figures.toLocaleString("en-US")} figures · {total.wallets.toLocaleString("en-US")} wallets · {total.enabled.toLocaleString("en-US")} tracking on</p>
         </header>
 
-        <form action="/figures" role="search" className={styles.search}>
+        <form action="/figures" role="search" className="pf-search">
           {filter !== "all" ? <input type="hidden" name="filter" value={filter} /> : null}
           <label><Search size={18} aria-hidden />
             <input aria-label="Search by name, X handle or wallet" name="q" defaultValue={q} placeholder="Search name, @handle or wallet" maxLength={100} autoComplete="off" enterKeyHint="search" />
           </label>
           <button type="submit">Search</button>
         </form>
-        <nav className={styles.filters} aria-label="Filter">
+        <nav className="pf-filters" aria-label="Filter">
           {FIGURE_FILTERS.map((key) => <Link key={key} href={href({ filter: key })} aria-current={filter === key ? "page" : undefined}>{FILTER_LABEL[key]}</Link>)}
-          {q ? <Link href={filter === "all" ? "/figures" : `/figures?filter=${filter}`} className={styles.clear}>Clear</Link> : null}
+          {q ? <Link href={filter === "all" ? "/figures" : `/figures?filter=${filter}`} className="pf-clear">Clear</Link> : null}
         </nav>
 
-        {cards.length === 0 ? <p className={styles.empty}>{total.figures ? "No matching figures." : "No figures yet."}</p> : null}
+        {cards.length === 0 ? <p className="pf-empty">{total.figures ? "No matching figures." : "No figures yet."}</p> : null}
 
-        <ul className={styles.list}>
+        <ul className="pf-list">
           {cards.map((f) => {
             const compact = f.wallets.length > 3;
             const walletList = (
-              <ul className={styles.wallets}>
+              <ul className="pf-wallets">
                 {f.wallets.map((w) => (
                   <li key={w.address}>
-                    <span className={styles.walletInfo}>
+                    <span className="pf-walletInfo">
                       <a href={gmgnWallet(w.address)} target="_blank" rel="noreferrer" title={w.address}>{short(w.address)}</a>
                       {w.label ? <small>{w.label}</small> : null}
                     </span>
@@ -77,26 +76,26 @@ export default async function FiguresPage({ searchParams }: { searchParams: Prom
               </ul>
             );
             return (
-              <li key={f.slug} className={styles.card}>
-                <div className={styles.who}>
+              <li key={f.slug} className="pf-card">
+                <div className="pf-who">
                   <FigureAvatar src={f.image} name={f.name} tone={f.slug.charCodeAt(0) % 4} />
-                  <div className={styles.name}>
+                  <div className="pf-name">
                     <strong>{f.name}</strong>
                     {f.handle ? <span>{f.handle}</span> : null}
                   </div>
                 </div>
-                <div className={styles.links}>
+                <div className="pf-links">
                   {f.source === "deepnets" ? <a href={`https://deepnets.ai/figures/${f.slug}`} target="_blank" rel="noreferrer">Deepnets <ArrowUpRight size={13} /></a> : null}
                   {f.socials.map((s, i) => <a key={`${s.url}-${i}`} href={s.url} target="_blank" rel="noreferrer">{s.label} <ArrowUpRight size={13} /></a>)}
                 </div>
-                {f.wallets.length === 0 ? <p className={styles.none}>No Solana wallet</p>
+                {f.wallets.length === 0 ? <p className="pf-none">No Solana wallet</p>
                   : compact ? <details><summary>{f.wallets.length} wallets</summary>{walletList}</details> : walletList}
               </li>
             );
           })}
         </ul>
 
-        {last > 1 ? <nav className={styles.pager} aria-label="Pages">
+        {last > 1 ? <nav className="pf-pager" aria-label="Pages">
           {page > 1 ? <Link href={href({ page: page - 1 })}><ArrowLeft size={16} /> Prev</Link> : <span aria-disabled>Prev</span>}
           <span>{page} / {last} · {matching.toLocaleString("en-US")}</span>
           {page < last ? <Link href={href({ page: page + 1 })}>Next <ArrowRight size={16} /></Link> : <span aria-disabled>Next</span>}
