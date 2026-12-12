@@ -1118,7 +1118,7 @@ export type CronRoute = "poll" | "recheck" | "gains" | "archive";
 
 export async function runCron(db: AppDb, route: CronRoute) {
   await markPipelineRun(db, route, "start");
-  const started = Date.now();
+  let started = Date.now();
   const holder = `${route}:${crypto.randomUUID()}`;
   // Wallet polling has its own lease (pipeline_lock id 2) and a hard 45s budget, so slow recheck/gains runs holding the shared lease can never skip a wallet poll.
   let walletPolled: Awaited<ReturnType<typeof pollWallets>> | null = null;
@@ -1135,6 +1135,8 @@ export async function runCron(db: AppDb, route: CronRoute) {
       }
     }
   }
+  // Wallet polling now takes up to ~130s; restart the drain clock so poll runs still get their queue budget.
+  if (route === "poll") started = Date.now();
   const held = await tryDrainLease(db, holder);
   if (!held) {
     const queue = await emptyQueueRun(db);
