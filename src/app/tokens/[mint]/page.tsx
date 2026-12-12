@@ -1,3 +1,5 @@
+import { loadOmega } from "@/lib/omega/read";
+import { Evidence } from "@/app/omega/evidence";
 import buyerQualityStyles from "@/components/ui/buyer-quality-card.module.css";
 import { BuyerQualityCard } from "@/components/ui/buyer-quality-card";
 import { loadBuyerQuality } from "@/lib/buyer-quality/read";
@@ -47,7 +49,7 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
   if (!isSolanaAddress(mint)) notFound();
   const db = await getDb();
   const pro = loadProAlert(db, mint);
-  const [d, life, snaps, reviews, social, report, proAlert, quality] = await Promise.all([pro.then((alert) => loadTokenDetail(db, mint, Boolean(alert))), loadLifecycle(db, mint), loadSnapshots(db, mint).catch(() => [] as SnapRow[]), loadDeepnetsReviews(db, [mint]), loadSocial(db, mint), loadSocialReport(db, mint).catch(() => null), pro, loadBuyerQuality(db, mint).catch(() => null)]);
+  const [d, life, snaps, reviews, social, report, proAlert, quality, omega] = await Promise.all([pro.then((alert) => loadTokenDetail(db, mint, Boolean(alert))), loadLifecycle(db, mint), loadSnapshots(db, mint).catch(() => [] as SnapRow[]), loadDeepnetsReviews(db, [mint]), loadSocial(db, mint), loadSocialReport(db, mint).catch(() => null), pro, loadBuyerQuality(db, mint).catch(() => null), loadOmega(db, mint).catch(() => null)]);
   if (!d) notFound();
   const t = d.item;
   // eslint-disable-next-line react-hooks/purity
@@ -57,7 +59,7 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
   const milestones = (life?.milestones ?? []).slice(-14).reverse();
   return (
     <Shell current={null} updatedAt={`${istTime(now)} IST`}>
-      <Link href="/" className="back">← Tokens</Link>
+      <Link href="/keel" className="back">← Tokens</Link>
       <section className="card hero">
         <div className="hero-id">
           <Avatar src={t.image} label={t.symbol} size={64} />
@@ -80,6 +82,7 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
           <TokenSocialLinks social={social} />
         </div>
       </section>
+      {omega?.items[0] ? <Evidence detail item={omega.items[0]} now={omega.now} /> : <Link href="/" className="back">Omega Score · Check 24h eligibility ↗</Link>}
 
       {proAlert ? <ProAlertCard alert={proAlert} /> : null}
 

@@ -450,3 +450,18 @@ small { font-size: 11.5px; }
 .pf-pager a, .pf-pager span[aria-disabled] { display: inline-flex; align-items: center; gap: 5px; min-height: 42px; padding: 0 14px; border: 1px solid #344051; border-radius: 10px; }
 .pf-pager a { color: #dbe6f4; }
 .pf-pager span[aria-disabled] { opacity: .4; }
+/* Keep the Omega board visible beneath the sticky header on compact screens. */
+@media(max-width: 1100px) {
+  .app-omega .top-in .nav {flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; white-space: nowrap;}
+  .app-omega .top-in {flex-wrap: nowrap;}
+}
+
+/* Keel section sub-navigation (earlier Keel pages sit under Keel; Omega Score is home). */
+.top-sub { border-top: 1px solid var(--line); }
+.top-sub .subnav { max-width: 1240px; margin: 0 auto; padding: 6px 16px; overflow-x: auto; scrollbar-width: none; flex-wrap: nowrap; white-space: nowrap; }
+.top-sub .subnav a { font-size: 13px; padding: 5px 11px; }
+/* Omega home uses the Orbit research look. */
+.app-omega { background: #0c0e12; min-height: 100vh; font-variant-numeric: tabular-nums; }
+.app-omega .top { background: rgba(16, 18, 23, 0.92); border-bottom-color: #282c34; }
+.app-omega .logo-mark { background: #ff8856; color: #301300; }
+.app-omega .nav a.on { color: #ff8856; background: #ff814618; box-shadow: none; }
