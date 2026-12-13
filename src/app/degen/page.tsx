@@ -1,3 +1,4 @@
+import { isSolanaAddress } from "@/lib/logic/address";
 import { day } from "@/lib/desk/model";
 import { loadDay } from "@/lib/degen/read";
 import Board from "./Board";
@@ -7,10 +8,15 @@ export const metadata = { title: "Degen Mode · Keel" };
 export default async function Page({
   searchParams,
 }: {
-  searchParams: Promise<{ day?: string }>;
+  searchParams: Promise<{ day?: string; mint?: string }>;
 }) {
+  const params = await searchParams;
+  const mint =
+    typeof params.mint === "string" && isSolanaAddress(params.mint)
+      ? params.mint.trim()
+      : "";
   const today = day(new Date().getTime()),
-    date = (await searchParams).day ?? today;
+    date = params.day ?? today;
   if (
     typeof date !== "string" ||
     !/^20\d\d-\d\d-\d\d$/.test(date) ||
@@ -24,15 +30,17 @@ export default async function Page({
       </main>
     );
   const data = await loadDay(date).catch((error: unknown) => {
-    const loadError = error instanceof Error ? error.message.slice(0, 160) : "unknown error";
+    const loadError =
+      error instanceof Error ? error.message.slice(0, 160) : "unknown error";
     console.error("[degen] load failed", loadError);
     return null;
   });
   return data ? (
-    <Board key={date} data={data} today={today} />
+    <Board key={date + mint} initialMint={mint} data={data} today={today} />
   ) : (
     <main className="wrap">
-      Lock history unavailable. <a href={"/degen?day=" + date}>Retry</a>
+      Lock history unavailable.{" "}
+      <a href={"/degen?day=" + date + (mint ? "&mint=" + mint : "")}>Retry</a>
     </main>
   );
 }

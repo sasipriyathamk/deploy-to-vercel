@@ -45,8 +45,14 @@ export function checkPoints(rows: Row[], lock: number) {
     ];
   });
 }
-export async function cohort(db: AppDb, date: string, now: number) {
+// A token page reads just its own first lock. Wider caps can use the
+// observed path without entering the Degen cohort or its day statistics.
+async function readLocks(db: AppDb, date: string, now: number, mint?: string) {
   const start = date + "T00:00:00+05:30";
+  const eligible = mint ? sql`c.base>0` : sql`c.base>=11000 and c.base<80000`;
+  const scope = mint
+    ? sql`mint=${mint}`
+    : sql`at_lock>=${start}::timestamptz and at_lock<${start}::timestamptz+interval '24 hours'`;
   const records = asRows<Row>(
     await db.execute(sql`
  with locks as (
@@ -55,16 +61,17 @@ export async function cohort(db: AppDb, date: string, now: number) {
  coalesce(g.first_entry_mcap_usd,c.first_entry_mcap_usd,case when not c.relock then c.entry_mcap_usd end) base,
  coalesce(g.first_confidence,case when not c.relock then c.entry_confidence end) confidence,g.first_seen_at frozen_seen,
  coalesce(g.first_liq_usd,case when not c.relock then c.entry_liq_usd end) depth,
- c.cur_mcap_usd,c.last_updated_at,c.hit_2x_at from conf80_locks c full join conf80_lock_ledger g using(mint)
+ c.cur_mcap_usd,c.last_updated_at,c.hit_2x_at from conf80_locks c
+ ${mint ? sql`left join conf80_lock_ledger g using(mint) where c.mint=${mint}` : sql`full join conf80_lock_ledger g using(mint)`}
  ), selected as (
- select * from locks where at_lock>=${start}::timestamptz and at_lock<${start}::timestamptz+interval '24 hours'
+ select * from locks where ${scope}
  and at_lock<=${new Date(now).toISOString()}::timestamptz
  )
  select c.*,t.first_seen_at,t.symbol ticker,t.confidence current_conf,t.price_at,t.last_mcap_usd,case when t.score_breakdown->>'total'=t.score::text then t.score end score,
  d.review_status,d.manual_score,d.fomo_score,d.deepnets_intel_count,dn.status dn_status,s.cto_at,s.orders,
  t.last_liq_usd,life.stage,l.price_at intel_price_at,l.mcap_usd intel_mc,l.liq_usd intel_depth,
  e.entry_at intel_at,e.snapshot->>'smart' smart,coalesce(e.snapshot->>'momentum',(select momentum::text from token_score_history where mint=c.mint and momentum is not null and observed_at<=now() order by observed_at desc limit 1)) momentum,e.snapshot->>'flow' flow,
- (select thesis_count from token_ai_story where mint=c.mint and created_at<=now() order by created_at desc limit 1) story_count,
+ story.thesis_count story_count,story.saved_text,story.created_at story_at,
  case when jsonb_typeof(fc.body->'items')='array' then jsonb_array_length(fc.body->'items') end cached_count,fc.fetched_at cached_at,
  sr.fetched_at social,sr.heat social_heat,sr.ai_ok social_ai,sr.x_ok social_x,
  (select pre_lock_theses from fomo_lock_snapshots where mint=c.mint and lock_at=c.at_lock and captured_at<=now() and pre_lock_theses is not null order by captured_at desc limit 1) pre_posts,
@@ -77,6 +84,8 @@ export async function cohort(db: AppDb, date: string, now: number) {
  left join intel_live l using(mint)
  left join multi_intel m using(mint)
  left join intel_entries e on e.mint=c.mint and e.excluded_at is null and ${INTEL_FROZEN_CONF_OK} and (e.entry_source='lock' or m.wallet_count>=2)
+ left join lateral (select thesis_count,created_at,${mint ? sql`left(text,360)` : sql`null::text`} saved_text
+ from token_ai_story where mint=c.mint and created_at<=now() order by created_at desc limit 1) story on true
  left join fomo_cache fc on fc.mint='thesis2:'||c.mint and fc.body->>'v'='2' and fc.fetched_at<=now()
  left join lateral (select count(*)::int demand from raw_events e join wallets w on w.address=e.wallet
  where e.mint=c.mint and not e.err and e.side='buy' and e.block_time<=c.at_lock) buys on true
@@ -86,16 +95,16 @@ export async function cohort(db: AppDb, date: string, now: number) {
  union all select mint,recorded_at,'refresh',mc,liq,12*vol5/nullif(vol60,0),buys::float8/nullif(buys+sells,0),vol5,buys+sells from desk_evidence
  union all select mint,observed_at,'dex sample',mc,liq,12*vol5/nullif(vol60,0),buys::float8/nullif(buys+sells,0),vol5,buys+sells from degen_samples
  ) a where a.mint=c.mint and observed_at>c.at_lock and observed_at<=c.at_lock+interval '8 hours' and mcap_usd>=0
- and c.base>=11000 and c.base<80000 and buys.demand>0 and not c.archived) h on true
+ and ${eligible} and buys.demand>0 and not c.archived) h on true
  left join lateral (select jsonb_agg(jsonb_build_object('observed_at',completed_at,'source','capture '||kind,
  'mcap_usd',fields#>>'{mcap_usd,v}','liq_usd',fields#>>'{liq_usd,v}') order by completed_at,id) captures
  from capture_snapshots where mint=c.mint and completed_at between c.at_lock-interval '5 minutes' and c.at_lock+interval '8 hours'
- and c.base>=11000 and c.base<80000 and buys.demand>0 and not c.archived) cap on true
+ and ${eligible} and buys.demand>0 and not c.archived) cap on true
  left join lateral (select jsonb_agg(jsonb_build_object('observed_at',checked_at,'stamp',payload#>>'{snap,observedAt}',
  'source','ingestion','mcap_usd',payload#>>'{snap,mcapUsd}','liq_usd',payload#>>'{snap,liqUsd}',
  'volume5',payload#>>'{snap,volM5}','volume60',payload#>>'{snap,volH1}','buys',payload#>>'{snap,buysM5}','sells',payload#>>'{snap,sellsM5}') order by checked_at,id) quotes
  from token_checks where mint=c.mint and checked_at>c.at_lock and checked_at<=c.at_lock+interval '125 minutes'
- and payload#>>'{snap,source}'='dexscreener' and passed and c.base>=11000 and c.base<80000 and buys.demand>0 and not c.archived
+ and payload#>>'{snap,source}'='dexscreener' and passed and ${eligible} and buys.demand>0 and not c.archived
  ) checks on true order by at_lock desc,c.mint`),
   );
   const excluded = { ledger: 0, baseline: 0, cap: 0, demand: 0 };
@@ -110,7 +119,7 @@ export async function cohort(db: AppDb, date: string, now: number) {
       excluded.baseline++;
       return [];
     }
-    if (lock < 11000 || lock >= 80000) {
+    if (!mint && (lock < 11000 || lock >= 80000)) {
       excluded.cap++;
       return [];
     }
@@ -145,12 +154,12 @@ export async function cohort(db: AppDb, date: string, now: number) {
             .replace("T", " ") +
           " IST"
         : null;
-    const mint = String(r.mint);
+
     return [
       {
         ...entry,
-        mint,
-        symbol: String(r.ticker || r.symbol || mint.slice(0, 6)),
+        mint: String(r.mint),
+        symbol: String(r.ticker || r.symbol || String(r.mint).slice(0, 6)),
         demand: Number(r.demand),
         current: n(r.current_conf),
         token: n(r.score),
@@ -187,6 +196,10 @@ export async function cohort(db: AppDb, date: string, now: number) {
         flow: n(r.flow),
         momentum: n(r.momentum),
         storyCount: n(r.story_count),
+        savedStory:
+          r.saved_text && ms(r.story_at)
+            ? { text: String(r.saved_text), at: ms(r.story_at)! }
+            : null,
         fomoScore: n(r.fomo_score),
         intelCount: n(r.deepnets_intel_count),
         fomoCount: n(r.cached_count) ?? n(r.pre_posts),
@@ -223,6 +236,23 @@ export async function cohort(db: AppDb, date: string, now: number) {
   });
   return { rows, excluded, total: records.length, now, date };
 }
+export function cohort(db: AppDb, date: string, now: number) {
+  return readLocks(db, date, now);
+}
+
+export async function readObservation(db: AppDb, mint: string, now: number) {
+  const result = await readLocks(db, "", now, mint);
+  const row = result.rows[0];
+  if (!row)
+    return {
+      row: null,
+      reason: result.excluded.demand
+        ? "No tracked buy was recorded by the first lock."
+        : "First-lock market cap unavailable.",
+    };
+  return { row, reason: null };
+}
+
 export type Data = Awaited<ReturnType<typeof cohort>>;
 const cache = new Map<string, { until: number; data: Promise<Data> }>();
 export function loadDay(date: string) {

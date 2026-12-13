@@ -1,0 +1,138 @@
+.panel {
+  scroll-margin-top: 108px;
+  background: linear-gradient(115deg, #192537 0%, #131923 48%, #13171f);
+  border: 1px solid #304158;
+  border-radius: 16px;
+  padding: clamp(14px, 2vw, 24px);
+  margin: 16px 0;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.panel header,
+.tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.panel header {
+  justify-content: space-between;
+}
+.panel h2 {
+  font-size: clamp(18px, 2vw, 22px);
+  margin: 4px 0 0;
+  line-height: 1.25;
+}
+.panel small {
+  display: block;
+  color: #a8b9ce;
+  font-size: 12px;
+}
+.panel a,
+.panel summary {
+  color: #8dc6ff;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-weight: 600;
+}
+.panel summary {
+  display: list-item;
+  line-height: 44px;
+  cursor: pointer;
+}
+.tags {
+  margin: 12px 0;
+}
+.tags b {
+  border-radius: 7px;
+  padding: 6px 10px;
+  font-size: 12px;
+  color: #b5cfff;
+  background: #26354c;
+}
+.tags .danger {
+  color: #ffa39a;
+  background: #49272e;
+}
+.tags .good {
+  color: #6ce7ac;
+  background: #173b32;
+}
+.panel .caution {
+  color: #ffd188;
+}
+.stats,
+.columns,
+.checks {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.stats div,
+.checks div {
+  padding: 12px;
+  border-radius: 9px;
+  background: #0e1521;
+}
+.stats strong {
+  display: block;
+  margin-top: 5px;
+  font-size: 17px;
+}
+.columns {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  padding: 18px 0;
+}
+.panel h3 {
+  font-size: 14px;
+  margin: 0;
+  color: #f5f8ff;
+}
+.columns h3:before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #67b5ff;
+  margin-right: 8px;
+}
+.columns div + div h3:before {
+  background: #b797ff;
+}
+.panel p {
+  line-height: 1.55;
+  margin: 6px 0 0;
+  color: #bdcbdc;
+}
+.story {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.panel details {
+  border-top: 1px solid #304158;
+}
+.checks {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+@media (max-width: 700px) {
+  .columns {
+    grid-template-columns: 1fr;
+    gap: 15px;
+  }
+  .stats,
+  .checks {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .stats div {
+    padding: 10px;
+  }
+  .stats strong {
+    font-size: 16px;
+  }
+}

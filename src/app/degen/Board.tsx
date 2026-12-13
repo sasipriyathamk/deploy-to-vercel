@@ -157,11 +157,19 @@ function Delta({ value }: { value: N }) {
     </b>
   );
 }
-export default function Board({ data, today }: { data: Data; today: string }) {
+export default function Board({
+  data,
+  today,
+  initialMint,
+}: {
+  data: Data;
+  today: string;
+  initialMint: string;
+}) {
   const router = useRouter();
   const [filter, setFilter] = useState("All"),
     [sort, setSort] = useState("Score"),
-    [query, search] = useState(""),
+    [query, search] = useState(initialMint),
     [page, go] = useState(0);
   const [detail, open] = useState<Detail | null>(null),
     [busy, load] = useState(""),
@@ -187,7 +195,9 @@ export default function Board({ data, today }: { data: Data; today: string }) {
     );
   };
   const isToday = data.date === today;
-  const [scope, selectScope] = useState(isToday ? "Active" : "Full day");
+  const [scope, selectScope] = useState(
+    isToday && !initialMint ? "Active" : "Full day",
+  );
   const inScope = (state: string) =>
     scope === "Full day" ||
     (scope === "Active" ? state === "Active" : state !== "Active");
@@ -820,6 +830,7 @@ export default function Board({ data, today }: { data: Data; today: string }) {
                   >
                     DEX ↗
                   </a>
+                  <a href={"/tokens/" + r.mint + "#observations"}>Keel</a>
                   <button disabled={!!busy} onClick={() => inspect(r.mint)}>
                     {busy === r.mint
                       ? "Opening…"

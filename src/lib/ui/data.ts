@@ -253,7 +253,7 @@ export async function loadTokenDetail(db: AppDb, mint: string, showLowMarketCap 
     LEFT JOIN wallets w ON w.address = t.sniper_wallet
     WHERE t.mint = '${mint.replace(/[^1-9A-HJ-NP-Za-km-z]/g, "")}'`)))[0];
   if (!r) return null;
-  if (!showLowMarketCap) { const cur = itemFromRow(r).mcap; if (cur != null && cur < DEAD_MC_USD) return null; }
+  if (!showLowMarketCap && r.locked_at == null) { const cur = itemFromRow(r).mcap; if (cur != null && cur < DEAD_MC_USD) return null; }
   const [hist, buys] = await Promise.all([
     db.execute(sql`SELECT observed_at, mcap_usd FROM token_score_history WHERE mint = ${mint} AND mcap_usd > 0 ORDER BY observed_at DESC LIMIT 400`),
     db.execute(sql`SELECT r.wallet, COALESCE(w.label, '') AS label, min(COALESCE(r.block_time, r.ingested_at)) AS at, sum(abs(r.sol_delta)) AS sol

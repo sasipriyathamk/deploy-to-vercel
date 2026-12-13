@@ -70,7 +70,7 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
           cc: [undefined, "dim", undefined, "num", undefined, "dim", "num", undefined, undefined, undefined],
           cells: [
             <Link key="t" href={`/tokens/${r.mint}`} className="tok"><Avatar src={r.image} label={r.symbol} size={28} /><span><b>{r.symbol}</b>{r.intel ? <Tag kind="intel">Intel</Tag> : null}{r.logOnly ? <Tag kind="muted">log only</Tag> : null}</span></Link>,
-            istDateTime(r.lock?.at), <ConfBadge key="c" conf={r.lock?.conf ?? null} title="Confidence at lock" />, usd(r.lock?.entry), <XBadge key="p" x={r.peakX} />,
+            istDateTime(r.lock?.at), <a key="c" href={`/tokens/${r.mint}#observations`} aria-label={`Lock confidence and observations for ${r.symbol}`}><ConfBadge conf={r.lock?.conf ?? null} title="Confidence at lock" /></a>, usd(r.lock?.entry), <XBadge key="p" x={r.peakX} />,
             r.hit2xAt ? istTime(r.hit2xAt) : r.outcome === "win" ? "yes" : "—", usd(r.mcap), <GainPill key="n" x={r.nowX} />,
             <Tag key="o" kind={r.outcome}>{r.outcome === "win" ? "2x win" : r.outcome === "loss" ? "lost" : "open"}</Tag>, <ExtLinks key="l" mint={r.mint} review={reviews[r.mint]} />,
           ],

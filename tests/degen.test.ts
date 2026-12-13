@@ -7,7 +7,7 @@ import { drizzle } from "drizzle-orm/pglite";
 import { applyMigrations } from "@/lib/db/migrate";
 import * as schema from "@/lib/db/schema";
 import { rank, observe } from "@/lib/degen/model";
-import { checkPoints, cohort } from "@/lib/degen/read";
+import { checkPoints, cohort, readObservation } from "@/lib/degen/read";
 
 const m = 60000,
   at = 100 * m,
@@ -96,6 +96,14 @@ insert into token_score_history(mint,source,confidence,observed_at,mcap_usd,liq_
     expect(data.rows).toMatchObject([
       { mint: "1", score: 100, outcome: "Target 2×" },
     ]);
+    // Keel detail uses the same evidence while retaining wider first-lock coverage.
+    const now = Date.parse("2026-12-13T12:00Z");
+    expect((await readObservation(db, "1", now)).row).toEqual(data.rows[0]);
+    expect((await readObservation(db, "4", now)).row).toBeNull();
+    expect((await readObservation(db, "5", now)).row).toMatchObject({
+      lock: 80000,
+      score: null,
+    });
     const quote = {
       mint: "1",
       stamp: "2026-12-12T18:32:00Z",
@@ -142,6 +150,20 @@ insert into token_score_history(mint,source,confidence,observed_at,mcap_usd,liq_
       liq: 15000,
       confidence: 85,
       trade: { entry: 30000, target: 60000, stop: 21000, last: 61000 },
+    });
+    await client.exec(
+      "insert into token_ai_story(mint,model,text,thesis_count) values ('1','test','Saved theme',3)",
+    );
+    const detail = await readObservation(db, "1", Date.now());
+    expect(detail.row?.savedStory?.text).toBe("Saved theme");
+    expect(
+      (await cohort(db, "2026-12-13", Date.now())).rows[0].savedStory,
+    ).toBeNull();
+    expect(detail.row).toMatchObject({
+      lock: 30000,
+      confidence: 85,
+      returns: row.returns,
+      pathSummary: { peak: 61000, mc: 39000 },
     });
     expect(row.returns[1]).toBe(50);
     expect(row.returns[2]).toBeCloseTo(20);

@@ -18,7 +18,7 @@ const BASIS: Record<NonNullable<TokenItem["basis"]>, string> = { lock: "since lo
 function Badges({ t }: { t: TokenItem }) {
   return (
     <span className="badges">
-      {t.lock ? <Tag kind="lock" title={`Locked ${istTime(t.lock.at)} IST at conf ${t.lock.conf}`}>Locked {t.lock.conf}</Tag> : null}
+      {t.lock ? <a href={`/tokens/${t.mint}#observations`} aria-label={`Model observations for ${t.symbol}`}><Tag kind="lock" title={`Locked ${istTime(t.lock.at)} IST at conf ${t.lock.conf}`}>Locked {t.lock.conf}</Tag></a> : null}
       {t.intel ? <Tag kind="intel" title={`Keel Intel ${istTime(t.intel.at)} IST`}>Intel</Tag> : null}
       {t.graduated ? <Tag kind="grad" title="Graduated from the bonding curve">Grad</Tag> : null}
     </span>
