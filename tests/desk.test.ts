@@ -1,3 +1,4 @@
+import { syncTokenLifecycle } from "@/lib/lifecycle/sync";
 import { daily, recordEvidence } from "../src/lib/desk/evidence";
 import { day as dateKey } from "../src/lib/desk/model";
 import { it, expect, vi, afterEach } from "vitest";
@@ -90,6 +91,12 @@ it("uses actual lock membership, returns all captures, keeps edits private and r
     expect(rows.map((x) => x.mint)).toEqual([mint]);
     const r = score(rows[0]);
     expect(r.gain).toBe(100);
+    expect(r).toMatchObject({
+      tokenScore: null,
+      auto: 60,
+      lockScore: 85,
+      delta: -25,
+    });
     expect(stats([r, { ...r, gain: -20 }, { ...r, gain: null }])).toMatchObject(
       { win: 50, median: 40, priced: 2 },
     );
@@ -152,12 +159,18 @@ it("uses actual lock membership, returns all captures, keeps edits private and r
     expect((await (await GET(auth(), ctx)).json()).history[0].reason).toBe(
       "private rationale",
     );
-    await client.exec("update tokens set price_at=now()");
+    await client.exec(
+      `update tokens set price_at=now(),score=73,score_breakdown='{"total":73}'`,
+    );
     await recordEvidence(db);
     await recordEvidence(db);
     expect(
       (await client.query("select * from desk_evidence")).rows,
     ).toHaveLength(1);
+    expect(
+      (await client.query("select token_score,confidence from desk_evidence"))
+        .rows[0],
+    ).toMatchObject({ token_score: 73, confidence: 60 });
     const date = dateKey(Date.now() - 86400000);
     expect((await daily(db, date, Date.now()))[0].result).toBe("Excluded");
     await client.exec(
@@ -179,6 +192,23 @@ it("uses actual lock membership, returns all captures, keeps edits private and r
     });
     expect(JSON.stringify(after)).not.toContain("private dn note");
     expect(after.items[0].review.manual).toBe(50);
+    expect(after.items[0].tokenScore).toBe(73);
+    await client.exec(
+      `update tokens set score=0,score_breakdown='{"total":0,"base":0}',score_pending=null,last_liq_usd=50000,last_vol_h1=200000,last_vol_m5=10000`,
+    );
+    await syncTokenLifecycle(db, mint);
+    const state = (
+      await client.query(
+        "select score,score_breakdown,score_pending from tokens where mint='" +
+          mint +
+          "'",
+      )
+    ).rows[0];
+    expect(state).toMatchObject({
+      score: 0,
+      score_breakdown: { total: 0, base: 0 },
+      score_pending: expect.any(Number),
+    });
     expect(JSON.stringify(after)).not.toContain("private rationale");
   } finally {
     await client.close();

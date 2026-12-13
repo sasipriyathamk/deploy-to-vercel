@@ -129,3 +129,44 @@ it("fails closed on unavailable sources and excludes unapproved orders", async (
   expect(request).toHaveBeenCalledTimes(3);
   expect(apply).not.toHaveBeenCalled();
 });
+
+import { explainRating, warnings } from "../src/lib/desk/ratings";
+it("separates confidence, score and review while flagging a breached floor", () => {
+  const token = { ...t, lockScore: 90, auto: 85, tokenScore: 62 };
+  expect(score(token)).toMatchObject({
+    auto: 85,
+    tokenScore: 62,
+    lockScore: 90,
+    delta: -5,
+  });
+  expect(warnings(token, 39999)).toHaveLength(1);
+  expect(warnings(token, 40000)).toEqual([]);
+  expect(warnings({ ...token, scorePending: true })).toHaveLength(1);
+  const score_breakdown = {
+    base: 50,
+    liquidity: 12,
+    volume: 0,
+    buyPressure: 0,
+    holders: 0,
+    authorities: 0,
+    rugcheck: 0,
+    age: 0,
+    venue: 0,
+    drawdown: 0,
+    postEntry: 0,
+    total: 62,
+  };
+  const row = {
+    score_breakdown,
+    confidence: 85,
+    confidence_reasons: ["Liquidity holding"],
+  };
+  expect(explainRating(token, row).factors).toHaveLength(11);
+  expect(
+    explainRating(token, {
+      ...row,
+      score_breakdown: { ...score_breakdown, base: 55 },
+    }).factors,
+  ).toEqual([]);
+  expect(explainRating(token, { ...row, confidence: 82 }).reasons).toEqual([]);
+});

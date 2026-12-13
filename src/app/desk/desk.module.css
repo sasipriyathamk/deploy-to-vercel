@@ -841,3 +841,37 @@
     font-size: 10px;
   }
 }
+.rating {
+  border: 1px solid #33435e;
+  background: #111c2f;
+  padding: 10px;
+  border-radius: 12px;
+  font-size: 12px;
+}
+.rating .metrics {
+  border: 0;
+  padding: 0;
+  text-align: center;
+}
+.rating .metrics span + span {
+  border-left: 1px solid #32415a;
+}
+.rating .metrics b {
+  color: #b9d4ff;
+  font-size: 16px;
+}
+.rating > small {
+  display: block;
+  text-align: center;
+  margin-top: 6px;
+}
+.rating summary {
+  width: 100%;
+  color: var(--sky);
+}
+.rating details p {
+  margin: 8px 0;
+}
+.rating details .metrics {
+  margin: 10px 0;
+}

@@ -1,3 +1,4 @@
+import Ratings from "./Ratings";
 import Coverage from "./Coverage";
 import Image from "next/image";
 import { useState } from "react";
@@ -348,13 +349,14 @@ export default function Card({
           {t.tracked} buys
         </span>
       </div>
+      <Ratings t={t} mc={mc ?? undefined} />
       <Coverage t={t} tick={tick} now={now} />
       <div className={s.scores}>
-        {[t.auto, deepnets, r.manual].map((v, i) => (
+        {[t.quality, deepnets, r.manual].map((v, i) => (
           <span key={i}>
-            {["Keel", "Deepnets", "Manual"][i]}
-            <b>{v == null ? "Unscored" : fmt(v)}</b>
-            <progress max="100" value={v ?? 0} />
+            {["Buyer quality", "Deepnets", "Manual"][i]}
+            <b>{v == null ? "Unscored" : fmt(v) + (i === 0 ? "/60" : "")}</b>
+            <progress max={i === 0 ? 60 : 100} value={v ?? 0} />
           </span>
         ))}
       </div>

@@ -261,12 +261,14 @@ async function maybeRescoreFromLifecycle(db: AppDb, mint: string, row: Record<st
     pending: num(row.score_pending),
     next: score.total,
   });
-  const breakdown = { ...score, total: published.value };
+  // A pending jump must not replace the factors of the published score.
   await db.execute(sql`UPDATE tokens SET
       score = ${published.value},
       score_pending = ${published.pending},
-      score_breakdown = ${JSON.stringify(breakdown)}::jsonb
-    WHERE mint = ${mint}`);
+      score_breakdown = CASE WHEN ${published.pending}::integer IS NULL
+        THEN ${JSON.stringify(score)}::jsonb ELSE score_breakdown END
+    WHERE mint = ${mint} AND score IS NOT DISTINCT FROM ${num(row.score)}::integer
+      AND score_pending IS NOT DISTINCT FROM ${num(row.score_pending)}::integer`);
 }
 
 /** Lock catch-up batch per lifecycle sync. Each item is ~3 cheap queries (no rescore). */

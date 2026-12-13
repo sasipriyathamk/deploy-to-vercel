@@ -15,6 +15,7 @@ import {
   stats,
   day,
   score,
+  clock,
   fmt,
   pct,
   orders,
@@ -210,7 +211,7 @@ export default function Desk({ initial }: { initial: PageData }) {
           "Above lock",
           "Median",
           "Best",
-          "Avg auto",
+          "Avg conf.",
           "To review",
         ].map((k, i) => (
           <span key={k}>
@@ -247,7 +248,7 @@ export default function Desk({ initial }: { initial: PageData }) {
       </div>
       <div className={s.line}>
         <details className={s.method}>
-          <summary>How stats are calculated</summary>
+          <summary>Stats · {clock(page.now)} IST</summary>
           <p>
             {page.otherGains || full
               ? "Live prices where available, stored prices elsewhere."
@@ -328,7 +329,7 @@ export default function Desk({ initial }: { initial: PageData }) {
                     "Median",
                     "Best",
                     "Worst",
-                    "Auto",
+                    "Conf. now",
                     "Manual",
                   ].map((k, i) => (
                     <span key={k}>

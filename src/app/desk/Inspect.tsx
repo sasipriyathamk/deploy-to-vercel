@@ -1,3 +1,4 @@
+import Ratings from "./Ratings";
 import { backups } from "./backups";
 import Coverage from "./Coverage";
 import type { DN } from "@/lib/desk/quality";
@@ -99,7 +100,10 @@ export default function Inspect({
     before: ["Pre-lock buys", data?.pre],
     count: ["Captures", data?.snapshots.length],
     after: ["Post-lock buys", v.tracked],
-    confidence: ["Lock confidence", fmt(v.lockScore)],
+    confidence: [
+      "Confidence · lock → now",
+      fmt(v.lockScore) + " → " + fmt(v.auto),
+    ],
     liq: ["Liquidity", money(v.latest.liq)],
     holders: ["Holders", fmt(v.latest.holders)],
     coverage: ["Safety inputs", 6 - grade(v).gaps + "/6"],
@@ -139,6 +143,7 @@ export default function Inspect({
       {backup.sources.length > 0 && (
         <small>Detail fallback · {backup.sources.join(" · ")}</small>
       )}
+      <Ratings t={v} data={data ?? undefined} mc={tick?.pair.marketCap} />
       <Coverage t={v} now={now} tick={tick} />
       <details className={s.replay}>
         <summary>
