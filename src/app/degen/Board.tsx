@@ -861,6 +861,26 @@ export default function Board({
                   >
                     DEX ↗
                   </a>
+                  <a
+                    href={"https://gmgn.ai/sol/token/" + r.mint}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Open on GMGN"
+                    aria-label={"Open " + r.symbol + " on GMGN"}
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    GMGN ↗
+                  </a>
+                  <a
+                    href={"https://deepnets.ai/token/" + r.mint}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Open on Deepnets"
+                    aria-label={"Open " + r.symbol + " on Deepnets"}
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    Deepnets ↗
+                  </a>
                   <a href={"/tokens/" + r.mint + "#observations"}>Keel</a>
                   <button disabled={!!busy} onClick={() => inspect(r.mint)}>
                     {busy === r.mint
