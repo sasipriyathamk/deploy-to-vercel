@@ -106,7 +106,7 @@ export default async function FreshPage({ searchParams }: { searchParams: Promis
               title: [undefined, "Confidence at lock", undefined, undefined, r.migratedAt ? new Date(r.migratedAt).toISOString() : "Still on the bonding curve"],
               cells: [
                 <Link key="t" href={`/tokens/${r.mint}`} className="tok"><Avatar src={r.image} label={r.symbol} size={28} /><span><b>{r.symbol}</b><small>{r.name ?? ""}</small></span></Link>,
-                <ConfBadge key="c" conf={r.conf} title="Confidence at lock" />,
+                <a key="c" href={`/tokens/${r.mint}#observations`} aria-label={`Lock confidence and observations for ${r.symbol}`}><ConfBadge conf={r.conf} title="Confidence at lock" /></a>,
                 usd(r.entryMcap),
                 `${istDateTime(r.lockAt)} IST`,
                 migratedLabel(r.migratedAt, r.lockAt),
@@ -128,7 +128,7 @@ export default async function FreshPage({ searchParams }: { searchParams: Promis
                   <span className="tcard-mc"><XBadge x={r.nowX} /><span className="dim">peak <XBadge x={r.peakX} /></span></span>
                 </Link>
                 <div className="tcard-meta">
-                  <ConfBadge conf={r.conf} title="Confidence at lock" />
+                  <a href={`/tokens/${r.mint}#observations`} aria-label={`Lock confidence and observations for ${r.symbol}`}><ConfBadge conf={r.conf} title="Confidence at lock" /></a>
                   {r.hit2x ? <Tag kind="win">2x</Tag> : null}
                   {r.hit4x ? <Tag kind="win">4x</Tag> : null}
                   <Tag kind={r.dead ? "dead" : "open"}>{r.dead ? "dead" : "alive"}</Tag>

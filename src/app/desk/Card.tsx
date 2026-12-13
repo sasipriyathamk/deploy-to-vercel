@@ -189,6 +189,7 @@ export default function Card({
   const mins = Math.max(0, Math.floor((now - t.at) / 60000));
   const image = p?.info?.imageUrl || t.image;
   const links = [
+    ["Keel", "/tokens/" + t.mint + "#observations"],
     ["Dex", "https://dexscreener.com/solana/" + t.mint],
     ["Pump", "https://pump.fun/coin/" + t.mint],
     ["X", t.x || p?.info?.socials?.find((a) => a.type === "twitter")?.url],

@@ -1,5 +1,5 @@
-import { loadOmega } from "@/lib/omega/read";
-import { Evidence } from "@/app/omega/evidence";
+import { ModelObservations } from "@/components/ui/model-observations";
+import { readObservation } from "@/lib/degen/read";
 import buyerQualityStyles from "@/components/ui/buyer-quality-card.module.css";
 import { BuyerQualityCard } from "@/components/ui/buyer-quality-card";
 import { loadBuyerQuality } from "@/lib/buyer-quality/read";
@@ -49,11 +49,12 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
   if (!isSolanaAddress(mint)) notFound();
   const db = await getDb();
   const pro = loadProAlert(db, mint);
-  const [d, life, snaps, reviews, social, report, proAlert, quality, omega] = await Promise.all([pro.then((alert) => loadTokenDetail(db, mint, Boolean(alert))), loadLifecycle(db, mint), loadSnapshots(db, mint).catch(() => [] as SnapRow[]), loadDeepnetsReviews(db, [mint]), loadSocial(db, mint), loadSocialReport(db, mint).catch(() => null), pro, loadBuyerQuality(db, mint).catch(() => null), loadOmega(db, mint).catch(() => null)]);
+  const [d, life, snaps, reviews, social, report, proAlert, quality] = await Promise.all([pro.then((alert) => loadTokenDetail(db, mint, Boolean(alert))), loadLifecycle(db, mint), loadSnapshots(db, mint).catch(() => [] as SnapRow[]), loadDeepnetsReviews(db, [mint]), loadSocial(db, mint), loadSocialReport(db, mint).catch(() => null), pro, loadBuyerQuality(db, mint).catch(() => null)]);
   if (!d) notFound();
   const t = d.item;
   // eslint-disable-next-line react-hooks/purity
   const now = Date.now();
+  const observation = t.lock ? await readObservation(db, mint, now).catch(() => null) : null;
   const lockSnap = snaps.find((x) => x.kind === "lock") ?? null;
   const lockMc = t.lock?.entry ?? lockSnap?.mcap ?? null;
   const milestones = (life?.milestones ?? []).slice(-14).reverse();
@@ -82,7 +83,7 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
           <TokenSocialLinks social={social} />
         </div>
       </section>
-      {omega?.items[0] ? <Evidence detail item={omega.items[0]} now={omega.now} /> : <Link href="/" className="back">Omega Score · Check 24h eligibility ↗</Link>}
+      {t.lock && <ModelObservations data={observation} report={report} now={now} />}
 
       {proAlert ? <ProAlertCard alert={proAlert} /> : null}
 

@@ -214,6 +214,15 @@ export function observe(entry: Entry, samples: Point[], hit: N, now: number) {
     observations: path.length,
     firstQuote: path[0]?.mc ?? null,
     firstMinute: path.length ? (path[0].at - at) / minute : null,
+    pathSummary: e
+      ? {
+          mc: e.last.mc,
+          peak: e.high.mc,
+          low: e.low.mc,
+          breach: e.breach?.at ?? null,
+          reclaim: e.reclaim?.at ?? null,
+        }
+      : null,
     drawdown: e?.dd ?? null,
     seriesAt: e?.last.at ?? null,
     depth: change(e?.last.liq ?? null, liq),
