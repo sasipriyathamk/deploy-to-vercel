@@ -1,3 +1,4 @@
+import { signals } from "./signals";
 import { change, type N } from "../desk/model";
 import { analyze, type Point } from "../desk/replay";
 
@@ -57,26 +58,51 @@ export function rank({ at, first, lock, liq, confidence }: Entry) {
 export function paper(entry: Entry, path: Point[], now: number) {
   const first = path[0],
     { at, lock, liq } = entry;
+  const skipped = (outcome: string) => ({ outcome, trade: null });
   if (!first || first.at - at > 5 * minute)
-    return now - at < 5 * minute ? "Waiting" : "No early sample";
-  if (!liq || liq <= 0 || first.liq == null) return "No depth";
+    return skipped(now - at < 5 * minute ? "Waiting" : "No early sample");
+  if (!liq || liq <= 0 || first.liq == null) return skipped("No depth");
   if (first.mc < lock * 0.9 || first.mc > lock * 1.2 || first.liq < liq * 0.85)
-    return "Outside limits";
+    return skipped("Outside limits");
   const end = first.at + 120 * minute;
-  let cursor = first.at;
+  let cursor = first,
+    high = first.mc,
+    low = first.mc,
+    worst = 0;
+  const finish = (outcome: string) => ({
+    outcome,
+    trade: {
+      entry: first.mc,
+      at: first.at,
+      source: first.source,
+      target: first.mc * 2,
+      stop: first.mc * 0.7,
+      last: cursor.mc,
+      lastAt: cursor.at,
+      high,
+      low,
+      worst,
+      observedReturn: change(cursor.mc, first.mc),
+    },
+  });
   for (const p of path) {
     if (p.at <= first.at) continue;
     if (p.at > Math.min(now, end)) break;
-    if (p.at - cursor > 30 * minute) return "Sparse";
-    cursor = p.at;
-    if (p.mc >= 2 * first.mc) return "Target 2×";
-    if (p.mc <= 0.7 * first.mc) return "Stop −30%";
+    if (p.at - cursor.at > 30 * minute) return finish("Sparse");
+    cursor = p;
+    high = Math.max(high, p.mc);
+    low = Math.min(low, p.mc);
+    worst = Math.min(worst, change(p.mc, high)!);
+    if (p.mc >= 2 * first.mc) return finish("Target 2×");
+    if (p.mc <= 0.7 * first.mc) return finish("Stop −30%");
   }
-  return Math.min(now, end) - cursor > 30 * minute
-    ? "Sparse"
-    : now < end
-      ? "Open"
-      : "Neither";
+  return finish(
+    Math.min(now, end) - cursor.at > 30 * minute
+      ? "Sparse"
+      : now < end
+        ? "Open"
+        : "Neither",
+  );
 }
 export function observe(entry: Entry, samples: Point[], hit: N, now: number) {
   const { at, lock, liq } = entry;
@@ -117,7 +143,20 @@ export function observe(entry: Entry, samples: Point[], hit: N, now: number) {
     gaps.push(
       missed + " checkpoint" + (missed === 1 ? "" : "s") + " unavailable",
     );
-  const outcome = paper(entry, path, now);
+  const { outcome, trade } = paper(entry, path, now);
+  const checks = [
+    ...ranking.parts.map((v) => v != null),
+    !!e,
+    e != null && !e.holes && e.phase !== "Data stale",
+    e?.last.liq != null,
+    ...returns.flatMap((v, i) => (elapsed >= windows[i] ? [v != null] : [])),
+  ];
+  if (elapsed >= 5)
+    checks.push(outcome !== "No early sample" && outcome !== "No depth");
+  const quality = Math.round(
+    (100 * checks.filter(Boolean).length) / checks.length,
+  );
+  const live = signals(entry, path, now);
   if (outcome === "No early sample" || outcome === "No depth")
     gaps.push(outcome);
   const pattern =
@@ -143,6 +182,10 @@ export function observe(entry: Entry, samples: Point[], hit: N, now: number) {
                     : e.phase;
   return {
     ...ranking,
+    ...live,
+    quality,
+    trade,
+    sources: [...new Set(path.map((p) => p.source))],
     gaps,
     minutes,
     returns,

@@ -152,11 +152,11 @@ export async function syncConf80(db: AppDb): Promise<{ locked: number; updated: 
         WHERE cand.eff_mcap >= ${CONF80_MIN_MCAP_USD}
           AND (cand.holders_known OR (r.holders_pending_at <= now() - interval '${HOLDERS_HOLD_MIN} minutes'
             AND COALESCE(t.rug_insiders, 0) < ${INSIDER_COUNT_NEEDS_SHARE}))
-        RETURNING mint, locked_at, entry_mcap_usd, entry_price_usd
+        RETURNING mint, locked_at, entry_mcap_usd, entry_price_usd, entry_liq_usd, entry_confidence
       ),
       led AS (
-        INSERT INTO conf80_lock_ledger (mint, first_locked_at, first_entry_mcap_usd, first_entry_price_usd, last_locked_at)
-        SELECT mint, locked_at, entry_mcap_usd, entry_price_usd, locked_at FROM ins
+        INSERT INTO conf80_lock_ledger (mint, first_locked_at, first_entry_mcap_usd, first_entry_price_usd, last_locked_at, first_liq_usd, first_confidence, first_seen_at)
+        SELECT i.mint, i.locked_at, i.entry_mcap_usd, i.entry_price_usd, i.locked_at, i.entry_liq_usd, i.entry_confidence, t.first_seen_at FROM ins i JOIN tokens t ON t.mint=i.mint
         ON CONFLICT (mint) DO UPDATE SET last_locked_at = EXCLUDED.last_locked_at, lock_count = conf80_lock_ledger.lock_count + 1
         RETURNING mint
       )

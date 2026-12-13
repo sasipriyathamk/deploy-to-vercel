@@ -252,3 +252,28 @@
     max-width: none;
   }
 }
+.signals {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr 1fr;
+  margin: 12px 0 5px;
+  padding-top: 10px;
+  border-top: 1px solid var(--edge);
+  font-size: 11px;
+  color: var(--ink);
+}
+.signals b {
+  display: block;
+  font-size: 14px;
+}
+.signals div:first-child b {
+  color: var(--iris);
+}
+.signals div:last-child b {
+  color: var(--sky);
+}
+.audit {
+  background: #0b1220;
+  border-left: 2px solid var(--sky);
+  margin-bottom: 12px;
+  padding: 12px;
+}
