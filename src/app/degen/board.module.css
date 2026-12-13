@@ -277,3 +277,32 @@
   margin-bottom: 12px;
   padding: 12px;
 }
+.scope {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.scope button {
+  padding: 5px;
+  font-size: 12px;
+}
+.scope button[aria-pressed="true"] {
+  background: #16453e;
+  border-color: #4bcfa6;
+  color: #91ffe0;
+}
+.grid article.inactive {
+  border-color: #62383d;
+  background: #1c171e;
+}
+.inactive .score {
+  color: var(--ink);
+}
+.support {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  color: #bfafff;
+  font-size: 12px;
+  margin: 10px 0 0;
+}

@@ -1,3 +1,5 @@
+import { latestQuote } from "./activity";
+import { INTEL_FROZEN_CONF_OK } from "../intel/gate";
 import { sql } from "drizzle-orm";
 import { getDb, type AppDb } from "@/lib/db";
 import { asRows, asNumber as n, asJson } from "@/lib/db/rows";
@@ -15,20 +17,28 @@ export async function cohort(db: AppDb, date: string, now: number) {
  coalesce(g.first_entry_mcap_usd,c.first_entry_mcap_usd,case when not c.relock then c.entry_mcap_usd end) base,
  coalesce(g.first_confidence,case when not c.relock then c.entry_confidence end) confidence,g.first_seen_at frozen_seen,
  coalesce(g.first_liq_usd,case when not c.relock then c.entry_liq_usd end) depth,
- c.hit_2x_at from conf80_locks c full join conf80_lock_ledger g using(mint)
+ c.cur_mcap_usd,c.last_updated_at,c.hit_2x_at from conf80_locks c full join conf80_lock_ledger g using(mint)
  ), selected as (
  select * from locks where at_lock>=${start}::timestamptz and at_lock<${start}::timestamptz+interval '24 hours'
  and at_lock<=${new Date(now).toISOString()}::timestamptz
  )
  select c.*,t.first_seen_at,t.symbol ticker,t.confidence current_conf,t.price_at,t.last_mcap_usd,case when t.score_breakdown->>'total'=t.score::text then t.score end score,
- d.review_status,d.manual_score,dn.status dn_status,s.cto_at,s.orders,
+ d.review_status,d.manual_score,d.fomo_score,d.deepnets_intel_count,dn.status dn_status,s.cto_at,s.orders,
+ t.last_liq_usd,life.stage,l.price_at intel_price_at,l.mcap_usd intel_mc,l.liq_usd intel_depth,
+ e.entry_at intel_at,e.snapshot->>'smart' smart,e.snapshot->>'momentum' momentum,e.snapshot->>'flow' flow,
+ (select thesis_count from token_ai_story where mint=c.mint and created_at<=now() order by created_at desc limit 1) story_count,
+ case when jsonb_typeof(fc.body->'items')='array' then jsonb_array_length(fc.body->'items') end cached_count,fc.fetched_at cached_at,
  (select max(fetched_at) from social_reports where mint=c.mint and fetched_at<=now() and sources @> '[{"source":"X search (mint)","state":"ok"}]'::jsonb) social,
- exists(select 1 from fomo_lock_snapshots where mint=c.mint and lock_at=c.at_lock and pre_lock_theses>0) fomo,
- (select fetched_at from fomo_cache where mint='thesis2:'||c.mint and body->>'v'='2' and fetched_at<=now() and jsonb_typeof(body->'items')='array' and body->'items'->0 is not null) cached_at,
+ (select pre_lock_theses from fomo_lock_snapshots where mint=c.mint and lock_at=c.at_lock and captured_at<=now() and pre_lock_theses is not null order by captured_at desc limit 1) pre_posts,
  buys.demand,h.samples,cap.captures
  from selected c left join tokens t using(mint)
  left join desk_manual_inputs d using(mint) left join keel_deepnets_reviews dn using(mint)
  left join token_socials s using(mint)
+ left join token_lifecycle life using(mint)
+ left join intel_live l using(mint)
+ left join multi_intel m using(mint)
+ left join intel_entries e on e.mint=c.mint and e.excluded_at is null and ${INTEL_FROZEN_CONF_OK} and (e.entry_source='lock' or m.wallet_count>=2)
+ left join fomo_cache fc on fc.mint='thesis2:'||c.mint and fc.body->>'v'='2' and fc.fetched_at<=now()
  left join lateral (select count(*)::int demand from raw_events e join wallets w on w.address=e.wallet
  where e.mint=c.mint and not e.err and e.side='buy' and e.block_time<=c.at_lock) buys on true
  left join lateral (select jsonb_agg(jsonb_build_object('observed_at',observed_at,'source',source,'mcap_usd',mcap_usd,'liq_usd',liq_usd,'pace',pace,'share',share) order by observed_at,source) samples
@@ -98,14 +108,48 @@ export async function cohort(db: AppDb, date: string, now: number) {
         demand: Number(r.demand),
         current: n(r.current_conf),
         token: n(r.score),
-        priceAt: ms(r.price_at),
-        mc: n(r.last_mcap_usd),
+        ...latestQuote(
+          [
+            {
+              mc: n(r.intel_mc),
+              priceAt: ms(r.intel_price_at),
+              depthNow: n(r.intel_depth),
+              feed: "Keel Intel",
+            },
+            {
+              mc: n(r.last_mcap_usd),
+              priceAt: ms(r.price_at),
+              depthNow: n(r.last_liq_usd),
+              feed: "Keel",
+            },
+            ...(!ms(r.price_at) && !ms(r.intel_price_at)
+              ? [
+                  {
+                    mc: n(r.cur_mcap_usd),
+                    priceAt: ms(r.last_updated_at),
+                    depthNow: null,
+                    feed: "Book estimate",
+                  },
+                ]
+              : []),
+          ],
+          now,
+        ),
+        dead: r.stage === "dead",
+        intelAt: ms(r.intel_at),
+        smart: n(r.smart),
+        flow: n(r.flow),
+        momentum: n(r.momentum),
+        storyCount: n(r.story_count),
+        fomoScore: n(r.fomo_score),
+        intelCount: n(r.deepnets_intel_count),
+        fomoCount: n(r.cached_count) ?? n(r.pre_posts),
         review: String(r.review_status ?? "Unreviewed"),
         manual: n(r.manual_score),
         dn: String(r.dn_status ?? "Unchecked"),
         catalysts: [
           context("X search", ms(r.social)),
-          r.fomo ? "FOMO at lock" : null,
+          r.pre_posts != null ? "FOMO pre-lock · " + r.pre_posts : null,
           context("FOMO cache", ms(r.cached_at)),
           context("DEX paid", paid),
           context("CTO", ms(r.cto_at)),
