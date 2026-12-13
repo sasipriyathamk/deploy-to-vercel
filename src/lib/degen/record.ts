@@ -1,3 +1,4 @@
+import type { MarketSnapshot } from "../logic/funnel";
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db";
 import type { N } from "../desk/model";
@@ -26,4 +27,37 @@ export async function recordSamples(db: AppDb, readings: Observation[]) {
  and x.mc>0 and age_s>0 and age_s<=7500 and x.stamp<=now()
  and exists(select 1 from raw_events e join wallets w on w.address=e.wallet where e.mint=x.mint and not e.err and e.side='buy' and e.block_time<=c.locked_at)
  on conflict do nothing`);
+}
+
+// One bounded write for an already fetched Intel batch. Keep provider
+// timestamps even when Intel receives a cached quote.
+export async function recordIntelBatch(
+  db: AppDb,
+  snaps: Map<string, MarketSnapshot>,
+) {
+  const readings: Observation[] = [];
+  for (const [mint, s] of snaps) {
+    if (
+      s.source !== "dexscreener" ||
+      !s.observedAt ||
+      !Number.isFinite(Date.parse(s.observedAt)) ||
+      !s.mcapUsd ||
+      s.mcapUsd <= 0
+    )
+      continue;
+    readings.push({
+      mint,
+      stamp: s.observedAt,
+      mc: s.mcapUsd,
+      liq: s.liqUsd,
+      vol5: s.volM5,
+      vol60: s.volH1,
+      buys: s.buysM5,
+      sells: s.sellsM5,
+    });
+  }
+  if (readings.length)
+    await recordSamples(db, readings).catch(() =>
+      console.warn("Degen Intel samples skipped"),
+    );
 }

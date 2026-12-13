@@ -36,6 +36,8 @@ export function points(rows: Row[]): Point[] {
             source: String(r.source),
             pace: n(r.pace),
             share: n(r.share),
+            volume5: n(r.volume5),
+            trades5: n(r.trades5),
           },
         ]
       : [];

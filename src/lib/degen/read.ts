@@ -3,10 +3,48 @@ import { INTEL_FROZEN_CONF_OK } from "../intel/gate";
 import { sql } from "drizzle-orm";
 import { getDb, type AppDb } from "@/lib/db";
 import { asRows, asNumber as n, asJson } from "@/lib/db/rows";
-import { marketSql, points } from "../desk/evidence";
+import { points } from "../desk/evidence";
 import { ms, type Row } from "../desk/read";
 import { observe } from "./model";
 
+export function checkPoints(rows: Row[], lock: number) {
+  const seen = new Set<number>();
+  return rows.flatMap((r) => {
+    const at = ms(r.observed_at),
+      stamp = ms(r.stamp),
+      mc = n(r.mcap_usd);
+    if (
+      !at ||
+      !stamp ||
+      stamp <= lock ||
+      stamp > at ||
+      at - stamp > 90000 ||
+      seen.has(stamp) ||
+      mc == null ||
+      mc <= 0
+    )
+      return [];
+    seen.add(stamp);
+    const volume5 = n(r.volume5),
+      hour = n(r.volume60),
+      buys = n(r.buys),
+      sells = n(r.sells);
+    const trades5 = buys != null && sells != null ? buys + sells : null;
+    return [
+      {
+        at,
+        mc,
+        liq: n(r.liq_usd),
+        source: "ingestion",
+        volume5,
+        trades5,
+        pace:
+          volume5 != null && hour && hour > 0 ? (12 * volume5) / hour : null,
+        share: trades5 && buys != null ? buys / trades5 : null,
+      },
+    ];
+  });
+}
 export async function cohort(db: AppDb, date: string, now: number) {
   const start = date + "T00:00:00+05:30";
   const records = asRows<Row>(
@@ -30,7 +68,7 @@ export async function cohort(db: AppDb, date: string, now: number) {
  case when jsonb_typeof(fc.body->'items')='array' then jsonb_array_length(fc.body->'items') end cached_count,fc.fetched_at cached_at,
  sr.fetched_at social,sr.heat social_heat,sr.ai_ok social_ai,sr.x_ok social_x,
  (select pre_lock_theses from fomo_lock_snapshots where mint=c.mint and lock_at=c.at_lock and captured_at<=now() and pre_lock_theses is not null order by captured_at desc limit 1) pre_posts,
- buys.demand,h.samples,cap.captures
+ buys.demand,h.samples,cap.captures,checks.quotes
  from selected c left join tokens t using(mint)
  left join desk_manual_inputs d using(mint) left join keel_deepnets_reviews dn using(mint)
  left join token_socials s using(mint)
@@ -42,16 +80,23 @@ export async function cohort(db: AppDb, date: string, now: number) {
  left join fomo_cache fc on fc.mint='thesis2:'||c.mint and fc.body->>'v'='2' and fc.fetched_at<=now()
  left join lateral (select count(*)::int demand from raw_events e join wallets w on w.address=e.wallet
  where e.mint=c.mint and not e.err and e.side='buy' and e.block_time<=c.at_lock) buys on true
- left join lateral (select jsonb_agg(jsonb_build_object('observed_at',observed_at,'source',source,'mcap_usd',mcap_usd,'liq_usd',liq_usd,'pace',pace,'share',share) order by observed_at,source) samples
+ left join lateral (select jsonb_agg(jsonb_build_object('observed_at',observed_at,'source',source,'mcap_usd',mcap_usd,'liq_usd',liq_usd,'pace',pace,'share',share,'volume5',volume5,'trades5',trades5) order by observed_at,source) samples
  from (
- select mint,observed_at,source,mcap_usd,liq_usd,pace,share from (${marketSql}) history
- union all select mint,observed_at,'dex sample',mc,liq,12*vol5/nullif(vol60,0),buys::float8/nullif(buys+sells,0) from degen_samples
+ select mint,observed_at,source,mcap_usd,liq_usd,null::float8 pace,null::float8 share,null::float8 volume5,null::integer trades5 from token_score_history
+ union all select mint,recorded_at,'refresh',mc,liq,12*vol5/nullif(vol60,0),buys::float8/nullif(buys+sells,0),vol5,buys+sells from desk_evidence
+ union all select mint,observed_at,'dex sample',mc,liq,12*vol5/nullif(vol60,0),buys::float8/nullif(buys+sells,0),vol5,buys+sells from degen_samples
  ) a where a.mint=c.mint and observed_at>c.at_lock and observed_at<=c.at_lock+interval '8 hours' and mcap_usd>=0
  and c.base>=11000 and c.base<80000 and buys.demand>0 and not c.archived) h on true
  left join lateral (select jsonb_agg(jsonb_build_object('observed_at',completed_at,'source','capture '||kind,
  'mcap_usd',fields#>>'{mcap_usd,v}','liq_usd',fields#>>'{liq_usd,v}') order by completed_at,id) captures
  from capture_snapshots where mint=c.mint and completed_at between c.at_lock-interval '5 minutes' and c.at_lock+interval '8 hours'
- and c.base>=11000 and c.base<80000 and buys.demand>0 and not c.archived) cap on true order by at_lock desc,c.mint`),
+ and c.base>=11000 and c.base<80000 and buys.demand>0 and not c.archived) cap on true
+ left join lateral (select jsonb_agg(jsonb_build_object('observed_at',checked_at,'stamp',payload#>>'{snap,observedAt}',
+ 'source','ingestion','mcap_usd',payload#>>'{snap,mcapUsd}','liq_usd',payload#>>'{snap,liqUsd}',
+ 'volume5',payload#>>'{snap,volM5}','volume60',payload#>>'{snap,volH1}','buys',payload#>>'{snap,buysM5}','sells',payload#>>'{snap,sellsM5}') order by checked_at,id) quotes
+ from token_checks where mint=c.mint and checked_at>c.at_lock and checked_at<=c.at_lock+interval '125 minutes'
+ and payload#>>'{snap,source}'='dexscreener' and passed and c.base>=11000 and c.base<80000 and buys.demand>0 and not c.archived
+ ) checks on true order by at_lock desc,c.mint`),
   );
   const excluded = { ledger: 0, baseline: 0, cap: 0, demand: 0 };
   const rows = records.flatMap((r) => {
@@ -150,7 +195,11 @@ export async function cohort(db: AppDb, date: string, now: number) {
         dn: String(r.dn_status ?? "Unchecked"),
         catalysts: [
           ms(r.social) != null
-            ? context("Social research", ms(r.social)) + " · heat " + n(r.social_heat) + (r.social_ai ? " · AI note ok" : " · AI note failed") + (r.social_x ? "" : " · X mint search failed, other sources used")
+            ? context("Social research", ms(r.social)) +
+              " · heat " +
+              n(r.social_heat) +
+              (r.social_ai ? " · AI note ok" : " · AI note failed") +
+              (r.social_x ? "" : " · X mint search failed, other sources used")
             : null,
           r.pre_posts != null ? "FOMO pre-lock · " + r.pre_posts : null,
           context("FOMO cache", ms(r.cached_at)),
@@ -161,7 +210,11 @@ export async function cohort(db: AppDb, date: string, now: number) {
           !entry.liq && prior ? { at: prior.at, liq: prior.liq } : null,
         ...observe(
           entry,
-          [...points(asJson<Row[]>(r.samples) ?? []), ...captures],
+          [
+            ...points(asJson<Row[]>(r.samples) ?? []),
+            ...captures,
+            ...checkPoints(asJson<Row[]>(r.quotes) ?? [], at),
+          ],
           ms(r.hit_2x_at),
           now,
         ),

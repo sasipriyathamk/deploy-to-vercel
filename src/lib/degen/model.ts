@@ -1,3 +1,5 @@
+import { splitExit } from "./exits";
+import { growthPattern } from "./patterns";
 import { signals } from "./signals";
 import { change, type N } from "../desk/model";
 import { analyze, type Point } from "../desk/replay";
@@ -159,29 +161,46 @@ export function observe(entry: Entry, samples: Point[], hit: N, now: number) {
   const live = signals(entry, path, now);
   if (outcome === "No early sample" || outcome === "No depth")
     gaps.push(outcome);
+  const growth = growthPattern(entry, path, now);
+  const missedDouble =
+    minutes != null && hit != null && (!path.length || hit < path[0].at);
   const pattern =
     e?.phase === "Data stale"
       ? "Stale"
       : !e
         ? "Awaiting samples"
-        : e.phase === "Exhausted" || (e.high.mc >= 2 * lock && e.dd <= -60)
-          ? "Exhaustion"
-          : e.reclaim &&
-              e.last.mc >= lock &&
-              (e.last.liq ?? 0) >= (liq ?? Infinity) &&
-              !!liq
-            ? "Recovery runner"
-            : e.last.mc <= 0.5 * lock && (entry.confidence ?? 0) >= 85
-              ? "Confidence trap"
-              : minutes != null && minutes > 120 && minutes <= 480
-                ? "Delayed runner"
-                : minutes != null && minutes <= 30
-                  ? "Early expansion"
-                  : e.phase === "Breakout" && elapsed > 120
-                    ? "Reactivation"
-                    : e.phase;
+        : growth === "Liquidity recovery"
+          ? growth
+          : e.phase === "Exhausted" || (e.high.mc >= 2 * lock && e.dd <= -60)
+            ? "Exhaustion"
+            : live.reactivation
+              ? "Volume reactivation"
+              : growth === "Sustained growth" &&
+                  !(minutes != null && minutes <= 30)
+                ? growth
+                : e.reclaim &&
+                    e.last.mc >= lock &&
+                    (e.last.liq ?? 0) >= (liq ?? Infinity) &&
+                    !!liq
+                  ? "Recovery runner"
+                  : e.last.mc <= 0.5 * lock && (entry.confidence ?? 0) >= 85
+                    ? "Confidence trap"
+                    : minutes != null && minutes > 120 && minutes <= 480
+                      ? "Delayed runner"
+                      : minutes != null && minutes <= 30
+                        ? "Early expansion"
+                        : e.phase;
   return {
     ...ranking,
+    missedDouble,
+    split: trade ? splitExit(path, now) : null,
+    baselineGain:
+      trade &&
+      (outcome === "Target 2×" ||
+        outcome === "Stop −30%" ||
+        (outcome === "Neither" && trade.lastAt >= trade.at + 115 * minute))
+        ? trade.observedReturn
+        : null,
     ...live,
     quality,
     trade,

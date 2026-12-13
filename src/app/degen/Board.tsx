@@ -66,6 +66,15 @@ function exportDay(data: Data, rows: Item[]) {
       "Manual",
       "Deepnets",
       "Catalysts",
+      "2x before first quote",
+      "Fixed exit %",
+      "Split exit %",
+      "Split status",
+      "Half sold UTC",
+      "Half sold MC",
+      "Split last UTC",
+      "Split last MC",
+      "Confirmation evidence",
       ...windows.map((m) => m + "m %"),
     ],
     ...rows.map((r) => [
@@ -106,6 +115,15 @@ function exportDay(data: Data, rows: Item[]) {
       r.manual,
       r.dn,
       r.catalysts.join(" / "),
+      r.missedDouble,
+      r.baselineGain,
+      r.split?.gain,
+      r.split?.status,
+      r.split?.partialAt ? new Date(r.split.partialAt).toISOString() : "",
+      r.split?.partialMc,
+      r.split ? new Date(r.split.at).toISOString() : "",
+      r.split?.last,
+      r.inputs.join(" / "),
       ...r.returns,
     ]),
   ];
@@ -150,6 +168,24 @@ export default function Board({ data, today }: { data: Data; today: string }) {
     [failure, fail] = useState("");
   const [updates, save] = useState<Record<string, Partial<Item>>>({});
   const rows = data.rows.map((r) => ({ ...r, ...updates[r.mint] }));
+  const paired = rows.flatMap((r) =>
+    r.baselineGain != null && r.split?.gain != null
+      ? [{ fixed: r.baselineGain, split: r.split.gain }]
+      : [],
+  );
+  const mean = (key: "fixed" | "split") =>
+    paired.length
+      ? pct(paired.reduce((sum, p) => sum + p[key], 0) / paired.length)
+      : "—";
+  const coverage = (minutes: number) => {
+    const due = rows.filter((r) => r.elapsed >= minutes);
+    return (
+      due.filter((r) => r.firstMinute != null && r.firstMinute <= minutes)
+        .length +
+      " / " +
+      due.length
+    );
+  };
   const isToday = data.date === today;
   const [scope, selectScope] = useState(isToday ? "Active" : "Full day");
   const inScope = (state: string) =>
@@ -167,6 +203,8 @@ export default function Board({ data, today }: { data: Data; today: string }) {
       (r) =>
         (filter === "All" ||
           filter === band(r.score) ||
+          filter === r.pattern ||
+          (filter === "Missed 2×" && r.missedDouble) ||
           (filter === "High risk" &&
             (r.risk === "High" ||
               !["Active", "Needs price"].includes(activity(r, data.now)))) ||
@@ -365,6 +403,23 @@ export default function Board({ data, today }: { data: Data; today: string }) {
             · {rows.filter((r) => r.outcome === "Open").length} open
           </p>
           <p>
+            First quote by 1m · {coverage(1)} — by 5m · {coverage(5)} — 2×
+            before first quote · {rows.filter((r) => r.missedDouble).length}
+          </p>
+          <section className={s.audit}>
+            <b>Paper comparison · {paired.length} completed pairs</b>
+            <p>
+              Mean change · fixed {mean("fixed")} · split {mean("split")} ·
+              split ahead in {paired.filter((p) => p.split > p.fixed).length}
+            </p>
+            <p>
+              Same entry and −30% stop. Fixed exits at 2×. Split sells half at
+              1.5× and trails the rest 25% below peak. Both end at 120m. Sampled
+              MC only, before costs. Gaps over 30m or no quote in the final 5m
+              exclude unresolved paths.
+            </p>
+          </section>
+          <p>
             Quality counts available rank inputs, follow-up, continuity, latest
             depth, early entry evidence and due checkpoints. Catalyst
             availability is separate.
@@ -373,8 +428,17 @@ export default function Board({ data, today }: { data: Data; today: string }) {
             Experimental confirmation adds 25 each for liquidity at or above
             lock, MC up ≥5% over a 5–15 minute comparison, five-minute volume
             pace ≥1.5× the hourly average and buy share ≥55%. All four readings
-            are required. Exit risk uses recorded market changes only. Both
-            expire after 15 minutes without a sample.
+            are required. Scores above 50 also require $1K and 20 trades in the
+            last 5m at ≥1× pace. Flow expires after 5m. Exit risk uses recorded
+            market changes only. Market context expires after 15 minutes without
+            a sample.
+          </p>
+          <p>
+            Early expansion doubles within 30m. Sustained growth needs ≥15% MC
+            and ≥10% liquidity growth over 25–60m. Liquidity recovery needs a
+            ≥25% rebound after falling below 80% of lock and restored depth.
+            Reactivation needs pace rising from below 1× to ≥2× with rising MC,
+            ≥55% buys and the activity minimum.
           </p>
           <p>
             Priority is a research rank. A 90 is not a 90% probability. V0 was
@@ -471,6 +535,11 @@ export default function Board({ data, today }: { data: Data; today: string }) {
               "Paper open",
               "Unreviewed",
               "2× in 2h",
+              "Early expansion",
+              "Sustained growth",
+              "Liquidity recovery",
+              "Volume reactivation",
+              "Missed 2×",
             ].map((x) => (
               <option key={x}>{x}</option>
             ))}
@@ -627,6 +696,15 @@ export default function Board({ data, today }: { data: Data; today: string }) {
                     {stopped ? "Stop breached" : r.outcome}
                   </b>
                 </div>
+                {r.missedDouble && (
+                  <p className={s.gold}>2× recorded before first quote</p>
+                )}
+                {r.split && (
+                  <p>
+                    Split · {r.split.status}{" "}
+                    {r.split.gain != null && <Delta value={r.split.gain} />}
+                  </p>
+                )}
                 {stopped && r.trade && (
                   <p className={s.red}>
                     Stop −30% · first observed {pct(r.trade.observedReturn)} at{" "}
@@ -655,6 +733,21 @@ export default function Board({ data, today }: { data: Data; today: string }) {
                   </p>
                   {r.trade && (
                     <section className={s.audit}>
+                      {r.split && (
+                        <p>
+                          Fixed {pct(r.baselineGain)} · split{" "}
+                          {pct(r.split.gain)} ·{" "}
+                          {r.split.partialAt
+                            ? "half at " +
+                              money(r.split.partialMc) +
+                              " (" +
+                              clock(r.split.partialAt) +
+                              ")"
+                            : "no partial exit"}{" "}
+                          · stop {money(r.split.stop)} · last{" "}
+                          {money(r.split.last)} at {clock(r.split.at)} IST
+                        </p>
+                      )}
                       <b>Paper path · {r.trade.source}</b>
                       <p>
                         {clock(r.trade.at)} · entry {money(r.trade.entry)} ·

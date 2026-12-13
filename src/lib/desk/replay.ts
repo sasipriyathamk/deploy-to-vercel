@@ -6,6 +6,8 @@ export type Point = {
   source: string;
   pace?: N;
   share?: N;
+  volume5?: N;
+  trades5?: N;
 };
 const minute = 60000,
   gap = 30 * minute;
