@@ -1,6 +1,27 @@
+import Link from "next/link";
+import {
+  Coins,
+  LockKeyhole,
+  Radar,
+  Search,
+  SlidersHorizontal,
+  ChevronLeft,
+  ChevronRight,
+  Activity,
+} from "lucide-react";
+import { loadActivity } from "@/lib/ui/discovery";
 import { getDb } from "@/lib/db/index";
-import { CONF_STEPS, confOf, loadCounts, loadList, loadPerformers, tabOf, type ConfStep, type Tab } from "@/lib/ui/data";
-import { DN_FILTERS, DN_FILTER_LABEL, dnFilterOf, filterByDeepnets, type DnFilter } from "@/lib/ui/deepnets";
+import {
+  CONF_STEPS,
+  LIST_LIMIT,
+  confOf,
+  loadCounts,
+  loadList,
+  loadPerformers,
+  tabOf,
+  type Tab,
+} from "@/lib/ui/data";
+import { DN_FILTERS, DN_FILTER_LABEL, dnFilterOf } from "@/lib/ui/deepnets";
 import { loadDeepnetsReviews } from "@/lib/ui/deepnets-data";
 import { istTime } from "@/lib/ui/format";
 import { Shell } from "@/components/ui/shell";
@@ -14,74 +35,252 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 export const metadata = { title: "Keel · Tokens" };
 
-const TAB_LABEL: Record<Tab, string> = { all: "All tokens", locked: "Locked", intel: "Keel Intel" };
-const TAB_NOTE: Record<Tab, string> = {
-  all: "Latest 20 tokens Keel added, newest first. Confidence filter uses current confidence.",
-  locked: "Latest 20 Conf80 locks, newest lock first. Confidence filter uses confidence at lock. Gain is since the lock MC.",
-  intel: "Latest 20 Keel Intel entries, newest entry first. Confidence filter uses current confidence. Gain is since the lock MC, else the Intel entry MC.",
+const TAB_LABEL: Record<Tab, string> = {
+  all: "All tokens",
+  locked: "Locked",
+  intel: "Keel Intel",
 };
-
-function href(tab: Tab, conf: ConfStep, view: "cards" | "table", dn: DnFilter) {
-  const p = new URLSearchParams();
-  if (tab !== "all") p.set("tab", tab);
-  if (conf) p.set("conf", String(conf));
-  if (view !== "cards") p.set("view", view);
-  if (dn !== "any") p.set("dn", dn);
-  const q = p.toString();
-  return q ? `/?${q}` : "/";
-}
-
-export default async function Home({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
+export default async function Home({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | undefined>>;
+}) {
   const sp = await searchParams;
   const tab = tabOf(sp.tab);
   const conf = confOf(sp.conf);
-  const view = sp.view === "table" ? "table" : "cards";
+  const view = sp.view === "cards" ? "cards" : "table";
+  const q = typeof sp.q === "string" ? sp.q.trim().slice(0, 100) : "";
+  const page = Math.max(1, Math.min(100000, Math.floor(Number(sp.page) || 1)));
   const dn = dnFilterOf(sp.dn);
   const db = await getDb();
-  const [items, counts, performers] = await Promise.all([loadList(db, tab, conf), loadCounts(db, conf), loadPerformers(db)]);
-  const reviews = await loadDeepnetsReviews(db, items.map((t) => t.mint));
-  const shown = filterByDeepnets(items, reviews, dn);
-  const mints = [...new Set([...shown, ...performers].map((item) => item.mint))];
-  const [socials, mentions] = await Promise.all([loadSocials(db, mints), loadMentionSummaries(db, mints)]);
+  const [{ items: shown, total }, counts, performers, bars] = await Promise.all(
+    [
+      loadList(db, tab, conf, q, dn, page),
+      loadCounts(db, 0),
+      loadPerformers(db),
+      loadActivity(db).catch(() => null),
+    ],
+  );
+  const href = (patch: Record<string, string | number>) =>
+    "/?" +
+    new URLSearchParams({
+      tab,
+      conf: String(conf),
+      view,
+      dn,
+      q,
+      ...Object.fromEntries(
+        Object.entries(patch).map(([k, v]) => [k, String(v)]),
+      ),
+    });
+  const pages = Math.ceil(total / LIST_LIMIT);
+  const reviews = await loadDeepnetsReviews(
+    db,
+    shown.map((t) => t.mint),
+  );
+
+  const mints = [
+    ...new Set([...shown, ...performers].map((item) => item.mint)),
+  ];
+  const [socials, mentions] = await Promise.all([
+    loadSocials(db, mints),
+    loadMentionSummaries(db, mints),
+  ]);
   // eslint-disable-next-line react-hooks/purity
   const now = Date.now();
   return (
     <Shell current="tokens" updatedAt={`${istTime(now)} IST`}>
       <AutoRefresh seconds={60} />
-      <Performers items={performers} now={now} socials={socials} mentions={mentions} />
-      <section className="list">
+
+      <div className="page-h intro">
+        <h1>Token discovery</h1>
+        <p>Tokens bought by the Solana wallets you track.</p>
+      </div>
+      <section className="overview" aria-label="Discovery overview">
+        {(
+          [
+            ["all", Coins],
+            ["locked", LockKeyhole],
+            ["intel", Radar],
+          ] as const
+        ).map(([key, Icon]) => (
+          <Link
+            href={href({ tab: key, conf: 0, dn: "any", q: "" })}
+            className="metric"
+            key={key}
+          >
+            <span>
+              <Icon size={17} />
+              {TAB_LABEL[key]}
+            </span>
+            <b>{counts[key].toLocaleString("en-US")}</b>
+          </Link>
+        ))}
+        <div className="metric pulse">
+          <span>
+            <Activity size={17} />
+            Wallet buys <small>Last hour</small>
+          </span>
+          <div>
+            <b>{bars ? bars.reduce((a, b) => a + b, 0) : "—"}</b>
+            {bars && (
+              <div
+                className="bars"
+                aria-label="Buys received in five-minute intervals"
+              >
+                {bars.map((n, i) => (
+                  <i
+                    key={i}
+                    title={
+                      (12 - i) * 5 +
+                      "–" +
+                      (11 - i) * 5 +
+                      " min ago · " +
+                      n +
+                      " buys"
+                    }
+                    style={{
+                      height:
+                        Math.max(5, (n * 100) / Math.max(1, ...bars)) + "%",
+                      opacity: n ? 1 : 0.18,
+                    }}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+      <details className="leaders">
+        <summary>
+          Running now{" "}
+          <span>
+            {performers.slice(0, 3).map((t) => (
+              <span key={t.mint}>
+                {t.symbol} <b>{t.nowX?.toFixed(2)}×</b>
+              </span>
+            ))}
+          </span>
+        </summary>
+        <Performers
+          items={performers}
+          now={now}
+          socials={socials}
+          mentions={mentions}
+        />
+      </details>
+      <section className="list discovery">
         <div className="toolbar">
-          <div className="tabs" role="tablist">
+          <div className="tabs">
             {(["all", "locked", "intel"] as Tab[]).map((t) => (
-              <Chip key={t} href={href(t, conf, view, dn)} on={t === tab}>
-                {TAB_LABEL[t]} <span className="cnt">{counts[t]}</span>
+              <Chip key={t} href={href({ tab: t })} on={tab === t}>
+                {TAB_LABEL[t]}
               </Chip>
             ))}
           </div>
+          <form className="finder" key={q} action="/" role="search">
+            {Object.entries({ tab, conf, view, dn }).map(([k, v]) => (
+              <input key={k} type="hidden" name={k} value={v} />
+            ))}
+            <Search size={16} />
+            <input
+              name="q"
+              type="search"
+              maxLength={100}
+              defaultValue={q}
+              placeholder="Symbol, name or mint"
+              aria-label="Search tokens"
+            />
+            <button>Search</button>
+          </form>
+          <div className="seg">
+            {(["table", "cards"] as const).map((v) => (
+              <Chip key={v} on={view === v} href={href({ view: v })}>
+                {v === "cards" ? "Cards" : "Table"}
+              </Chip>
+            ))}
+          </div>
+        </div>
+        <details className="filters">
+          <summary>
+            <SlidersHorizontal size={15} /> Filters{" "}
+            <span>
+              {conf ? conf + "+ confidence" : "Any confidence"} ·{" "}
+              {DN_FILTER_LABEL[dn]} Deepnets
+            </span>
+          </summary>
           <div className="tools">
             <div className="seg" aria-label="Confidence">
               {CONF_STEPS.map((c) => (
-                <Chip key={c} href={href(tab, c, view, dn)} on={c === conf}>{c === 0 ? "Any conf" : `${c}+`}</Chip>
+                <Chip key={c} href={href({ conf: c })} on={c === conf}>
+                  {c ? c + "+" : "Any conf"}
+                </Chip>
               ))}
-            </div>
-            <div className="seg" aria-label="View">
-              <Chip href={href(tab, conf, "cards", dn)} on={view === "cards"}>Cards</Chip>
-              <Chip href={href(tab, conf, "table", dn)} on={view === "table"}>Table</Chip>
             </div>
             <div className="seg" aria-label="Deepnets">
               {DN_FILTERS.map((d) => (
-                <Chip key={d} href={href(tab, conf, view, d)} on={d === dn}>{DN_FILTER_LABEL[d]}</Chip>
+                <Chip key={d} href={href({ dn: d })} on={dn === d}>
+                  {DN_FILTER_LABEL[d]}
+                </Chip>
               ))}
             </div>
           </div>
+        </details>
+        <div className="result-line">
+          <span>
+            {total.toLocaleString("en-US")} matches ·{" "}
+            {tab === "locked"
+              ? "Filtered by confidence at lock"
+              : "Current confidence"}
+          </span>
+          {(q || dn !== "any" || conf !== 0) && (
+            <Link href={href({ q: "", dn: "any", conf: 0 })}>
+              Clear filters
+            </Link>
+          )}
         </div>
-        <p className="note">{TAB_NOTE[tab]} Showing {shown.length} of {counts[tab]}{dn !== "any" ? " in this list" : ""}.</p>
         {shown.length === 0 ? (
-          <div className="card empty">No tokens match this filter.</div>
+          <div className="card empty">
+            No tokens on this page.
+            <Link href={href({ page: 1, q: "", dn: "any", conf: 0 })}>
+              Reset list
+            </Link>
+          </div>
         ) : view === "table" ? (
-          <TokenTable items={shown} now={now} reviews={reviews} socials={socials} mentions={mentions} />
+          <TokenTable
+            items={shown}
+            now={now}
+            reviews={reviews}
+            socials={socials}
+            mentions={mentions}
+          />
         ) : (
-          <TokenCards items={shown} now={now} reviews={reviews} socials={socials} mentions={mentions} />
+          <TokenCards
+            items={shown}
+            now={now}
+            reviews={reviews}
+            socials={socials}
+            mentions={mentions}
+          />
+        )}
+        {pages > 1 && (
+          <nav className="pager" aria-label="Token pages">
+            {page > 1 && (
+              <Link href={href({ page: page - 1 })}>
+                <ChevronLeft size={16} />
+                Previous
+              </Link>
+            )}
+            <span>
+              Page {page} of {pages}
+            </span>
+            {page < pages && (
+              <Link href={href({ page: page + 1 })}>
+                Next
+                <ChevronRight size={16} />
+              </Link>
+            )}
+          </nav>
         )}
       </section>
     </Shell>

@@ -1,37 +1,101 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import {
+  Compass,
+  Sprout,
+  History,
+  Wallet,
+  ChartNoAxesCombined,
+  Users,
+  FlaskConical,
+  Sailboat,
+} from "lucide-react";
+import { Refresh } from "./refresh";
 
-type Section = "tokens" | "fresh" | "review" | "wallets" | "figures" | "pro-stats" | "quality" | "omega";
-const NAV: { key: Section; href: string; label: string }[] = [
-  { key: "tokens", href: "/", label: "Tokens" },
-  { key: "omega", href: "/omega", label: "Omega Score" },
-  { key: "fresh", href: "/fresh", label: "Fresh Tokens" },
-  { key: "review", href: "/review", label: "Review" },
-  { key: "pro-stats", href: "/pro-stats", label: "PRO Stats" },
-  { key: "quality", href: "/research/buyer-quality", label: "Buyer Quality" },
-  { key: "wallets", href: "/wallets", label: "Wallets" },
-  { key: "figures", href: "/figures", label: "Public Figures" },
-];
+const nav = [
+  ["tokens", "/", "Tokens", Compass],
+  ["fresh", "/fresh", "Fresh Tokens", Sprout],
+  ["review", "/review", "Review", History],
+  ["wallets", "/wallets", "Wallets", Wallet],
+  ["pro-stats", "/pro-stats", "PRO Stats", ChartNoAxesCombined],
+  ["quality", "/research/buyer-quality", "Buyer Quality", FlaskConical],
+  ["figures", "/figures", "Public Figures", Users],
+] as const;
+type Section = (typeof nav)[number][0];
 
-export function Shell({ current, children, updatedAt }: { current: Section | null; children: ReactNode; updatedAt?: string }) {
+export function Shell({
+  current,
+  children,
+  updatedAt,
+}: {
+  current: Section | null;
+  children: ReactNode;
+  updatedAt?: string;
+}) {
   return (
     <div className="app">
-      <header className="top">
-        <div className="top-in">
-          <Link href="/" className="logo" aria-label="Keel home">
-            <span className="logo-mark" aria-hidden>K</span>keel
+      <header className="mast">
+        <div className="bar">
+          <Link href="/" className="brand" aria-label="Keel home">
+            <Sailboat aria-hidden size={32} />
+            Keel
           </Link>
-          <nav className="nav" aria-label="Main">
-            {NAV.map((n) => (
-              <Link key={n.key} href={n.href} className={n.key === current ? "on" : undefined} aria-current={n.key === current ? "page" : undefined}>
-                {n.label}
+          <nav className="routes" aria-label="Main">
+            {nav.map(([key, href, label, Icon]) => (
+              <Link
+                key={key}
+                href={href}
+                aria-current={
+                  key === (current ?? "tokens") ? "page" : undefined
+                }
+              >
+                <Icon size={17} aria-hidden />
+                {label}
               </Link>
             ))}
           </nav>
-          {updatedAt ? <span className="upd" title="Data as of (IST)"><i className="dot" />{updatedAt}</span> : null}
+          <div className="utilities">
+            <span className="network">
+              <i />
+              Solana
+            </span>
+            <Refresh updatedAt={updatedAt} />
+          </div>
         </div>
       </header>
       <main className="wrap">{children}</main>
+      <nav className="dock" aria-label="Quick navigation">
+        {nav.slice(0, 4).map(([key, href, label, Icon]) => (
+          <Link
+            href={href}
+            key={key}
+            aria-current={key === (current ?? "tokens") ? "page" : undefined}
+          >
+            <Icon size={20} />
+            {key === "fresh" ? "Fresh" : label}
+          </Link>
+        ))}
+        <details key={current}>
+          <summary
+            aria-label="More sections"
+            data-active={nav.slice(4).some(([key]) => key === current)}
+          >
+            <span aria-hidden>•••</span>More
+          </summary>
+          <div>
+            {nav.slice(4).map(([key, href, label, Icon]) => (
+              <Link
+                href={href}
+                key={key}
+                aria-current={key === current ? "page" : undefined}
+              >
+                <Icon size={18} />
+                {label}
+              </Link>
+            ))}
+          </div>
+        </details>
+      </nav>
     </div>
   );
 }
