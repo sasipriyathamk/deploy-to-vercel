@@ -1,3 +1,4 @@
+import { explainRating } from "./ratings";
 import { researchSql, socialEvidence } from "./social";
 import { analyze } from "./replay";
 import { points, marketSql } from "./evidence";
@@ -22,7 +23,7 @@ export async function detail(db: AppDb, t: Token) {
  coalesce(fields#>>'{sells_h1,v}',keel_state->>'sells_h1') sells
  from capture_snapshots where mint=${mint} and completed_at<=now() order by completed_at,id`),
     query(sql`select * from (${marketSql}) history where mint=${mint} and observed_at<=now()
- union all select mint,checked_at,stage,(payload->>'confidence')::integer,null,null,null,null,null,null,null,null,null,null from token_checks where mint=${mint} and checked_at<=now() and payload->>'confidence' ~ '^[0-9]{1,3}$' order by 2,3`),
+ union all select mint,checked_at,stage,(payload->>'confidence')::integer,null,null,null,null,null,null,null,null,null,null,null from token_checks where mint=${mint} and checked_at<=now() and payload->>'confidence' ~ '^[0-9]{1,3}$' order by 2,3`),
     query(sql`select greatest(-1,floor(extract(epoch from (block_time-${start}::timestamptz))/900)) bucket,
  count(*) filter(where side='buy') buys,count(*) filter(where side='sell') sells,
  case when count(*) filter(where side='buy')=count(*) filter(where side='buy' and sol_delta<0) then sum(-sol_delta) filter(where side='buy') end bought,
@@ -38,6 +39,7 @@ export async function detail(db: AppDb, t: Token) {
     momentum?: N;
     flow?: N;
     reasons?: unknown;
+    tokenScore?: N;
   };
   const readings: Reading[] = [];
   const snapshots: Sample[] = captures.map((row) => {
@@ -50,6 +52,11 @@ export async function detail(db: AppDb, t: Token) {
         value: n(frozen?.confidence),
         source: s.kind + " frozen",
         reasons: frozen?.confidence_reasons,
+        tokenScore:
+          frozen?.score_breakdown &&
+          n((frozen.score_breakdown as Row).total) === n(frozen.score)
+            ? n(frozen.score)
+            : null,
       });
     return {
       at: s.at!,
@@ -71,6 +78,7 @@ export async function detail(db: AppDb, t: Token) {
       source,
       value: n(h.confidence),
       reasons: h.reasons,
+      tokenScore: n(h.token_score),
       safety: n(h.safety),
       momentum: n(h.momentum),
       flow: n(h.flow),
@@ -88,7 +96,13 @@ export async function detail(db: AppDb, t: Token) {
       });
   }
   readings.push({ at: t.at, value: t.lockScore, source: "Lock" });
-  const changes: { at: number; value: number; old: N; reason: string }[] = [];
+  const changes: {
+    at: number;
+    value: number;
+    old: N;
+    reason: string;
+    tokenScore: N;
+  }[] = [];
   let previous: Reading | undefined;
   for (const r of readings.sort((a, b) => a.at - b.at)) {
     if (r.value == null || r.value < 0 || r.value > 100) continue;
@@ -112,6 +126,7 @@ export async function detail(db: AppDb, t: Token) {
       changes.push({
         at: r.at,
         value: r.value,
+        tokenScore: r.tokenScore ?? null,
         old: previous?.value ?? null,
         reason:
           r.source +
@@ -146,6 +161,7 @@ export async function detail(db: AppDb, t: Token) {
       ? { at: ms(ranked.observed_at)!, count: n(ranked.holder_count) }
       : null,
     evidence,
+    ratings: explainRating(t, stories[0] ?? {}),
     t,
     snapshots,
     series: series.filter((s) => s.at >= t.at).sort((a, b) => a.at - b.at),

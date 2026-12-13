@@ -36,7 +36,13 @@ export default function Charts({ data }: { data: Detail }) {
   const [tab, choose] = useState(0),
     [sol, units] = useState(false);
   const trail = [
-    { at: t.at, mc: t.lock, price: t.lockPrice, liq: t.lockLiq ?? null, holders: null },
+    {
+      at: t.at,
+      mc: t.lock,
+      price: t.lockPrice,
+      liq: t.lockLiq ?? null,
+      holders: null,
+    },
     ...series,
   ];
   const values = trail
@@ -267,6 +273,7 @@ export default function Charts({ data }: { data: Detail }) {
                 <th>Time · IST</th>
                 <th>Old → New</th>
                 <th>Δ</th>
+                <th>Token score</th>
                 <th>Observed inputs</th>
               </tr>
             </thead>
@@ -279,6 +286,9 @@ export default function Charts({ data }: { data: Detail }) {
                   </td>
                   <td data-label="Δ">
                     {x.old == null ? "Start" : x.value - x.old}
+                  </td>
+                  <td data-label="Token score">
+                    {x.tokenScore ?? "Not recorded"}
                   </td>
                   <td data-label="Inputs">{x.reason}</td>
                 </tr>

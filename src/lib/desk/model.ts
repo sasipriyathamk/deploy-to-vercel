@@ -70,6 +70,11 @@ export type Token = {
   bookPeak?: N;
   hitAt?: N;
   lockScore: N;
+  tokenScore?: N;
+  scorePending?: boolean;
+  confidencePending?: boolean;
+  bookFallback?: boolean;
+  checkedAt?: N;
   auto: N;
   first: N;
   latest: Sample;
@@ -100,6 +105,9 @@ export type Scored = {
   auto: N;
   manual: N;
   status: Status;
+  lockScore: N;
+  tokenScore: N;
+  delta: N;
   logOnly?: boolean;
   gain: N;
   deepnets: N;
@@ -147,6 +155,9 @@ export function score(t: Token, mc = t.latest.mc): Scored {
     mint: t.mint,
     at: t.at,
     auto: t.auto,
+    lockScore: t.lockScore,
+    tokenScore: t.tokenScore ?? null,
+    delta: t.auto != null && t.lockScore != null ? t.auto - t.lockScore : null,
     manual: t.review.manual,
     status: t.review.status,
     logOnly: (t.lock ?? 0) > 600000,
@@ -187,12 +198,26 @@ export function csv(rows: Scored[]) {
     );
   };
   return [
-    ["Lock IST", "Mint", "MC change %", "Auto", "Manual", "Deepnets", "Review"],
+    [
+      "Lock IST",
+      "Mint",
+      "MC change %",
+      "Lock confidence",
+      "Current confidence",
+      "Confidence change",
+      "Token score",
+      "Manual",
+      "Deepnets",
+      "Review",
+    ],
     ...rows.map((r) => [
       new Date(r.at + 19800000).toISOString().slice(0, 19),
       r.mint,
       r.gain,
+      r.lockScore,
       r.auto,
+      r.delta,
+      r.tokenScore,
       r.manual,
       r.deepnets,
       r.status,
@@ -204,7 +229,10 @@ export function csv(rows: Scored[]) {
 export const orders = {
   at: "Lock time",
   gain: "% since lock",
-  auto: "Confidence",
+  auto: "Confidence now",
+  lockScore: "Lock confidence",
+  tokenScore: "Token score",
+  delta: "Confidence change",
   manual: "Manual score",
   deepnets: "Deepnets",
 };
