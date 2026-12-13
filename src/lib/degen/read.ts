@@ -25,15 +25,16 @@ export async function cohort(db: AppDb, date: string, now: number) {
  select c.*,t.first_seen_at,t.symbol ticker,t.confidence current_conf,t.price_at,t.last_mcap_usd,case when t.score_breakdown->>'total'=t.score::text then t.score end score,
  d.review_status,d.manual_score,d.fomo_score,d.deepnets_intel_count,dn.status dn_status,s.cto_at,s.orders,
  t.last_liq_usd,life.stage,l.price_at intel_price_at,l.mcap_usd intel_mc,l.liq_usd intel_depth,
- e.entry_at intel_at,e.snapshot->>'smart' smart,e.snapshot->>'momentum' momentum,e.snapshot->>'flow' flow,
+ e.entry_at intel_at,e.snapshot->>'smart' smart,coalesce(e.snapshot->>'momentum',(select momentum::text from token_score_history where mint=c.mint and momentum is not null and observed_at<=now() order by observed_at desc limit 1)) momentum,e.snapshot->>'flow' flow,
  (select thesis_count from token_ai_story where mint=c.mint and created_at<=now() order by created_at desc limit 1) story_count,
  case when jsonb_typeof(fc.body->'items')='array' then jsonb_array_length(fc.body->'items') end cached_count,fc.fetched_at cached_at,
- (select max(fetched_at) from social_reports where mint=c.mint and fetched_at<=now() and sources @> '[{"source":"X search (mint)","state":"ok"}]'::jsonb) social,
+ sr.fetched_at social,sr.heat social_heat,sr.ai_ok social_ai,sr.x_ok social_x,
  (select pre_lock_theses from fomo_lock_snapshots where mint=c.mint and lock_at=c.at_lock and captured_at<=now() and pre_lock_theses is not null order by captured_at desc limit 1) pre_posts,
  buys.demand,h.samples,cap.captures
  from selected c left join tokens t using(mint)
  left join desk_manual_inputs d using(mint) left join keel_deepnets_reviews dn using(mint)
  left join token_socials s using(mint)
+ left join lateral (select fetched_at,heat,ai is not null ai_ok,sources @> '[{"source":"X search (mint)","state":"ok"}]'::jsonb x_ok from social_reports where mint=c.mint and fetched_at<=now() order by fetched_at desc limit 1) sr on true
  left join token_lifecycle life using(mint)
  left join intel_live l using(mint)
  left join multi_intel m using(mint)
@@ -148,7 +149,9 @@ export async function cohort(db: AppDb, date: string, now: number) {
         manual: n(r.manual_score),
         dn: String(r.dn_status ?? "Unchecked"),
         catalysts: [
-          context("X search", ms(r.social)),
+          ms(r.social) != null
+            ? context("Social research", ms(r.social)) + " · heat " + n(r.social_heat) + (r.social_ai ? " · AI note ok" : " · AI note failed") + (r.social_x ? "" : " · X mint search failed, other sources used")
+            : null,
           r.pre_posts != null ? "FOMO pre-lock · " + r.pre_posts : null,
           context("FOMO cache", ms(r.cached_at)),
           context("DEX paid", paid),

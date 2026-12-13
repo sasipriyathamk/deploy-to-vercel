@@ -23,12 +23,17 @@ export default async function Page({
         Invalid review day. <a href="/degen">Open today</a>
       </main>
     );
-  const data = await loadDay(date).catch(() => null);
+  let loadError = "";
+  const data = await loadDay(date).catch((error: unknown) => {
+    loadError = error instanceof Error ? error.message.slice(0, 160) : "unknown error";
+    console.error("[degen] load failed", loadError);
+    return null;
+  });
   return data ? (
     <Board key={date} data={data} today={today} />
   ) : (
     <main className="wrap">
-      Lock history unavailable. <a href={"/degen?day=" + date}>Retry</a>
+      Lock history unavailable{loadError ? ": " + loadError : ""}. <a href={"/degen?day=" + date}>Retry</a>
     </main>
   );
 }
