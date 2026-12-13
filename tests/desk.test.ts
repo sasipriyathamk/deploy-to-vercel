@@ -11,7 +11,6 @@ import {
   day,
   change,
   deep,
-  finalScore,
   stats,
   score,
   csv,
@@ -33,8 +32,7 @@ afterEach(() => {
 it("uses IST, explicit unknowns and independent review scoring", () => {
   expect(day(Date.parse("2026-12-12T18:30Z"))).toBe("2026-12-13");
   expect([null, 0, 1, 2, 3, 10].map(deep)).toEqual([null, 0, 25, 50, 100, 100]);
-  expect(finalScore(90, blank)).toBeNull();
-  expect(finalScore(90, { ...blank, manual: 50, intel: 2 })).toBe(70);
+
   expect(change(20, 0)).toBeNull();
   expect(fmt(null)).toContain("fallback");
   expect(
@@ -169,7 +167,17 @@ it("uses actual lock membership, returns all captures, keeps edits private and r
       base: 35000,
       result: "Sparse",
     });
+    await client.exec(`insert into keel_deepnets_reviews(mint,status,wallet_supply_pct,safe_liquidity,note) values ('${mint}','risky',5,true,'private dn note');
+    insert into fomo_cache(mint,body) values ('thesis2:${mint}','{"v":2,"preLock":{"fetched":0,"more":false},"items":[]}');`);
+    invalidate();
     const after = await (await list(request)).json();
+    expect(score(after.items[0]).deepnets).toBe(76);
+    expect(after.items[0].fomo).toMatchObject({
+      posts: 0,
+      source: "cache",
+      capped: false,
+    });
+    expect(JSON.stringify(after)).not.toContain("private dn note");
     expect(after.items[0].review.manual).toBe(50);
     expect(JSON.stringify(after)).not.toContain("private rationale");
   } finally {

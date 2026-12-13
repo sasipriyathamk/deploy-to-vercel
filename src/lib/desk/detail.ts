@@ -152,6 +152,10 @@ export async function detail(db: AppDb, t: Token) {
     changes,
     flow,
     pre,
+    theses: (asJson<Row[]>(stories[0]?.theses) ?? [])
+      .filter((x) => typeof x.text === "string" && Number(x.at) <= Date.now())
+      .slice(0, 3)
+      .map((x) => ({ at: Number(x.at), text: String(x.text).slice(0, 220) })),
     social: socialEvidence(stories[0]?.reports, t.at),
     story: String(stories[0]?.text ?? ""),
     thesis: thesis(t, pre, snapshots.length, evidence),

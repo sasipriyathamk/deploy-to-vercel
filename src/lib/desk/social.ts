@@ -9,7 +9,8 @@ export function researchSql(mint: string, start: string) {
  union
  (select id,fetched_at,sources from social_reports where mint=${mint} and fetched_at<=${start}::timestamptz order by fetched_at desc,id desc limit 1)
  )
- select (select text from token_ai_story where mint=${mint} order by created_at desc limit 1) text,
+ select (select body->'items' from fomo_cache where mint='thesis2:'||${mint} and body->>'v'='2' and fetched_at<=now()) theses,
+ (select text from token_ai_story where mint=${mint} order by created_at desc limit 1) text,
  (select jsonb_agg(jsonb_build_object('at',r.fetched_at,
  'searched',exists(select 1 from jsonb_array_elements(r.sources) s where s->>'source'='X search (mint)' and s->>'state'='ok'),
  'posts',(select jsonb_agg(jsonb_build_object('id',p.post_id,'url',p.url,'author',p.author,'class',p.class,'ticker',p.ticker_only,'exact',p.text ~ ('(^|[^1-9A-HJ-NP-Za-km-z])' || ${mint} || '($|[^1-9A-HJ-NP-Za-km-z])'))) from social_posts p where p.report_id=r.id and p.platform='x')

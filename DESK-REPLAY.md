@@ -34,3 +34,13 @@ Apply migration 0054 before serving the updated desk. The existing lock sync opp
 Inspect and Review share a read-only X panel. The existing Social Research schema comes from cursor/social-research-bffb. A database without that collector's saved reports starts empty. The desk never calls Monid or schedules collection. The X search link opens an exact mint search in the browser. Use the private Social notes field to save links and observations manually.
 
 Compare the latest saved report with the last one fetched by lock time. Counts use exact mint mentions in saved text. Ticker matches stay separate. Author counts exclude unnamed accounts. Flags come from the saved classifier. No social metrics affect replay, confidence or discovery.
+
+## Evidence coverage and Deepnets
+
+Cards show Keel confidence, Deepnets and the independent manual score. The former Final blend and its sort are retired. The Deepnets sort and daily CSV use the saved classification. Existing manual notes and prior slider values remain stored. Wallet counts do not change the rating.
+
+The shared Deepnets record is entered once per mint. Use Edit, unlock, choose a classification and liquidity assessment, then Save Deepnets. A concurrent save loads the existing record. Unsafe liquidity or Dangerous gives 0. Clean with safe liquidity gives 100. Risky with safe liquidity receives 80 × (1 − flagged supply % / 100), rounded. This proposed scale expresses review preferences and has no calibrated return probability. Unknowns stay unscored.
+
+Expand Data coverage to see which of 14 checks are absent. Risky observations count as data. Only market cap has a freshness gate of 30 minutes or a live reading. FOMO and X have separate age warnings. Counts from different sources can disagree. DEX order and takeover timestamps are context outside the denominator.
+
+Card reads reuse the existing page batch. Opening a token can refresh the existing FOMO thesis log, check Jupiter for absent fields and look up DEX orders. Provider failures leave gaps. The browser limits repeated requests and never stores quote ticks in Neon. Inspect can show additional data from those checks. It does not feed current information back into replay.

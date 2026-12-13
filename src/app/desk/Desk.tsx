@@ -419,7 +419,24 @@ export default function Desk({ initial }: { initial: PageData }) {
       )}
       {selected && opened && (
         <Inspect
+          key={selected.mint}
           t={selected}
+          now={now}
+          onDN={(dn) => {
+            const updated = { ...selected, dn };
+            set((prev) => ({
+              ...prev,
+              items: prev.items.map((item) =>
+                item.mint === selected.mint ? { ...item, dn } : item,
+              ),
+            }));
+            setRows(
+              (old) =>
+                old?.map((row) =>
+                  row.mint === selected.mint ? score(updated) : row,
+                ) ?? null,
+            );
+          }}
           tick={ticks[selected.mint]}
           edit={opened.edit}
           close={() => open(null)}

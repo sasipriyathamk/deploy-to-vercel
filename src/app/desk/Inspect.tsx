@@ -1,3 +1,6 @@
+import { backups } from "./backups";
+import Coverage from "./Coverage";
+import type { DN } from "@/lib/desk/quality";
 import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import dynamic from "next/dynamic";
@@ -24,12 +27,16 @@ export default function Inspect({
   edit,
   close,
   saved,
+  onDN,
+  now,
 }: {
   t: Token;
   tick?: Tick;
   edit: boolean;
   close: () => void;
   saved: (r: Review) => void;
+  onDN: (d: DN) => void;
+  now: number;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [manual, mode] = useState(edit),
@@ -54,7 +61,28 @@ export default function Inspect({
       });
     return () => c.abort();
   }, [t.mint, attempt]);
-  const v = data?.t ?? t;
+  const [backup, updateBackup] = useState<{
+    fields: Partial<Token>;
+    sources: string[];
+    posts?: { at: number; text: string }[];
+  }>({ fields: {}, sources: [] });
+  useEffect(() => {
+    if (!data) return;
+    let active = true;
+    void backups(data.t, (patch, source, posts) => {
+      if (active)
+        updateBackup((old) => ({
+          fields: { ...old.fields, ...patch },
+          sources: [...old.sources, source],
+          posts: posts ?? old.posts,
+        }));
+    });
+    return () => {
+      active = false;
+    };
+  }, [data]);
+  const v = { ...(data?.t ?? t), ...backup.fields, dn: t.dn ?? data?.t.dn };
+  const theses = backup.posts ?? data?.theses ?? [];
   const e = data?.evidence;
   const metrics = {
     peak: ["Sampled peak", money(e?.high.mc ?? null)],
@@ -108,6 +136,43 @@ export default function Inspect({
           : "Unedited"}{" "}
         · {t.review.status}
       </p>
+      {backup.sources.length > 0 && (
+        <small>Detail fallback · {backup.sources.join(" · ")}</small>
+      )}
+      <Coverage t={v} now={now} tick={tick} />
+      <details className={s.replay}>
+        <summary>
+          FOMO ·{" "}
+          {v.fomo?.posts != null
+            ? v.fomo.posts +
+              " pre-lock theses · " +
+              fmt(v.fomo.authors) +
+              " authors"
+            : "Window unavailable"}
+        </summary>
+        {v.fomo && (
+          <small>
+            Captured {clock(v.fomo.at)} IST · {v.fomo.source}
+            {v.fomo.at > v.at ? " · retrieved after lock" : ""}
+            {v.fomo.capped ? " · partial" : ""}
+          </small>
+        )}
+        {theses.length ? (
+          theses.map((post, i) => (
+            <p key={i}>
+              <b>
+                {clock(post.at)} IST ·{" "}
+                {post.at <= t.at ? "Before lock" : "After lock"}
+              </b>
+              {post.text}
+            </p>
+          ))
+        ) : (
+          <p>
+            No saved thesis text. Counts and manual notes are shown separately.
+          </p>
+        )}
+      </details>
       {data && (
         <details className={s.replay}>
           <summary>
@@ -157,7 +222,7 @@ export default function Inspect({
         </details>
       )}
       <div hidden={!manual}>
-        <Manual t={t} saved={saved} story={data?.story ?? ""} />
+        <Manual t={v} onDN={onDN} saved={saved} story={data?.story ?? ""} />
       </div>
       {!manual && (
         <>

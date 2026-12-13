@@ -1,3 +1,4 @@
+import Coverage from "./Coverage";
 import Image from "next/image";
 import { useState } from "react";
 import {
@@ -179,7 +180,7 @@ export default function Card({
   const [copy, set] = useState("Copy mint");
   const p = tick?.pair,
     mc = p?.marketCap ?? t.latest.mc,
-    { gain, final } = score(t, mc),
+    { gain, deepnets } = score(t, mc),
     r = t.review,
     g = grade(t);
   const mins = Math.max(0, Math.floor((now - t.at) / 60000));
@@ -331,11 +332,12 @@ export default function Card({
           {t.tracked} buys
         </span>
       </div>
+      <Coverage t={t} tick={tick} now={now} />
       <div className={s.scores}>
-        {[t.auto, r.manual, final].map((v, i) => (
+        {[t.auto, deepnets, r.manual].map((v, i) => (
           <span key={i}>
-            {["Auto", "Manual", "Final"][i]}
-            <b>{fmt(v)}</b>
+            {["Keel", "Deepnets", "Manual"][i]}
+            <b>{v == null ? "Unscored" : fmt(v)}</b>
             <progress max="100" value={v ?? 0} />
           </span>
         ))}

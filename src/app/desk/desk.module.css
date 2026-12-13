@@ -630,3 +630,26 @@
 .path .metrics {margin:10px 0 0}
 .path small {line-height:1.5}
 @media(max-width:550px){.path .metrics {grid-template-columns:repeat(2,minmax(0,1fr))}}
+.coverage {
+  margin: 10px 0;
+  padding: 0 12px;
+  border: 1px solid #314760;
+  border-radius: 12px;
+  background: #101e30;
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.coverage summary {
+  display:flex;
+  flex-wrap:wrap;
+  justify-content:space-between;
+  align-items:center;
+  min-height:44px;
+  color:#c4dfff;
+  cursor:pointer;
+}
+.coverage summary span::before { content:"＋ "; }
+.coverage[open] summary span::before { content:"− "; }
+.coverage[open] {padding-bottom:12px}
+.coverage p {margin:6px 0}
