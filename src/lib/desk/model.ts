@@ -1,0 +1,226 @@
+export type N = number | null;
+export type Status = "Unreviewed" | "Reviewed" | "Needs follow-up";
+export type Review = {
+  social: N;
+  fomo: N;
+  intel: N;
+  manual: N;
+  status: Status;
+  safetyChecked: boolean;
+  thesisChecked: boolean;
+  socialChecked: boolean;
+  editor: string;
+  revision: number;
+  updated: number | null;
+};
+export type Notes = Review & {
+  socialNotes: string;
+  fomoText: string;
+  deepnetsNotes: string;
+  reason: string;
+  lesson: string;
+};
+export const blank: Notes = {
+  social: null,
+  fomo: null,
+  intel: null,
+  manual: null,
+  status: "Unreviewed",
+  safetyChecked: false,
+  thesisChecked: false,
+  socialChecked: false,
+  editor: "",
+  revision: 0,
+  updated: null,
+  socialNotes: "",
+  fomoText: "",
+  deepnetsNotes: "",
+  reason: "",
+  lesson: "",
+};
+export type Sample = {
+  at: number;
+  mc: N;
+  price: N;
+  liq: N;
+  holders: N;
+  buys: N;
+  sells: N;
+  source: string;
+};
+export type Token = {
+  mint: string;
+  symbol: string;
+  name: string;
+  image: string | null;
+  at: number;
+  lock: N;
+  lockPrice: N;
+  lockScore: N;
+  auto: N;
+  first: N;
+  latest: Sample;
+  mintOff: boolean | null;
+  freezeOff: boolean | null;
+  top: N;
+  bundle: N;
+  dev: N;
+  lp: N;
+  safety: N;
+  momentum: N;
+  flow: N;
+  smart: N;
+  tracked: number;
+  sol: N;
+  pressure: N;
+  quality: N;
+  growth: N;
+  trail: number[];
+  x: string | null;
+  site: string | null;
+  telegram: string | null;
+  review: Review;
+};
+export type Scored = {
+  mint: string;
+  at: number;
+  auto: N;
+  manual: N;
+  status: Status;
+  gain: N;
+  final: N;
+};
+export const day = (at: number) =>
+  new Date(at + 19800000).toISOString().slice(0, 10);
+export const change = (value: N, base: N) =>
+  value != null && base != null && base > 0 ? (value / base - 1) * 100 : null;
+export const deep = (n: N) =>
+  n == null ? null : n >= 3 ? 100 : n === 2 ? 50 : n === 1 ? 25 : 0;
+export const fmt = (v: N, d = 1) =>
+  v == null
+    ? "N/A · fallback"
+    : v.toLocaleString("en-US", { maximumFractionDigits: d });
+export const pct = (v: N) =>
+  v == null ? fmt(null) : (v > 0 ? "+" : "") + fmt(v) + "%";
+export const money = (v: N) =>
+  v == null
+    ? fmt(null)
+    : "$" +
+      (v >= 1e6
+        ? fmt(v / 1e6, 2) + "M"
+        : v >= 1000
+          ? fmt(v / 1000, 1) + "K"
+          : v.toLocaleString("en-US", { maximumSignificantDigits: 5 }));
+export const clock = (t: number) =>
+  new Date(t).toLocaleString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+export const progress = (r: Review) =>
+  [r.safetyChecked, r.thesisChecked, r.socialChecked, r.manual != null].filter(
+    Boolean,
+  ).length;
+export const numeric = (v: N): v is number => v != null && Number.isFinite(v);
+export function mean(values: N[]) {
+  const a = values.filter(numeric);
+  return a.length ? a.reduce((s, v) => s + v, 0) / a.length : null;
+}
+export function finalScore(auto: N, r: Review) {
+  if (auto == null || r.manual == null) return null;
+  return Math.round(
+    0.5 * auto +
+      0.3 * r.manual +
+      0.2 * (mean([r.social, r.fomo, deep(r.intel)]) ?? r.manual),
+  );
+}
+export function score(t: Token, mc = t.latest.mc): Scored {
+  return {
+    mint: t.mint,
+    at: t.at,
+    auto: t.auto,
+    manual: t.review.manual,
+    status: t.review.status,
+    gain: change(mc, t.lock),
+    final: finalScore(t.auto, t.review),
+  };
+}
+export function performanceOf(values: N[]) {
+  const a = values.filter(numeric).sort((a, b) => a - b),
+    n = a.length;
+  return {
+    priced: n,
+    win: n ? (100 * a.filter((x) => x > 0).length) / n : null,
+    median: n ? (a[Math.floor((n - 1) / 2)] + a[Math.floor(n / 2)]) / 2 : null,
+    best: a[n - 1] ?? null,
+    worst: a[0] ?? null,
+  };
+}
+export function stats(rows: Scored[]) {
+  return {
+    count: rows.length,
+    ...performanceOf(rows.map((r) => r.gain)),
+    auto: mean(rows.map((r) => r.auto)),
+    manual: mean(rows.map((r) => r.manual)),
+    pending: rows.filter((r) => r.manual == null || r.status === "Unreviewed")
+      .length,
+  };
+}
+export function csv(rows: Scored[]) {
+  const quote = (v: unknown) => {
+    const s = String(v ?? "");
+    return (
+      '"' +
+      (typeof v === "string" && /^[\s]*[=+@-]/.test(s) ? "'" : "") +
+      s.replaceAll('"', '""') +
+      '"'
+    );
+  };
+  return [
+    ["Lock IST", "Mint", "MC change %", "Auto", "Manual", "Final", "Review"],
+    ...rows.map((r) => [
+      new Date(r.at + 19800000).toISOString().slice(0, 19),
+      r.mint,
+      r.gain,
+      r.auto,
+      r.manual,
+      r.final,
+      r.status,
+    ]),
+  ]
+    .map((r) => r.map(quote).join(","))
+    .join("\r\n");
+}
+export const orders = {
+  at: "Lock time",
+  gain: "% since lock",
+  auto: "Confidence",
+  manual: "Manual score",
+  final: "Final score",
+};
+export type Order = keyof typeof orders;
+export const windows = ["All", "Today", "7d"];
+export const filters = ["Everyone", "Winners", "Losers", "Unreviewed"];
+export function match(r: Scored, date: string, filter: string, now: number) {
+  const d = day(r.at);
+  if (
+    date === "Today"
+      ? d !== day(now)
+      : date === "7d"
+        ? d < day(now - 6 * 86400000)
+        : date && date !== "All" && date !== d
+  )
+    return false;
+  return filter === "Winners"
+    ? (r.gain ?? 0) > 0
+    : filter === "Losers"
+      ? (r.gain ?? 0) < 0
+      : filter === "Unreviewed"
+        ? r.status === "Unreviewed"
+        : true;
+}
+export function compare(a: Scored, b: Scored, key: Order) {
+  return (b[key] ?? -Infinity) - (a[key] ?? -Infinity) || b.at - a.at;
+}
