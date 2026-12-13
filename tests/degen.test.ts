@@ -1,3 +1,4 @@
+import { activity, latestQuote, support } from "@/lib/degen/activity";
 import { recordSamples } from "@/lib/degen/record";
 import { it, expect } from "vitest";
 import { PGlite } from "@electric-sql/pglite";
@@ -129,6 +130,24 @@ insert into token_score_history(mint,source,confidence,observed_at,mcap_usd,liq_
     expect(row.returns[1]).toBe(50);
     expect(row.catalysts.join()).toContain("FOMO cache");
     expect(row.sources).toContain("dex sample");
+    await client.exec(`insert into intel_entries(mint,entry_at,entry_source,snapshot) values ('1','2026-12-12 18:30Z','lock','{"conf":88,"smart":4,"momentum":80}');
+    insert into intel_live(mint,price_at,mcap_usd,liq_usd) values('1',now()-interval '1 minute',1566,530);
+    update tokens set price_at=now()-interval '5 minutes',last_mcap_usd=36606 where mint='1';`);
+    const fresh = (await cohort(db, "2026-12-13", Date.now())).rows[0];
+    expect(fresh).toMatchObject({
+      feed: "Keel Intel",
+      mc: 1566,
+      smart: 4,
+      score: 100,
+    });
+    expect(activity(fresh, Date.now())).toBe("MC below $5K");
+    expect(support(fresh)).toEqual([
+      "FOMO · 1 posts",
+      "Intel smart count proxy · 4",
+    ]);
+    expect(support({ ...fresh, dn: "clean", intelCount: 0 })[1]).toBe(
+      "Deepnets · clean / 0 Intel",
+    );
   } finally {
     await client.close();
   }
@@ -172,4 +191,32 @@ it("expires confirmation, distinguishes unknown from high risk and preserves V0"
     risk: "High",
     trade: { worst: -50 },
   });
+});
+it("quarantines Tuzki, drained pools and stale data without changing the frozen score", () => {
+  const q = {
+    lock: 36606,
+    mc: 1566,
+    priceAt: at,
+    feed: "Live",
+    depthNow: 525,
+    dead: false,
+  };
+  expect(activity(q, at)).toBe("MC below $5K");
+  expect(activity({ ...q, mc: 6000, dead: true }, at)).toBe("Lifecycle dead");
+  expect(activity({ ...q, mc: 6000, depthNow: 499 }, at)).toBe(
+    "Depth below $500",
+  );
+  expect(activity({ ...q, mc: 5200 }, at)).toBe("Down ≥85%");
+  expect(activity({ ...q, mc: 6000 }, at + 31 * m)).toBe("Needs price");
+  expect(activity({ ...q, mc: 5000, lock: 30000 }, at)).toBe("Active");
+  expect(
+    latestQuote(
+      [
+        q,
+        { ...q, priceAt: at + 1, mc: 40000 },
+        { ...q, priceAt: at - 1, mc: 36606 },
+      ],
+      at,
+    ).mc,
+  ).toBe(1566);
 });

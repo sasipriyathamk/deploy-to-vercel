@@ -37,7 +37,8 @@ export function selectPairs(pairs: Pair[], keys: string[]) {
   }
   return best;
 }
-export function useLiveDexPrices(mints: string[]) {
+export function useLiveDexPrices(mints: string[], remember = false) {
+  const [recent, rememberQuotes] = useState<Record<string, Tick>>({});
   const key = mints.join(",");
   const [status, setStatus] = useState("Connecting");
   const [ticks, set] = useState<Record<string, Tick>>({});
@@ -108,6 +109,16 @@ export function useLiveDexPrices(mints: string[]) {
         }
         if (controller.signal.aborted) return;
         const at = Date.now();
+        if (remember)
+          rememberQuotes((old) => {
+            const next = Object.fromEntries(
+              Object.entries(old).filter(([, v]) => at - v.at < 65000),
+            );
+            for (const [mint, pair] of pairs)
+              if (pair.marketCap != null)
+                next[mint] = { pair, at, dir: 0, price: Number(pair.priceUsd) };
+            return next;
+          });
         set((old) =>
           Object.fromEntries(
             Array.from(pairs, ([m, pair]) => {
@@ -144,6 +155,6 @@ export function useLiveDexPrices(mints: string[]) {
       stop();
       document.removeEventListener("visibilitychange", poll);
     };
-  }, [key]);
-  return { ticks, status };
+  }, [key, remember]);
+  return { ticks, status, recent };
 }

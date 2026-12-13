@@ -4,6 +4,7 @@ import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { Zap, ArrowLeft, RefreshCw, Download } from "lucide-react";
 import type { Data } from "@/lib/degen/read";
+import { activity, support } from "@/lib/degen/activity";
 import { band, bands, windows } from "@/lib/degen/model";
 import { money, fmt, pct, change, clock, type N } from "@/lib/desk/model";
 import type { Detail } from "@/lib/desk/detail";
@@ -37,7 +38,10 @@ function exportDay(data: Data, rows: Item[]) {
       "Confidence",
       "Demand",
       "Delay minutes",
-      "V0",
+      "Stored MC",
+      "Stored source",
+      "Stored state",
+      "V0 at lock",
       "Band",
       "2x minutes",
       "Mature 2h",
@@ -74,6 +78,9 @@ function exportDay(data: Data, rows: Item[]) {
       r.confidence,
       r.demand,
       r.delay,
+      r.mc,
+      r.feed,
+      activity(r, data.now),
       r.score,
       band(r.score),
       r.minutes,
@@ -144,6 +151,10 @@ export default function Board({ data, today }: { data: Data; today: string }) {
   const [updates, save] = useState<Record<string, Partial<Item>>>({});
   const rows = data.rows.map((r) => ({ ...r, ...updates[r.mint] }));
   const isToday = data.date === today;
+  const [scope, selectScope] = useState(isToday ? "Active" : "Full day");
+  const inScope = (state: string) =>
+    scope === "Full day" ||
+    (scope === "Active" ? state === "Active" : state !== "Active");
   useEffect(() => {
     if (!isToday || detail || busy) return;
     const timer = setInterval(() => {
@@ -151,7 +162,7 @@ export default function Board({ data, today }: { data: Data; today: string }) {
     }, 65000);
     return () => clearInterval(timer);
   }, [isToday, detail, busy, router]);
-  const filtered = rows
+  const matching = rows
     .filter(
       (r) =>
         (filter === "All" ||
@@ -179,12 +190,52 @@ export default function Board({ data, today }: { data: Data; today: string }) {
                 ? (b.confidence ?? 0) - (a.confidence ?? 0)
                 : (b.score ?? -1) - (a.score ?? -1) || b.at - a.at,
     );
+  // Base polling on stored rows so a falling quote cannot unmount its own
+  // subscription, return to the list, then start a new request loop.
+  const candidates = matching.filter((r) => inScope(activity(r, data.now)));
+  const offset =
+    Math.min(page, Math.max(0, Math.ceil(candidates.length / 24) - 1)) * 24;
+  const { ticks, status, recent } = useLiveDexPrices(
+    isToday ? candidates.slice(offset, offset + 30).map((r) => r.mint) : [],
+    true,
+  );
+  function quote(r: Item) {
+    const t = isToday
+      ? ticks[r.mint]?.pair.marketCap != null
+        ? ticks[r.mint]
+        : recent[r.mint]
+      : undefined;
+    if (
+      !t ||
+      t.at < (r.priceAt ?? 0) ||
+      data.now - t.at > 65000 ||
+      t.pair.marketCap == null ||
+      !Number.isFinite(t.pair.marketCap)
+    )
+      return r;
+    return {
+      ...r,
+      mc: t.pair.marketCap,
+      depthNow: t.pair.liquidity?.usd ?? r.depthNow,
+      priceAt: t.at,
+      feed: t === ticks[r.mint] ? "Live" : "Recent DEX",
+    };
+  }
+  function state(r: Item) {
+    const q = quote(r);
+    return activity(
+      q,
+      Math.max(
+        data.now,
+        q.feed === "Live" || q.feed === "Recent DEX" ? (q.priceAt ?? 0) : 0,
+      ),
+    );
+  }
+  const active = rows.filter((r) => state(r) === "Active");
+  const filtered = matching.filter((r) => inScope(state(r)));
   const last = Math.max(0, Math.ceil(filtered.length / 24) - 1),
     current = Math.min(page, last);
   const visible = filtered.slice(current * 24, current * 24 + 24);
-  const { ticks, status } = useLiveDexPrices(
-    isToday ? visible.map((r) => r.mint) : [],
-  );
   const all = summary(rows),
     top = rows.filter(priority),
     best = summary(top);
@@ -250,9 +301,9 @@ export default function Board({ data, today }: { data: Data; today: string }) {
         </div>
         <div className={s.stats}>
           {[
-            ["Eligible", rows.length, data.total + " first locks"],
+            ["Day cohort", rows.length, data.total + " first locks"],
             [
-              "Priority · 90+",
+              "At lock · 90+",
               top.length,
               top.filter((r) => r.elapsed < 120).length + " under 2h",
             ],
@@ -371,6 +422,26 @@ export default function Board({ data, today }: { data: Data; today: string }) {
             );
           })}
         </details>
+        <nav className={s.scope} aria-label="Market status">
+          {["Active", "Inactive", "Full day"].map((name, i) => (
+            <button
+              key={name}
+              aria-pressed={scope === name}
+              onClick={() => {
+                selectScope(name);
+                go(0);
+              }}
+            >
+              {name} ·{" "}
+              {[active.length, rows.length - active.length, rows.length][i]}
+            </button>
+          ))}
+        </nav>
+        <small>
+          Active requires a price within 30 min, MC ≥$5K, no dead flag, and more
+          than 15% of lock MC. Known liquidity below $500 is excluded. Day stats
+          and CSV retain every eligible lock.
+        </small>
         <div className={s.tools}>
           <input
             placeholder="Token, mint or pattern"
@@ -431,14 +502,23 @@ export default function Board({ data, today }: { data: Data; today: string }) {
         {!visible.length && <p>No eligible locks match this view.</p>}
         <div className={s.grid}>
           {visible.map((r) => {
-            const tick = isToday ? ticks[r.mint] : undefined;
-            const cap = tick?.pair.marketCap ?? r.mc;
-            const fresh =
-              !!r.priceAt &&
-              data.now >= r.priceAt &&
-              data.now - r.priceAt <= 1800000;
+            const q = quote(r),
+              cap = q.mc,
+              reason = state(r),
+              inactive = reason !== "Active";
+            const stopped = r.outcome === "Stop −30%";
+            const fresh = !!q.priceAt && data.now - q.priceAt <= 1800000;
             return (
-              <article key={r.mint} className={priority(r) ? s.priority : ""}>
+              <article
+                key={r.mint}
+                className={
+                  inactive
+                    ? s.inactive
+                    : priority(r) && r.risk !== "High" && !stopped
+                      ? s.priority
+                      : ""
+                }
+              >
                 <div className={s.bar}>
                   <div>
                     <h2>{r.symbol}</h2>
@@ -448,10 +528,11 @@ export default function Board({ data, today }: { data: Data; today: string }) {
                   </div>
                   <strong className={s.score}>
                     {r.score ?? "—"}
-                    <small>V0</small>
+                    <small>At lock</small>
                   </strong>
                 </div>
                 <div className={s.tags}>
+                  {inactive && <span className={s.red}>{reason}</span>}
                   <span>{r.pattern}</span>
                   <span className={r.gaps.length ? s.gold : s.green}>
                     {r.gaps.length
@@ -465,12 +546,7 @@ export default function Board({ data, today }: { data: Data; today: string }) {
                     Lock MC<b>{money(r.lock)}</b>
                   </div>
                   <div>
-                    {tick?.pair.marketCap != null
-                      ? "Live"
-                      : fresh
-                        ? "Stored"
-                        : "Old / unknown"}{" "}
-                    MC<b>{money(cap)}</b>
+                    {fresh ? q.feed : "Old / unknown"} MC<b>{money(cap)}</b>
                   </div>
                   <div>
                     Since lock
@@ -537,14 +613,35 @@ export default function Board({ data, today }: { data: Data; today: string }) {
                           : ""
                     }
                   >
-                    {r.outcome}
+                    {stopped ? "Stop breached" : r.outcome}
                   </b>
+                </div>
+                {stopped && r.trade && (
+                  <p className={s.red}>
+                    Stop −30% · first observed {pct(r.trade.observedReturn)} at{" "}
+                    {clock(r.trade.lastAt)} IST
+                  </p>
+                )}
+                <div className={s.support}>
+                  {support(r).map((label) => (
+                    <span key={label}>{label}</span>
+                  ))}
                 </div>
                 {r.gaps.length > 0 && (
                   <p className={s.gold}>{r.gaps.join(" · ")}</p>
                 )}
                 <details>
                   <summary>Score & evidence ↓</summary>
+                  <p>
+                    V0 is frozen at lock. Quality measures data coverage.
+                    Proxies are Keel Intel context only
+                    {r.intelAt ? " from " + clock(r.intelAt) + " IST" : ""}.
+                  </p>
+                  <p>
+                    {q.feed} ·{" "}
+                    {q.priceAt ? clock(q.priceAt) + " IST" : "unknown time"} ·
+                    liquidity {money(q.depthNow)}
+                  </p>
                   {r.trade && (
                     <section className={s.audit}>
                       <b>Paper path · {r.trade.source}</b>
@@ -655,7 +752,12 @@ export default function Board({ data, today }: { data: Data; today: string }) {
               open({ ...detail, t: { ...detail.t, dn } });
             }}
             saved={(review) => {
-              update({ review: review.status, manual: review.manual });
+              update({
+                review: review.status,
+                manual: review.manual,
+                intelCount: review.intel,
+                fomoScore: review.fomo,
+              });
               open({ ...detail, t: { ...detail.t, review } });
             }}
           />
