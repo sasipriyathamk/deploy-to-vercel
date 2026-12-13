@@ -1,13 +1,299 @@
+import Link from "next/link";
+import { unstable_cache } from "next/cache";
+import {
+  Coins,
+  LockKeyhole,
+  Radar,
+  Search,
+  SlidersHorizontal,
+  ChevronLeft,
+  ChevronRight,
+  Activity,
+} from "lucide-react";
+import { loadActivity } from "@/lib/ui/discovery";
+import { getDb } from "@/lib/db/index";
+import {
+  CONF_STEPS,
+  LIST_LIMIT,
+  confOf,
+  loadCounts,
+  loadList,
+  loadPerformers,
+  tabOf,
+  type Tab,
+  type ConfStep,
+} from "@/lib/ui/data";
+import { DN_FILTERS, DN_FILTER_LABEL, dnFilterOf, type DnFilter } from "@/lib/ui/deepnets";
+import { loadDeepnetsReviews } from "@/lib/ui/deepnets-data";
+import { istTime } from "@/lib/ui/format";
 import { Shell } from "@/components/ui/shell";
-import { Desk } from "./omega/desk";
+import { Chip } from "@/components/ui/bits";
+import { Performers, TokenCards, TokenTable } from "@/components/ui/token-list";
+import { loadMentionSummaries } from "@/lib/socials/mention-store";
+import { loadSocials } from "@/lib/socials/store";
+import { AutoRefresh } from "@/components/ui/auto-refresh";
+import { LivePoller } from "@/components/ui/live";
+
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
-export const metadata = { title: "Omega Score" };
-// The board loads from the CDN-cached /api/omega so opening the page does not run the heavy query itself.
-export default function Home() {
+export const metadata = { title: "Keel · Tokens" };
+
+const TAB_LABEL: Record<Tab, string> = {
+  all: "All tokens",
+  locked: "Locked",
+  intel: "Keel Intel",
+};
+// One cached bundle per filter combination: the page opens without running seven Neon queries, and every
+// visitor within the window shares it. Live prices come from the browser, so this can stay a little stale.
+const pageData = (tab: Tab, conf: ConfStep, q: string, dn: DnFilter, page: number) =>
+  unstable_cache(
+    async () => {
+      const db = await getDb();
+      const [{ items: shown, total }, counts, performers, bars] = await Promise.all([
+        loadList(db, tab, conf, q, dn, page),
+        loadCounts(db, 0),
+        loadPerformers(db),
+        loadActivity(db).catch(() => null),
+      ]);
+      const mints = [...new Set([...shown, ...performers].map((item) => item.mint))];
+      const [reviews, socials, mentions] = await Promise.all([
+        loadDeepnetsReviews(db, shown.map((t) => t.mint)),
+        loadSocials(db, mints),
+        loadMentionSummaries(db, mints),
+      ]);
+      return { shown, total, counts, performers, bars, reviews, socials: [...socials.entries()], mentions };
+    },
+    ["keel-home", tab, String(conf), q, dn, String(page)],
+    { revalidate: 20 },
+  )().then((d) => ({ ...d, socials: new Map(d.socials) }));
+
+export default async function Home({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | undefined>>;
+}) {
+  const sp = await searchParams;
+  const tab = tabOf(sp.tab);
+  const conf = confOf(sp.conf);
+  const view = sp.view === "cards" ? "cards" : "table";
+  const q = typeof sp.q === "string" ? sp.q.trim().slice(0, 100) : "";
+  const page = Math.max(1, Math.min(100000, Math.floor(Number(sp.page) || 1)));
+  const dn = dnFilterOf(sp.dn);
+  const { shown, total, counts, performers, bars, reviews, socials, mentions } = await pageData(tab, conf, q, dn, page);
+  const href = (patch: Record<string, string | number>) =>
+    "/?" +
+    new URLSearchParams({
+      tab,
+      conf: String(conf),
+      view,
+      dn,
+      q,
+      ...Object.fromEntries(
+        Object.entries(patch).map(([k, v]) => [k, String(v)]),
+      ),
+    });
+  const pages = Math.ceil(total / LIST_LIMIT);
+  const liveMints = [...shown, ...performers]
+    .filter((t) => t.lock && t.basis === "lock")
+    .map((t) => t.mint);
+  // eslint-disable-next-line react-hooks/purity
+  const now = Date.now();
   return (
-    <Shell current="omega">
-      <Desk initial={null} />
+    <Shell current="tokens" updatedAt={`${istTime(now)} IST`}>
+      <AutoRefresh seconds={120} />
+      <LivePoller mints={liveMints} />
+
+      <div className="page-h intro">
+        <h1>Token discovery</h1>
+        <p>Tokens bought by the Solana wallets you track.</p>
+      </div>
+      <section className="overview" aria-label="Discovery overview">
+        {(
+          [
+            ["all", Coins],
+            ["locked", LockKeyhole],
+            ["intel", Radar],
+          ] as const
+        ).map(([key, Icon]) => (
+          <Link
+            href={href({ tab: key, conf: 0, dn: "any", q: "" })}
+            className="metric"
+            key={key}
+          >
+            <span>
+              <Icon size={17} />
+              {TAB_LABEL[key]}
+            </span>
+            <b>{counts[key].toLocaleString("en-US")}</b>
+          </Link>
+        ))}
+        <div className="metric pulse">
+          <span>
+            <Activity size={17} />
+            Wallet buys <small>Last hour</small>
+          </span>
+          <div>
+            <b>{bars ? bars.reduce((a, b) => a + b, 0) : "—"}</b>
+            {bars && (
+              <div
+                className="bars"
+                aria-label="Buys received in five-minute intervals"
+              >
+                {bars.map((n, i) => (
+                  <i
+                    key={i}
+                    title={
+                      (12 - i) * 5 +
+                      "–" +
+                      (11 - i) * 5 +
+                      " min ago · " +
+                      n +
+                      " buys"
+                    }
+                    style={{
+                      height:
+                        Math.max(5, (n * 100) / Math.max(1, ...bars)) + "%",
+                      opacity: n ? 1 : 0.18,
+                    }}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+      <details className="leaders">
+        <summary>
+          Running now{" "}
+          <span>
+            {performers.slice(0, 3).map((t) => (
+              <span key={t.mint}>
+                {t.symbol} <b>{t.nowX?.toFixed(2)}×</b>
+              </span>
+            ))}
+          </span>
+        </summary>
+        <Performers
+          items={performers}
+          now={now}
+          socials={socials}
+          mentions={mentions}
+        />
+      </details>
+      <section className="list discovery">
+        <div className="toolbar">
+          <div className="tabs">
+            {(["all", "locked", "intel"] as Tab[]).map((t) => (
+              <Chip key={t} href={href({ tab: t })} on={tab === t}>
+                {TAB_LABEL[t]}
+              </Chip>
+            ))}
+          </div>
+          <form className="finder" key={q} action="/" role="search">
+            {Object.entries({ tab, conf, view, dn }).map(([k, v]) => (
+              <input key={k} type="hidden" name={k} value={v} />
+            ))}
+            <Search size={16} />
+            <input
+              name="q"
+              type="search"
+              maxLength={100}
+              defaultValue={q}
+              placeholder="Symbol, name or mint"
+              aria-label="Search tokens"
+            />
+            <button>Search</button>
+          </form>
+          <div className="seg">
+            {(["table", "cards"] as const).map((v) => (
+              <Chip key={v} on={view === v} href={href({ view: v })}>
+                {v === "cards" ? "Cards" : "Table"}
+              </Chip>
+            ))}
+          </div>
+        </div>
+        <details className="filters">
+          <summary>
+            <SlidersHorizontal size={15} /> Filters{" "}
+            <span>
+              {conf ? conf + "+ confidence" : "Any confidence"} ·{" "}
+              {DN_FILTER_LABEL[dn]} Deepnets
+            </span>
+          </summary>
+          <div className="tools">
+            <div className="seg" aria-label="Confidence">
+              {CONF_STEPS.map((c) => (
+                <Chip key={c} href={href({ conf: c })} on={c === conf}>
+                  {c ? c + "+" : "Any conf"}
+                </Chip>
+              ))}
+            </div>
+            <div className="seg" aria-label="Deepnets">
+              {DN_FILTERS.map((d) => (
+                <Chip key={d} href={href({ dn: d })} on={dn === d}>
+                  {DN_FILTER_LABEL[d]}
+                </Chip>
+              ))}
+            </div>
+          </div>
+        </details>
+        <div className="result-line">
+          <span>
+            {total.toLocaleString("en-US")} matches ·{" "}
+            {tab === "locked"
+              ? "Filtered by confidence at lock"
+              : "Current confidence"}
+          </span>
+          {(q || dn !== "any" || conf !== 0) && (
+            <Link href={href({ q: "", dn: "any", conf: 0 })}>
+              Clear filters
+            </Link>
+          )}
+        </div>
+        {shown.length === 0 ? (
+          <div className="card empty">
+            No tokens on this page.
+            <Link href={href({ page: 1, q: "", dn: "any", conf: 0 })}>
+              Reset list
+            </Link>
+          </div>
+        ) : view === "table" ? (
+          <TokenTable
+            items={shown}
+            now={now}
+            reviews={reviews}
+            socials={socials}
+            mentions={mentions}
+          />
+        ) : (
+          <TokenCards
+            items={shown}
+            now={now}
+            reviews={reviews}
+            socials={socials}
+            mentions={mentions}
+          />
+        )}
+        {pages > 1 && (
+          <nav className="pager" aria-label="Token pages">
+            {page > 1 && (
+              <Link href={href({ page: page - 1 })}>
+                <ChevronLeft size={16} />
+                Previous
+              </Link>
+            )}
+            <span>
+              Page {page} of {pages}
+            </span>
+            {page < pages && (
+              <Link href={href({ page: page + 1 })}>
+                Next
+                <ChevronRight size={16} />
+              </Link>
+            )}
+          </nav>
+        )}
+      </section>
     </Shell>
   );
 }

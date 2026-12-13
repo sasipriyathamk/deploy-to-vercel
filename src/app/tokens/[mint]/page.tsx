@@ -59,7 +59,7 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
   const milestones = (life?.milestones ?? []).slice(-14).reverse();
   return (
     <Shell current={null} updatedAt={`${istTime(now)} IST`}>
-      <Link href="/keel" className="back">← Tokens</Link>
+      <Link href="/" className="back">← Tokens</Link>
       <section className="card hero">
         <div className="hero-id">
           <Avatar src={t.image} label={t.symbol} size={64} />

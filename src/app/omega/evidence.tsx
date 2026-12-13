@@ -19,7 +19,7 @@ export function Evidence({
         </h2>
         <span data-state={t.state}>{t.state}</span>
         {detail ? (
-          <Link href="/">All scores ↗</Link>
+          <Link href="/omega">All scores ↗</Link>
         ) : (
           <Link href={"/tokens/" + t.mint}>{short(t.mint)} ↗</Link>
         )}

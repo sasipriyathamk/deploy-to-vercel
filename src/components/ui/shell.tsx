@@ -1,47 +1,103 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import {
+  Compass,
+  Sprout,
+  History,
+  Wallet,
+  ChartNoAxesCombined,
+  Users,
+  FlaskConical,
+  Sailboat,
+  Gauge,
+} from "lucide-react";
+import { Refresh } from "./refresh";
 
-type Section = "tokens" | "fresh" | "review" | "wallets" | "figures" | "pro-stats" | "quality" | "omega";
-// Omega Score is the home page. Every earlier Keel page lives unchanged under the Keel section.
-const KEEL_NAV: { key: Section; href: string; label: string }[] = [
-  { key: "tokens", href: "/keel", label: "Tokens" },
-  { key: "fresh", href: "/fresh", label: "Fresh Tokens" },
-  { key: "review", href: "/review", label: "Review" },
-  { key: "pro-stats", href: "/pro-stats", label: "PRO Stats" },
-  { key: "quality", href: "/research/buyer-quality", label: "Buyer Quality" },
-  { key: "wallets", href: "/wallets", label: "Wallets" },
-  { key: "figures", href: "/figures", label: "Public Figures" },
-];
+const nav = [
+  ["tokens", "/", "Tokens", Compass],
+  ["fresh", "/fresh", "Fresh Tokens", Sprout],
+  ["review", "/review", "Review", History],
+  ["wallets", "/wallets", "Wallets", Wallet],
+  ["pro-stats", "/pro-stats", "PRO Stats", ChartNoAxesCombined],
+  ["quality", "/research/buyer-quality", "Buyer Quality", FlaskConical],
+  ["figures", "/figures", "Public Figures", Users],
+  ["omega", "/omega", "Omega Score", Gauge],
+] as const;
+type Section = (typeof nav)[number][0];
 
-export function Shell({ current, children, updatedAt }: { current: Section | null; children: ReactNode; updatedAt?: string }) {
-  const omega = current === "omega";
-  const inKeel = current != null && !omega;
+export function Shell({
+  current,
+  children,
+  updatedAt,
+}: {
+  current: Section | null;
+  children: ReactNode;
+  updatedAt?: string;
+}) {
   return (
-    <div className={omega ? "app app-omega" : "app"}>
-      <header className="top">
-        <div className="top-in">
-          <Link href="/" className="logo" aria-label="Omega Score home">
-            <span className="logo-mark" aria-hidden>Ω</span>omega
+    <div className="app">
+      <header className="mast">
+        <div className="bar">
+          <Link href="/" className="brand" aria-label="Keel home">
+            <Sailboat aria-hidden size={32} />
+            Keel
           </Link>
-          <nav className="nav" aria-label="Main">
-            <Link href="/" className={omega ? "on" : undefined} aria-current={omega ? "page" : undefined}>Omega Score</Link>
-            <Link href="/keel" className={inKeel ? "on" : undefined}>Keel</Link>
+          <nav className="routes" aria-label="Main">
+            {nav.map(([key, href, label, Icon]) => (
+              <Link
+                key={key}
+                href={href}
+                aria-current={
+                  key === (current ?? "tokens") ? "page" : undefined
+                }
+              >
+                <Icon size={17} aria-hidden />
+                {label}
+              </Link>
+            ))}
           </nav>
-          {updatedAt ? <span className="upd" title="Data as of (IST)"><i className="dot" />{updatedAt}</span> : null}
-        </div>
-        {omega ? null : (
-          <div className="top-sub">
-            <nav className="nav subnav" aria-label="Keel">
-              {KEEL_NAV.map((n) => (
-                <Link key={n.key} href={n.href} className={n.key === current ? "on" : undefined} aria-current={n.key === current ? "page" : undefined}>
-                  {n.label}
-                </Link>
-              ))}
-            </nav>
+          <div className="utilities">
+            <span className="network">
+              <i />
+              Solana
+            </span>
+            <Refresh updatedAt={updatedAt} />
           </div>
-        )}
+        </div>
       </header>
       <main className="wrap">{children}</main>
+      <nav className="dock" aria-label="Quick navigation">
+        {nav.slice(0, 4).map(([key, href, label, Icon]) => (
+          <Link
+            href={href}
+            key={key}
+            aria-current={key === (current ?? "tokens") ? "page" : undefined}
+          >
+            <Icon size={20} />
+            {key === "fresh" ? "Fresh" : label}
+          </Link>
+        ))}
+        <details key={current}>
+          <summary
+            aria-label="More sections"
+            data-active={nav.slice(4).some(([key]) => key === current)}
+          >
+            <span aria-hidden>•••</span>More
+          </summary>
+          <div>
+            {nav.slice(4).map(([key, href, label, Icon]) => (
+              <Link
+                href={href}
+                key={key}
+                aria-current={key === current ? "page" : undefined}
+              >
+                <Icon size={18} />
+                {label}
+              </Link>
+            ))}
+          </div>
+        </details>
+      </nav>
     </div>
   );
 }

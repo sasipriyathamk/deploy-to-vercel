@@ -1,0 +1,124 @@
+"use client";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { GainPill } from "./bits";
+import { usd } from "@/lib/ui/format";
+
+/**
+ * Live market caps for locked tokens. The browser asks DexScreener directly (free, CORS-open, 30 mints per call)
+ * while the tab is visible, so the database is never touched. Components subscribe through a tiny shared store.
+ */
+type Quote = { mcap: number; at: number; dir: -1 | 0 | 1 };
+const quotes = new Map<string, Quote>();
+const subs = new Set<() => void>();
+let version = 0;
+const subscribe = (fn: () => void) => (subs.add(fn), () => void subs.delete(fn));
+const emit = () => {
+  version++;
+  subs.forEach((fn) => fn());
+};
+const useVersion = () => useSyncExternalStore(subscribe, () => version, () => 0);
+
+type Pair = { chainId?: string; baseToken?: { address?: string }; marketCap?: number; fdv?: number; liquidity?: { usd?: number } };
+
+async function poll(mints: string[], signal: AbortSignal) {
+  let ok = false;
+  for (let i = 0; i < mints.length; i += 30) {
+    const res = await fetch("https://api.dexscreener.com/tokens/v1/solana/" + mints.slice(i, i + 30).join(","), { signal });
+    if (!res.ok) throw new Error(String(res.status));
+    const pairs = (await res.json()) as Pair[];
+    const best = new Map<string, Pair>();
+    for (const p of pairs) {
+      const m = p.baseToken?.address;
+      if (!m || (p.marketCap ?? p.fdv ?? 0) <= 0) continue;
+      const cur = best.get(m);
+      if (!cur || (p.liquidity?.usd ?? 0) > (cur.liquidity?.usd ?? 0)) best.set(m, p);
+    }
+    for (const [m, p] of best) {
+      const mcap = (p.marketCap ?? p.fdv) as number;
+      const prev = quotes.get(m);
+      quotes.set(m, { mcap, at: Date.now(), dir: !prev || prev.mcap === mcap ? 0 : mcap > prev.mcap ? 1 : -1 });
+      ok = true;
+    }
+  }
+  if (ok) emit();
+}
+
+/** Mount once per page with the locked mints on screen. Polls every ~12s while visible, backs off on errors. */
+export function LivePoller({ mints, seconds = 12 }: { mints: string[]; seconds?: number }) {
+  const key = [...new Set(mints)].sort().join(",");
+  const [state, setState] = useState<"live" | "paused" | "retry">("live");
+  useEffect(() => {
+    const list = key ? key.split(",") : [];
+    if (!list.length) return;
+    let stopped = false;
+    let timer: number | undefined;
+    let wait = seconds * 1000;
+    let ctl = new AbortController();
+    const tick = async () => {
+      if (stopped) return;
+      if (document.visibilityState !== "visible") {
+        setState("paused");
+        timer = window.setTimeout(tick, 2000);
+        return;
+      }
+      ctl = new AbortController();
+      try {
+        await poll(list, ctl.signal);
+        wait = seconds * 1000;
+        setState("live");
+      } catch {
+        if (stopped) return;
+        wait = Math.min(wait * 2, 60000);
+        setState("retry");
+      }
+      if (!stopped) timer = window.setTimeout(tick, wait);
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible" && !stopped) {
+        window.clearTimeout(timer);
+        timer = window.setTimeout(tick, 0);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    tick();
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+      ctl.abort();
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [key, seconds]);
+  if (!key) return null;
+  return (
+    <span className="live-badge" data-state={state} title="Locked-token prices update from DexScreener every ~12 seconds while this tab is open">
+      <i /> {state === "live" ? "Live prices" : state === "paused" ? "Paused" : "Retrying"}
+    </span>
+  );
+}
+
+function useQuote(mint: string, live: boolean) {
+  useVersion();
+  return live ? quotes.get(mint) : undefined;
+}
+
+/** Market cap that follows the live quote and flashes green/red on a change. */
+export function LiveMc({ mint, mcap, live }: { mint: string; mcap: number | null; live: boolean }) {
+  const q = useQuote(mint, live);
+  const value = q?.mcap ?? mcap;
+  return (
+    <span key={q?.at} className={q && q.dir ? "live-flash " + (q.dir > 0 ? "up" : "down") : undefined} data-live={q ? "1" : undefined}>
+      {usd(value)}
+    </span>
+  );
+}
+
+/** Gain since the lock MC, recomputed from the live quote. */
+export function LiveGain({ mint, x, base, live }: { mint: string; x: number | null; base: number | null; live: boolean }) {
+  const q = useQuote(mint, live);
+  const value = q && base && base > 0 ? q.mcap / base : x;
+  return (
+    <span key={q?.at} className={q && q.dir ? "live-flash " + (q.dir > 0 ? "up" : "down") : undefined}>
+      <GainPill x={value} />
+    </span>
+  );
+}

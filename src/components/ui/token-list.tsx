@@ -8,6 +8,10 @@ import { ago, istTime, usd } from "@/lib/ui/format";
 import { Avatar } from "./avatar";
 import { SortTable, type SortCol, type SortRow } from "./sort-table";
 import { ConfBadge, ExtLinks, GainPill, Tag, XBadge } from "./bits";
+import { LiveGain, LiveMc } from "./live";
+
+// Only locked tokens get live quotes; their gain is measured from the lock MC.
+const isLive = (t: TokenItem) => Boolean(t.lock) && t.basis === "lock" && (t.baseMcap ?? 0) > 0;
 
 const BASIS: Record<NonNullable<TokenItem["basis"]>, string> = { lock: "since lock", intel: "since Intel", seen: "since first seen" };
 
@@ -53,8 +57,8 @@ export function TokenCards({ items, now, reviews, socials, mentions }: TokenList
               <span className="nm">{t.name ?? "—"}</span>
             </span>
             <span className="tcard-mc">
-              <span className="mc">{usd(t.mcap)}</span>
-              <GainPill x={t.nowX} />
+              <span className="mc"><LiveMc mint={t.mint} mcap={t.mcap} live={isLive(t)} /></span>
+              {isLive(t) ? <LiveGain mint={t.mint} x={t.nowX} base={t.baseMcap} live /> : <GainPill x={t.nowX} />}
             </span>
           </Link>
           <div className="tcard-meta">
@@ -87,8 +91,8 @@ export function TokenTable({ items, now, reviews, socials, mentions }: TokenList
         <Avatar src={t.image} label={t.symbol} size={32} />
         <span><b>{t.symbol}</b><small>{t.name ?? ""}</small></span>
       </Link>,
-      ago(t.seenAt, now), usd(t.mcap), <ConfBadge key="c" conf={t.confidence} />, <Badges key="b" t={t} />,
-      <>{usd(t.baseMcap)}<small className="basis">{t.basis ?? ""}</small></>, <GainPill key="g" x={t.nowX} />, <XBadge key="p" x={t.peakX} />, <div key="l"><ExtLinks mint={t.mint} review={reviews?.[t.mint]} /><SocialSummary mint={t.mint} summary={mentions?.[t.mint]} social={socials?.get(t.mint)} /></div>,
+      ago(t.seenAt, now), <LiveMc key="m" mint={t.mint} mcap={t.mcap} live={isLive(t)} />, <ConfBadge key="c" conf={t.confidence} />, <Badges key="b" t={t} />,
+      <>{usd(t.baseMcap)}<small className="basis">{t.basis ?? ""}</small></>, isLive(t) ? <LiveGain key="g" mint={t.mint} x={t.nowX} base={t.baseMcap} live /> : <GainPill key="g" x={t.nowX} />, <XBadge key="p" x={t.peakX} />, <div key="l"><ExtLinks mint={t.mint} review={reviews?.[t.mint]} /><SocialSummary mint={t.mint} summary={mentions?.[t.mint]} social={socials?.get(t.mint)} /></div>,
     ],
     // Age sorts by first-seen time: high to low is newest first.
     sv: [t.symbol, t.seenAt, t.mcap, t.confidence, t.lock ? 100 + t.lock.conf : t.intel ? 1 : 0, t.baseMcap, t.nowX, t.peakX, null],
@@ -117,8 +121,8 @@ export function Performers({ items, now, socials, mentions }: TokenListProps) {
                 </span>
                 <span className="pcard-x">{t.nowX != null ? `${t.nowX >= 10 ? t.nowX.toFixed(1) : t.nowX.toFixed(2)}x` : "—"}</span>
                 <span className="pcard-bot">
-                  <span>{usd(t.lock?.entry)} → <b>{usd(t.mcap)}</b></span>
-                  <GainPill x={t.nowX} />
+                  <span>{usd(t.lock?.entry)} → <b><LiveMc mint={t.mint} mcap={t.mcap} live={isLive(t)} /></b></span>
+                  {isLive(t) ? <LiveGain mint={t.mint} x={t.nowX} base={t.baseMcap} live /> : <GainPill x={t.nowX} />}
                 </span>
                 <span className="pcard-peak dim">peak <XBadge x={t.peakX} /></span>
               </Link>

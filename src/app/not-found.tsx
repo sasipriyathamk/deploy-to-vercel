@@ -6,7 +6,7 @@ export default function NotFound() {
     <Shell current={null}>
       <div className="card empty">
         <p>That token or page isn&apos;t in Keel.</p>
-        <Link href="/keel" className="chip on">Back to tokens</Link>
+        <Link href="/" className="chip on">Back to tokens</Link>
       </div>
     </Shell>
   );
