@@ -2,6 +2,7 @@
  * Read-only data for the app screens. Neon only: no provider calls, no writes, no syncs.
  * Ingestion (crons, scoring, locks, Intel, lifecycle, gains) fills these tables; the UI just reads them.
  */
+import type { DnFilter } from "./deepnets";
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
 import { asDate, asNumber, asRows } from "@/lib/db/rows";
@@ -135,19 +136,23 @@ export function itemFromRow(r: Record<string, unknown>): TokenItem {
   };
 }
 
-/** Latest 20 for a tab + confidence step. All = by first seen; Locked = by lock time (lock conf); Intel = by Intel entry time. */
-export async function loadList(db: AppDb, tab: Tab, conf: ConfStep): Promise<TokenItem[]> {
+/** Filter before limiting so a review or mint can be found beyond the first page. */
+export async function loadList(db:AppDb,tab:Tab,conf:ConfStep,query:string,dn:DnFilter,page:number) {
   const confSql = conf === 0 ? "" : tab === "locked" ? `AND c.entry_confidence >= ${conf}` : `AND t.confidence >= ${conf}`;
   const where =
     tab === "locked" ? `c.mint IS NOT NULL` :
     tab === "intel" ? `ie.entry_at IS NOT NULL` :
     `t.first_seen_at IS NOT NULL`;
   const order = tab === "locked" ? `c.locked_at DESC` : tab === "intel" ? `ie.entry_at DESC` : `t.first_seen_at DESC`;
-  const rows = asRows<Record<string, unknown>>(await db.execute(sql.raw(`
-    SELECT ${ITEM_SELECT} ${ITEM_JOINS}
-    WHERE ${where} ${confSql} AND ${WALLET_ORIGIN_SQL} AND ${MC_OK_SQL}
-    ORDER BY ${order} NULLS LAST LIMIT ${LIST_LIMIT}`)));
-  return rows.map(itemFromRow);
+  const search = query ? sql`AND (strpos(lower(t.symbol),lower(${query}))>0 OR strpos(lower(t.name),lower(${query}))>0 OR strpos(t.mint,${query})>0)` : sql``;
+  const review = dn==="any" ? sql`` : dn==="unreviewed" ? sql`AND d.mint IS NULL` : sql`AND d.status=${dn}`;
+  const rows = asRows<Record<string,unknown>>(await db.execute(sql`
+    SELECT ${sql.raw(ITEM_SELECT)}, count(*) over()::int AS matches ${sql.raw(ITEM_JOINS)}
+    LEFT JOIN keel_deepnets_reviews d ON d.mint=t.mint
+    WHERE ${sql.raw(where+ " "+confSql)} AND ${sql.raw(WALLET_ORIGIN_SQL)} AND ${sql.raw(MC_OK_SQL)}
+    ${search} ${review}
+    ORDER BY ${sql.raw(order)} NULLS LAST,t.mint LIMIT ${LIST_LIMIT} OFFSET ${(page-1)*LIST_LIMIT}`));
+  return {items:rows.map(itemFromRow),total:Number(rows[0]?.matches??0)};
 }
 
 /** Tab counts (whole DB, wallet-origin) for the current confidence step. */

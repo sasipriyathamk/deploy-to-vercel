@@ -1,9 +1,12 @@
 import type { Metadata, Viewport } from "next";
+import "@fontsource-variable/inter/index.css";
+import "@fontsource-variable/manrope/index.css";
 import "./globals.css";
+import "./desk.css";
 import { DbUsageBanner } from "@/components/ui/db-usage-banner";
 
 export const viewport: Viewport = {
-  themeColor: "#0a0b0e",
+  themeColor: "#0c0e12",
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
