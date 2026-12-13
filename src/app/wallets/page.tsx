@@ -35,13 +35,17 @@ export default async function WalletsPage({ searchParams }: { searchParams: Prom
   const sp = await searchParams;
   const win = windowOf(sp.w);
   const db = await getDb();
-  const [review, tracked, figureLinks] = await Promise.all([walletReview(db, win), loadTrackedWallets(db), figureWalletLinks(db)]);
+  const [fullReview, allTracked, figureLinks] = await Promise.all([walletReview(db, win), loadTrackedWallets(db), figureWalletLinks(db)]);
   const byAddress = new Map<string, typeof figureLinks>();
   for (const row of figureLinks) {
     const group = byAddress.get(row.address);
     if (group) group.push(row);
     else byAddress.set(row.address, [row]);
   }
+  // Disabled wallets that only exist as Public Figures entries are managed on /figures, not listed here.
+  const listed = (a: { address: string; enabled: boolean }) => a.enabled || !byAddress.has(a.address);
+  const review = { ...fullReview, wallets: fullReview.wallets.filter(listed) };
+  const tracked = allTracked.filter(listed);
   const meta = new Map(tracked.map((w) => [w.address, w]));
   const ws = [...review.wallets].sort((a, b) => b.tokens - a.tokens || a.label.localeCompare(b.label));
   const sel = sp.wallet ? ws.find((w) => w.address === sp.wallet) ?? null : null;
@@ -98,11 +102,11 @@ export default async function WalletsPage({ searchParams }: { searchParams: Prom
           cells: [
             <div key="w"><Link href={href(win, w.address)} className="tok"><span><b>{w.label}</b><small className="mono">{short(w.address)}{w.enabled ? "" : " · off"}</small></span></Link>
               {byAddress.get(w.address)?.map((f) => <div key={f.slug} className="token-social-links">
-                <Link href={`/figures?figure=${encodeURIComponent(f.slug)}`}>{f.name}</Link>
+                <Link href={`/figures?q=${encodeURIComponent(f.name)}`}>{f.name}</Link>
                 {f.socials.map((social, i) => <a key={`${social.url}-${i}`} href={social.url} target="_blank" rel="noreferrer">{social.label}</a>)}
               </div>)}
-              {byAddress.has(w.address) ? <FigureWalletToggle key={`${w.address}-${w.enabled}-${byAddress.get(w.address)?.[0]?.follow_enabled}`}
-                address={w.address} enabled={w.enabled} followEnabled={byAddress.get(w.address)?.[0]?.follow_enabled ?? false}
+              {byAddress.has(w.address) ? <FigureWalletToggle key={`${w.address}-${w.enabled}`}
+                address={w.address} enabled={w.enabled}
                 conflicted={(byAddress.get(w.address)?.length ?? 0) > 1} /> : null}
             </div>,
             w.tokens, w.first, w.locks, w.intel,

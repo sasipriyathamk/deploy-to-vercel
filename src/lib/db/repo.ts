@@ -558,7 +558,9 @@ export async function claimJobs(db: AppDb, limit: number): Promise<ClaimedJob[]>
     SELECT id FROM pipeline_jobs
     WHERE status = 'pending' AND run_after <= now()
     ORDER BY (EXISTS (SELECT 1 FROM multi_intel mi WHERE mi.mint = pipeline_jobs.payload->>'mint' AND mi.wallet_count >= 2)) DESC,
-      ${sql.raw(JOB_PRIORITY_SQL)}, run_after, id
+      ${sql.raw(JOB_PRIORITY_SQL)},
+      CASE WHEN type = 'parse_rpc' THEN -extract(epoch from created_at) ELSE 0 END,
+      run_after, id
     LIMIT ${limit}
     FOR UPDATE SKIP LOCKED
   )

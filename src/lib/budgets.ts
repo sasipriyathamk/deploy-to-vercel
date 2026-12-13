@@ -34,7 +34,7 @@ export function budgetPerMinute(provider: ProviderName): number {
       return 50;
     case "helius":
     case "rpc":
-      return process.env.HELIUS_API_KEY ? 120 : 20;
+      return process.env.HELIUS_API_KEY ? 240 : 20;
     default:
       return 10;
   }
@@ -56,7 +56,7 @@ export function minGapMs(provider: ProviderName): number {
       return 300;
     case "helius":
     case "rpc":
-      return process.env.HELIUS_API_KEY ? 500 : 400;
+      return process.env.HELIUS_API_KEY ? 300 : 400;
     default:
       return 0;
   }

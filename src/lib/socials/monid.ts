@@ -2,13 +2,15 @@ import { z } from "zod";
 import { httpsLink, type Mention, type Platform } from "./mentions";
 
 const BASE = "https://api.monid.ai/v1";
-const FREE_PRICE = z.object({ amount: z.literal(0), flatFee: z.literal(0).nullish() });
+const FREE_PRICE = z.object({ amount: z.union([z.literal(0), z.object({ value: z.literal(0) }).passthrough()]), flatFee: z.literal(0).nullish() });
 const endpointSchema = z.object({ provider: z.string().min(1), endpoint: z.string(), price: FREE_PRICE });
+const inputShape = z.object({
+  properties: z.record(z.object({ type: z.string().optional(), default: z.unknown() }).passthrough()),
+  required: z.array(z.string()).optional(),
+}).passthrough();
 const inspectSchema = endpointSchema.extend({
-  inputSchema: z.object({
-    properties: z.record(z.object({ type: z.string().optional(), default: z.unknown() }).passthrough()),
-    required: z.array(z.string()).optional(),
-  }),
+  inputSchema: inputShape.optional(),
+  input: z.object({ body: inputShape.optional() }).passthrough().optional(),
 });
 const runSchema = z.object({
   status: z.string(),
@@ -102,43 +104,72 @@ export function normalizeMentions(output: unknown, platform: Platform, token: { 
   return [...unique.values()].sort((a, b) => Number(b.confirmed) - Number(a.confirmed)).slice(0, 10);
 }
 
-async function monid(path: "/discover" | "/inspect" | "/run", key: string, body: unknown): Promise<unknown> {
-  const response = await fetch(`${BASE}${path}`, {
+async function monid(path: "/discover" | "/inspect" | "/run", key: string, body: unknown, timeoutMs = 5_000, fetchImpl: typeof fetch = fetch): Promise<unknown> {
+  const response = await fetchImpl(`${BASE}${path}`, {
     method: "POST",
     headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(5_000),
+    signal: AbortSignal.timeout(timeoutMs),
     cache: "no-store",
     redirect: "error",
   });
-  if (response.status !== 200) throw new Error(`Monid request returned HTTP ${response.status}`);
-  return response.json();
+  if (response.status === 404 && path === "/run") {
+    const missing = await response.json().catch(() => null) as { providerResponse?: { httpStatus?: number } } | null;
+    if (missing?.providerResponse?.httpStatus === 404) return { status: "COMPLETED", output: null, resultCount: 0, providerResponse: { httpStatus: 200 } };
+    throw new Error("Monid request returned HTTP 404");
+  }
+  if (response.status !== 200 && response.status !== 202) throw new Error(`Monid request returned HTTP ${response.status}`);
+  let out = await response.json() as { status?: string; runId?: string; id?: string };
+  const pending = (b: { status?: string } | null) => ["RUNNING", "PENDING", "QUEUED", "STARTED", "IN_PROGRESS"].includes(String(b?.status ?? "").toUpperCase());
+  if (response.status === 202 || pending(out)) {
+    const runId = out?.runId ?? out?.id;
+    if (!runId || !/^[\w-]{1,120}$/.test(runId)) throw new Error("Monid run still pending without a run id");
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      const poll = await fetchImpl(`${BASE}/runs/${runId}`, {
+        method: "GET",
+        headers: { authorization: `Bearer ${key}` },
+        signal: AbortSignal.timeout(Math.max(1_000, Math.min(timeoutMs, deadline - Date.now()))),
+        cache: "no-store",
+        redirect: "error",
+      });
+      if (poll.status === 202) continue;
+      if (poll.status !== 200) throw new Error(`Monid request returned HTTP ${poll.status}`);
+      out = await poll.json() as typeof out;
+      if (!pending(out)) return out;
+    }
+    throw new Error("Monid run timed out");
+  }
+  return out;
 }
 
-export async function searchMentions(key: string, platform: Platform, query: string): Promise<unknown> {
+export async function searchMentions(key: string, platform: Platform, query: string, timeoutMs = 5_000, fetchImpl: typeof fetch = fetch): Promise<unknown> {
   const endpoint = `/free/${platform}/search`;
   const discovery = z.object({ results: z.array(z.unknown()) }).parse(await monid("/discover", key, {
     query: `Monid Free Social API exact endpoint ${endpoint} search ${platform}`,
     limit: 10,
-  }));
+  }, timeoutMs, fetchImpl));
   const match = discovery.results.map((item) => endpointSchema.safeParse(item))
     .find((item) => item.success && item.data.endpoint === endpoint);
   if (!match?.success) throw new Error("Monid free search endpoint was not found");
   const provider = match.data.provider;
-  const inspected = inspectSchema.parse(await monid("/inspect", key, { provider, endpoint }));
+  const inspected = inspectSchema.parse(await monid("/inspect", key, { provider, endpoint }, timeoutMs, fetchImpl));
   if (inspected.endpoint !== endpoint || inspected.provider !== provider) throw new Error("Monid endpoint mismatch");
-  const properties = inspected.inputSchema.properties;
+  const shape = inspected.inputSchema ?? inspected.input?.body;
+  if (!shape) throw new Error("Monid search input schema changed");
+  const properties = shape.properties;
   const queryField = ["query", "keyword", "keywords", "q", "search", "search_query", "searchQuery", "search_term", "searchTerm"]
     .find((name) => ["string", "array"].includes(properties[name]?.type ?? ""));
   if (!queryField) throw new Error("Monid search input schema changed");
   const input: RecordData = { [queryField]: properties[queryField]?.type === "array" ? [query] : query };
-  for (const key of inspected.inputSchema.required ?? []) {
+  for (const key of shape.required ?? []) {
     if (Object.hasOwn(input, key)) continue;
     const value = properties[key]?.default;
     if (value === undefined) throw new Error("Monid search requires an unsupported parameter");
     input[key] = value;
   }
-  const run = runSchema.parse(await monid("/run", key, { provider, endpoint, input }));
+  const run = runSchema.parse(await monid("/run", key, { provider, endpoint, input }, timeoutMs, fetchImpl));
   if (run.status !== "COMPLETED" || !run.providerResponse) throw new Error("Monid search did not complete");
   if (run.output == null && run.resultCount === 0) return [];
   return run.output;

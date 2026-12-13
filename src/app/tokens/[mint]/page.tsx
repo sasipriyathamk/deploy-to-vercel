@@ -1,3 +1,5 @@
+import { loadOmega } from "@/lib/omega/read";
+import { Evidence } from "@/app/omega/evidence";
 import buyerQualityStyles from "@/components/ui/buyer-quality-card.module.css";
 import { BuyerQualityCard } from "@/components/ui/buyer-quality-card";
 import { loadBuyerQuality } from "@/lib/buyer-quality/read";
@@ -17,9 +19,9 @@ import { ConfBadge, ExtLinks, GainPill, Stat, Tag, XBadge } from "@/components/u
 import { loadDeepnetsReviews } from "@/lib/ui/deepnets-data";
 import { McChart } from "@/components/ui/mc-chart";
 import { SortTable, type SortCol, type SortRow } from "@/components/ui/sort-table";
-import { PublicMentions } from "@/components/ui/public-mentions";
+import { SocialResearch } from "@/components/ui/social-research";
 import { TokenSocialLinks } from "@/components/ui/token-social-links";
-import { loadMentions } from "@/lib/socials/mention-store";
+import { loadSocialReport } from "@/lib/social-research/store";
 import { loadSocial } from "@/lib/socials/store";
 import { ThesisPanel } from "@/components/ui/thesis-panel";
 
@@ -47,7 +49,7 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
   if (!isSolanaAddress(mint)) notFound();
   const db = await getDb();
   const pro = loadProAlert(db, mint);
-  const [d, life, snaps, reviews, social, mentions, proAlert, quality] = await Promise.all([pro.then((alert) => loadTokenDetail(db, mint, Boolean(alert))), loadLifecycle(db, mint), loadSnapshots(db, mint).catch(() => [] as SnapRow[]), loadDeepnetsReviews(db, [mint]), loadSocial(db, mint), loadMentions(db, mint), pro, loadBuyerQuality(db, mint).catch(() => null)]);
+  const [d, life, snaps, reviews, social, report, proAlert, quality, omega] = await Promise.all([pro.then((alert) => loadTokenDetail(db, mint, Boolean(alert))), loadLifecycle(db, mint), loadSnapshots(db, mint).catch(() => [] as SnapRow[]), loadDeepnetsReviews(db, [mint]), loadSocial(db, mint), loadSocialReport(db, mint).catch(() => null), pro, loadBuyerQuality(db, mint).catch(() => null), loadOmega(db, mint).catch(() => null)]);
   if (!d) notFound();
   const t = d.item;
   // eslint-disable-next-line react-hooks/purity
@@ -80,6 +82,7 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
           <TokenSocialLinks social={social} />
         </div>
       </section>
+      {omega?.items[0] ? <Evidence detail item={omega.items[0]} now={omega.now} /> : <Link href="/" className="back">Omega Score · Check 24h eligibility ↗</Link>}
 
       {proAlert ? <ProAlertCard alert={proAlert} /> : null}
 
@@ -161,7 +164,7 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
         <p className="snap-note dim">Values are exactly as stored at each capture. “—” means the field was not captured.</p>
       </section>
 
-      <PublicMentions key={mint} mint={mint} initial={mentions} enabled={Boolean(process.env.MONID_API_KEY?.trim() && process.env.KEEL_WRITE_PASSCODE?.trim())} />
+      <SocialResearch key={mint} mint={mint} initial={report} enabled={Boolean(process.env.MONID_API_KEY?.trim() && process.env.KEEL_WRITE_PASSCODE?.trim())} />
 
       <ThesisPanel mint={mint} symbol={t.symbol} locked={Boolean(t.lock)} />
 

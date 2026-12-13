@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { unstable_cache } from "next/cache";
 import {
   Coins,
   LockKeyhole,
@@ -20,8 +21,9 @@ import {
   loadPerformers,
   tabOf,
   type Tab,
+  type ConfStep,
 } from "@/lib/ui/data";
-import { DN_FILTERS, DN_FILTER_LABEL, dnFilterOf } from "@/lib/ui/deepnets";
+import { DN_FILTERS, DN_FILTER_LABEL, dnFilterOf, type DnFilter } from "@/lib/ui/deepnets";
 import { loadDeepnetsReviews } from "@/lib/ui/deepnets-data";
 import { istTime } from "@/lib/ui/format";
 import { Shell } from "@/components/ui/shell";
@@ -30,6 +32,7 @@ import { Performers, TokenCards, TokenTable } from "@/components/ui/token-list";
 import { loadMentionSummaries } from "@/lib/socials/mention-store";
 import { loadSocials } from "@/lib/socials/store";
 import { AutoRefresh } from "@/components/ui/auto-refresh";
+import { LivePoller } from "@/components/ui/live";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -40,6 +43,30 @@ const TAB_LABEL: Record<Tab, string> = {
   locked: "Locked",
   intel: "Keel Intel",
 };
+// One cached bundle per filter combination: the page opens without running seven Neon queries, and every
+// visitor within the window shares it. Live prices come from the browser, so this can stay a little stale.
+const pageData = (tab: Tab, conf: ConfStep, q: string, dn: DnFilter, page: number) =>
+  unstable_cache(
+    async () => {
+      const db = await getDb();
+      const [{ items: shown, total }, counts, performers, bars] = await Promise.all([
+        loadList(db, tab, conf, q, dn, page),
+        loadCounts(db, 0),
+        loadPerformers(db),
+        loadActivity(db).catch(() => null),
+      ]);
+      const mints = [...new Set([...shown, ...performers].map((item) => item.mint))];
+      const [reviews, socials, mentions] = await Promise.all([
+        loadDeepnetsReviews(db, shown.map((t) => t.mint)),
+        loadSocials(db, mints),
+        loadMentionSummaries(db, mints),
+      ]);
+      return { shown, total, counts, performers, bars, reviews, socials: [...socials.entries()], mentions };
+    },
+    ["keel-home", tab, String(conf), q, dn, String(page)],
+    { revalidate: 20 },
+  )().then((d) => ({ ...d, socials: new Map(d.socials) }));
+
 export default async function Home({
   searchParams,
 }: {
@@ -52,15 +79,7 @@ export default async function Home({
   const q = typeof sp.q === "string" ? sp.q.trim().slice(0, 100) : "";
   const page = Math.max(1, Math.min(100000, Math.floor(Number(sp.page) || 1)));
   const dn = dnFilterOf(sp.dn);
-  const db = await getDb();
-  const [{ items: shown, total }, counts, performers, bars] = await Promise.all(
-    [
-      loadList(db, tab, conf, q, dn, page),
-      loadCounts(db, 0),
-      loadPerformers(db),
-      loadActivity(db).catch(() => null),
-    ],
-  );
+  const { shown, total, counts, performers, bars, reviews, socials, mentions } = await pageData(tab, conf, q, dn, page);
   const href = (patch: Record<string, string | number>) =>
     "/?" +
     new URLSearchParams({
@@ -74,23 +93,15 @@ export default async function Home({
       ),
     });
   const pages = Math.ceil(total / LIST_LIMIT);
-  const reviews = await loadDeepnetsReviews(
-    db,
-    shown.map((t) => t.mint),
-  );
-
-  const mints = [
-    ...new Set([...shown, ...performers].map((item) => item.mint)),
-  ];
-  const [socials, mentions] = await Promise.all([
-    loadSocials(db, mints),
-    loadMentionSummaries(db, mints),
-  ]);
+  const liveMints = [...shown, ...performers]
+    .filter((t) => t.lock && t.basis === "lock")
+    .map((t) => t.mint);
   // eslint-disable-next-line react-hooks/purity
   const now = Date.now();
   return (
     <Shell current="tokens" updatedAt={`${istTime(now)} IST`}>
-      <AutoRefresh seconds={60} />
+      <AutoRefresh seconds={120} />
+      <LivePoller mints={liveMints} />
 
       <div className="page-h intro">
         <h1>Token discovery</h1>

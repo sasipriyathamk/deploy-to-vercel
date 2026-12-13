@@ -7,7 +7,7 @@ import * as schema from "@/lib/db/schema";
 import { asRows } from "@/lib/db/rows";
 import { figureWalletLinks, importFigures, loadFigures, setFigureTracking } from "@/lib/figures/store";
 
-it("imports profiles, preserves tracking settings and toggles both wallet pipelines", async () => {
+it("imports profiles, preserves tracking settings and toggles the tracked-wallets table only", async () => {
   const pg = new PGlite();
   try {
     const db = drizzle(pg, { schema });
@@ -25,7 +25,7 @@ it("imports profiles, preserves tracking settings and toggles both wallet pipeli
     await db.execute(sql`UPDATE wallets SET label = 'My label' WHERE address = ${address}`);
     expect(await importFigures(db, batch)).toEqual({ profiles: 2, walletsAdded: 0 });
     expect(asRows(await db.execute(sql`SELECT label FROM wallets WHERE address = ${address}`))).toEqual([{ label: "My label" }]);
-    expect(await figureWalletLinks(db)).toMatchObject([{ address, enabled: true, follow_enabled: true }]);
+    expect(await figureWalletLinks(db)).toMatchObject([{ address, enabled: true, follow_enabled: false }]);
 
     await importFigures(db, { ...batch, figures: [{ ...figure, slug: "conflict" }] });
     await setFigureTracking(db, { address, enabled: false });

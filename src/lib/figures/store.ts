@@ -88,8 +88,6 @@ export async function setFigureTracking(db: AppDb, input: z.infer<typeof trackin
     const label = claims[0]!.name;
     await tx.execute(sql`INSERT INTO wallets (address, label, enabled) VALUES (${address}, ${label}, ${enabled})
       ON CONFLICT (address) DO UPDATE SET enabled = EXCLUDED.enabled`);
-    await tx.execute(sql`INSERT INTO wallet_follow_wallets (address, label, enabled) VALUES (${address}, ${label}, ${enabled})
-      ON CONFLICT (address) DO UPDATE SET enabled = EXCLUDED.enabled`);
   });
   return { address, enabled };
 }
@@ -116,4 +114,42 @@ export async function loadFigures(db: AppDb) {
     socials: asJson<Figure["socials"]>(row.socials) ?? [], tokens: asJson<Figure["tokens"]>(row.tokens) ?? [],
     wallets: asJson<Figure["wallets"]>(row.wallets) ?? [],
   }));
+}
+
+export type FigureCard = { slug: string; name: string; handle: string | null; image: string | null; source: string;
+  socials: Figure["socials"]; wallets: { address: string; label: string | null; enabled: boolean }[] };
+export const FIGURE_FILTERS = ["all", "on", "off"] as const;
+export type FigureFilter = typeof FIGURE_FILTERS[number];
+
+const likeEscape = (value: string) => value.replace(/[\\%_]/g, (c) => "\\" + c);
+
+/** One page of figures (search by name, handle or wallet address) plus overall counts. */
+export async function searchFigures(db: AppDb, opts: { q: string; filter: FigureFilter; limit: number; offset: number }) {
+  const conds = [sql`TRUE`];
+  if (opts.q) {
+    const like = "%" + likeEscape(opts.q) + "%";
+    conds.push(sql`(f.name ILIKE ${like} ESCAPE '\\' OR f.handle ILIKE ${like} ESCAPE '\\' OR EXISTS (
+      SELECT 1 FROM public_figure_wallets s WHERE s.slug = f.slug AND s.address ILIKE ${like} ESCAPE '\\'))`);
+  }
+  if (opts.filter === "on") conds.push(sql`EXISTS (SELECT 1 FROM public_figure_wallets s JOIN wallets w USING (address) WHERE s.slug = f.slug AND w.enabled)`);
+  if (opts.filter === "off") conds.push(sql`EXISTS (SELECT 1 FROM public_figure_wallets s WHERE s.slug = f.slug)
+    AND NOT EXISTS (SELECT 1 FROM public_figure_wallets s JOIN wallets w USING (address) WHERE s.slug = f.slug AND w.enabled)`);
+  const where = sql.join(conds, sql` AND `);
+  const [rows, counts, totals] = await Promise.all([
+    db.execute(sql`
+      SELECT f.slug, f.name, f.handle, f.image_url, f.source, f.socials,
+        COALESCE((SELECT jsonb_agg(jsonb_build_object('address', a.address, 'label', a.label, 'enabled', COALESCE(w.enabled, false)) ORDER BY a.address)
+          FROM public_figure_wallets a LEFT JOIN wallets w ON w.address = a.address WHERE a.slug = f.slug), '[]'::jsonb) AS wallets
+      FROM public_figures f WHERE ${where}
+      ORDER BY lower(f.name), f.slug LIMIT ${opts.limit} OFFSET ${opts.offset}`),
+    db.execute(sql`SELECT count(*)::int AS n FROM public_figures f WHERE ${where}`),
+    db.execute(sql`SELECT (SELECT count(*)::int FROM public_figures) AS figures,
+      count(*)::int AS wallets, count(*) FILTER (WHERE w.enabled)::int AS enabled
+      FROM (SELECT DISTINCT address FROM public_figure_wallets) a LEFT JOIN wallets w USING (address)`),
+  ]);
+  const cards = asRows<{ slug: string; name: string; handle: string | null; image_url: string | null; source: string; socials: unknown; wallets: unknown }>(rows)
+    .map((row): FigureCard => ({ slug: row.slug, name: row.name, handle: row.handle, image: row.image_url, source: row.source,
+      socials: asJson<Figure["socials"]>(row.socials) ?? [], wallets: asJson<FigureCard["wallets"]>(row.wallets) ?? [] }));
+  const total = asRows<{ figures: number; wallets: number; enabled: number }>(totals)[0] ?? { figures: 0, wallets: 0, enabled: 0 };
+  return { cards, matching: asRows<{ n: number }>(counts)[0]?.n ?? 0, total };
 }

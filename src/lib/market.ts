@@ -836,6 +836,13 @@ async function rpc<T>(db: AppDb, method: string, params: unknown[]): Promise<T> 
   return body.result as T;
 }
 
+/** Raw account bytes (base64 decoded), or null when the account does not exist. One RPC credit. */
+export async function getAccountData(db: AppDb, address: string): Promise<Buffer | null> {
+  const result = await rpc<{ value?: { data?: [string, string] } | null } | null>(db, "getAccountInfo", [address, { encoding: "base64" }]);
+  const b64 = result?.value?.data?.[0];
+  return b64 ? Buffer.from(b64, "base64") : null;
+}
+
 export async function getSignatures(db: AppDb, address: string, until: string | null, before?: string | null, limit = 40) {
   const config: { limit: number; until?: string; before?: string } = { limit: Math.max(1, Math.min(limit, 1000)) };
   if (until) config.until = until;

@@ -8,8 +8,9 @@ const nextConfig: NextConfig = {
   },
   turbopack: {
     rules: {
-      // Preserve .module.css filenames so Turbopack generates scoped class exports.
-      "src/app/globals.css": {
+      // CSS modules must keep Next's own module handling; only plain CSS goes through the Tailwind loader.
+      "*.css": {
+        condition: { not: { path: /\.module\.css$/ } },
         loaders: ["@tailwindcss/turbopack"],
         as: "*.css",
       },

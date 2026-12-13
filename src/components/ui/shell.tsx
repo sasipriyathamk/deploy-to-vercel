@@ -9,6 +9,8 @@ import {
   Users,
   FlaskConical,
   Sailboat,
+  Gauge,
+  LayoutDashboard,
 } from "lucide-react";
 import { Refresh } from "./refresh";
 
@@ -20,6 +22,8 @@ const nav = [
   ["pro-stats", "/pro-stats", "PRO Stats", ChartNoAxesCombined],
   ["quality", "/research/buyer-quality", "Buyer Quality", FlaskConical],
   ["figures", "/figures", "Public Figures", Users],
+  ["omega", "/omega", "Omega Score", Gauge],
+  ["desk", "/desk", "Trader Desk", LayoutDashboard],
 ] as const;
 type Section = (typeof nav)[number][0];
 

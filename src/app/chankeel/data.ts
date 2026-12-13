@@ -129,6 +129,7 @@ export const SECTIONS = {
   verdicts: { label: "Token verdicts", from: sql`token_ai_verdict`, sort: sql`created_at DESC, id DESC` },
   socials: { label: "Social links", from: sql`token_socials`, sort: sql`mint` },
   "public-mentions": { label: "Public mentions", from: sql`token_public_mentions`, sort: sql`mint` },
+  "social-reports": { label: "Social research", from: sql`social_reports`, sort: sql`fetched_at DESC, id DESC` },
   sources: { label: "Discovery sources", from: sql`token_sources`, sort: sql`last_seen_at DESC, source` },
   reviews: { label: "Deepnets review", from: sql`keel_deepnets_reviews`, sort: sql`mint` },
   "followed-wallet-buys": { label: "Followed wallet buys", from: sql`wallet_follow_buys`, sort: sql`block_time DESC, signature`, buys: true },

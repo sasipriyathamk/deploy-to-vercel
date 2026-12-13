@@ -1118,7 +1118,7 @@ export type CronRoute = "poll" | "recheck" | "gains" | "archive";
 
 export async function runCron(db: AppDb, route: CronRoute) {
   await markPipelineRun(db, route, "start");
-  const started = Date.now();
+  let started = Date.now();
   const holder = `${route}:${crypto.randomUUID()}`;
   // Wallet polling has its own lease (pipeline_lock id 2) and a hard 45s budget, so slow recheck/gains runs holding the shared lease can never skip a wallet poll.
   let walletPolled: Awaited<ReturnType<typeof pollWallets>> | null = null;
@@ -1126,7 +1126,7 @@ export async function runCron(db: AppDb, route: CronRoute) {
     const walletHolder = `wallets:${crypto.randomUUID()}`;
     if (await tryWalletLease(db, walletHolder)) {
       try {
-        const r = await withCronDeadline(() => pollWallets(db, WALLET_POLL_LIMIT, { deadline: Date.now() + POLL_WALLET_BUDGET_MS }), 45_000);
+        const r = await withCronDeadline(() => pollWallets(db, WALLET_POLL_LIMIT, { deadline: Date.now() + POLL_WALLET_BUDGET_MS }), 130_000);
         walletPolled = r.timedOut ? null : r.value;
       } catch (error) {
         console.warn("[keel] wallet poll failed", error instanceof Error ? error.message.slice(0, 120) : "error");
@@ -1135,6 +1135,8 @@ export async function runCron(db: AppDb, route: CronRoute) {
       }
     }
   }
+  // Wallet polling now takes up to ~130s; restart the drain clock so poll runs still get their queue budget.
+  if (route === "poll") started = Date.now();
   const held = await tryDrainLease(db, holder);
   if (!held) {
     const queue = await emptyQueueRun(db);
@@ -1552,7 +1554,7 @@ async function storePolledSignatures(
   db: AppDb,
   wallet: string,
   rows: SignatureRow[],
-  room: number,
+  _room: number,
 ): Promise<{ signatures: number; queued: number }> {
   let signatures = 0;
   let queued = 0;
@@ -1578,7 +1580,8 @@ async function storePolledSignatures(
     });
     if (!inserted) continue;
     signatures += 1;
-    if (!err && queued < room) {
+    // Never drop a polled signature: every fresh, non-error signature gets a parse job (newest first, rows arrive newest first).
+    if (!err) {
       await enqueueJob(db, "parse_rpc", { signature: row.signature }, new Date());
       queued += 1;
     }
@@ -1594,7 +1597,12 @@ export async function pollWallets(
   const deadline = options?.deadline ?? Date.now() + POLL_WALLET_BUDGET_MS;
   const concurrency = Math.max(1, options?.concurrency ?? WALLET_POLL_CONCURRENCY);
   await dropStaleParseRpc(db, STALE_PARSE_RPC_MINUTES);
-  const rows = await enabledWallets(db, walletLimit, options?.only);
+  let rows = await enabledWallets(db, walletLimit, options?.only);
+  if (!options?.only) {
+    // Main wallet is polled first on every run as the fallback to the Helius webhook; raw_events dedupes by signature.
+    const main = rows.find((w) => w.address === MAIN_WALLET) ?? (await enabledWallets(db, 1, [MAIN_WALLET]))[0];
+    if (main) rows = [main, ...rows.filter((w) => w.address !== MAIN_WALLET)];
+  }
   let signatures = 0;
   let queued = 0;
   let throttled = 0;

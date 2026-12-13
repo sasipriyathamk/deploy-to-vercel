@@ -1,22 +1,17 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 
-export function FigureWalletToggle({ address, enabled, followEnabled, conflicted }: {
-  address: string; enabled: boolean; followEnabled: boolean; conflicted: boolean;
-}) {
-  const router = useRouter();
-  const tracking = enabled || followEnabled;
+/** On/off switch for one tracked wallet. Writes go through PATCH /api/figures with the write passcode. */
+export function FigureWalletToggle({ address, enabled, conflicted }: { address: string; enabled: boolean; conflicted: boolean }) {
+  const [on, setOn] = useState(enabled);
   const [busy, setBusy] = useState(false);
   const [needsPasscode, setNeedsPasscode] = useState(false);
   const [passcode, setPasscode] = useState("");
   const [error, setError] = useState("");
-  const [saving, setSaving] = useState<boolean | null>(null);
-  const on = saving ?? tracking;
 
-  async function save(event: React.FormEvent) {
-    event.preventDefault();
+  async function save(event?: React.FormEvent) {
+    event?.preventDefault();
     setBusy(true);
     setError("");
     try {
@@ -26,36 +21,32 @@ export function FigureWalletToggle({ address, enabled, followEnabled, conflicted
         headers: { "content-type": "application/json", "x-keel-passcode": code },
         body: JSON.stringify({ address, enabled: !on }),
       });
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
       if (!response.ok) {
-        if (response.status === 401 && data.passcode) {
-          sessionStorage.removeItem("keel_write_passcode");
-          setNeedsPasscode(true);
-        }
-        setError(data.error ?? "Could not update tracking.");
+        if (response.status === 401 && data.passcode) { sessionStorage.removeItem("keel_write_passcode"); setNeedsPasscode(true); }
+        setError(data.error ?? "Could not update.");
         return;
       }
       if (code) sessionStorage.setItem("keel_write_passcode", code);
-      setSaving(data.enabled);
+      setOn(data.enabled);
       setPasscode("");
       setNeedsPasscode(false);
-      router.refresh();
     } catch {
-      setError("Could not update tracking. Try again.");
+      setError("Could not update. Try again.");
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <form onSubmit={save} className="figure-wallet-control">
-      {needsPasscode ? <label>Write passcode <input type="password" value={passcode} onChange={(e) => setPasscode(e.target.value)} required /></label> : null}
-      <button type="submit" className="chip" aria-pressed={on} disabled={busy || (conflicted && !on)}>
-        {busy ? "Saving…" : on ? "Disable tracking" : "Enable tracking"}
-      </button>
-      {saving == null && enabled !== followEnabled ? <span className="dim">Partially enabled</span> : null}
-      {conflicted ? <span className="dim">Multiple Deepnets attributions</span> : null}
-      {error ? <span role="status">{error}</span> : null}
-    </form>
+    <span className="fwt">
+      <button type="button" role="switch" aria-checked={on} aria-label={on ? "Disable tracking" : "Enable tracking"}
+        className="fwt-switch" disabled={busy || (conflicted && !on)} onClick={() => (needsPasscode ? undefined : save())}><i /></button>
+      {needsPasscode ? <form onSubmit={save} className="fwt-pass">
+        <input type="password" value={passcode} onChange={(e) => setPasscode(e.target.value)} placeholder="Write passcode" aria-label="Write passcode" required />
+        <button type="submit" disabled={busy}>OK</button>
+      </form> : null}
+      {error ? <span className="fwt-err" role="status">{error}</span> : null}
+    </span>
   );
 }
