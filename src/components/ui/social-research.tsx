@@ -40,6 +40,14 @@ function when(lockAt: number | null, firstRealAt: number | null): string {
   return `First real mention ${at}, ${rel} (${istDateTime(lockAt)} IST).`;
 }
 
+/** Older reports stored the raw AI SDK message; show it in plain words. */
+function plainAiError(error: string | null): string {
+  if (!error) return "No AI note for this fetch.";
+  if (/could not parse the response/i.test(error)) return "AI note unavailable: the AI reply came back unreadable. Fetch latest to retry. The posts and scores below were saved.";
+  if (/did not match schema/i.test(error)) return "AI note unavailable: the AI reply came back in the wrong format. Fetch latest to retry. The posts and scores below were saved.";
+  return error;
+}
+
 export function SocialResearch({ mint, initial, enabled }: { mint: string; initial: SocialReportView | null; enabled: boolean }) {
   const router = useRouter();
   const [report, setReport] = useState<SocialReportView | null>(initial);
@@ -59,13 +67,24 @@ export function SocialResearch({ mint, initial, enabled }: { mint: string; initi
         method: "POST",
         headers: { "x-keel-passcode": code },
       });
-      const body = await response.json() as SocialReportView & { error?: string; passcode?: boolean };
+      // A timeout or crash can return an HTML page; read it as text so the real status is shown instead of a JSON parse error.
+      const raw = await response.text();
+      let body: SocialReportView & { error?: string; passcode?: boolean };
+      try {
+        body = JSON.parse(raw) as typeof body;
+      } catch {
+        const timedOut = response.status === 504 || /timed? ?out|FUNCTION_INVOCATION_TIMEOUT/i.test(raw);
+        setMessage(timedOut
+          ? `Social research timed out on the server (HTTP ${response.status}).`
+          : `Social research failed: the server returned HTTP ${response.status} without a readable error.`);
+        return;
+      }
       if (!response.ok || !body.fetchedAt) {
         if (response.status === 401 && body.passcode) {
           setNeedPass(true);
           sessionStorage.removeItem("keel_write_passcode");
         }
-        setMessage(body.error ?? "Social research failed.");
+        setMessage(body.error ? `Social research failed: ${body.error}` : `Social research failed (HTTP ${response.status}).`);
         return;
       }
       if (code) sessionStorage.setItem("keel_write_passcode", code);
@@ -75,8 +94,8 @@ export function SocialResearch({ mint, initial, enabled }: { mint: string; initi
       const failed = body.sources?.filter((source) => source.state === "error") ?? [];
       if (failed.length) setMessage(`Saved the report. Couldn’t refresh ${failed.map((source) => source.source).join(", ")}.`);
       router.refresh();
-    } catch {
-      setMessage("Social research failed. Try again later.");
+    } catch (error) {
+      setMessage(`Social research failed: ${error instanceof Error ? error.message : "network error"}.`);
     } finally {
       setBusy(false);
     }
@@ -134,7 +153,7 @@ export function SocialResearch({ mint, initial, enabled }: { mint: string; initi
                 <p><b>Backing. </b>{report.story.backing}</p>
                 <p><b>FOMO and posts. </b>{report.story.fomoAgreement}</p>
               </>
-            ) : <p className="dim">{report.aiError ?? "No AI note for this fetch."}</p>}
+            ) : <p className="dim">{plainAiError(report.aiError)}</p>}
           </div>
 
           <div className="mention-platform">
