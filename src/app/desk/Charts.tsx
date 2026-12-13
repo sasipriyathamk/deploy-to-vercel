@@ -36,10 +36,9 @@ export default function Charts({ data }: { data: Detail }) {
   const [tab, choose] = useState(0),
     [sol, units] = useState(false);
   const trail = [
-    { at: t.at, mc: t.lock, price: t.lockPrice, liq: null, holders: null },
+    { at: t.at, mc: t.lock, price: t.lockPrice, liq: t.lockLiq ?? null, holders: null },
     ...series,
   ];
-  if (t.latest.at > trail.at(-1)!.at) trail.push(t.latest);
   const values = trail
     .filter((v) => v.mc != null)
     .map((x) => ({ at: x.at, MC: x.mc!, gain: change(x.mc, t.lock) }));

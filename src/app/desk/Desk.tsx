@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState, useRef } from "react";
+import DayReplay from "./DayReplay";
 import dynamic from "next/dynamic";
 import {
   ChartCandlestick,
@@ -56,6 +57,7 @@ export default function Desk({ initial }: { initial: PageData }) {
     [opened, open] = useState<{ mint: string; edit: boolean } | null>(null);
   const [now, time] = useState(initial.now),
     [limit, show] = useState(8);
+  const [archive, chooseArchive] = useState("");
   const reviews = useRef(new Map<string, Review>());
   const { ticks, status } = useLiveDexPrices(page.items.map((t) => t.mint));
   useEffect(() => {
@@ -204,7 +206,7 @@ export default function Desk({ initial }: { initial: PageData }) {
         {[
           "Locked today",
           "All locks",
-          "Win rate",
+          "Above lock",
           "Median",
           "Best",
           "Avg auto",
@@ -246,7 +248,7 @@ export default function Desk({ initial }: { initial: PageData }) {
           {page.otherGains || full
             ? "Live where available, stored elsewhere"
             : "Stored all-time stats"}{" "}
-          · Win = above first lock
+          · First lock · above $600K excluded from performance
         </small>
         <small className={s.keys}>J / K navigate · E edit</small>
       </div>
@@ -309,41 +311,59 @@ export default function Desk({ initial }: { initial: PageData }) {
           {[...groups].map(([d, list]) => {
             const x = stats(list);
             return (
-              <div key={d} className={s.daily}>
-                <button onClick={() => load(d, "Everyone", "at")}>{d} ↗</button>
-                {[
-                  "Locks",
-                  "Win rate",
-                  "Median",
-                  "Best",
-                  "Worst",
-                  "Auto",
-                  "Manual",
-                ].map((k, i) => (
-                  <span key={k}>
-                    {k}
-                    <b>
-                      {
-                        [
-                          x.count,
-                          x.win == null ? fmt(null) : fmt(x.win) + "%",
-                          pct(x.median),
-                          pct(x.best),
-                          pct(x.worst),
-                          fmt(x.auto),
-                          fmt(x.manual),
-                        ][i]
-                      }
-                    </b>
-                  </span>
-                ))}
-                <button onClick={() => download(d, list)}>
-                  <Download size={16} />
-                  CSV
-                </button>
-              </div>
+              <section key={d}>
+                <div className={s.daily}>
+                  <button onClick={() => load(d, "Everyone", "at")}>
+                    {d} ↗
+                  </button>
+                  {[
+                    "Locks",
+                    "Above lock",
+                    "Median",
+                    "Best",
+                    "Worst",
+                    "Auto",
+                    "Manual",
+                  ].map((k, i) => (
+                    <span key={k}>
+                      {k}
+                      <b>
+                        {
+                          [
+                            x.count,
+                            x.win == null ? fmt(null) : fmt(x.win) + "%",
+                            pct(x.median),
+                            pct(x.best),
+                            pct(x.worst),
+                            fmt(x.auto),
+                            fmt(x.manual),
+                          ][i]
+                        }
+                      </b>
+                    </span>
+                  ))}
+                  <button onClick={() => download(d, list)}>
+                    <Download size={16} />
+                    CSV
+                  </button>
+                </div>
+                <DayReplay date={d} />
+              </section>
             );
           })}
+          <details className={s.replay}>
+            <summary>Look up an earlier lock date</summary>
+            <label>
+              IST day{" "}
+              <input
+                type="date"
+                max={day(now)}
+                value={archive}
+                onChange={(e) => chooseArchive(e.target.value)}
+              />
+            </label>
+            {archive && <DayReplay key={archive} date={archive} />}
+          </details>
           {!groups.size && <p>No locks recorded.</p>}
         </>
       ) : (

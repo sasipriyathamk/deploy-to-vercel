@@ -1,3 +1,6 @@
+import { analyze } from "./replay";
+import { points, marketSql } from "./evidence";
+import { asJson } from "@/lib/db/rows";
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db";
 import { asRows, asNumber as n } from "@/lib/db/rows";
@@ -17,8 +20,8 @@ export async function detail(db: AppDb, t: Token) {
  coalesce(fields#>>'{buys_h1,v}',keel_state->>'buys_h1') buys,
  coalesce(fields#>>'{sells_h1,v}',keel_state->>'sells_h1') sells
  from capture_snapshots where mint=${mint} and completed_at<=now() order by completed_at,id`),
-    query(sql`select observed_at,source,confidence,safety,momentum,flow,price_usd,mcap_usd,liq_usd,holder_count from token_score_history where mint=${mint} and observed_at<=now()
- union all select checked_at,stage,(payload->>'confidence')::integer,null,null,null,null,null,null,null from token_checks where mint=${mint} and checked_at<=now() and payload->>'confidence' ~ '^[0-9]{1,3}$' order by 1`),
+    query(sql`select * from (${marketSql}) history where mint=${mint} and observed_at<=now()
+ union all select mint,checked_at,stage,(payload->>'confidence')::integer,null,null,null,null,null,null,null,null,null,null from token_checks where mint=${mint} and checked_at<=now() and payload->>'confidence' ~ '^[0-9]{1,3}$' order by 2,3`),
     query(sql`select greatest(-1,floor(extract(epoch from (block_time-${start}::timestamptz))/900)) bucket,
  count(*) filter(where side='buy') buys,count(*) filter(where side='sell') sells,
  case when count(*) filter(where side='buy')=count(*) filter(where side='buy' and sol_delta<0) then sum(-sol_delta) filter(where side='buy') end bought,
@@ -35,18 +38,20 @@ export async function detail(db: AppDb, t: Token) {
     safety?: N;
     momentum?: N;
     flow?: N;
+    reasons?: unknown;
   };
   const readings: Reading[] = [];
   const snapshots: Sample[] = captures.map((row) => {
     const s = snapFromRow(row);
-    readings.push({
-      at: s.at!,
-      value: s.conf,
-      source: s.kind,
-      safety: s.safety,
-      momentum: s.momentum,
-      flow: s.flow,
-    });
+    const frozen = asJson<Row>(row.keel_state);
+    const at = ms(frozen?.at);
+    if (at)
+      readings.push({
+        at,
+        value: n(frozen?.confidence),
+        source: s.kind + " frozen",
+        reasons: frozen?.confidence_reasons,
+      });
     return {
       at: s.at!,
       mc: s.mcap,
@@ -58,7 +63,7 @@ export async function detail(db: AppDb, t: Token) {
       source: s.kind,
     };
   });
-  const series = [...snapshots];
+  const series: Sample[] = [];
   for (const h of history) {
     const at = ms(h.observed_at)!,
       source = String(h.source);
@@ -66,6 +71,7 @@ export async function detail(db: AppDb, t: Token) {
       at,
       source,
       value: n(h.confidence),
+      reasons: h.reasons,
       safety: n(h.safety),
       momentum: n(h.momentum),
       flow: n(h.flow),
@@ -92,6 +98,17 @@ export async function detail(db: AppDb, t: Token) {
         ? [`${k} ${previous[k]} → ${r[k]}`]
         : [],
     );
+    const reasons = Array.isArray(r.reasons)
+      ? r.reasons
+          .filter(
+            (x): x is string =>
+              typeof x === "string" &&
+              !/wallet|conviction|[A-Za-z0-9]{32}/i.test(x),
+          )
+          .slice(0, 3)
+          .join(" · ")
+          .slice(0, 200)
+      : "";
     if (previous?.value !== r.value)
       changes.push({
         at: r.at,
@@ -100,7 +117,7 @@ export async function detail(db: AppDb, t: Token) {
         reason:
           r.source +
           " · " +
-          (diffs.join(", ") ||
+          ([diffs.join(", "), reasons].filter(Boolean).join(" · ") ||
             (previous ? "cause unrecorded · fallback" : "first reading")),
       });
     previous = r;
@@ -115,7 +132,21 @@ export async function detail(db: AppDb, t: Token) {
       buySOL: Number(x.buys) ? n(x.bought) : 0,
       sellSOL: Number(x.sells) ? n(x.sold) : 0,
     }));
+  const ranked = history
+    .filter((x) => x.source === "rank" && n(x.holder_count) !== null)
+    .at(-1);
+  const evidence = analyze(
+    t.at,
+    t.lock,
+    t.lockLiq ?? null,
+    points(history),
+    Date.now(),
+  );
   return {
+    rankHolders: ranked
+      ? { at: ms(ranked.observed_at)!, count: n(ranked.holder_count) }
+      : null,
+    evidence,
     t,
     snapshots,
     series: series.filter((s) => s.at >= t.at).sort((a, b) => a.at - b.at),
@@ -123,7 +154,7 @@ export async function detail(db: AppDb, t: Token) {
     flow,
     pre,
     story: String(stories[0]?.text ?? ""),
-    thesis: thesis(t, pre, snapshots.length),
+    thesis: thesis(t, pre, snapshots.length, evidence),
   };
 }
 export type Detail = Awaited<ReturnType<typeof detail>>;

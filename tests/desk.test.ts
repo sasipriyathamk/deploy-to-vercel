@@ -1,3 +1,5 @@
+import { daily, recordEvidence } from "../src/lib/desk/evidence";
+import { day as dateKey } from "../src/lib/desk/model";
 import { it, expect, vi, afterEach } from "vitest";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
@@ -128,6 +130,24 @@ it("uses actual lock membership, returns all captures, keeps edits private and r
     expect((await (await GET(auth(), ctx)).json()).reason).toBe(
       "private rationale",
     );
+    expect((await (await GET(auth(), ctx)).json()).history[0].reason).toBe(
+      "private rationale",
+    );
+    await client.exec("update tokens set price_at=now()");
+    await recordEvidence(db);
+    await recordEvidence(db);
+    expect(
+      (await client.query("select * from desk_evidence")).rows,
+    ).toHaveLength(1);
+    const date = dateKey(Date.now() - 86400000);
+    expect((await daily(db, date, Date.now()))[0].result).toBe("Excluded");
+    await client.exec(
+      "update raw_events set block_time=now()-interval '25 hours'; update token_score_history set observed_at=now()-interval '22 hours 1 minute',mcap_usd=35000",
+    );
+    expect((await daily(db, date, Date.now()))[0]).toMatchObject({
+      base: 35000,
+      result: "Sparse",
+    });
     const after = await (await list(request)).json();
     expect(after.items[0].review.manual).toBe(50);
     expect(JSON.stringify(after)).not.toContain("private rationale");

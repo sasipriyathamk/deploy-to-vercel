@@ -1,7 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import dynamic from "next/dynamic";
-import { clock, money, fmt, type Token, type Review } from "@/lib/desk/model";
+import {
+  clock,
+  money,
+  fmt,
+  pct,
+  type Token,
+  type Review,
+} from "@/lib/desk/model";
 import type { Detail } from "@/lib/desk/detail";
 import type { Tick } from "./useLiveDexPrices";
 import { Panels, grade } from "./Card";
@@ -48,7 +55,19 @@ export default function Inspect({
     return () => c.abort();
   }, [t.mint, attempt]);
   const v = data?.t ?? t;
+  const e = data?.evidence;
   const metrics = {
+    peak: ["Sampled peak", money(e?.high.mc ?? null)],
+    low: ["Sampled low", money(e?.low.mc ?? null)],
+    reclaim: ["First reclaim", e?.reclaim ? clock(e.reclaim.at) : "Unobserved"],
+    trend: [
+      "MC / liquidity",
+      pct(e?.delta ?? null) + " / " + pct(e?.depth ?? null),
+    ],
+    lp: [
+      "LP · lock capture",
+      v.lockLp != null ? fmt(v.lockLp) + "%" : fmt(null),
+    ],
     before: ["Pre-lock buys", data?.pre],
     count: ["Captures", data?.snapshots.length],
     after: ["Post-lock buys", v.tracked],
@@ -95,7 +114,59 @@ export default function Inspect({
       {!manual && (
         <>
           {data ? (
-            <Charts data={data} />
+            <>
+              <div className={s.path}>
+                <strong>{e?.phase ?? "Insufficient data"}</strong> ·{" "}
+                {e
+                  ? e.last.source + " · " + clock(e.last.at) + " IST"
+                  : "No timed market readings"}
+                <div className={s.metrics}>
+                  <span>
+                    80% floor<b>{money(v.lock ? v.lock * 0.8 : null)}</b>
+                  </span>
+                  <span>
+                    First breach
+                    <b>{e?.breach ? clock(e.breach.at) : "Unobserved"}</b>
+                  </span>
+                  <span>
+                    First reclaim
+                    <b>{e?.reclaim ? clock(e.reclaim.at) : "Unobserved"}</b>
+                  </span>
+                  <span>
+                    Sampled low<b>{money(e?.low.mc ?? null)}</b>
+                    {e && clock(e.low.at)}
+                  </span>
+                  <span>
+                    Sampled peak<b>{money(e?.high.mc ?? null)}</b>
+                    {e && clock(e.high.at)}
+                  </span>
+                  <span>
+                    Off peak<b>{pct(e?.dd ?? null)}</b>Book peak{" "}
+                    {money(v.bookPeak ?? null)}
+                  </span>
+                </div>
+                {e?.prior && (
+                  <p>
+                    {Math.round((e.last.at - e.prior.at) / 60000)} min · MC{" "}
+                    {pct(e.delta)} · Liquidity {pct(e.depth)}
+                  </p>
+                )}
+                {data.rankHolders &&
+                  data.rankHolders.count !== v.latest.holders && (
+                    <p>
+                      Holders · stored {fmt(v.latest.holders)} · rank{" "}
+                      {fmt(data.rankHolders.count)} at{" "}
+                      {clock(data.rankHolders.at)} IST. Sources differ.
+                    </p>
+                  )}
+                <small>
+                  {e?.count ?? 0} timed readings · {e?.holes ?? 0} gaps over 30
+                  min. Book peaks use separate updates. Capture times below show
+                  completion. Phases describe observations only.
+                </small>
+              </div>
+              <Charts data={data} />
+            </>
           ) : error ? (
             <button
               onClick={() => {

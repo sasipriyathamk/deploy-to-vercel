@@ -28,7 +28,7 @@ export async function index(db: AppDb) {
  select c.mint,coalesce(t.symbol,c.symbol) symbol,t.name,t.image_url,
  coalesce(g.first_locked_at,c.first_locked_at,c.locked_at) locked,coalesce(g.first_entry_mcap_usd,c.first_entry_mcap_usd,case when not c.relock then c.entry_mcap_usd end) base,
  coalesce(g.first_entry_price_usd,case when not c.relock then c.entry_price_usd end) base_price,
- case when not c.relock then c.entry_confidence end locked_score,
+ c.hit_2x_at,c.peak_mcap_usd,case when not c.relock then c.entry_liq_usd end lock_liq,case when not c.relock then c.entry_confidence end locked_score,
  coalesce(t.confidence,c.cur_confidence) confidence,t.first_seen_at,t.last_liq_usd,t.total_holders,
  t.top10_pct,t.mint_revoked,t.freeze_revoked,t.last_buys_h1,t.last_sells_h1,
  q.mc,q.price,q.stamp,s.twitter_url,s.website,s.telegram,
@@ -47,6 +47,9 @@ export async function index(db: AppDb) {
     at: ms(r.locked)!,
     lock: n(r.base),
     lockPrice: n(r.base_price),
+    lockLiq: n(r.lock_liq),
+    bookPeak: n(r.peak_mcap_usd),
+    hitAt: ms(r.hit_2x_at),
     lockScore: n(r.locked_score),
     auto: n(r.confidence),
     first: ms(r.first_seen_at),
@@ -99,7 +102,7 @@ export async function enrich(db: AppDb, items: Token[], now: number) {
   if (!items.length) return [];
   const rows = asRows<Row>(
     await db.execute(sql`
- select c.mint, snap.*,hist.series,flow.buys,flow.sol
+ select c.mint, snap.*,original.*,hist.series,flow.buys,flow.sol
  from conf80_locks c
  left join lateral (select fields#>>'{bundler_pct,v}' bundle, fields#>>'{dev_balance_pct,v}' dev,
  fields#>>'{lp_locked_pct,v}' lp,fields#>>'{top10_pct,v}' top10,fields#>>'{smart_count,v}' smart,
@@ -107,6 +110,7 @@ export async function enrich(db: AppDb, items: Token[], now: number) {
  fields#>>'{buys_h1,v}' snap_buys,fields#>>'{sells_h1,v}' snap_sells,fields#>>'{liq_usd,v}' liq,fields#>>'{price_usd,v}' price, fields#>>'{mcap_usd,v}' mc,completed_at,
  keel_state#>>'{gmgn,safety}' safety,keel_state#>>'{gmgn,momentum}' momentum,keel_state#>>'{gmgn,flow}' flow_score
  from capture_snapshots where mint=c.mint and completed_at<=now() order by completed_at desc,id desc limit 1) snap on true
+ left join lateral (select fields#>>'{lp_locked_pct,v}' lock_lp,completed_at lp_at from capture_snapshots where mint=c.mint and kind='lock' and completed_at<=now() order by completed_at,id limit 1) original on true
  left join lateral (select jsonb_agg(h order by observed_at desc,id desc) series from (
  select id,source,observed_at,holder_count,smart_degen_count,buy_pressure,metrics->>'swaps1h' swaps,metrics->>'botDegenRate' bots,
  bundler_rate,top10_rate,dev_hold_rate,safety,momentum,flow,mcap_usd from token_score_history
@@ -141,7 +145,7 @@ export async function enrich(db: AppDb, items: Token[], now: number) {
     );
     const latest = { ...t.latest };
     const captured = ms(r.completed_at) ?? 0;
-    if (captured > latest.at && n(r.mc) != null) {
+    if (!latest.at && captured > latest.at && n(r.mc) != null) {
       latest.mc = n(r.mc);
       latest.at = captured;
       latest.price = n(r.price);
@@ -167,6 +171,8 @@ export async function enrich(db: AppDb, items: Token[], now: number) {
         bundle: n(r.bundle) ?? rate(h.bundler_rate),
         dev: n(r.dev) ?? rate(h.dev_hold_rate),
         lp: n(r.lp),
+        lockLp: n(r.lock_lp),
+        lpAt: ms(r.lp_at),
         safety: n(h.safety) ?? n(r.safety),
         momentum: n(h.momentum) ?? n(r.momentum),
         flow: n(h.flow) ?? n(r.flow_score),

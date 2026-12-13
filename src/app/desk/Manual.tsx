@@ -20,6 +20,16 @@ export default function Manual({
   saved: (r: Review) => void;
   story: string;
 }) {
+  const [history, archive] = useState<
+    {
+      revision: number;
+      stamp: number;
+      score: string | null;
+      status: string;
+      reason: string;
+      lesson: string;
+    }[]
+  >([]);
   const [key, pass] = useState(""),
     [r, set] = useState<Notes | null>(null),
     [message, say] = useState(""),
@@ -52,7 +62,11 @@ export default function Manual({
         set(next);
         saved(next);
         say("Review saved.");
-      } else set(data);
+      } else {
+        const { history, ...notes } = data;
+        archive(history ?? []);
+        set(notes);
+      }
     } catch {
       say("Connection failed. Retry when online.");
     } finally {
@@ -237,6 +251,18 @@ export default function Manual({
             passcode.
           </small>
         </>
+      )}
+      {!!history.length && (
+        <details>
+          <summary>Saved reviews at open · last {history.length}</summary>
+          {history.map((h) => (
+            <p key={h.revision}>
+              {clock(h.stamp)} IST · {h.status} · {h.score ?? "Unscored"}
+              <br />
+              {h.reason} {h.lesson}
+            </p>
+          ))}
+        </details>
       )}
       <button className={s.action} disabled={busy}>
         {r ? "Save review" : "Unlock review"}

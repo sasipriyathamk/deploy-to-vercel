@@ -56,6 +56,11 @@ export type Token = {
   at: number;
   lock: N;
   lockPrice: N;
+  lockLiq?: N;
+  lockLp?: N;
+  lpAt?: N;
+  bookPeak?: N;
+  hitAt?: N;
   lockScore: N;
   auto: N;
   first: N;
@@ -87,6 +92,7 @@ export type Scored = {
   auto: N;
   manual: N;
   status: Status;
+  logOnly?: boolean;
   gain: N;
   final: N;
 };
@@ -143,7 +149,8 @@ export function score(t: Token, mc = t.latest.mc): Scored {
     auto: t.auto,
     manual: t.review.manual,
     status: t.review.status,
-    gain: change(mc, t.lock),
+    logOnly: (t.lock ?? 0) > 600000,
+    gain: (t.lock ?? 0) > 600000 ? null : change(mc, t.lock),
     final: finalScore(t.auto, t.review),
   };
 }
@@ -158,7 +165,8 @@ export function performanceOf(values: N[]) {
     worst: a[0] ?? null,
   };
 }
-export function stats(rows: Scored[]) {
+export function stats(all: Scored[]) {
+  const rows = all.filter((r) => !r.logOnly);
   return {
     count: rows.length,
     ...performanceOf(rows.map((r) => r.gain)),
@@ -202,7 +210,13 @@ export const orders = {
 };
 export type Order = keyof typeof orders;
 export const windows = ["All", "Today", "7d"];
-export const filters = ["Everyone", "Winners", "Losers", "Unreviewed"];
+export const filters = [
+  "Everyone",
+  "Winners",
+  "Losers",
+  "Unreviewed",
+  "Needs follow-up",
+];
 export function match(r: Scored, date: string, filter: string, now: number) {
   const d = day(r.at);
   if (
@@ -217,8 +231,8 @@ export function match(r: Scored, date: string, filter: string, now: number) {
     ? (r.gain ?? 0) > 0
     : filter === "Losers"
       ? (r.gain ?? 0) < 0
-      : filter === "Unreviewed"
-        ? r.status === "Unreviewed"
+      : filter === "Unreviewed" || filter === "Needs follow-up"
+        ? r.status === filter
         : true;
 }
 export function compare(a: Scored, b: Scored, key: Order) {

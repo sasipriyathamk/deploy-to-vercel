@@ -99,25 +99,30 @@ export function Panels({ t, tick }: { t: Token; tick?: Tick }) {
     <>
       <h3>Safety · {g.label}</h3>
       <div className={s.metrics}>
-        {["Mint", "Freeze", "Top 10", "Bundlers", "Dev", "LP locked"].map(
-          (k, i) => (
-            <span key={k}>
-              {k}
-              <b className={g.colors[i]}>
-                {
-                  [
-                    auth(t.mintOff),
-                    auth(t.freezeOff),
-                    share(t.top),
-                    share(t.bundle),
-                    share(t.dev),
-                    share(t.lp),
-                  ][i]
-                }
-              </b>
-            </span>
-          ),
-        )}
+        {[
+          "Mint",
+          "Freeze",
+          "Top 10",
+          "Bundlers",
+          "Dev",
+          t.lp == null && t.lockLp != null ? "LP · lock capture" : "LP locked",
+        ].map((k, i) => (
+          <span key={k}>
+            {k}
+            <b className={g.colors[i]}>
+              {
+                [
+                  auth(t.mintOff),
+                  auth(t.freezeOff),
+                  share(t.top),
+                  share(t.bundle),
+                  share(t.dev),
+                  share(t.lp ?? t.lockLp ?? null),
+                ][i]
+              }
+            </b>
+          </span>
+        ))}
       </div>
       <h3>Momentum</h3>
       <div className={s.metrics}>
@@ -266,7 +271,10 @@ export default function Card({
             (n): n is number => n != null,
           )}
         />
-        <strong className={tone(gain)}>{pct(gain)}</strong>
+        <strong className={tone(gain)}>
+          {(t.lock ?? 0) > 600000 ? "Log only" : pct(gain)}
+        </strong>
+        {t.hitAt && <small>2× recorded</small>}
       </div>
       <div className={s.line}>
         <span
