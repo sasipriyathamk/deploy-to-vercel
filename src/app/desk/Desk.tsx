@@ -204,8 +204,9 @@ export default function Desk({ initial }: { initial: PageData }) {
       </header>
       <div className={s.stats}>
         {[
-          "Locked today",
+          "Today",
           "All locks",
+          "Priced",
           "Above lock",
           "Median",
           "Best",
@@ -219,6 +220,7 @@ export default function Desk({ initial }: { initial: PageData }) {
                 [
                   s.blue,
                   "",
+                  "",
                   s.up,
                   tone(all.median),
                   tone(all.best),
@@ -231,6 +233,7 @@ export default function Desk({ initial }: { initial: PageData }) {
                 [
                   page.today,
                   page.total,
+                  all.priced,
                   all.win == null ? fmt(null) : fmt(all.win) + "%",
                   pct(all.median),
                   pct(all.best),
@@ -243,13 +246,16 @@ export default function Desk({ initial }: { initial: PageData }) {
         ))}
       </div>
       <div className={s.line}>
-        <small>
-          {all.priced} priced ·{" "}
-          {page.otherGains || full
-            ? "Live where available, stored elsewhere"
-            : "Stored all-time stats"}{" "}
-          · First lock · above $600K excluded from performance
-        </small>
+        <details className={s.method}>
+          <summary>How stats are calculated</summary>
+          <p>
+            {page.otherGains || full
+              ? "Live prices where available, stored prices elsewhere."
+              : "Stored all-time prices."}{" "}
+            Performance uses first lock MC and excludes entries above $600K.
+            Live sorting applies within each page.
+          </p>
+        </details>
         <small className={s.keys}>J / K navigate · E edit</small>
       </div>
       <fieldset disabled={busy} className={s.tools}>
@@ -368,18 +374,15 @@ export default function Desk({ initial }: { initial: PageData }) {
         </>
       ) : (
         <>
-          <div className={s.line}>
+          <div className={s.pager}>
             <small>
-              {date} · {visible.length} on page
-              {page.total !== page.items.length
-                ? " / " +
-                  page.matches +
-                  " stored matches · live sort within page"
-                : " · live sort"}
+              {date} · {visible.length ? offset + 1 : 0}–
+              {offset + visible.length} of {page.matches}
             </small>
             {page.matches > 50 || offset ? (
               <div>
                 <button
+                  aria-label="Previous page"
                   disabled={busy || !offset}
                   onClick={() => load(date, filter, order, offset - 50)}
                 >

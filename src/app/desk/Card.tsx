@@ -179,6 +179,8 @@ export default function Card({
 }) {
   const [copy, set] = useState("Copy mint");
   const p = tick?.pair,
+    buys = p?.txns?.h1?.buys ?? t.latest.buys,
+    sells = p?.txns?.h1?.sells ?? t.latest.sells,
     mc = p?.marketCap ?? t.latest.mc,
     { gain, deepnets } = score(t, mc),
     r = t.review,
@@ -217,7 +219,11 @@ export default function Card({
         )}
         <div className={s.name}>
           <h2>{t.symbol}</h2>
-          <small>{t.name || "Name · fallback"}</small>
+          <small>
+            {!t.name || t.name === t.symbol
+              ? "Solana · " + clock(t.at).split(",").at(-1)?.trim() + " IST"
+              : t.name}
+          </small>
         </div>
         <span title={clock(t.at) + " IST"} className={s.pill}>
           {mins < 60
@@ -284,7 +290,9 @@ export default function Card({
             tick?.dir === 1 ? s.flashUp : tick?.dir === -1 ? s.flashDown : ""
           }
         >
-          {money(tick?.price ?? t.latest.price)}
+          {tick?.price == null && t.latest.price == null
+            ? "Price unavailable"
+            : money(tick?.price ?? t.latest.price)}
           {tick ? "" : t.latest.price != null ? " stored" : ""}
         </span>
         <span>Lock {money(t.lock)}</span>
@@ -296,24 +304,32 @@ export default function Card({
         <span>
           1h B / S
           <b>
-            <i className={s.up}>{fmt(p?.txns?.h1?.buys ?? t.latest.buys)}</i> /{" "}
-            <i className={s.down}>
-              {fmt(p?.txns?.h1?.sells ?? t.latest.sells)}
-            </i>
+            {buys == null && sells == null ? (
+              <small>Unavailable</small>
+            ) : (
+              <>
+                <i className={s.up}>{buys == null ? "—" : fmt(buys)}</i> /{" "}
+                <i className={s.down}>{sells == null ? "—" : fmt(sells)}</i>
+              </>
+            )}
           </b>
         </span>
         <span>
           Holders<b>{fmt(t.latest.holders)}</b>
         </span>
       </div>
-      <div className={s.vol}>
-        {periods.map((k, i) => (
-          <span key={k}>
-            {["5m", "1h", "6h", "24h"][i]} vol
-            <b>{money(p?.volume?.[k] ?? null)}</b>
-          </span>
-        ))}
-      </div>
+      {periods.some((k) => p?.volume?.[k] != null) ? (
+        <div className={s.vol}>
+          {periods.map((k, i) => (
+            <span key={k}>
+              {["5m", "1h", "6h", "24h"][i]} vol
+              <b>{p?.volume?.[k] == null ? "N/A" : money(p.volume[k])}</b>
+            </span>
+          ))}
+        </div>
+      ) : (
+        <small>Volume unavailable · stored fallback</small>
+      )}
       <div className={s.line}>
         <span
           className={
@@ -325,7 +341,7 @@ export default function Card({
         </span>
         <span>
           <Activity size={14} />
-          Mom {fmt(t.momentum)}
+          Momentum {t.momentum == null ? "N/A" : fmt(t.momentum)}
         </span>
         <span className={s.blue}>
           <Waves size={14} />
