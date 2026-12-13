@@ -1,0 +1,535 @@
+"use client";
+import { useState, useEffect } from "react";
+import dynamic from "next/dynamic";
+import { useRouter } from "next/navigation";
+import { Zap, ArrowLeft, RefreshCw, Download } from "lucide-react";
+import type { Data } from "@/lib/degen/read";
+import { band, bands, windows } from "@/lib/degen/model";
+import { money, fmt, pct, change, clock, type N } from "@/lib/desk/model";
+import type { Detail } from "@/lib/desk/detail";
+import { useLiveDexPrices } from "../desk/useLiveDexPrices";
+import base from "../desk/desk.module.css";
+import s from "./board.module.css";
+const Inspect = dynamic(() => import("../desk/Inspect"), { ssr: false });
+type Item = Data["rows"][number];
+const priority = (r: Item) => (r.score ?? 0) >= 90;
+const hit = (r: Item) => r.minutes != null && r.minutes <= 120;
+function summary(rows: Item[]) {
+  const mature = rows.filter((r) => r.elapsed >= 120);
+  const hits = mature.filter(hit).length;
+  return {
+    mature: mature.length,
+    hits,
+    rate: mature.length ? fmt((100 * hits) / mature.length) + "%" : "Pending",
+    targets: rows.filter((r) => r.outcome === "Target 2×").length,
+    stops: rows.filter((r) => r.outcome === "Stop −30%").length,
+  };
+}
+function exportDay(data: Data, rows: Item[]) {
+  const lines = [
+    [
+      "Date IST",
+      "Mint",
+      "Symbol",
+      "Lock UTC",
+      "MC",
+      "Liquidity",
+      "Confidence",
+      "Demand",
+      "Delay minutes",
+      "V0",
+      "Band",
+      "2x minutes",
+      "Mature 2h",
+      "First sample minutes",
+      "First sample MC",
+      "Phase",
+      "Paper",
+      "Gaps",
+      "Review",
+      "Manual",
+      "Deepnets",
+      "Catalysts",
+      ...windows.map((m) => m + "m %"),
+    ],
+    ...rows.map((r) => [
+      data.date,
+      r.mint,
+      r.symbol,
+      new Date(r.at).toISOString(),
+      r.lock,
+      r.liq,
+      r.confidence,
+      r.demand,
+      r.delay,
+      r.score,
+      band(r.score),
+      r.minutes,
+      r.elapsed >= 120,
+      r.firstMinute,
+      r.firstQuote,
+      r.pattern,
+      r.outcome,
+      r.gaps.join(" / "),
+      r.review,
+      r.manual,
+      r.dn,
+      r.catalysts.join(" / "),
+      ...r.returns,
+    ]),
+  ];
+  const csv = lines
+    .map((line) =>
+      line
+        .map((v) => {
+          const str = String(v ?? "");
+          return (
+            '"' +
+            (typeof v === "string" && /^\s*[=+@-]/.test(str) ? "'" : "") +
+            str.replaceAll('"', '""') +
+            '"'
+          );
+        })
+        .join(","),
+    )
+    .join("\r\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(
+    new Blob([csv], { type: "text/csv;charset=utf-8" }),
+  );
+  a.download = "Keel-V0-" + data.date + ".csv";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+function Delta({ value }: { value: N }) {
+  return (
+    <b className={value == null ? "" : value < 0 ? s.red : s.green}>
+      {value == null ? "—" : pct(value)}
+    </b>
+  );
+}
+export default function Board({ data, today }: { data: Data; today: string }) {
+  const router = useRouter();
+  const [filter, setFilter] = useState("All"),
+    [sort, setSort] = useState("Score"),
+    [query, search] = useState(""),
+    [page, go] = useState(0);
+  const [detail, open] = useState<Detail | null>(null),
+    [busy, load] = useState(""),
+    [failure, fail] = useState("");
+  const [updates, save] = useState<Record<string, Partial<Item>>>({});
+  const rows = data.rows.map((r) => ({ ...r, ...updates[r.mint] }));
+  const isToday = data.date === today;
+  useEffect(() => {
+    if (!isToday || detail || busy) return;
+    const timer = setInterval(() => {
+      if (!document.hidden) router.refresh();
+    }, 65000);
+    return () => clearInterval(timer);
+  }, [isToday, detail, busy, router]);
+  const filtered = rows
+    .filter(
+      (r) =>
+        (filter === "All" ||
+          filter === band(r.score) ||
+          (filter === "Gaps" && r.gaps.length) ||
+          (filter === "Unreviewed" && r.review === "Unreviewed") ||
+          (filter === "2× in 2h" && hit(r)) ||
+          (filter === "First 2h" && r.elapsed < 120)) &&
+        (r.symbol + " " + r.mint + " " + r.pattern)
+          .toLowerCase()
+          .includes(query.trim().toLowerCase()),
+    )
+    .sort((a, b) =>
+      sort === "Newest"
+        ? b.at - a.at
+        : sort === "Liquidity"
+          ? (b.liq ?? 0) - (a.liq ?? 0)
+          : sort === "Confidence"
+            ? (b.confidence ?? 0) - (a.confidence ?? 0)
+            : (b.score ?? -1) - (a.score ?? -1) || b.at - a.at,
+    );
+  const last = Math.max(0, Math.ceil(filtered.length / 24) - 1),
+    current = Math.min(page, last);
+  const visible = filtered.slice(current * 24, current * 24 + 24);
+  const { ticks, status } = useLiveDexPrices(
+    isToday ? visible.map((r) => r.mint) : [],
+  );
+  const all = summary(rows),
+    top = rows.filter(priority),
+    best = summary(top);
+  async function inspect(mint: string) {
+    load(mint);
+    fail("");
+    try {
+      const res = await fetch("/api/desk/token/" + mint, { cache: "no-store" });
+      if (!res.ok) throw Error();
+      open(await res.json());
+    } catch {
+      fail(mint);
+    } finally {
+      load("");
+    }
+  }
+  function update(patch: Partial<Item>) {
+    if (!detail) return;
+    const { mint } = detail.t;
+    save((old) => ({ ...old, [mint]: { ...old[mint], ...patch } }));
+  }
+  return (
+    <main className={base.desk}>
+      <div className={s.board}>
+        <header className={s.bar}>
+          <a href="/desk">
+            <ArrowLeft size={15} /> Trader Desk
+          </a>
+          <span>KEEL &nbsp; / &nbsp; SOLANA</span>
+          <strong className={status === "Live" ? s.green : s.gold}>
+            ● {isToday ? status : "Daily replay"}
+          </strong>
+        </header>
+        <div className={s.bar}>
+          <div>
+            <h1>
+              <Zap size={26} fill="currentColor" /> Degen Mode
+            </h1>
+            <p>First locks · $11K to under $80K · Paper study V0</p>
+          </div>
+          <div className={s.tools}>
+            <input
+              aria-label="Review date IST"
+              type="date"
+              value={data.date}
+              max={today}
+              onChange={(e) => {
+                if (e.target.value && e.target.validity.valid)
+                  router.push("/degen?day=" + e.target.value);
+              }}
+            />
+            <button
+              aria-label="Refresh observations"
+              onClick={() => router.refresh()}
+            >
+              <RefreshCw size={16} />
+            </button>
+            <button onClick={() => exportDay(data, rows)}>
+              <Download size={16} />
+              CSV
+            </button>
+          </div>
+        </div>
+        <div className={s.stats}>
+          {[
+            ["Eligible", rows.length, data.total + " first locks"],
+            [
+              "Priority · 90+",
+              top.length,
+              top.filter((r) => r.elapsed < 120).length + " under 2h",
+            ],
+            [
+              "2× within 2h",
+              all.rate,
+              all.hits + " of " + all.mature + " mature",
+            ],
+            [
+              "90+ • 2× in 2h",
+              best.rate,
+              best.hits + " of " + best.mature + " mature",
+            ],
+            [
+              "Paper • target / stop",
+              all.targets + " / " + all.stops,
+              "First observed barrier",
+            ],
+            [
+              "Data gaps",
+              rows.filter((r) => r.gaps.length).length,
+              rows.filter((r) => r.score == null).length + " unscored",
+            ],
+          ].map(([title, n, sub]) => (
+            <div key={title}>
+              <small>{title}</small>
+              <strong>{n}</strong>
+              <small>{sub}</small>
+            </div>
+          ))}
+        </div>
+        <details className={s.panel}>
+          <summary>Score guide & daily results ↓</summary>
+          <p>
+            Priority is a research rank. A 90 is not a 90% probability. V0 was
+            designed on 13 Dec 2026 data. Treat that day as exploratory. Collect
+            500 later locks including at least 100 priority cases before
+            reassessing.
+          </p>
+          <p>
+            First seen to lock ≤15 / 30 / 60 / over 60 min earns 40 / 25 / 10 /
+            0. Liquidity ≥$15K / $10K / $8K / lower earns 25 / 20 / 15 / 0. Cap
+            $11–&lt;20K / $20–&lt;50K / $50–&lt;80K earns 10 / 20 / 15.
+            Confidence 80–82 / 83–84 / 85+ earns 5 / 10 / 15.
+          </p>
+          <p>
+            Excluded from {data.total} records · {data.excluded.ledger} ledger
+            only · {data.excluded.baseline} no baseline · {data.excluded.cap}{" "}
+            outside cap · {data.excluded.demand} no tracked pre-lock buy.
+          </p>
+          <p>
+            2× counts stored hit times within 120 minutes across all mature
+            rows, including sparse histories. Unseen moves can understate the
+            rate. Paper replay uses the first sample within 5 minutes at 90–120%
+            of lock cap with ≥85% of lock liquidity. First observed double or
+            −30% from that quote over 120 minutes wins the race. Gaps over 30
+            minutes censor the path. No fills, costs or P&amp;L assumed.
+          </p>
+          <div className={s.matrix}>
+            <b>Band</b>
+            <b>Locks</b>
+            <b>2× / mature</b>
+            <b>Target / stop</b>
+          </div>
+          {bands.map((b) => {
+            const group = rows.filter((r) => band(r.score) === b),
+              v = summary(group);
+            return (
+              <div className={s.matrix} key={b}>
+                <span>{b}</span>
+                <span>{group.length}</span>
+                <span>
+                  {v.hits} / {v.mature}
+                </span>
+                <span>
+                  {v.targets} / {v.stops}
+                </span>
+              </div>
+            );
+          })}
+        </details>
+        <div className={s.tools}>
+          <input
+            placeholder="Token, mint or pattern"
+            aria-label="Search"
+            value={query}
+            onChange={(e) => {
+              search(e.target.value);
+              go(0);
+            }}
+          />
+          <select
+            aria-label="Filter"
+            value={filter}
+            onChange={(e) => {
+              setFilter(e.target.value);
+              go(0);
+            }}
+          >
+            {[
+              "All",
+              "First 2h",
+              ...bands,
+              "Gaps",
+              "Unreviewed",
+              "2× in 2h",
+            ].map((x) => (
+              <option key={x}>{x}</option>
+            ))}
+          </select>
+          <select
+            aria-label="Sort"
+            value={sort}
+            onChange={(e) => setSort(e.target.value)}
+          >
+            {["Score", "Newest", "Liquidity", "Confidence"].map((x) => (
+              <option key={x}>{x}</option>
+            ))}
+          </select>
+        </div>
+        <div className={s.bar}>
+          <small>
+            {filtered.length} matches · {clock(data.now)} IST ·{" "}
+            {isToday
+              ? "Live caps where available"
+              : "Historical locks · current reviews"}
+          </small>
+          <small>
+            Patterns use score history and refresh samples through +8h
+          </small>
+        </div>
+        {!visible.length && <p>No eligible locks match this view.</p>}
+        <div className={s.grid}>
+          {visible.map((r) => {
+            const tick = isToday ? ticks[r.mint] : undefined;
+            const cap = tick?.pair.marketCap ?? r.mc;
+            const fresh =
+              !!r.priceAt &&
+              data.now >= r.priceAt &&
+              data.now - r.priceAt <= 1800000;
+            return (
+              <article key={r.mint} className={priority(r) ? s.priority : ""}>
+                <div className={s.bar}>
+                  <div>
+                    <h2>{r.symbol}</h2>
+                    <small>
+                      {r.mint.slice(0, 5)}…{r.mint.slice(-4)} · {clock(r.at)}
+                    </small>
+                  </div>
+                  <strong className={s.score}>
+                    {r.score ?? "—"}
+                    <small>V0</small>
+                  </strong>
+                </div>
+                <div className={s.tags}>
+                  <span>{r.pattern}</span>
+                  <span className={r.gaps.length ? s.gold : s.green}>
+                    {r.gaps.length
+                      ? r.gaps.length + (r.gaps.length === 1 ? " gap" : " gaps")
+                      : "Core checks OK"}
+                  </span>
+                  <span>{r.review}</span>
+                </div>
+                <div className={s.numbers}>
+                  <div>
+                    Lock MC<b>{money(r.lock)}</b>
+                  </div>
+                  <div>
+                    {tick?.pair.marketCap != null
+                      ? "Live"
+                      : fresh
+                        ? "Stored"
+                        : "Old / unknown"}{" "}
+                    MC<b>{money(cap)}</b>
+                  </div>
+                  <div>
+                    Since lock
+                    <Delta value={change(cap, r.lock)} />
+                  </div>
+                  <div>
+                    Lock depth<b>{money(r.liq)}</b>
+                  </div>
+                  <div>
+                    Conf lock → now
+                    <b>
+                      {r.confidence ?? "—"} → {r.current ?? "—"}
+                    </b>
+                  </div>
+                  <div>
+                    First 2×
+                    <b>
+                      {r.minutes == null
+                        ? r.elapsed < 120
+                          ? "Pending"
+                          : "Unseen"
+                        : fmt(r.minutes) + "m"}
+                    </b>
+                  </div>
+                </div>
+                <div className={s.times}>
+                  {windows.map((w, i) => (
+                    <div key={w}>
+                      {w}m<Delta value={r.returns[i]} />
+                    </div>
+                  ))}
+                </div>
+                <div className={s.bar}>
+                  <small>Paper replay</small>
+                  <b
+                    className={
+                      r.outcome.startsWith("Stop")
+                        ? s.red
+                        : r.outcome.startsWith("Target")
+                          ? s.green
+                          : ""
+                    }
+                  >
+                    {r.outcome}
+                  </b>
+                </div>
+                {r.gaps.length > 0 && (
+                  <p className={s.gold}>{r.gaps.join(" · ")}</p>
+                )}
+                <details>
+                  <summary>Score & evidence ↓</summary>
+                  {[
+                    "Delay · " + fmt(r.delay) + " min",
+                    "Liquidity",
+                    "Market cap",
+                    "Confidence",
+                  ].map((label, i) => (
+                    <div className={s.bar} key={label}>
+                      {label}
+                      <b>
+                        {r.parts[i] ?? "?"} / {[40, 25, 20, 15][i]}
+                      </b>
+                    </div>
+                  ))}
+                  <p>
+                    {r.demand} tracked buys by lock · {r.observations} samples ·
+                    first quote {money(r.firstQuote)}{" "}
+                    {r.firstMinute != null && "at +" + fmt(r.firstMinute) + "m"}
+                  </p>
+                  <p>
+                    Last sample {r.seriesAt ? clock(r.seriesAt) : "unavailable"}{" "}
+                    · depth vs lock {pct(r.depth)} · drawdown {pct(r.drawdown)}
+                  </p>
+                  <p>
+                    Current context only · token score {r.token ?? "—"} · manual{" "}
+                    {r.manual ?? "—"} · Deepnets {r.dn} ·{" "}
+                    {r.catalysts.join(" · ") || "No catalyst records"}
+                  </p>
+                  <p>
+                    — means pending or no sample within 5 min before the
+                    checkpoint (2.5 min for +5).
+                  </p>
+                </details>
+                <div className={s.actions}>
+                  <a
+                    href={"https://dexscreener.com/solana/" + r.mint}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    DEX ↗
+                  </a>
+                  <button disabled={!!busy} onClick={() => inspect(r.mint)}>
+                    {busy === r.mint
+                      ? "Opening…"
+                      : failure === r.mint
+                        ? "Unavailable · retry"
+                        : "Inspect & review"}
+                  </button>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+        {last > 0 && (
+          <div className={s.bar}>
+            <button disabled={!current} onClick={() => go(current - 1)}>
+              Previous
+            </button>
+            {current + 1} / {last + 1}
+            <button disabled={current === last} onClick={() => go(current + 1)}>
+              Next
+            </button>
+          </div>
+        )}
+        {detail && (
+          <Inspect
+            t={detail.t}
+            initial={detail}
+            now={data.now}
+            tick={ticks[detail.t.mint]}
+            edit={false}
+            close={() => open(null)}
+            onDN={(dn) => {
+              update({ dn: dn.status });
+              open({ ...detail, t: { ...detail.t, dn } });
+            }}
+            saved={(review) => {
+              update({ review: review.status, manual: review.manual });
+              open({ ...detail, t: { ...detail.t, review } });
+            }}
+          />
+        )}
+      </div>
+    </main>
+  );
+}

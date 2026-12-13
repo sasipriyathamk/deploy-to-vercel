@@ -24,6 +24,7 @@ const Charts = dynamic(() => import("./Charts"), {
 });
 export default function Inspect({
   t,
+  initial,
   tick,
   edit,
   close,
@@ -32,6 +33,7 @@ export default function Inspect({
   now,
 }: {
   t: Token;
+  initial?: Detail;
   tick?: Tick;
   edit: boolean;
   close: () => void;
@@ -41,7 +43,7 @@ export default function Inspect({
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [manual, mode] = useState(edit),
-    [data, set] = useState<Detail | null>(null),
+    [data, set] = useState<Detail | null>(initial ?? null),
     [error, fail] = useState(false),
     [attempt, retry] = useState(0);
   useEffect(() => {
@@ -50,6 +52,7 @@ export default function Inspect({
     return () => el.close();
   }, []);
   useEffect(() => {
+    if (initial) return;
     const c = new AbortController();
     fetch("/api/desk/token/" + t.mint, { signal: c.signal })
       .then((res) => {
@@ -61,7 +64,7 @@ export default function Inspect({
         if (!c.signal.aborted) fail(true);
       });
     return () => c.abort();
-  }, [t.mint, attempt]);
+  }, [t.mint, attempt, initial]);
   const [backup, updateBackup] = useState<{
     fields: Partial<Token>;
     sources: string[];
