@@ -1,7 +1,17 @@
+import { backups } from "./backups";
+import Coverage from "./Coverage";
+import type { DN } from "@/lib/desk/quality";
 import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import dynamic from "next/dynamic";
-import { clock, money, fmt, type Token, type Review } from "@/lib/desk/model";
+import {
+  clock,
+  money,
+  fmt,
+  pct,
+  type Token,
+  type Review,
+} from "@/lib/desk/model";
 import type { Detail } from "@/lib/desk/detail";
 import type { Tick } from "./useLiveDexPrices";
 import { Panels, grade } from "./Card";
@@ -17,12 +27,16 @@ export default function Inspect({
   edit,
   close,
   saved,
+  onDN,
+  now,
 }: {
   t: Token;
   tick?: Tick;
   edit: boolean;
   close: () => void;
   saved: (r: Review) => void;
+  onDN: (d: DN) => void;
+  now: number;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [manual, mode] = useState(edit),
@@ -47,8 +61,41 @@ export default function Inspect({
       });
     return () => c.abort();
   }, [t.mint, attempt]);
-  const v = data?.t ?? t;
+  const [backup, updateBackup] = useState<{
+    fields: Partial<Token>;
+    sources: string[];
+    posts?: { at: number; text: string }[];
+  }>({ fields: {}, sources: [] });
+  useEffect(() => {
+    if (!data) return;
+    let active = true;
+    void backups(data.t, (patch, source, posts) => {
+      if (active)
+        updateBackup((old) => ({
+          fields: { ...old.fields, ...patch },
+          sources: [...old.sources, source],
+          posts: posts ?? old.posts,
+        }));
+    });
+    return () => {
+      active = false;
+    };
+  }, [data]);
+  const v = { ...(data?.t ?? t), ...backup.fields, dn: t.dn ?? data?.t.dn };
+  const theses = backup.posts ?? data?.theses ?? [];
+  const e = data?.evidence;
   const metrics = {
+    peak: ["Sampled peak", money(e?.high.mc ?? null)],
+    low: ["Sampled low", money(e?.low.mc ?? null)],
+    reclaim: ["First reclaim", e?.reclaim ? clock(e.reclaim.at) : "Unobserved"],
+    trend: [
+      "MC / liquidity",
+      pct(e?.delta ?? null) + " / " + pct(e?.depth ?? null),
+    ],
+    lp: [
+      "LP · lock capture",
+      v.lockLp != null ? fmt(v.lockLp) + "%" : fmt(null),
+    ],
     before: ["Pre-lock buys", data?.pre],
     count: ["Captures", data?.snapshots.length],
     after: ["Post-lock buys", v.tracked],
@@ -89,13 +136,150 @@ export default function Inspect({
           : "Unedited"}{" "}
         · {t.review.status}
       </p>
+      {backup.sources.length > 0 && (
+        <small>Detail fallback · {backup.sources.join(" · ")}</small>
+      )}
+      <Coverage t={v} now={now} tick={tick} />
+      <details className={s.replay}>
+        <summary>
+          FOMO ·{" "}
+          {v.fomo?.posts != null
+            ? v.fomo.posts +
+              " pre-lock theses · " +
+              fmt(v.fomo.authors) +
+              " authors"
+            : "Window unavailable"}
+        </summary>
+        {v.fomo && (
+          <small>
+            Captured {clock(v.fomo.at)} IST · {v.fomo.source}
+            {v.fomo.at > v.at ? " · retrieved after lock" : ""}
+            {v.fomo.capped ? " · partial" : ""}
+          </small>
+        )}
+        {theses.length ? (
+          theses.map((post, i) => (
+            <p key={i}>
+              <b>
+                {clock(post.at)} IST ·{" "}
+                {post.at <= t.at ? "Before lock" : "After lock"}
+              </b>
+              {post.text}
+            </p>
+          ))
+        ) : (
+          <p>
+            No saved thesis text. Counts and manual notes are shown separately.
+          </p>
+        )}
+      </details>
+      {data && (
+        <details className={s.replay}>
+          <summary>
+            X research ·{" "}
+            {data.social.length
+              ? data.social.some((r) => r.pre)
+                ? "Pre-lock report saved"
+                : "Post-lock only"
+              : "No saved report"}
+          </summary>
+          {data.social.map((r, i) => (
+            <section key={i}>
+              <b>
+                {r.pre ? "Available at lock" : "After lock"} · {clock(r.at)} IST
+              </b>
+              <p>
+                {r.searched
+                  ? "Mint search completed"
+                  : "Mint search unverified"}{" "}
+                · {r.exact} exact mint posts · {r.authors} authors · {r.flagged}{" "}
+                flagged for spam or promotion · {r.ticker} ticker-only matches
+                excluded
+              </p>
+              <div className={s.tabs}>
+                {r.links.map((url, j) => (
+                  <a key={url} href={url} target="_blank" rel="noreferrer">
+                    Post {j + 1} ↗
+                  </a>
+                ))}
+              </div>
+            </section>
+          ))}
+          <small>
+            Saved reports only. Later findings stay out of earlier decisions. No
+            automatic API calls.
+          </small>
+          <a
+            href={
+              "https://x.com/search?f=live&q=" +
+              encodeURIComponent('"' + t.mint + '"')
+            }
+            target="_blank"
+            rel="noreferrer"
+          >
+            Search this mint on X ↗
+          </a>
+        </details>
+      )}
       <div hidden={!manual}>
-        <Manual t={t} saved={saved} story={data?.story ?? ""} />
+        <Manual t={v} onDN={onDN} saved={saved} story={data?.story ?? ""} />
       </div>
       {!manual && (
         <>
           {data ? (
-            <Charts data={data} />
+            <>
+              <div className={s.path}>
+                <strong>{e?.phase ?? "Insufficient data"}</strong> ·{" "}
+                {e
+                  ? e.last.source + " · " + clock(e.last.at) + " IST"
+                  : "No timed market readings"}
+                <div className={s.metrics}>
+                  <span>
+                    80% floor<b>{money(v.lock ? v.lock * 0.8 : null)}</b>
+                  </span>
+                  <span>
+                    First breach
+                    <b>{e?.breach ? clock(e.breach.at) : "Unobserved"}</b>
+                  </span>
+                  <span>
+                    First reclaim
+                    <b>{e?.reclaim ? clock(e.reclaim.at) : "Unobserved"}</b>
+                  </span>
+                  <span>
+                    Sampled low<b>{money(e?.low.mc ?? null)}</b>
+                    {e && clock(e.low.at)}
+                  </span>
+                  <span>
+                    Sampled peak<b>{money(e?.high.mc ?? null)}</b>
+                    {e && clock(e.high.at)}
+                  </span>
+                  <span>
+                    Off peak<b>{pct(e?.dd ?? null)}</b>Book peak{" "}
+                    {money(v.bookPeak ?? null)}
+                  </span>
+                </div>
+                {e?.prior && (
+                  <p>
+                    {Math.round((e.last.at - e.prior.at) / 60000)} min · MC{" "}
+                    {pct(e.delta)} · Liquidity {pct(e.depth)}
+                  </p>
+                )}
+                {data.rankHolders &&
+                  data.rankHolders.count !== v.latest.holders && (
+                    <p>
+                      Holders · stored {fmt(v.latest.holders)} · rank{" "}
+                      {fmt(data.rankHolders.count)} at{" "}
+                      {clock(data.rankHolders.at)} IST. Sources differ.
+                    </p>
+                  )}
+                <small>
+                  {e?.count ?? 0} timed readings · {e?.holes ?? 0} gaps over 30
+                  min. Book peaks use separate updates. Capture times below show
+                  completion. Phases describe observations only.
+                </small>
+              </div>
+              <Charts data={data} />
+            </>
           ) : error ? (
             <button
               onClick={() => {

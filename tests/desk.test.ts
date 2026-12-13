@@ -1,3 +1,5 @@
+import { daily, recordEvidence } from "../src/lib/desk/evidence";
+import { day as dateKey } from "../src/lib/desk/model";
 import { it, expect, vi, afterEach } from "vitest";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
@@ -9,7 +11,6 @@ import {
   day,
   change,
   deep,
-  finalScore,
   stats,
   score,
   csv,
@@ -31,8 +32,7 @@ afterEach(() => {
 it("uses IST, explicit unknowns and independent review scoring", () => {
   expect(day(Date.parse("2026-12-12T18:30Z"))).toBe("2026-12-13");
   expect([null, 0, 1, 2, 3, 10].map(deep)).toEqual([null, 0, 25, 50, 100, 100]);
-  expect(finalScore(90, blank)).toBeNull();
-  expect(finalScore(90, { ...blank, manual: 50, intel: 2 })).toBe(70);
+
   expect(change(20, 0)).toBeNull();
   expect(fmt(null)).toContain("fallback");
   expect(
@@ -97,6 +97,27 @@ it("uses actual lock membership, returns all captures, keeps edits private and r
     expect((await list(new Request(url + "?limit=500"))).status).toBe(400);
     expect((await inspect(request, bad)).status).toBe(404);
     const d = await (await inspect(request, ctx)).json();
+    expect(d.social).toEqual([]);
+    await client.exec(`
+    insert into social_reports(mint,fetched_at,heat,subscores,counts,sources)
+    select '${mint}',now()-i*interval '1 hour',1,'{}','{}','[{"source":"X search (mint)","state":"ok"}]' from generate_series(1,26) i;
+    insert into social_posts(report_id,platform,post_id,url,author,text,class,ticker_only)
+    select id,'x','1','https://x.com/test/status/1','@test','${mint}','good',false from social_reports where fetched_at>now()-interval '2 hours';
+    insert into social_posts(report_id,platform,post_id,url,author,text,class,ticker_only)
+    select id,'x','2','https://x.com.evil/status/2','test','ticker','shill',true from social_reports;
+    `);
+    const saved = (await (await inspect(request, ctx)).json()).social;
+    expect(saved).toMatchObject([
+      {
+        pre: false,
+        searched: true,
+        exact: 1,
+        ticker: 1,
+        authors: 1,
+        links: ["https://x.com/i/web/status/1"],
+      },
+      { pre: true, exact: 0, links: [] },
+    ]);
     expect(d.snapshots).toHaveLength(45);
     expect(d.changes.map((v: { value: number }) => v.value)).toEqual([85, 60]);
     expect(d.flow[0].buySOL).toBe(1.25);
@@ -128,7 +149,35 @@ it("uses actual lock membership, returns all captures, keeps edits private and r
     expect((await (await GET(auth(), ctx)).json()).reason).toBe(
       "private rationale",
     );
+    expect((await (await GET(auth(), ctx)).json()).history[0].reason).toBe(
+      "private rationale",
+    );
+    await client.exec("update tokens set price_at=now()");
+    await recordEvidence(db);
+    await recordEvidence(db);
+    expect(
+      (await client.query("select * from desk_evidence")).rows,
+    ).toHaveLength(1);
+    const date = dateKey(Date.now() - 86400000);
+    expect((await daily(db, date, Date.now()))[0].result).toBe("Excluded");
+    await client.exec(
+      "update raw_events set block_time=now()-interval '25 hours'; update token_score_history set observed_at=now()-interval '22 hours 1 minute',mcap_usd=35000",
+    );
+    expect((await daily(db, date, Date.now()))[0]).toMatchObject({
+      base: 35000,
+      result: "Sparse",
+    });
+    await client.exec(`insert into keel_deepnets_reviews(mint,status,wallet_supply_pct,safe_liquidity,note) values ('${mint}','risky',5,true,'private dn note');
+    insert into fomo_cache(mint,body) values ('thesis2:${mint}','{"v":2,"preLock":{"fetched":0,"more":false},"items":[]}');`);
+    invalidate();
     const after = await (await list(request)).json();
+    expect(score(after.items[0]).deepnets).toBe(76);
+    expect(after.items[0].fomo).toMatchObject({
+      posts: 0,
+      source: "cache",
+      capped: false,
+    });
+    expect(JSON.stringify(after)).not.toContain("private dn note");
     expect(after.items[0].review.manual).toBe(50);
     expect(JSON.stringify(after)).not.toContain("private rationale");
   } finally {

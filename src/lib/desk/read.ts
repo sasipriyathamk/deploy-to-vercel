@@ -1,3 +1,4 @@
+import { isDnStatus } from "../ui/deepnets";
 import { sql } from "drizzle-orm";
 import { getDb, type AppDb } from "@/lib/db";
 import { asRows, asDate, asNumber as n, asJson } from "@/lib/db/rows";
@@ -28,13 +29,14 @@ export async function index(db: AppDb) {
  select c.mint,coalesce(t.symbol,c.symbol) symbol,t.name,t.image_url,
  coalesce(g.first_locked_at,c.first_locked_at,c.locked_at) locked,coalesce(g.first_entry_mcap_usd,c.first_entry_mcap_usd,case when not c.relock then c.entry_mcap_usd end) base,
  coalesce(g.first_entry_price_usd,case when not c.relock then c.entry_price_usd end) base_price,
- case when not c.relock then c.entry_confidence end locked_score,
+ c.hit_2x_at,c.peak_mcap_usd,case when not c.relock then c.entry_liq_usd end lock_liq,case when not c.relock then c.entry_confidence end locked_score,
  coalesce(t.confidence,c.cur_confidence) confidence,t.first_seen_at,t.last_liq_usd,t.total_holders,
  t.top10_pct,t.mint_revoked,t.freeze_revoked,t.last_buys_h1,t.last_sells_h1,
- q.mc,q.price,q.stamp,s.twitter_url,s.website,s.telegram,
+ t.price_at,dn.status dn_status,dn.wallet_supply_pct,dn.safe_liquidity,q.mc,q.price,q.stamp,s.twitter_url,s.website,s.telegram,
  d.social_score,d.fomo_score,d.manual_score,d.deepnets_intel_count,d.review_status,d.safety_checked,d.thesis_checked,d.social_checked,d.editor,d.updated_at,d.revision
  from conf80_locks c left join tokens t using(mint)
  left join conf80_lock_ledger g using(mint) left join token_socials s using(mint)
+ left join keel_deepnets_reviews dn using(mint)
  left join desk_manual_inputs d using(mint)
  left join lateral (select * from (values (c.cur_mcap_usd,c.cur_price_usd,c.last_updated_at),(t.last_mcap_usd,t.last_price_usd,coalesce(t.price_at,t.last_checked_at))) v(mc,price,stamp) where mc>=0 order by stamp desc nulls last limit 1) q on true
  order by locked desc,c.mint`),
@@ -46,7 +48,18 @@ export async function index(db: AppDb) {
     image: link(r.image_url),
     at: ms(r.locked)!,
     lock: n(r.base),
+    priceAt: ms(r.price_at),
+    dn: isDnStatus(r.dn_status)
+      ? {
+          status: r.dn_status,
+          walletSupplyPct: n(r.wallet_supply_pct),
+          safeLiquidity: bool(r.safe_liquidity),
+        }
+      : null,
     lockPrice: n(r.base_price),
+    lockLiq: n(r.lock_liq),
+    bookPeak: n(r.peak_mcap_usd),
+    hitAt: ms(r.hit_2x_at),
     lockScore: n(r.locked_score),
     auto: n(r.confidence),
     first: ms(r.first_seen_at),
@@ -99,18 +112,24 @@ export async function enrich(db: AppDb, items: Token[], now: number) {
   if (!items.length) return [];
   const rows = asRows<Row>(
     await db.execute(sql`
- select c.mint, snap.*,hist.series,flow.buys,flow.sol
+ select c.mint,fs.*,fc.fetched_at fomo_at,case when not c.relock then fc.body->'preLock' end window_info,(select jsonb_agg(jsonb_build_object('at',x->'at','handle',x->'handle')) from jsonb_array_elements(case when jsonb_typeof(fc.body->'items')='array' then fc.body->'items' else '[]'::jsonb end) x) cached_items,
+ sr.fetched_at x_at,ts.orders,ts.cto_at, snap.*,original.*,hist.series,flow.buys,flow.sol
  from conf80_locks c
+ left join token_socials ts using(mint)
+ left join fomo_cache fc on fc.mint='thesis2:'||c.mint and fc.body->>'v'='2' and fc.fetched_at<=now()
+ left join lateral (select pre_lock_theses,pre_lock_authors,pre_lock_capped,captured_at from fomo_lock_snapshots where mint=c.mint and lock_at=coalesce(c.first_locked_at,c.locked_at) and captured_at<=now() order by captured_at desc limit 1) fs on true
+ left join lateral (select fetched_at from social_reports where mint=c.mint and fetched_at<=now() and sources @> '[{"source":"X search (mint)","state":"ok"}]'::jsonb order by fetched_at desc limit 1) sr on true
  left join lateral (select fields#>>'{bundler_pct,v}' bundle, fields#>>'{dev_balance_pct,v}' dev,
  fields#>>'{lp_locked_pct,v}' lp,fields#>>'{top10_pct,v}' top10,fields#>>'{smart_count,v}' smart,
  fields#>>'{mint_revoked,v}' mr,fields#>>'{freeze_revoked,v}' fr,fields#>>'{holder_count,v}' holders,
  fields#>>'{buys_h1,v}' snap_buys,fields#>>'{sells_h1,v}' snap_sells,fields#>>'{liq_usd,v}' liq,fields#>>'{price_usd,v}' price, fields#>>'{mcap_usd,v}' mc,completed_at,
  keel_state#>>'{gmgn,safety}' safety,keel_state#>>'{gmgn,momentum}' momentum,keel_state#>>'{gmgn,flow}' flow_score
  from capture_snapshots where mint=c.mint and completed_at<=now() order by completed_at desc,id desc limit 1) snap on true
+ left join lateral (select fields#>>'{lp_locked_pct,v}' lock_lp,completed_at lp_at from capture_snapshots where mint=c.mint and kind='lock' and completed_at<=now() order by completed_at,id limit 1) original on true
  left join lateral (select jsonb_agg(h order by observed_at desc,id desc) series from (
  select id,source,observed_at,holder_count,smart_degen_count,buy_pressure,metrics->>'swaps1h' swaps,metrics->>'botDegenRate' bots,
  bundler_rate,top10_rate,dev_hold_rate,safety,momentum,flow,mcap_usd from token_score_history
- where mint=c.mint and observed_at<=now() order by observed_at desc,id desc limit 16) h) hist on true
+ where mint=c.mint and observed_at<=now() order by observed_at desc,id desc limit 32) h) hist on true
  left join lateral (select count(*)::int buys,case when count(*)=count(*) filter(where sol_delta<0) then coalesce(sum(-sol_delta),0) end sol from raw_events e join wallets w on w.address=e.wallet
  where e.mint=c.mint and not e.err and side='buy' and block_time between coalesce(c.first_locked_at,c.locked_at) and now()) flow on true
  where c.mint in (${sql.join(
@@ -141,7 +160,7 @@ export async function enrich(db: AppDb, items: Token[], now: number) {
     );
     const latest = { ...t.latest };
     const captured = ms(r.completed_at) ?? 0;
-    if (captured > latest.at && n(r.mc) != null) {
+    if (!latest.at && captured > latest.at && n(r.mc) != null) {
       latest.mc = n(r.mc);
       latest.at = captured;
       latest.price = n(r.price);
@@ -155,18 +174,58 @@ export async function enrich(db: AppDb, items: Token[], now: number) {
     }
     latest.liq = latest.liq ?? n(r.liq);
     latest.holders = latest.holders ?? n(r.holders) ?? n(h.holder_count);
+    const window = asJson<Row>(r.window_info);
+    const early = (asJson<Row[]>(r.cached_items) ?? []).filter(
+      (x) => Number(x.at) <= t.at && Number(x.at) > t.at - 21600000,
+    );
+    const authors = new Set(
+      early
+        .map((x) => str(x.handle)?.trim().toLowerCase())
+        .filter((x) => x && x !== "unknown"),
+    );
+    const paid = (asJson<Row[]>(r.orders) ?? [])
+      .filter((o) => o.status === "approved" && Number(o.paymentTimestamp) > 0)
+      .map((o) => Number(o.paymentTimestamp))
+      .sort((a, b) => a - b);
     const flag = (v: unknown) =>
       v === "true" ? true : v === "false" ? false : null;
     return [
       {
         ...t,
         latest,
+        rankHolders: n(history.find((v) => v.source === "rank")?.holder_count),
+        xAt: ms(r.x_at),
+        paidAt: paid[0] ?? null,
+        ctoAt: ms(r.cto_at),
+        fomo:
+          n(r.pre_lock_theses) != null
+            ? {
+                source: "snapshot" as const,
+                posts: n(r.pre_lock_theses),
+                authors: n(r.pre_lock_authors),
+                capped: r.pre_lock_capped === true,
+                at: ms(r.captured_at)!,
+              }
+            : ms(r.fomo_at)
+              ? {
+                  source: "cache" as const,
+                  posts: early.length || window ? early.length : null,
+                  authors: authors.size,
+                  capped:
+                    !window ||
+                    window.more === true ||
+                    Number(window.fetched) > early.length,
+                  at: ms(r.fomo_at)!,
+                }
+              : null,
         mintOff: t.mintOff ?? flag(r.mr),
         freezeOff: t.freezeOff ?? flag(r.fr),
         top: t.top ?? n(r.top10) ?? rate(h.top10_rate),
         bundle: n(r.bundle) ?? rate(h.bundler_rate),
         dev: n(r.dev) ?? rate(h.dev_hold_rate),
         lp: n(r.lp),
+        lockLp: n(r.lock_lp),
+        lpAt: ms(r.lp_at),
         safety: n(h.safety) ?? n(r.safety),
         momentum: n(h.momentum) ?? n(r.momentum),
         flow: n(h.flow) ?? n(r.flow_score),
@@ -177,6 +236,7 @@ export async function enrich(db: AppDb, items: Token[], now: number) {
         quality: bq && !bq.stale ? bq.score : null,
         growth: bq && !bq.stale ? rate(bq.factors[0].value) : null,
         trail: history
+          .slice(0, 16)
           .filter((x) => ms(x.observed_at)! >= t.at)
           .map((x) => n(x.mcap_usd))
           .filter((v): v is number => v != null)

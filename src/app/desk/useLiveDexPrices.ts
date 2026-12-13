@@ -65,22 +65,46 @@ export function useLiveDexPrices(mints: string[]) {
         const pairs = new Map<string, Pair>();
         for (let i = 0; i < keys.length; i += 30) {
           const batch = keys.slice(i, i + 30);
-          const res = await fetch(
-            "https://api.dexscreener.com/latest/dex/tokens/" + batch.join(","),
-            {
+          const request = async (ids: string[], backup: boolean) => {
+            const url = backup
+              ? "https://api.dexscreener.com/tokens/v1/solana/"
+              : "https://api.dexscreener.com/latest/dex/tokens/";
+            const res = await fetch(url + ids.join(","), {
               signal: AbortSignal.any([
                 controller.signal,
-                AbortSignal.timeout(9500),
+                AbortSignal.timeout(5500),
               ]),
               cache: "no-store",
-            },
-          );
-          if (!res.ok) throw Error();
-          const data = await res.json();
-          if (!Array.isArray(data.pairs) && data.pairs !== null) throw Error();
-          selectPairs(data.pairs ?? [], batch).forEach((p, m) =>
-            pairs.set(m, p),
-          );
+            });
+            if (res.status === 429) throw new Error("rate");
+            if (!res.ok) throw Error();
+            const data = await res.json();
+            const list = backup ? data : data?.pairs;
+            if (!Array.isArray(list) && list !== null) throw Error();
+            selectPairs((list ?? []).filter(Boolean), ids).forEach((p, m) =>
+              pairs.set(m, p),
+            );
+          };
+          try {
+            await request(batch, false);
+          } catch (err) {
+            if (
+              controller.signal.aborted ||
+              (err instanceof Error && err.message === "rate")
+            )
+              throw err;
+          }
+          const missing = batch.filter((m) => !pairs.has(m));
+          if (missing.length)
+            try {
+              await request(missing, true);
+            } catch (err) {
+              if (
+                controller.signal.aborted ||
+                (err instanceof Error && err.message === "rate")
+              )
+                throw err;
+            }
         }
         if (controller.signal.aborted) return;
         const at = Date.now();
@@ -100,8 +124,9 @@ export function useLiveDexPrices(mints: string[]) {
             }),
           ),
         );
+        if (!pairs.size) throw Error();
         errors = 0;
-        setStatus("Live");
+        setStatus(pairs.size === keys.length ? "Live" : "Partial");
       } catch {
         if (controller.signal.aborted) return;
         errors++;

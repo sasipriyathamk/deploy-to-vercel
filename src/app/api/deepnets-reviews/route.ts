@@ -1,3 +1,4 @@
+import { invalidate } from "@/lib/desk/read";
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db/index";
 import { isSolanaAddress } from "@/lib/logic/address";
@@ -63,6 +64,7 @@ export async function POST(request: Request) {
     safeLiquidity: liqRaw,
     note: noteRaw || null,
   });
+  invalidate();
   if (!result.ok) {
     return NextResponse.json({ ok: false, reason: "already_saved", review: result.existing }, { status: 409 });
   }

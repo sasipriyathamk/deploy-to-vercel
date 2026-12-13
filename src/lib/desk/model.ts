@@ -1,3 +1,4 @@
+import { dnScore, type DN, type FomoSummary } from "./quality";
 export type N = number | null;
 export type Status = "Unreviewed" | "Reviewed" | "Needs follow-up";
 export type Review = {
@@ -56,6 +57,18 @@ export type Token = {
   at: number;
   lock: N;
   lockPrice: N;
+  dn?: DN | null;
+  fomo?: FomoSummary | null;
+  xAt?: N;
+  priceAt?: N;
+  rankHolders?: N;
+  paidAt?: N;
+  ctoAt?: N;
+  lockLiq?: N;
+  lockLp?: N;
+  lpAt?: N;
+  bookPeak?: N;
+  hitAt?: N;
   lockScore: N;
   auto: N;
   first: N;
@@ -87,8 +100,9 @@ export type Scored = {
   auto: N;
   manual: N;
   status: Status;
+  logOnly?: boolean;
   gain: N;
-  final: N;
+  deepnets: N;
 };
 export const day = (at: number) =>
   new Date(at + 19800000).toISOString().slice(0, 10);
@@ -128,14 +142,6 @@ export function mean(values: N[]) {
   const a = values.filter(numeric);
   return a.length ? a.reduce((s, v) => s + v, 0) / a.length : null;
 }
-export function finalScore(auto: N, r: Review) {
-  if (auto == null || r.manual == null) return null;
-  return Math.round(
-    0.5 * auto +
-      0.3 * r.manual +
-      0.2 * (mean([r.social, r.fomo, deep(r.intel)]) ?? r.manual),
-  );
-}
 export function score(t: Token, mc = t.latest.mc): Scored {
   return {
     mint: t.mint,
@@ -143,8 +149,9 @@ export function score(t: Token, mc = t.latest.mc): Scored {
     auto: t.auto,
     manual: t.review.manual,
     status: t.review.status,
-    gain: change(mc, t.lock),
-    final: finalScore(t.auto, t.review),
+    logOnly: (t.lock ?? 0) > 600000,
+    gain: (t.lock ?? 0) > 600000 ? null : change(mc, t.lock),
+    deepnets: dnScore(t.dn),
   };
 }
 export function performanceOf(values: N[]) {
@@ -158,7 +165,8 @@ export function performanceOf(values: N[]) {
     worst: a[0] ?? null,
   };
 }
-export function stats(rows: Scored[]) {
+export function stats(all: Scored[]) {
+  const rows = all.filter((r) => !r.logOnly);
   return {
     count: rows.length,
     ...performanceOf(rows.map((r) => r.gain)),
@@ -179,14 +187,14 @@ export function csv(rows: Scored[]) {
     );
   };
   return [
-    ["Lock IST", "Mint", "MC change %", "Auto", "Manual", "Final", "Review"],
+    ["Lock IST", "Mint", "MC change %", "Auto", "Manual", "Deepnets", "Review"],
     ...rows.map((r) => [
       new Date(r.at + 19800000).toISOString().slice(0, 19),
       r.mint,
       r.gain,
       r.auto,
       r.manual,
-      r.final,
+      r.deepnets,
       r.status,
     ]),
   ]
@@ -198,11 +206,17 @@ export const orders = {
   gain: "% since lock",
   auto: "Confidence",
   manual: "Manual score",
-  final: "Final score",
+  deepnets: "Deepnets",
 };
 export type Order = keyof typeof orders;
 export const windows = ["All", "Today", "7d"];
-export const filters = ["Everyone", "Winners", "Losers", "Unreviewed"];
+export const filters = [
+  "Everyone",
+  "Winners",
+  "Losers",
+  "Unreviewed",
+  "Needs follow-up",
+];
 export function match(r: Scored, date: string, filter: string, now: number) {
   const d = day(r.at);
   if (
@@ -217,8 +231,8 @@ export function match(r: Scored, date: string, filter: string, now: number) {
     ? (r.gain ?? 0) > 0
     : filter === "Losers"
       ? (r.gain ?? 0) < 0
-      : filter === "Unreviewed"
-        ? r.status === "Unreviewed"
+      : filter === "Unreviewed" || filter === "Needs follow-up"
+        ? r.status === filter
         : true;
 }
 export function compare(a: Scored, b: Scored, key: Order) {

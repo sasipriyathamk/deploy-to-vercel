@@ -1,40 +1,55 @@
-import { fmt, money, type Token } from "./model";
-
-// Deterministic desk policy. All citations point to the same frozen detail read.
-export function thesis(t: Token, pre: number, samples: number) {
-  const cutoff = t.lock && t.lock > 0 ? t.lock * 0.8 : null;
+import { fmt, money, clock, pct, change, type Token } from "./model";
+import type { Evidence } from "./replay";
+export function thesis(t: Token, pre: number, samples: number, e: Evidence) {
+  const floor = t.lock && t.lock > 0 ? t.lock * 0.8 : null;
+  const line = (id: string, text: string) => ({ id, text });
   const gaps = [t.top, t.bundle, t.dev, t.lp, t.mintOff, t.freezeOff].filter(
     (x) => x == null,
   ).length;
-  const verdict =
-    cutoff == null || t.latest.mc == null
-      ? "Unpriced · fallback"
-      : t.latest.mc < cutoff
-        ? "Below floor"
-        : gaps
-          ? "Review incomplete"
-          : "At or above floor";
-  const line = (id: string, text: string) => ({ id, text });
   return {
     Setup: [
       line(
         "before",
-        `${pre} recorded tracked buys before lock at ${money(t.lock)}.`,
+        `${pre} recorded buys before lock · ${money(t.lock)} at ${clock(t.at)} IST.`,
       ),
     ],
     Evidence: [
-      line("count", `${samples} completed captures.`),
-      line("after", `${t.tracked} tracked buys since lock.`),
-      line("confidence", `Lock confidence ${fmt(t.lockScore)} of 100.`),
-      ...(t.latest.liq != null
-        ? [line("liq", `Stored liquidity ${money(t.latest.liq)}.`)]
-        : []),
-      ...(t.latest.holders != null
-        ? [line("holders", `${fmt(t.latest.holders)} holders.`)]
+      line(
+        "confidence",
+        `Confidence ${fmt(t.lockScore)} → ${fmt(t.auto)} / 100.`,
+      ),
+      e
+        ? line(
+            "low",
+            `Lowest observed ${money(e.low.mc)} (${pct(change(e.low.mc, t.lock))}) at ${clock(e.low.at)}.`,
+          )
+        : line("count", `${samples} captures, 0 usable market paths.`),
+      e?.reclaim
+        ? line(
+            "reclaim",
+            `Lock MC regained by ${clock(e.reclaim.at)} at ${money(e.reclaim.mc)}.`,
+          )
+        : line("after", `${t.tracked} recorded buys since lock.`),
+      e?.prior && e.depth !== null
+        ? line(
+            "trend",
+            `${e.last.source} · ${Math.round((e.last.at - e.prior.at) / 60000)} min · MC ${pct(e.delta)}, liquidity ${pct(e.depth)}.`,
+          )
+        : line(
+            "liq",
+            `Liquidity ${money(t.latest.liq)} · 30 min comparison unavailable.`,
+          ),
+      ...(t.lockLp != null
+        ? [line("lp", `Lock capture reported ${fmt(t.lockLp)}% LP locked.`)]
         : []),
     ],
     Risks: [
-      line("coverage", `${gaps} of 6 safety inputs unavailable.`),
+      e
+        ? line(
+            "peak",
+            `${pct(e.dd)} from sampled peak ${money(e.high.mc)} · ${e.holes} gaps over 30 min.`,
+          )
+        : line("coverage", `${gaps} of 6 safety checks unavailable.`),
       line(
         "concentration",
         t.top == null
@@ -45,15 +60,15 @@ export function thesis(t: Token, pre: number, samples: number) {
     Invalidation: [
       line(
         "floor",
-        cutoff
-          ? `Market cap below $${Number(cutoff.toPrecision(12))} (20% desk limit).`
-          : "20% limit unavailable · fallback, withhold verdict.",
+        floor
+          ? `Below $${Number(floor.toFixed(2))} (80% of lock) · ${e?.breach ? "breach seen " + clock(e.breach.at) : "no recorded breach"}.`
+          : "80% floor unavailable · fallback.",
       ),
     ],
     Verdict: [
       line(
         "current",
-        `${verdict} at ${money(t.latest.mc)} · Keel confidence ${t.auto ?? "0 fallback"}/100.`,
+        `${e?.phase ?? "Insufficient data"} · stored MC ${money(t.latest.mc)} · Keel ${t.auto ?? "unavailable"}/100.`,
       ),
     ],
   };

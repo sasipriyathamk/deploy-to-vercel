@@ -1,3 +1,4 @@
+import { recordEvidence } from "../desk/evidence";
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
 import { asRows } from "@/lib/db/rows";
@@ -239,6 +240,7 @@ export async function syncConf80(db: AppDb): Promise<{ locked: number; updated: 
     `)),
   );
   await stampConf80Hit2x(db);
+  await recordEvidence(db).catch(() => console.warn("Desk observation skipped"));
   return { locked: inserted.length, updated: num(updated[0]?.n) ?? 0, ready: ready.length };
 }
 

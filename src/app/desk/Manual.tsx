@@ -1,8 +1,7 @@
+import Deepnets from "./Deepnets";
+import type { DN } from "@/lib/desk/quality";
 import { useState } from "react";
 import {
-  deep,
-  finalScore,
-  fmt,
   progress,
   clock,
   type Token,
@@ -14,12 +13,24 @@ import s from "./desk.module.css";
 export default function Manual({
   t,
   saved,
+  onDN,
   story,
 }: {
   t: Token;
   saved: (r: Review) => void;
+  onDN: (d: DN) => void;
   story: string;
 }) {
+  const [history, archive] = useState<
+    {
+      revision: number;
+      stamp: number;
+      score: string | null;
+      status: string;
+      reason: string;
+      lesson: string;
+    }[]
+  >([]);
   const [key, pass] = useState(""),
     [r, set] = useState<Notes | null>(null),
     [message, say] = useState(""),
@@ -52,7 +63,11 @@ export default function Manual({
         set(next);
         saved(next);
         say("Review saved.");
-      } else set(data);
+      } else {
+        const { history, ...notes } = data;
+        archive(history ?? []);
+        set(notes);
+      }
     } catch {
       say("Connection failed. Retry when online.");
     } finally {
@@ -84,17 +99,7 @@ export default function Manual({
         </label>
       ) : (
         <>
-          <div className={s.scores}>
-            <span>
-              Auto<b>{fmt(t.auto)}</b>
-            </span>
-            <span>
-              Manual<b>{fmt(r.manual)}</b>
-            </span>
-            <span>
-              Final<b>{fmt(finalScore(t.auto, r))}</b>
-            </span>
-          </div>
+          <Deepnets t={t} passcode={key} onSave={onDN} />
           <p>
             Checklist · {progress(r)}/4 <progress value={progress(r)} max={4} />
           </p>
@@ -120,29 +125,7 @@ export default function Manual({
             const text = i ? "fomoText" : "socialNotes";
             return (
               <div key={k}>
-                <label>
-                  {i ? "FOMO thesis" : "Social research"} · {r[k] ?? "Unscored"}
-                  <input
-                    type="range"
-                    min="0"
-                    max="100"
-                    value={r[k] ?? 0}
-                    onChange={(e) => patch({ [k]: +e.target.value })}
-                  />
-                </label>
-                <input
-                  type="number"
-                  aria-label={k + " score"}
-                  min="0"
-                  max="100"
-                  placeholder="Score 0–100"
-                  value={r[k] ?? ""}
-                  onChange={(e) =>
-                    patch({
-                      [k]: e.target.value === "" ? null : +e.target.value,
-                    })
-                  }
-                />
+                <strong>{i ? "FOMO notes" : "Social notes"}</strong>
                 <textarea
                   aria-label={text}
                   placeholder={i ? "Write your thesis" : "Sources and notes"}
@@ -162,7 +145,7 @@ export default function Manual({
             );
           })}
           <label>
-            Deepnets Intel wallets · score {fmt(deep(r.intel))}
+            Intel count · optional context
             <input
               type="number"
               min="0"
@@ -237,6 +220,18 @@ export default function Manual({
             passcode.
           </small>
         </>
+      )}
+      {!!history.length && (
+        <details>
+          <summary>Saved reviews at open · last {history.length}</summary>
+          {history.map((h) => (
+            <p key={h.revision}>
+              {clock(h.stamp)} IST · {h.status} · {h.score ?? "Unscored"}
+              <br />
+              {h.reason} {h.lesson}
+            </p>
+          ))}
+        </details>
       )}
       <button className={s.action} disabled={busy}>
         {r ? "Save review" : "Unlock review"}
