@@ -28,3 +28,9 @@ Use the nearest same-source comparison 20–40 minutes earlier for 30-minute cha
 ## Operations
 
 Apply migration 0054 before serving the updated desk. The existing lock sync opportunistically records fresh price samples at ten-minute spacing for the first eight hours, plus changes of confidence seen with a new fresh price. This is sampled history. No new scheduled tasks or external data calls. Replay uses a one-minute, 12-key in-memory cache. Keep the same rule version during evaluation. Check coverage by day before comparing phases and reserve later days for confirmation.
+
+## Saved X research
+
+Inspect and Review share a read-only X panel. The existing Social Research schema comes from cursor/social-research-bffb. A database without that collector's saved reports starts empty. The desk never calls Monid or schedules collection. The X search link opens an exact mint search in the browser. Use the private Social notes field to save links and observations manually.
+
+Compare the latest saved report with the last one fetched by lock time. Counts use exact mint mentions in saved text. Ticker matches stay separate. Author counts exclude unnamed accounts. Flags come from the saved classifier. No social metrics affect replay, confidence or discovery.

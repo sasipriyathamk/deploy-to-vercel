@@ -99,6 +99,27 @@ it("uses actual lock membership, returns all captures, keeps edits private and r
     expect((await list(new Request(url + "?limit=500"))).status).toBe(400);
     expect((await inspect(request, bad)).status).toBe(404);
     const d = await (await inspect(request, ctx)).json();
+    expect(d.social).toEqual([]);
+    await client.exec(`
+    insert into social_reports(mint,fetched_at,heat,subscores,counts,sources)
+    select '${mint}',now()-i*interval '1 hour',1,'{}','{}','[{"source":"X search (mint)","state":"ok"}]' from generate_series(1,26) i;
+    insert into social_posts(report_id,platform,post_id,url,author,text,class,ticker_only)
+    select id,'x','1','https://x.com/test/status/1','@test','${mint}','good',false from social_reports where fetched_at>now()-interval '2 hours';
+    insert into social_posts(report_id,platform,post_id,url,author,text,class,ticker_only)
+    select id,'x','2','https://x.com.evil/status/2','test','ticker','shill',true from social_reports;
+    `);
+    const saved = (await (await inspect(request, ctx)).json()).social;
+    expect(saved).toMatchObject([
+      {
+        pre: false,
+        searched: true,
+        exact: 1,
+        ticker: 1,
+        authors: 1,
+        links: ["https://x.com/i/web/status/1"],
+      },
+      { pre: true, exact: 0, links: [] },
+    ]);
     expect(d.snapshots).toHaveLength(45);
     expect(d.changes.map((v: { value: number }) => v.value)).toEqual([85, 60]);
     expect(d.flow[0].buySOL).toBe(1.25);

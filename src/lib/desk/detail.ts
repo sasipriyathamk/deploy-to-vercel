@@ -1,3 +1,4 @@
+import { researchSql, socialEvidence } from "./social";
 import { analyze } from "./replay";
 import { points, marketSql } from "./evidence";
 import { asJson } from "@/lib/db/rows";
@@ -27,9 +28,7 @@ export async function detail(db: AppDb, t: Token) {
  case when count(*) filter(where side='buy')=count(*) filter(where side='buy' and sol_delta<0) then sum(-sol_delta) filter(where side='buy') end bought,
  case when count(*) filter(where side='sell')=count(*) filter(where side='sell' and sol_delta>0) then sum(sol_delta) filter(where side='sell') end sold
  from raw_events e join wallets w on w.address=e.wallet where e.mint=${mint} and not e.err and block_time<=now() and side in ('buy','sell') group by 1 order by 1`),
-    query(
-      sql`select text from token_ai_story where mint=${mint} order by created_at desc limit 1`,
-    ),
+    query(researchSql(mint, start)),
   ]);
   type Reading = {
     at: number;
@@ -153,6 +152,7 @@ export async function detail(db: AppDb, t: Token) {
     changes,
     flow,
     pre,
+    social: socialEvidence(stories[0]?.reports, t.at),
     story: String(stories[0]?.text ?? ""),
     thesis: thesis(t, pre, snapshots.length, evidence),
   };

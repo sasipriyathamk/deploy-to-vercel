@@ -108,6 +108,54 @@ export default function Inspect({
           : "Unedited"}{" "}
         · {t.review.status}
       </p>
+      {data && (
+        <details className={s.replay}>
+          <summary>
+            X research ·{" "}
+            {data.social.length
+              ? data.social.some((r) => r.pre)
+                ? "Pre-lock report saved"
+                : "Post-lock only"
+              : "No saved report"}
+          </summary>
+          {data.social.map((r, i) => (
+            <section key={i}>
+              <b>
+                {r.pre ? "Available at lock" : "After lock"} · {clock(r.at)} IST
+              </b>
+              <p>
+                {r.searched
+                  ? "Mint search completed"
+                  : "Mint search unverified"}{" "}
+                · {r.exact} exact mint posts · {r.authors} authors · {r.flagged}{" "}
+                flagged for spam or promotion · {r.ticker} ticker-only matches
+                excluded
+              </p>
+              <div className={s.tabs}>
+                {r.links.map((url, j) => (
+                  <a key={url} href={url} target="_blank" rel="noreferrer">
+                    Post {j + 1} ↗
+                  </a>
+                ))}
+              </div>
+            </section>
+          ))}
+          <small>
+            Saved reports only. Later findings stay out of earlier decisions. No
+            automatic API calls.
+          </small>
+          <a
+            href={
+              "https://x.com/search?f=live&q=" +
+              encodeURIComponent('"' + t.mint + '"')
+            }
+            target="_blank"
+            rel="noreferrer"
+          >
+            Search this mint on X ↗
+          </a>
+        </details>
+      )}
       <div hidden={!manual}>
         <Manual t={t} saved={saved} story={data?.story ?? ""} />
       </div>
