@@ -1,3 +1,4 @@
+import { recordSamples } from "@/lib/degen/record";
 import { it, expect } from "vitest";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
@@ -93,6 +94,41 @@ insert into token_score_history(mint,source,confidence,observed_at,mcap_usd,liq_
     expect(data.rows).toMatchObject([
       { mint: "1", score: 100, outcome: "Target 2×" },
     ]);
+    const quote = {
+      mint: "1",
+      stamp: "2026-12-12T18:32:00Z",
+      mc: 34000,
+      liq: 15500,
+      vol5: 2400,
+      vol60: 12000,
+      buys: 42,
+      sells: 12,
+    };
+    await recordSamples(db, [
+      quote,
+      { ...quote, mint: "2" },
+      { ...quote, mint: "5" },
+    ]);
+    await recordSamples(db, [{ ...quote, mc: 90000 }]);
+    expect(
+      (await client.query("select mint,mc from degen_samples")).rows,
+    ).toEqual([{ mint: "1", mc: 34000 }]);
+    await client.exec(`
+    insert into capture_snapshots(mint,kind,completed_at,fields) values ('1','trigger','2026-12-12 18:45Z','{"mcap_usd":{"v":45000},"liq_usd":{"v":16000}}');
+    insert into fomo_cache(mint,body) values ('thesis2:1','{"v":2,"items":[{"text":"example"}]}');
+    insert into conf80_lock_ledger(mint,first_locked_at,first_liq_usd,first_confidence,first_seen_at,first_entry_mcap_usd)
+    values ('1','2026-12-12 18:30Z',15000,85,'2026-12-12 18:20Z',30000);
+    update conf80_locks set relock=true,entry_confidence=80,entry_liq_usd=7000 where mint='1';`);
+    const row = (await cohort(db, "2026-12-13", Date.now())).rows[0];
+    expect(row).toMatchObject({
+      score: 100,
+      liq: 15000,
+      confidence: 85,
+      trade: { entry: 30000, target: 60000, stop: 21000, last: 61000 },
+    });
+    expect(row.returns[1]).toBe(50);
+    expect(row.catalysts.join()).toContain("FOMO cache");
+    expect(row.sources).toContain("dex sample");
   } finally {
     await client.close();
   }
@@ -118,4 +154,22 @@ it("keeps the original score after recovery and exhaustion", () => {
   expect(
     observe(entry, [...path, p(30, 3), p(40, 0.5)], at + 30 * m, at + 40 * m),
   ).toMatchObject({ score: 90, pattern: "Exhaustion" });
+});
+it("expires confirmation, distinguishes unknown from high risk and preserves V0", () => {
+  const path = [p(1, 1), { ...p(10, 1.2), pace: 1.6, share: 0.58 }];
+  expect(observe(entry, path, null, at + 10 * m)).toMatchObject({
+    confirmation: 100,
+    risk: "Low",
+    score: 90,
+  });
+  expect(observe(entry, path, null, at + 26 * m)).toMatchObject({
+    confirmation: null,
+    risk: "Unknown",
+    score: 90,
+  });
+  expect(observe(entry, [p(1, 1), p(4, 0.5)], null, at + 5 * m)).toMatchObject({
+    confirmation: null,
+    risk: "High",
+    trade: { worst: -50 },
+  });
 });

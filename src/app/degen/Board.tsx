@@ -45,6 +45,18 @@ function exportDay(data: Data, rows: Item[]) {
       "First sample MC",
       "Phase",
       "Paper",
+      "Quality %",
+      "Confirmation",
+      "Risk",
+      "Reasons",
+      "Paper entry UTC",
+      "Target MC",
+      "Stop MC",
+      "Last paper sample UTC",
+      "Last MC",
+      "Observed change %",
+      "Worst drawdown %",
+      "Sources",
       "Gaps",
       "Review",
       "Manual",
@@ -70,6 +82,18 @@ function exportDay(data: Data, rows: Item[]) {
       r.firstQuote,
       r.pattern,
       r.outcome,
+      r.quality,
+      r.confirmation,
+      r.risk,
+      r.reasons.join(" / "),
+      r.trade ? new Date(r.trade.at).toISOString() : "",
+      r.trade?.target,
+      r.trade?.stop,
+      r.trade ? new Date(r.trade.lastAt).toISOString() : "",
+      r.trade?.last,
+      r.trade?.observedReturn,
+      r.trade?.worst,
+      r.sources.join(" / "),
       r.gaps.join(" / "),
       r.review,
       r.manual,
@@ -132,6 +156,8 @@ export default function Board({ data, today }: { data: Data; today: string }) {
       (r) =>
         (filter === "All" ||
           filter === band(r.score) ||
+          (filter === "High risk" && r.risk === "High") ||
+          (filter === "Paper open" && r.outcome === "Open") ||
           (filter === "Gaps" && r.gaps.length) ||
           (filter === "Unreviewed" && r.review === "Unreviewed") ||
           (filter === "2× in 2h" && hit(r)) ||
@@ -141,13 +167,17 @@ export default function Board({ data, today }: { data: Data; today: string }) {
           .includes(query.trim().toLowerCase()),
     )
     .sort((a, b) =>
-      sort === "Newest"
-        ? b.at - a.at
-        : sort === "Liquidity"
-          ? (b.liq ?? 0) - (a.liq ?? 0)
-          : sort === "Confidence"
-            ? (b.confidence ?? 0) - (a.confidence ?? 0)
-            : (b.score ?? -1) - (a.score ?? -1) || b.at - a.at,
+      sort === "Quality"
+        ? b.quality - a.quality
+        : sort === "Confirmation"
+          ? (b.confirmation ?? -1) - (a.confirmation ?? -1)
+          : sort === "Newest"
+            ? b.at - a.at
+            : sort === "Liquidity"
+              ? (b.liq ?? 0) - (a.liq ?? 0)
+              : sort === "Confidence"
+                ? (b.confidence ?? 0) - (a.confidence ?? 0)
+                : (b.score ?? -1) - (a.score ?? -1) || b.at - a.at,
     );
   const last = Math.max(0, Math.ceil(filtered.length / 24) - 1),
     current = Math.min(page, last);
@@ -256,6 +286,43 @@ export default function Board({ data, today }: { data: Data; today: string }) {
         </div>
         <details className={s.panel}>
           <summary>Score guide & daily results ↓</summary>
+          <h2>
+            {data.date > "2026-12-13" ? "Forward review" : "Exploratory review"}{" "}
+            · {data.date}
+          </h2>
+          <p>Checkpoint coverage · observed / due</p>
+          <div className={s.times}>
+            {windows.map((w, i) => {
+              const due = rows.filter((r) => r.elapsed >= w);
+              return (
+                <div key={w}>
+                  {w}m
+                  <b>
+                    {due.filter((r) => r.returns[i] != null).length} /{" "}
+                    {due.length}
+                  </b>
+                </div>
+              );
+            })}
+          </div>
+          <p>
+            {rows.filter((r) => r.trade).length} paper entries ·{" "}
+            {rows.filter((r) => r.outcome === "Sparse").length} interrupted ·{" "}
+            {rows.filter((r) => r.outcome === "Neither").length} neither barrier
+            · {rows.filter((r) => r.outcome === "Open").length} open
+          </p>
+          <p>
+            Quality counts available rank inputs, follow-up, continuity, latest
+            depth, early entry evidence and due checkpoints. Catalyst
+            availability is separate.
+          </p>
+          <p>
+            Experimental confirmation adds 25 each for liquidity at or above
+            lock, MC up ≥5% over a 5–15 minute comparison, five-minute volume
+            pace ≥1.5× the hourly average and buy share ≥55%. All four readings
+            are required. Exit risk uses recorded market changes only. Both
+            expire after 15 minutes without a sample.
+          </p>
           <p>
             Priority is a research rank. A 90 is not a 90% probability. V0 was
             designed on 13 Dec 2026 data. Treat that day as exploratory. Collect
@@ -327,6 +394,8 @@ export default function Board({ data, today }: { data: Data; today: string }) {
               "First 2h",
               ...bands,
               "Gaps",
+              "High risk",
+              "Paper open",
               "Unreviewed",
               "2× in 2h",
             ].map((x) => (
@@ -338,7 +407,14 @@ export default function Board({ data, today }: { data: Data; today: string }) {
             value={sort}
             onChange={(e) => setSort(e.target.value)}
           >
-            {["Score", "Newest", "Liquidity", "Confidence"].map((x) => (
+            {[
+              "Score",
+              "Newest",
+              "Liquidity",
+              "Confidence",
+              "Confirmation",
+              "Quality",
+            ].map((x) => (
               <option key={x}>{x}</option>
             ))}
           </select>
@@ -350,9 +426,7 @@ export default function Board({ data, today }: { data: Data; today: string }) {
               ? "Live caps where available"
               : "Historical locks · current reviews"}
           </small>
-          <small>
-            Patterns use score history and refresh samples through +8h
-          </small>
+          <small>Patterns use stored samples and captures through +8h</small>
         </div>
         {!visible.length && <p>No eligible locks match this view.</p>}
         <div className={s.grid}>
@@ -422,6 +496,29 @@ export default function Board({ data, today }: { data: Data; today: string }) {
                     </b>
                   </div>
                 </div>
+                <div className={s.signals}>
+                  <div>
+                    Confirmation<b>{r.confirmation ?? "—"}</b>
+                  </div>
+                  <div>
+                    Exit risk
+                    <b
+                      className={
+                        r.risk === "High"
+                          ? s.red
+                          : r.risk === "Low"
+                            ? s.green
+                            : s.gold
+                      }
+                    >
+                      {r.risk}
+                    </b>
+                  </div>
+                  <div>
+                    Quality<b>{r.quality}%</b>
+                  </div>
+                </div>
+                {r.reasons.length > 0 && <small>{r.reasons.join(" · ")}</small>}
                 <div className={s.times}>
                   {windows.map((w, i) => (
                     <div key={w}>
@@ -448,6 +545,40 @@ export default function Board({ data, today }: { data: Data; today: string }) {
                 )}
                 <details>
                   <summary>Score & evidence ↓</summary>
+                  {r.trade && (
+                    <section className={s.audit}>
+                      <b>Paper path · {r.trade.source}</b>
+                      <p>
+                        {clock(r.trade.at)} · entry {money(r.trade.entry)} ·
+                        target {money(r.trade.target)} · stop{" "}
+                        {money(r.trade.stop)}
+                      </p>
+                      <p>
+                        {clock(r.trade.lastAt)} · last observed{" "}
+                        {money(r.trade.last)} ({pct(r.trade.observedReturn)}) ·
+                        worst drawdown {pct(r.trade.worst)}
+                      </p>
+                      <p>
+                        Range {money(r.trade.low)} – {money(r.trade.high)} ·
+                        sampled only
+                      </p>
+                    </section>
+                  )}
+                  {r.signalAt && (
+                    <p>
+                      Confirmation inputs · {clock(r.signalAt)} IST ·{" "}
+                      {r.inputs.join(" · ")}
+                    </p>
+                  )}
+                  {r.priorDepth && (
+                    <p>
+                      Liquidity proxy {money(r.priorDepth.liq)} at{" "}
+                      {clock(r.priorDepth.at)} IST · excluded from V0
+                    </p>
+                  )}
+                  <p>
+                    Sources · {r.sources.join(" / ") || "Awaiting evidence"}
+                  </p>
                   {[
                     "Delay · " + fmt(r.delay) + " min",
                     "Liquidity",

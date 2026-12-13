@@ -1,3 +1,4 @@
+import { recordSamples, type Observation } from "../degen/record";
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
 import { asRows } from "@/lib/db/rows";
@@ -173,6 +174,7 @@ async function pricePhase(
       console.warn(`[keel] live price ${error instanceof Error ? error.message.slice(0, 100) : "failed"}`);
       continue;
     }
+    const readings: Observation[] = [];
     for (const t of batch) {
       const snap = snaps.get(t.mint);
       const price = positive(snap?.priceUsd);
@@ -208,7 +210,12 @@ async function pricePhase(
         WHERE mint = ${t.mint} AND (price_at IS NULL OR price_at <= ${observed.toISOString()})`);
       priced += 1;
       if (t.lockedAt) lockMints.push(t.mint);
+      if (t.lockedAt && mcap && observed > t.lockedAt && observed.getTime()-t.lockedAt.getTime() <= 125*60000) {
+        readings.push({ mint:t.mint, stamp:observed.toISOString(), mc:mcap, liq:snap.liqUsd,
+          vol5:snap.volM5, vol60:snap.volH1, buys:snap.buysM5, sells:snap.sellsM5 });
+      }
     }
+    if(readings.length) await recordSamples(db,readings).catch(()=>console.warn("Degen sample batch skipped"));
   }
   return { priced, lockMints, rateLimited };
 }
