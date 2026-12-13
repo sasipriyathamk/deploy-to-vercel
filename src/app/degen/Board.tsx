@@ -50,8 +50,8 @@ function exportDay(data: Data, rows: Item[]) {
       "Phase",
       "Paper",
       "Quality %",
-      "Confirmation",
-      "Risk",
+      "Sample confirmation",
+      "Sample risk",
       "Reasons",
       "Paper entry UTC",
       "Target MC",
@@ -167,7 +167,9 @@ export default function Board({ data, today }: { data: Data; today: string }) {
       (r) =>
         (filter === "All" ||
           filter === band(r.score) ||
-          (filter === "High risk" && r.risk === "High") ||
+          (filter === "High risk" &&
+            (r.risk === "High" ||
+              !["Active", "Needs price"].includes(activity(r, data.now)))) ||
           (filter === "Paper open" && r.outcome === "Open") ||
           (filter === "Gaps" && r.gaps.length) ||
           (filter === "Unreviewed" && r.review === "Unreviewed") ||
@@ -507,6 +509,11 @@ export default function Board({ data, today }: { data: Data; today: string }) {
               reason = state(r),
               inactive = reason !== "Active";
             const stopped = r.outcome === "Stop −30%";
+            const risk = inactive
+              ? reason === "Needs price"
+                ? "Unknown"
+                : "High"
+              : r.risk;
             const fresh = !!q.priceAt && data.now - q.priceAt <= 1800000;
             return (
               <article
@@ -533,7 +540,10 @@ export default function Board({ data, today }: { data: Data; today: string }) {
                 </div>
                 <div className={s.tags}>
                   {inactive && <span className={s.red}>{reason}</span>}
-                  <span>{r.pattern}</span>
+                  <span>
+                    {inactive ? "Last phase · " : ""}
+                    {r.pattern}
+                  </span>
                   <span className={r.gaps.length ? s.gold : s.green}>
                     {r.gaps.length
                       ? r.gaps.length + (r.gaps.length === 1 ? " gap" : " gaps")
@@ -574,20 +584,21 @@ export default function Board({ data, today }: { data: Data; today: string }) {
                 </div>
                 <div className={s.signals}>
                   <div>
-                    Confirmation<b>{r.confirmation ?? "—"}</b>
+                    Confirmation
+                    <b>{inactive ? "—" : (r.confirmation ?? "—")}</b>
                   </div>
                   <div>
                     Exit risk
                     <b
                       className={
-                        r.risk === "High"
+                        risk === "High"
                           ? s.red
-                          : r.risk === "Low"
+                          : risk === "Low"
                             ? s.green
                             : s.gold
                       }
                     >
-                      {r.risk}
+                      {risk}
                     </b>
                   </div>
                   <div>
