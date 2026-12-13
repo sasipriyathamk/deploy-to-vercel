@@ -57,6 +57,10 @@
   max-width: 200px;
   min-width: 0;
 }
+.tools select.phase {
+  flex: 1.4 1 195px;
+  max-width: 260px;
+}
 .grid,
 .stats,
 .numbers,
@@ -244,7 +248,11 @@
     padding: 0 11px;
   }
 }
-@media (max-width: 620px) {
+@media (max-width: 760px) {
+  .tools select.phase {
+    flex-basis: 100%;
+    max-width: none;
+  }
   .tools input:not([type="date"]) {
     flex-basis: 100%;
   }

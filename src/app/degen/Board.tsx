@@ -168,6 +168,7 @@ export default function Board({
 }) {
   const router = useRouter();
   const [filter, setFilter] = useState("All"),
+    [phase, setPhase] = useState(""),
     [sort, setSort] = useState("Score"),
     [query, search] = useState(initialMint),
     [page, go] = useState(0);
@@ -208,37 +209,40 @@ export default function Board({
     }, 65000);
     return () => clearInterval(timer);
   }, [isToday, detail, busy, router]);
-  const matching = rows
-    .filter(
-      (r) =>
-        (filter === "All" ||
-          filter === band(r.score) ||
-          filter === r.pattern ||
-          (filter === "Missed 2×" && r.missedDouble) ||
-          (filter === "High risk" &&
-            (r.risk === "High" ||
-              !["Active", "Needs price"].includes(activity(r, data.now)))) ||
-          (filter === "Paper open" && r.outcome === "Open") ||
-          (filter === "Gaps" && r.gaps.length) ||
-          (filter === "Unreviewed" && r.review === "Unreviewed") ||
-          (filter === "2× in 2h" && hit(r)) ||
-          (filter === "First 2h" && r.elapsed < 120)) &&
-        (r.symbol + " " + r.mint + " " + r.pattern)
-          .toLowerCase()
-          .includes(query.trim().toLowerCase()),
-    )
+  const matches = rows.filter(
+    (r) =>
+      (filter === "All" ||
+        filter === band(r.score) ||
+        (filter === "Missed 2×" && r.missedDouble) ||
+        (filter === "High risk" &&
+          (r.risk === "High" ||
+            !["Active", "Needs price"].includes(activity(r, data.now)))) ||
+        (filter === "Paper open" && r.outcome === "Open") ||
+        (filter === "Gaps" && r.gaps.length) ||
+        (filter === "Unreviewed" && r.review === "Unreviewed") ||
+        (filter === "2× in 2h" && hit(r)) ||
+        (filter === "First 2h" && r.elapsed < 120)) &&
+      (r.symbol + " " + r.mint + " " + r.pattern)
+        .toLowerCase()
+        .includes(query.trim().toLowerCase()),
+  );
+  const matching = matches
+    .filter((r) => !phase || r.pattern === phase)
     .sort((a, b) =>
-      sort === "Quality"
-        ? b.quality - a.quality
-        : sort === "Confirmation"
-          ? (b.confirmation ?? -1) - (a.confirmation ?? -1)
-          : sort === "Newest"
-            ? b.at - a.at
-            : sort === "Liquidity"
-              ? (b.liq ?? 0) - (a.liq ?? 0)
-              : sort === "Confidence"
-                ? (b.confidence ?? 0) - (a.confidence ?? 0)
-                : (b.score ?? -1) - (a.score ?? -1) || b.at - a.at,
+      sort === "Phase A–Z" || sort === "Phase Z–A"
+        ? (sort === "Phase A–Z" ? 1 : -1) *
+            a.pattern.localeCompare(b.pattern, "en") || b.at - a.at
+        : sort === "Quality"
+          ? b.quality - a.quality
+          : sort === "Confirmation"
+            ? (b.confirmation ?? -1) - (a.confirmation ?? -1)
+            : sort === "Newest"
+              ? b.at - a.at
+              : sort === "Liquidity"
+                ? (b.liq ?? 0) - (a.liq ?? 0)
+                : sort === "Confidence"
+                  ? (b.confidence ?? 0) - (a.confidence ?? 0)
+                  : (b.score ?? -1) - (a.score ?? -1) || b.at - a.at,
     );
   // Base polling on stored rows so a falling quote cannot unmount its own
   // subscription, return to the list, then start a new request loop.
@@ -282,6 +286,14 @@ export default function Board({
     );
   }
   const active = rows.filter((r) => state(r) === "Active");
+  // Counts respect the other filters. Keep the selected phase after a refresh
+  // even when its last token moves into a different phase.
+  const phases = new Map<string, number>();
+  if (phase) phases.set(phase, 0);
+  for (const r of matches) {
+    if (inScope(state(r)))
+      phases.set(r.pattern, (phases.get(r.pattern) ?? 0) + 1);
+  }
   const filtered = matching.filter((r) => inScope(state(r)));
   const last = Math.max(0, Math.ceil(filtered.length / 24) - 1),
     current = Math.min(page, last);
@@ -529,6 +541,24 @@ export default function Board({
             }}
           />
           <select
+            className={s.phase}
+            aria-label="Market phase"
+            value={phase}
+            onChange={(e) => {
+              setPhase(e.target.value);
+              go(0);
+            }}
+          >
+            <option value="">All phases</option>
+            {Array.from(phases)
+              .sort(([a], [b]) => a.localeCompare(b, "en"))
+              .map(([name, count]) => (
+                <option key={name} value={name}>
+                  {name} · {count}
+                </option>
+              ))}
+          </select>
+          <select
             aria-label="Filter"
             value={filter}
             onChange={(e) => {
@@ -545,10 +575,6 @@ export default function Board({
               "Paper open",
               "Unreviewed",
               "2× in 2h",
-              "Early expansion",
-              "Sustained growth",
-              "Liquidity recovery",
-              "Volume reactivation",
               "Missed 2×",
             ].map((x) => (
               <option key={x}>{x}</option>
@@ -557,11 +583,16 @@ export default function Board({
           <select
             aria-label="Sort"
             value={sort}
-            onChange={(e) => setSort(e.target.value)}
+            onChange={(e) => {
+              setSort(e.target.value);
+              go(0);
+            }}
           >
             {[
               "Score",
               "Newest",
+              "Phase A–Z",
+              "Phase Z–A",
               "Liquidity",
               "Confidence",
               "Confirmation",
