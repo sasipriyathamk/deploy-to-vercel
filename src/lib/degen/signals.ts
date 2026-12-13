@@ -8,6 +8,7 @@ export function signals(
   path: Point[],
   now: number,
 ): {
+  reactivation: boolean;
   confirmation: N;
   risk: string;
   reasons: string[];
@@ -16,6 +17,7 @@ export function signals(
 } {
   const last = path.at(-1);
   const unknown = {
+    reactivation: false,
     confirmation: null,
     risk: "Unknown",
     reasons: ["No sample in 15m"],
@@ -30,7 +32,7 @@ export function signals(
   const recent = path.filter((p) => last.at - p.at <= 15 * 60000);
   const prior = recent.findLast((p) => last.at - p.at >= 5 * 60000 && p.mc > 0);
   const flow = recent.findLast(
-    (p) => last.at - p.at <= 300000 && p.pace != null && p.share != null,
+    (p) => now - p.at <= 300000 && p.pace != null && p.share != null,
   );
   const move = prior ? last.mc / prior.mc : null;
   const peak = path.reduce((h, p) => Math.max(h, p.mc), entry.lock);
@@ -60,10 +62,41 @@ export function signals(
           : v.toFixed(2) + "×"),
   );
   const complete = values.every((v) => v != null && v >= 0);
+  const volume = flow?.volume5,
+    trades = flow?.trades5;
+  const active =
+    volume != null &&
+    volume >= 1000 &&
+    trades != null &&
+    trades >= 20 &&
+    (flow?.pace ?? 0) >= 1;
+  inputs.push(
+    "5m USD " + (volume == null ? "unavailable" : Math.round(volume)),
+    "5m trades " + (trades ?? "unavailable"),
+  );
+  const raw = values.filter((v, i) => v != null && v >= limits[i]).length * 25;
+  if (complete && !active) reasons.push("Activity floor unmet or unverified");
+  // Require a prior quiet window. A single high ratio is insufficient.
+  const quiet =
+    flow &&
+    path.findLast(
+      (p) =>
+        flow.at - p.at >= 5 * 60000 &&
+        flow.at - p.at <= 30 * 60000 &&
+        p.pace != null,
+    );
+  const reactivation =
+    !!quiet &&
+    (quiet.pace ?? Infinity) < 1 &&
+    active &&
+    (flow?.pace ?? 0) >= 2 &&
+    (flow?.share ?? 0) >= 0.55 &&
+    (move ?? 0) > 1 &&
+    (depth ?? 0) >= 0.9 &&
+    !high;
   return {
-    confirmation: complete
-      ? values.filter((v, i) => v! >= limits[i]).length * 25
-      : null,
+    reactivation,
+    confirmation: complete ? Math.min(raw, active ? 100 : 50) : null,
     risk: high
       ? "High"
       : reasons.length

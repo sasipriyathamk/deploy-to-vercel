@@ -284,7 +284,7 @@ export async function runLiveStep(db: AppDb, opts: LiveOptions = {}): Promise<Li
   const now = opts.now ?? new Date();
   const deadline = opts.deadline ?? Date.now() + 20_000;
   const run: LiveRun = { targets: 0, priced: 0, ohlcvCalls: 0, peaksRaised: 0, noPool: 0, rateLimited: false, errors: 0 };
-  const targets = (await loadLiveTargets(db, opts.mints)).sort((a, b) => Number(b.lockedAt != null) - Number(a.lockedAt != null));
+  const targets = (await loadLiveTargets(db, opts.mints)).sort((a, b) => (b.lockedAt?.getTime() ?? 0) - (a.lockedAt?.getTime() ?? 0));
   run.targets = targets.length;
   if (!targets.length) return run;
 

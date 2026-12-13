@@ -8,6 +8,7 @@
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
 import { asDate, asJson, asNumber, asRows } from "@/lib/db/rows";
+import { recordIntelBatch } from "@/lib/degen/record";
 import { getDexSnapshots } from "@/lib/market";
 import { fetchPoolOhlcv, peakSince } from "@/lib/live/ohlcv";
 import { supplyOf } from "@/lib/live/step";
@@ -307,20 +308,22 @@ export type IntelLiveOptions = {
   nowMs?: number;
 };
 
-type Tracked = { mint: string; entryAt: number; entryMcap: number | null; nextCandleAt: number | null; candleAt: number | null; pool: string | null; price: number | null; mcap: number | null; peak: number | null };
+type Tracked = { sampling: boolean; mint: string; entryAt: number; entryMcap: number | null; nextCandleAt: number | null; candleAt: number | null; pool: string | null; price: number | null; mcap: number | null; peak: number | null };
 
 async function trackedMints(db: AppDb): Promise<Tracked[]> {
   const rows = asRows<Record<string, unknown>>(await db.execute(sql`
-    SELECT e.mint, e.entry_at, e.entry_mcap_usd, l.next_candle_at, l.candle_at, l.price_usd, l.mcap_usd, l.peak_mcap_usd,
+    SELECT c.mint IS NOT NULL AS sampling, e.mint, e.entry_at, e.entry_mcap_usd, l.next_candle_at, l.candle_at, l.price_usd, l.mcap_usd, l.peak_mcap_usd,
       COALESCE(l.pool_address, p.pool_address, e.snapshot->>'poolAddress') AS pool
     FROM intel_entries e
     LEFT JOIN multi_intel m ON m.mint = e.mint
     LEFT JOIN intel_live l ON l.mint = e.mint
     LEFT JOIN price_tracker p ON p.mint = e.mint
+    LEFT JOIN conf80_locks c ON c.mint=e.mint AND NOT c.relock AND c.locked_at>=now()-interval '125 minutes' AND c.entry_mcap_usd>=11000 AND c.entry_mcap_usd<80000
     WHERE e.excluded_at IS NULL AND (e.entry_source = 'lock' OR m.wallet_count >= 2)
     ORDER BY e.entry_at DESC`));
   return rows.map((r) => ({
     mint: String(r.mint),
+    sampling: r.sampling === true,
     entryAt: asDate(r.entry_at)!.getTime(),
     entryMcap: asNumber(r.entry_mcap_usd),
     nextCandleAt: asDate(r.next_candle_at)?.getTime() ?? null,
@@ -380,6 +383,7 @@ export async function refreshIntelLive(db: AppDb, opts: IntelLiveOptions = {}): 
       out.dexLimited = true;
       break;
     }
+    if (chunk.some(mint => byMint.get(mint)?.sampling)) await recordIntelBatch(db, snaps);
     for (const [mint, s] of snaps) {
       const t = byMint.get(mint);
       const price = s.priceUsd ?? null;
