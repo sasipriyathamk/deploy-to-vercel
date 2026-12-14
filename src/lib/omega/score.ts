@@ -1,3 +1,4 @@
+import { dnScore } from "../desk/quality";
 import { buyerQuality, type RankReading } from "@/lib/buyer-quality/score";
 import type { MentionSources } from "@/lib/socials/mentions";
 import { usd, xs } from "@/lib/ui/format";
@@ -195,7 +196,7 @@ export function omega(e: Evidence) {
     10,
     !reviewed
       ? deepnetsDefault
-      : e.review === "clean" && e.safe !== false
+      : e.review === "risky" ? Math.round((dnScore({ status: "risky", safeLiquidity:e.safe, walletSupplyPct:e.supply }) ?? 0)/10) : e.review === "clean" && e.safe !== false
         ? e.safe
           ? 10
           : 6

@@ -1,5 +1,7 @@
 "use client";
 
+import { NOTE_MAX, parseReport } from "@/lib/ui/deepnets-report";
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { dnBadgeLabel, type DeepnetsReview, type DnStatus } from "@/lib/ui/deepnets";
 
@@ -31,7 +33,9 @@ function DeepnetsForm({ mint, onSaved }: { mint: string; onSaved: (r: DeepnetsRe
   const [status, setStatus] = useState<DnStatus>("clean");
   const [pct, setPct] = useState("");
   const [liq, setLiq] = useState<boolean | null>(null);
+  const router = useRouter();
   const [note, setNote] = useState("");
+  const parsed = parseReport(note);
   const [pass, setPass] = useState("");
   const [needPass, setNeedPass] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -55,9 +59,10 @@ function DeepnetsForm({ mint, onSaved }: { mint: string; onSaved: (r: DeepnetsRe
 
   async function save() {
     setErr(null);
+    if(note.length>NOTE_MAX){setErr("Report too long. Shorten before saving.");return;}
     if (status !== "clean") {
       const n = Number(pct);
-      if (!Number.isFinite(n) || n < 0 || n > 100) { setErr("Enter wallet supply % between 0 and 100."); return; }
+      if (!pct.trim() || !Number.isFinite(n) || n < 0 || n > 100) { setErr("Enter wallet supply % between 0 and 100."); return; }
     }
     if (liq == null) { setErr("Say whether a safe liquidity source was found."); return; }
     setBusy(true);
@@ -95,6 +100,7 @@ function DeepnetsForm({ mint, onSaved }: { mint: string; onSaved: (r: DeepnetsRe
         return;
       }
       onSaved(data.review);
+      router.refresh();
       setOpen(false);
     } catch {
       setErr("Could not save.");
@@ -132,7 +138,18 @@ function DeepnetsForm({ mint, onSaved }: { mint: string; onSaved: (r: DeepnetsRe
           </div>
           <label className="dn-field">
             Note <span className="dim">(optional)</span>
-            <input type="text" maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Anything to remember" />
+            <textarea rows={4} value={note} placeholder="Anything to remember · paste Deepnets report" onChange={e=>{
+              const text=e.target.value;
+              setNote(text);
+              const report=parseReport(text);
+              if(report){
+                setStatus(report.status);
+                setPct(report.tagged==null ? "" : String(report.tagged));
+                setLiq(report.safeLiquidity);
+              }
+            }} />
+            <small>{note.length}/{NOTE_MAX} · Public snapshot. Report facts go to AI. Check values before saving.</small>
+            {parsed && <small>Detected {parsed.status} · tagged supply {parsed.tagged ?? "unknown"}% · top 10 {parsed.top10 ?? "unknown"}%</small>}
           </label>
           {needPass || pass ? (
             <label className="dn-field">
