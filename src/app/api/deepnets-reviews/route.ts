@@ -1,3 +1,4 @@
+import { invalidateDegen } from "@/lib/degen/read";
 import { invalidate } from "@/lib/desk/read";
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db/index";
@@ -10,7 +11,7 @@ import { writeDenied } from "@/lib/write-auth";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-const NOTE_MAX = 500;
+import { NOTE_MAX } from "@/lib/ui/deepnets-report";
 
 function parsePct(v: unknown): number | null {
   if (v == null || v === "") return null;
@@ -65,6 +66,7 @@ export async function POST(request: Request) {
     note: noteRaw || null,
   });
   invalidate();
+  invalidateDegen();
   if (!result.ok) {
     return NextResponse.json({ ok: false, reason: "already_saved", review: result.existing }, { status: 409 });
   }

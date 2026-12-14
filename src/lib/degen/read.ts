@@ -1,3 +1,5 @@
+import { dnScore } from "../desk/quality";
+import { isDnStatus } from "../ui/deepnets";
 import { latestQuote } from "./activity";
 import { INTEL_FROZEN_CONF_OK } from "../intel/gate";
 import { sql } from "drizzle-orm";
@@ -68,7 +70,7 @@ async function readLocks(db: AppDb, date: string, now: number, mint?: string) {
  and at_lock<=${new Date(now).toISOString()}::timestamptz
  )
  select c.*,t.first_seen_at,t.symbol ticker,t.confidence current_conf,t.price_at,t.last_mcap_usd,case when t.score_breakdown->>'total'=t.score::text then t.score end score,
- d.review_status,d.manual_score,d.fomo_score,d.deepnets_intel_count,dn.status dn_status,s.cto_at,s.orders,
+ d.review_status,d.manual_score,d.fomo_score,d.deepnets_intel_count,dn.status dn_status,dn.wallet_supply_pct,dn.safe_liquidity,s.cto_at,s.orders,
  t.last_liq_usd,life.stage,l.price_at intel_price_at,l.mcap_usd intel_mc,l.liq_usd intel_depth,
  e.entry_at intel_at,e.snapshot->>'smart' smart,coalesce(e.snapshot->>'momentum',(select momentum::text from token_score_history where mint=c.mint and momentum is not null and observed_at<=now() order by observed_at desc limit 1)) momentum,e.snapshot->>'flow' flow,
  story.thesis_count story_count,story.saved_text,story.created_at story_at,
@@ -205,6 +207,14 @@ async function readLocks(db: AppDb, date: string, now: number, mint?: string) {
         fomoCount: n(r.cached_count) ?? n(r.pre_posts),
         review: String(r.review_status ?? "Unreviewed"),
         manual: n(r.manual_score),
+        dnPoints: isDnStatus(r.dn_status)
+          ? dnScore({
+              status: r.dn_status,
+              walletSupplyPct: n(r.wallet_supply_pct),
+              safeLiquidity:
+                typeof r.safe_liquidity === "boolean" ? r.safe_liquidity : null,
+            })
+          : null,
         dn: String(r.dn_status ?? "Unchecked"),
         catalysts: [
           ms(r.social) != null
@@ -255,6 +265,9 @@ export async function readObservation(db: AppDb, mint: string, now: number) {
 
 export type Data = Awaited<ReturnType<typeof cohort>>;
 const cache = new Map<string, { until: number; data: Promise<Data> }>();
+export function invalidateDegen() {
+  cache.clear();
+}
 export function loadDay(date: string) {
   const now = Date.now(),
     existing = cache.get(date);

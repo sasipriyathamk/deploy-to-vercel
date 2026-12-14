@@ -11,6 +11,7 @@ export type DeepnetsReview = {
   walletSupplyPct: number | null;
   safeLiquidity: boolean | null;
   note: string | null;
+  savedAt?: number;
 };
 
 export const isDnStatus = (v: unknown): v is DnStatus =>

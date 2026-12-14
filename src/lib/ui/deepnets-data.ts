@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
-import { asNumber, asRows } from "@/lib/db/rows";
+import { asDate, asNumber, asRows } from "@/lib/db/rows";
 import { isDnStatus, type DeepnetsReview, type DnStatus } from "@/lib/ui/deepnets";
 
 const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
@@ -14,7 +14,7 @@ export function reviewFromRow(r: Record<string, unknown>): DeepnetsReview | null
     status: r.status,
     walletSupplyPct: asNumber(r.wallet_supply_pct),
     safeLiquidity: bool(r.safe_liquidity),
-    note: str(r.note),
+    note: str(r.note), savedAt: asDate(r.created_at)?.getTime(),
   };
 }
 
@@ -23,7 +23,7 @@ export async function loadDeepnetsReviews(db: AppDb, mints: string[]): Promise<R
   const ids = [...new Set(mints.filter(Boolean))];
   if (ids.length === 0) return {};
   const rows = asRows<Record<string, unknown>>(await db.execute(sql`
-    SELECT mint, status, wallet_supply_pct, safe_liquidity, note
+    SELECT mint, status, wallet_supply_pct, safe_liquidity, created_at, ${ids.length === 1 ? sql`note` : sql`left(note,160) as note`}
     FROM keel_deepnets_reviews
     WHERE mint IN (${sql.join(ids.map((m) => sql`${m}`), sql`, `)})`));
   const out: Record<string, DeepnetsReview> = {};

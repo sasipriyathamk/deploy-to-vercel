@@ -42,6 +42,7 @@ export function activity(
 }
 export function support(r: {
   dn: string;
+  dnPoints?: N;
   intelCount: N;
   fomoCount: N;
   fomoScore: N;
@@ -65,6 +66,7 @@ export function support(r: {
       ? "Deepnets · " +
         [
           r.dn !== "Unchecked" ? r.dn : null,
+          r.dnPoints != null ? r.dnPoints + "/100" : null,
           r.intelCount != null ? r.intelCount + " Intel" : null,
         ]
           .filter(Boolean)

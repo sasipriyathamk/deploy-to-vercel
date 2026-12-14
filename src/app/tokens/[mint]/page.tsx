@@ -1,3 +1,5 @@
+import { dnScore } from "@/lib/desk/quality";
+import { parseReport } from "@/lib/ui/deepnets-report";
 import { ModelObservations } from "@/components/ui/model-observations";
 import { readObservation } from "@/lib/degen/read";
 import buyerQualityStyles from "@/components/ui/buyer-quality-card.module.css";
@@ -52,6 +54,7 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
   const [d, life, snaps, reviews, social, report, proAlert, quality] = await Promise.all([pro.then((alert) => loadTokenDetail(db, mint, Boolean(alert))), loadLifecycle(db, mint), loadSnapshots(db, mint).catch(() => [] as SnapRow[]), loadDeepnetsReviews(db, [mint]), loadSocial(db, mint), loadSocialReport(db, mint).catch(() => null), pro, loadBuyerQuality(db, mint).catch(() => null)]);
   if (!d) notFound();
   const t = d.item;
+  const dn=reviews[mint], parsed=parseReport(dn?.note??"");
   // eslint-disable-next-line react-hooks/purity
   const now = Date.now();
   const observation = t.lock ? await readObservation(db, mint, now).catch(() => null) : null;
@@ -85,6 +88,12 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
       </section>
       {t.lock && <ModelObservations data={observation} report={report} now={now} />}
 
+      {dn && <section className="card pad dn-snapshot">
+        <div className="sec-h"><h2>Deepnets snapshot</h2><span className="dim">{istDateTime(dn.savedAt)} IST · Manual</span></div>
+        <p className={dn.status==="clean" && dn.safeLiquidity ? "up":"down"}>{dn.status.toUpperCase()} · {dnScore(dn) ?? "Unscored"} / 100 · Liquidity {dn.safeLiquidity==null?"unknown":dn.safeLiquidity?"OK":"unsafe"}</p>
+        {parsed && <p>{[["Risks",parsed.risks],["Holders",parsed.holders],["Top holder %",parsed.topHolder],["Top 10 %",parsed.top10],["Network %",parsed.network],["Tagged %",parsed.tagged],["Cluster %",parsed.cluster],["Mentions",parsed.mentions],["Potential /10",parsed.potential]].filter(([,v])=>v!=null).map(([k,v])=>k+" "+v).join(" · ")}</p>}
+        {dn.note && <details><summary>Original saved report</summary><pre>{dn.note}</pre></details>}
+      </section>}
       {proAlert ? <ProAlertCard alert={proAlert} /> : null}
 
       <section className="stats s8">
@@ -167,7 +176,7 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
 
       <SocialResearch key={mint} mint={mint} initial={report} enabled={Boolean(process.env.MONID_API_KEY?.trim() && process.env.KEEL_WRITE_PASSCODE?.trim())} />
 
-      <ThesisPanel mint={mint} symbol={t.symbol} locked={Boolean(t.lock)} />
+      <ThesisPanel key={dn?.savedAt} mint={mint} symbol={t.symbol} locked={Boolean(t.lock)} />
 
       <section className="card pad">
         <div className="sec-h"><h2>Tracked wallet buys</h2><span className="dim">{d.walletBuys.length} wallet{d.walletBuys.length === 1 ? "" : "s"}</span></div>
