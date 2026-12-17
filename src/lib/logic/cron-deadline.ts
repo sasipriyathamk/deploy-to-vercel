@@ -1,10 +1,17 @@
 /**
- * Cron routes set maxDuration = 120s (Pro). Work that overruns is killed
- * mid-flight, so `finally` never runs: pipeline_lock stays held until the
- * steal window and pipeline_runs is left unfinished. Cap work at 100s so
- * the lease is always released and the finish timestamp is always written.
+ * Bound waiting for the drain phase, independently of wallet polling's budget.
+ * This is not cancellation: callers must also give work cooperative deadlines.
+ * Work already in flight can finish after Promise.race returns; avoid treating
+ * timedOut as a successful drain or evidence of an empty queue.
  */
 export const CRON_HARD_DEADLINE_MS = 100_000;
+const RECHECK_QUEUE_BUDGET_MS = 70_000;
+export const RECHECK_WORK_BUDGET_MS = 85_000;
+
+/** Shared-start budget: preceding price refresh and polling consume this window too. */
+export function recheckQueueBudgetMs(startedAt: number, now = Date.now()): number {
+  return Math.max(0, RECHECK_QUEUE_BUDGET_MS - Math.max(0, now - startedAt));
+}
 
 export type DeadlineResult<T> =
   | { timedOut: true }

@@ -13,6 +13,7 @@ import type { AppDb } from "@/lib/db/index";
 import { asDate, asNumber, asRows } from "@/lib/db/rows";
 import { attachSocials } from "@/lib/socials/store";
 import { isLogOnly } from "@/lib/intel/gate";
+import { createAsyncCache } from "@/lib/logic/async-cache";
 
 export type ReviewWindow = "24h" | "7d" | "all";
 export const WINDOWS: ReviewWindow[] = ["24h", "7d", "all"];
@@ -90,15 +91,16 @@ export function summarize(wallets: { address: string; label: string; enabled: bo
   });
 }
 
-const cache = new Map<string, { at: number; v: unknown }>();
-const TTL = 60_000;
-
-async function cached<T>(key: string, f: () => Promise<T>): Promise<T> {
-  const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < TTL) return hit.v as T;
-  const v = await f();
-  cache.set(key, { at: Date.now(), v });
-  return v;
+// Isolate results by database handle (including embedded/test databases). A small LRU
+// bounds per-wallet history retention, and concurrent requests share one DB query.
+const caches = new WeakMap<AppDb, ReturnType<typeof createAsyncCache<string, PulledToken[]>>>();
+function cached(db: AppDb, key: string, load: () => Promise<PulledToken[]>): Promise<PulledToken[]> {
+  let cache = caches.get(db);
+  if (!cache) {
+    cache = createAsyncCache<string, PulledToken[]>(60_000, 32);
+    caches.set(db, cache);
+  }
+  return cache(key, load);
 }
 
 /** One query: first real buy per (tracked wallet, token) in the window, joined with outcomes. ~2K rows max today. */
@@ -136,7 +138,7 @@ export async function walletReview(db: AppDb, win: ReviewWindow): Promise<{ wind
   // Token outcomes are cached 60s; the wallet list (label, on/off) is always read fresh.
   const [ws, toks] = await Promise.all([
     db.execute(sql`SELECT address, label, enabled FROM wallets ORDER BY created_at`),
-    cached(`all:${win}`, () => pulled(db, win)),
+    cached(db, `all:${win}`, () => pulled(db, win)),
   ]);
   const list = asRows<Record<string, unknown>>(ws).map((w) => ({ address: String(w.address), label: String(w.label ?? String(w.address).slice(0, 4)), enabled: w.enabled === true }));
   return { window: win, wallets: summarize(list, toks), asOf: Date.now() };
@@ -174,7 +176,7 @@ export function sortTokens(list: PulledToken[], key: TokenSort, dir: "asc" | "de
 }
 
 export async function walletTokens(db: AppDb, wallet: string, win: ReviewWindow, page = 0, pageSize = 50, sort: TokenSort = "time", dir: "asc" | "desc" = "desc") {
-  const all = await cached(`w:${wallet}:${win}`, () => pulled(db, win, wallet));
+  const all = await cached(db, `w:${wallet}:${win}`, () => pulled(db, win, wallet));
   let notes: Map<string, number> | undefined;
   if (sort === "notes") {
     const { noteCounts } = await import("@/lib/notes");
