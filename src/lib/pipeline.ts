@@ -94,7 +94,7 @@ import {
 } from "@/lib/logic/parse";
 import { hasStoredSocials } from "@/lib/logic/quality";
 import { PARSE_RPC_CEILING, POLL_WALLET_BUDGET_MS, SIGS_PER_WALLET, STALE_PARSE_RPC_MINUTES, WALLET_POLL_CONCURRENCY, WALLET_POLL_LIMIT, parseRpcRoom, poolMap, signaturePageSize, planWalletPoll, shouldStartWallet } from "@/lib/logic/poll-guard";
-import { CRON_HARD_DEADLINE_MS, withCronDeadline } from "@/lib/logic/cron-deadline";
+import { CRON_HARD_DEADLINE_MS, RECHECK_WORK_BUDGET_MS, recheckQueueBudgetMs, withCronDeadline } from "@/lib/logic/cron-deadline";
 import { newSignatures } from "@/lib/logic/dedupe";
 import { scoreLifeContext, loadScoreContexts } from "@/lib/lifecycle/sync";
 import { scoreToken, type ScoreBreakdown } from "@/lib/logic/score";
@@ -1203,7 +1203,11 @@ export async function runCron(db: AppDb, route: CronRoute) {
     });
     if (raced.timedOut) {
       console.warn(`[keel] ${route} hit ${CRON_HARD_DEADLINE_MS}ms hard deadline; releasing lease`);
-      return { route, heldLease: true, timedOut: true, polled: null, queue: { claimed: 0, done: 0, released: 0, failed: 0, pending: 0, heldLease: true, byType: {} } };
+      // Do not report a healthy empty queue or erase completed wallet polling.
+      // Work raced against the deadline may still be settling: tallies are unavailable.
+      const queue = await emptyQueueRun(db);
+      return { route, heldLease: true, timedOut: true, polled: walletPolled,
+        queue: { ...queue, heldLease: true, countsIncomplete: true } };
     }
     return raced.value;
   } finally {
@@ -1244,20 +1248,17 @@ async function refreshPricesFirst(db: AppDb, route: CronRoute, started: number):
   }
 }
 
-const RECHECK_QUEUE_BUDGET_MS = 70_000;
-const RECHECK_DEADLINE_MS = 100_000;
-
 /**
- * Recheck stays inside the 100s hard deadline: priority drain first (capped at 70s),
- * then the shadow verdict batch only with the time left. Each model attempt is
- * capped at 15s and by that same deadline. At most two judgements.
+ * Reserve 15s of the 100s drain deadline for the caller's bookkeeping/follow-up work.
+ * The queue's 70s window is measured from the shared start, not from after prices
+ * and main-wallet polling. Shadow work only uses the remaining 85s window.
  */
 export async function runRecheck(
   db: AppDb,
   startedAt = Date.now(),
 ): Promise<QueueRun & { aiStored: number; aiSkipped: number; aiAttempted: number }> {
-  const deadlineMs = startedAt + RECHECK_DEADLINE_MS;
-  const queueBudget = Math.max(0, Math.min(RECHECK_QUEUE_BUDGET_MS, deadlineMs - Date.now()));
+  const deadlineMs = startedAt + RECHECK_WORK_BUDGET_MS;
+  const queueBudget = recheckQueueBudgetMs(startedAt);
   const queue = await processQueue(db, 12, queueBudget);
   if (Date.now() >= deadlineMs) return { ...queue, aiStored: 0, aiSkipped: 0, aiAttempted: 0 };
   try {
