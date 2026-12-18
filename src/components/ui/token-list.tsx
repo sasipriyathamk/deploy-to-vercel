@@ -1,3 +1,4 @@
+import { DeepnetsCaptureButton } from "@/components/ui/deepnets-capture-button";
 import Link from "next/link";
 import { TokenSocialLinks } from "./token-social-links";
 import type { MentionSummary } from "@/lib/socials/mentions";
@@ -64,6 +65,7 @@ export function TokenCards({ items, now, reviews, socials, mentions }: TokenList
           <div className="tcard-meta">
             <ConfBadge conf={t.confidence} />
             <Badges t={t} />
+            {t.lock && !reviews?.[t.mint] && t.status === "watching" && (t.mcap ?? 0) >= 5000 && <DeepnetsCaptureButton mint={t.mint} symbol={t.symbol} confidence={t.confidence} mc={t.mcap} />}
             <span className="dim" title="Time since Keel first saw it">{ago(t.seenAt, now)} ago</span>
           </div>
           <div className="tcard-foot">
@@ -92,7 +94,7 @@ export function TokenTable({ items, now, reviews, socials, mentions }: TokenList
         <span><b>{t.symbol}</b><small>{t.name ?? ""}</small></span>
       </Link>,
       ago(t.seenAt, now), <LiveMc key="m" mint={t.mint} mcap={t.mcap} live={isLive(t)} />, <ConfBadge key="c" conf={t.confidence} />, <Badges key="b" t={t} />,
-      <>{usd(t.baseMcap)}<small className="basis">{t.basis ?? ""}</small></>, isLive(t) ? <LiveGain key="g" mint={t.mint} x={t.nowX} base={t.baseMcap} live /> : <GainPill key="g" x={t.nowX} />, <XBadge key="p" x={t.peakX} />, <div key="l"><ExtLinks mint={t.mint} review={reviews?.[t.mint]} /><SocialSummary mint={t.mint} summary={mentions?.[t.mint]} social={socials?.get(t.mint)} /></div>,
+      <>{usd(t.baseMcap)}<small className="basis">{t.basis ?? ""}</small></>, isLive(t) ? <LiveGain key="g" mint={t.mint} x={t.nowX} base={t.baseMcap} live /> : <GainPill key="g" x={t.nowX} />, <XBadge key="p" x={t.peakX} />, <div key="l"><ExtLinks mint={t.mint} review={reviews?.[t.mint]} />{t.lock && !reviews?.[t.mint] && t.status === "watching" && (t.mcap ?? 0) >= 5000 && <DeepnetsCaptureButton mint={t.mint} symbol={t.symbol} confidence={t.confidence} mc={t.mcap} />}<SocialSummary mint={t.mint} summary={mentions?.[t.mint]} social={socials?.get(t.mint)} /></div>,
     ],
     // Age sorts by first-seen time: high to low is newest first.
     sv: [t.symbol, t.seenAt, t.mcap, t.confidence, t.lock ? 100 + t.lock.conf : t.intel ? 1 : 0, t.baseMcap, t.nowX, t.peakX, null],
