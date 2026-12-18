@@ -8,6 +8,8 @@ import { Shell } from "@/components/ui/shell";
 import { Avatar } from "@/components/ui/avatar";
 import { Chip, ConfBadge, ExtLinks, GainPill, Stat, Tag, XBadge } from "@/components/ui/bits";
 import { loadDeepnetsReviews } from "@/lib/ui/deepnets-data";
+import { loadCaptureCandidates } from "@/lib/ui/deepnets-jobs";
+import DeepnetsQueue from "./DeepnetsQueue";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -41,6 +43,7 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
   const s = reviewStats(byConf);
   const rows = f === "all" ? byConf : byConf.filter((r) => r.outcome === f);
   const reviews = await loadDeepnetsReviews(db, rows.map((r) => r.mint));
+  const captureCandidates = await loadCaptureCandidates(db);
   // eslint-disable-next-line react-hooks/purity
   const now = Date.now();
   return (
@@ -59,6 +62,7 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
         <Stat label="At or above lock" value={s.alive} sub="now ≥ 1x" />
       </section>
       {purged && purged.rugged + purged.ranThenRugged > 0 ? <p className="dim purged-note">Purged under $5K: {purged.rugged} rugged, {purged.ranThenRugged} ran then rugged.</p> : null}
+      <DeepnetsQueue candidates={captureCandidates} />
       <div className="toolbar">
         <div className="tabs">{FILTERS.map((x) => <Chip key={x} href={href(x, conf)} on={x === f}>{F_LABEL[x]} <span className="cnt">{x === "all" ? byConf.length : byConf.filter((r) => r.outcome === x).length}</span></Chip>)}</div>
         <div className="seg">{CONF_STEPS.map((c) => <Chip key={c} href={href(f, c)} on={c === conf}>{c === 0 ? "Any conf" : `${c}+`}</Chip>)}</div>
