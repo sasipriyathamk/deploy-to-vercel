@@ -1,0 +1,57 @@
+"use client";
+import {useState} from "react";
+type Report={error?:string;cost?:string;left?:string;data?:unknown};
+type Log={ok:boolean;lockAt?:number;items?:{text:string;at:number}[]};
+const date=(t:number)=>new Date(t).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"});
+function records(x:unknown):unknown[]{
+ if(Array.isArray(x))return x;
+ if(!x||typeof x!=="object")return [];
+ for(const v of Object.values(x)){const rows=records(v);if(rows.length)return rows}
+ return [];
+}
+export default function Research(){
+ const [busy,setBusy]=useState(false);
+ const [result,set]=useState<{mint:string;kind:string;p:Report;k:Log}|null>(null);
+ return <main className="pf">
+ <style>{`
+ .pf{max-width:1150px;margin:auto;padding:24px 16px;color:#e5edf7;background:#090e17;min-height:100vh;overflow-wrap:anywhere}
+ .pf h1{font-size:30px;font-weight:750}.pf h2{font-size:19px;font-weight:650}
+ .pf small,.pf a{color:#59dfcb}.pf p{margin:10px 0;color:#afbed4}
+ .pf form,.pf section{display:grid;gap:14px;margin:18px 0;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))}
+ .pf article,.pf input,.pf select,.pf button{background:#111c2c;border:1px solid #293952;border-radius:14px;padding:14px;min-width:0}
+ .pf input,.pf select,.pf button{width:100%;min-height:48px;font-size:16px}
+ .pf button{background:#6ce4ce;color:#062621;font-weight:700;cursor:pointer}
+ .pf details,.pf aside{padding:12px 0;border-top:1px solid #283549}.pf summary{cursor:pointer;padding:10px 0}
+ .pf pre{white-space:pre-wrap;word-break:break-word;font-size:13px}
+ `}</style>
+ <a href="/desk">← Trader Desk</a><h1>PumpFomo research</h1>
+ <p>Manual comparison · IST · No token added or score changed</p>
+ <form onSubmit={async e=>{
+ e.preventDefault();if(busy)return;
+ const f=new FormData(e.currentTarget);const mint=String(f.get("mint")).trim(),kind=String(f.get("kind"));
+ setBusy(true);set(null);
+ try{
+ const p:Report=await fetch("/api/pumpfomo",{method:"POST",headers:{"Content-Type":"application/json","x-keel-passcode":String(f.get("code"))},body:JSON.stringify({mint,kind})}).then(r=>r.json());
+ const k:Log=p.data?await fetch("/api/token-fomo/"+encodeURIComponent(mint)).then(r=>r.json()).catch(()=>({ok:false})):{ok:false};
+ set({mint,kind,p,k});
+ }catch{set({mint,kind,p:{error:"Request failed. Check credits before retrying."},k:{ok:false}})}finally{setBusy(false)}
+ }}>
+ <label>Solana mint<input name="mint" required maxLength={44} placeholder="Paste full address"/></label>
+ <label>Report<select name="kind"><option value="theses">Latest theses</option><option value="callouts">Pump callouts</option><option value="candles">Hourly prices · 96 hours</option></select></label>
+ <label>Keel passcode<input type="password" name="code" required autoComplete="off"/></label>
+ <button disabled={busy}>{busy?"Reading…":"Compare · est. 4 credits"}</button></form>
+ {result&&<><small>{result.mint} · {result.kind}</small>
+ <p>Cost {result.p.cost??"unknown"} · Remaining {result.p.left??"unknown"}</p>
+ {result.p.error?<p role="alert">{result.p.error}</p>:<section>
+ <article><h2>PumpFomo</h2><p>Latest response · verify times before drawing conclusions</p>
+ {records(result.p.data).map((row,i)=>{
+ const a=row as Record<string,unknown>|null;
+ return <details key={i}><summary>{String(a?.text??a?.content??a?.message??(a?.t?date(Number(a.t))+" · Close "+a.c:"Record "+(i+1))).slice(0,160)}</summary><pre>{JSON.stringify(row,null,2)}</pre></details>
+ })}
+ <details><summary>Full response</summary><pre>{JSON.stringify(result.p.data,null,2)}</pre></details></article>
+ <article><h2>Keel · FOMO</h2><p>{result.k.lockAt?"Locked "+date(result.k.lockAt):"No verified lock time"}</p>
+ {!result.k.items?.length&&<p>No Keel posts available for this mint.</p>}
+ {result.k.items?.map((item,i)=><aside key={i}><small>{date(item.at)} {result.k.lockAt?(item.at<=result.k.lockAt?"· Posted by lock":"· After lock"):""}</small><p>{item.text}</p></aside>)}</article>
+ </section>}</>}
+ </main>
+}
