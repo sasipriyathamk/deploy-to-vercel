@@ -1,3 +1,4 @@
+import { DeepnetsCaptureButton } from "@/components/ui/deepnets-capture-button";
 import Ratings from "./Ratings";
 import Coverage from "./Coverage";
 import Image from "next/image";
@@ -235,6 +236,7 @@ export default function Card({
               : Math.floor(mins / 1440) + "d"}{" "}
           locked
         </span>
+        {!t.dn && (mc ?? 0) >= 5000 && <DeepnetsCaptureButton mint={t.mint} symbol={t.symbol} confidence={t.lockScore} mc={mc} />}
       </div>
       <div className={s.links}>
         <button
