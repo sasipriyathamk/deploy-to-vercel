@@ -1,33 +1,12 @@
-# Deepnets Review worker
+# Deepnets capture — production, on demand
 
-The Review page now shows up to 50 unreviewed, tracked-wallet-origin active locks with actual market quotes within 30 minutes and MC at least $5,000. Click Capture Deepnets to queue one mint. The existing Keel write passcode is required for the UI and worker. No new Vercel env var or cron is required. The page does not launch Chromium on Vercel.
+From any eligible locked token, open Fetch Deepnets, enter the existing Keel write passcode and submit. The authenticated Node.js route in sin1 immediately launches bundled Chromium, claims **only that mint**, and returns the existing public report as a review draft. No local process, AI calls, or scheduled crawl is required. The previous worker endpoints remain available for backward compatibility, but are not required for the production click.
 
-## Start the worker locally (one requested capture)
+Only the public cached report is read. No login, research-credit button, CAPTCHA bypass, or retries are performed. Network requests are limited to HTTPS Deepnets hosts and read methods. A blocked or unavailable report is recorded as failed, not as a clean token. Existing reviews and live leases are preserved; stale reports require explicit acknowledgement before save.
 
-On the computer where Chromium can access the Deepnets public page, pull this branch and run from the repo root:
-
-```sh
-npm ci
-npx playwright install chromium
-npx tsc scripts/deepnets-review-worker.ts --target es2022 --module commonjs --esModuleInterop --skipLibCheck --outDir .deepnets-demo
-```
-
-Set the existing Keel write passcode in the local environment (do not commit or paste into chat). For macOS/Linux bash:
-
-```sh
-read -rsp 'Keel write passcode: ' KEEL_WRITE_PASSCODE; echo
-export KEEL_WRITE_PASSCODE
-export KEEL_REVIEW_URL=https://deploy-to-vercel-three.vercel.app
-node .deepnets-demo/scripts/deepnets-review-worker.js
-unset KEEL_WRITE_PASSCODE
-```
-
-For a preview, set KEEL_REVIEW_URL to that trusted preview host if it is reachable by the worker and configured with the same write authorization.
-
-The worker checks for one operator-requested job every 30 seconds for up to 15 minutes, opens one public page, returns evidence and exits. It does not click Refresh, Research, login, or payment buttons. On the Review page select a token, enter the same existing passcode, click Capture Deepnets, inspect the returned draft and Confirm and save review. The capture status reads the database every 10 seconds only while a queued/running request is visible, for a maximum of three minutes per polling session. Check status resumes reading. Job leases last three minutes; no automatic retries. A failed job can be requested again manually. Already saved manual reviews cannot be overwritten. Drafts with incomplete required data need the existing manual review workflow.
-
-## Boundaries
-
-Deepnets terms restrict automated extraction at scale without permission (https://deepnets.ai/terms). This is a single-request operator-operated worker; do not schedule it or automate batches without permission. No provider credits are consumed by this code. It is not guaranteed Deepnets has a cached report. The reported analysis age is different from receipt time; old or unknown safety reports require explicit acknowledgment before saving. Social research may be absent. No confidence floors/caps are altered, and there are no new provider calls in Vercel or Neon cron jobs. The migration is applied by Keel's normal build.
-
-Local Playwright Chromium runtime installation and genuine worker-to-production round trip must be verified by the operator; fixture tests verify the queue/lease/save data path.
+## Production verification
+1. Deploy the PR to the existing Keel project via the approved release workflow.
+2. Open a currently eligible unreviewed locked token and select Fetch Deepnets.
+3. Confirm the same mint returns a draft or an explicit source error within the 120s function limit.
+4. Check source analysis age, then confirm to save (if appropriate). No source refresh is triggered.
+5. Verify the shared stored review appears in Keel/Degen/Desk. No cron or database schema changes.

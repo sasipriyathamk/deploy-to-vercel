@@ -2,9 +2,10 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   devIndicators: false,
-  serverExternalPackages: ["@electric-sql/pglite", "@neondatabase/serverless"],
+  serverExternalPackages: ["@electric-sql/pglite", "@neondatabase/serverless", "@sparticuz/chromium", "playwright-core"],
   outputFileTracingIncludes: {
     "*": ["./db/migrations/**"],
+    "/api/deepnets-capture": ["./node_modules/@sparticuz/chromium/bin/**"],
   },
   turbopack: {
     rules: {
