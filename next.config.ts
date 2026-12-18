@@ -5,7 +5,7 @@ const nextConfig: NextConfig = {
   serverExternalPackages: ["@electric-sql/pglite", "@neondatabase/serverless", "@sparticuz/chromium", "playwright-core"],
   outputFileTracingIncludes: {
     "*": ["./db/migrations/**"],
-    "/api/deepnets-capture": ["./node_modules/@sparticuz/chromium/bin/**"],
+    "/api/deepnets-capture": ["./node_modules/@sparticuz/chromium/bin/**", "./node_modules/playwright-core/**"],
   },
   turbopack: {
     rules: {
