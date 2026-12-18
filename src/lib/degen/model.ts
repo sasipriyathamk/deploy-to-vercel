@@ -131,13 +131,16 @@ export function observe(entry: Entry, samples: Point[], hit: N, now: number) {
     if (e.last.liq == null) gaps.push("Latest depth");
   }
   if (hit != null && minutes == null) gaps.push("Invalid hit time");
-  const returns = windows.map((m) => {
-    if (m > elapsed) return null;
-    const p = path.findLast((p) => p.at <= at + m * minute);
-    return p && at + m * minute - p.at <= Math.min(5, m / 2) * minute
-      ? change(p.mc, lock)
-      : null;
+  const checkpoints = windows.map((m) => {
+    if (m > elapsed) return { status: "Pending", value: null, sample: null };
+    const due = at + m * minute;
+    const p = path.findLast((p) => p.at <= due);
+    if (!p) return { status: "No quote", value: null, sample: null };
+    const fresh = due - p.at <= Math.min(5, m / 2) * minute;
+    return { status: fresh ? "Recorded" : "Stale", value: fresh ? change(p.mc, lock) : null,
+      sample: { at: p.at, source: p.source, mc: p.mc } };
   });
+  const returns = checkpoints.map(c => c.value);
   const missed = returns.filter(
     (v, i) => v == null && elapsed >= windows[i],
   ).length;
@@ -207,6 +210,7 @@ export function observe(entry: Entry, samples: Point[], hit: N, now: number) {
     sources: [...new Set(path.map((p) => p.source))],
     gaps,
     minutes,
+    checkpoints,
     returns,
     outcome,
     pattern,
