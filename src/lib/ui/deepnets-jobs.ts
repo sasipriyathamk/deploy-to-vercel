@@ -33,11 +33,12 @@ export async function requestCapture(db: AppDb, mint: string) {
     RETURNING mint,state,requested_at,updated_at,result,failure`));
   return view(rows[0]) ?? await readCapture(db,mint);
 }
-export async function claimCapture(db: AppDb) {
+export async function claimCapture(db: AppDb, mint?: string) {
   const lease=randomUUID();
   const rows=asRows<{mint:string;lease:string}>(await db.execute(sql`
     WITH chosen AS (SELECT j.mint FROM deepnets_capture_jobs j JOIN tokens t USING(mint) JOIN conf80_locks c USING(mint)
       WHERE j.state='queued' AND j.requested_at>=now()-interval '15 minutes'
+        AND ${mint ? sql`j.mint=${mint}` : sql`TRUE`}
         AND t.status='watching' AND t.last_mcap_usd>=5000 AND t.price_at>=now()-interval '30 minutes'
         AND ${sql.raw(WALLET_ORIGIN_SQL)} AND NOT EXISTS(SELECT 1 FROM keel_deepnets_reviews d WHERE d.mint=j.mint)
       ORDER BY j.requested_at LIMIT 1 FOR UPDATE OF j SKIP LOCKED)
