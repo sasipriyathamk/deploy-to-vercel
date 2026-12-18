@@ -24,6 +24,8 @@ const nav = [
   ["figures", "/figures", "Public Figures", Users],
   ["omega", "/omega", "Omega Score", Gauge],
   ["desk", "/desk", "Trader Desk", LayoutDashboard],
+  ["history", "/research/history", "Historical Research", History],
+  ["pumpfomo", "/pumpfomo", "PumpFomo", FlaskConical],
 ] as const;
 type Section = (typeof nav)[number][0];
 

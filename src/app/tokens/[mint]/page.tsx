@@ -64,6 +64,7 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
   return (
     <Shell current={null} updatedAt={`${istTime(now)} IST`}>
       <Link href="/" className="back">← Tokens</Link>
+      <Link href={`/research/history?mint=${encodeURIComponent(t.mint)}`} className="back">Historical evidence ↗</Link>
       <section className="card hero">
         <div className="hero-id">
           <Avatar src={t.image} label={t.symbol} size={64} />

@@ -35,6 +35,7 @@ export const CANDIDATE_FROM = `
   LEFT JOIN intel_live l ON l.mint = t.mint
   CROSS JOIN LATERAL (SELECT v.mc AS cur, v.at AS cur_at FROM ${READINGS} v(mc, at) WHERE v.mc > 0 ORDER BY v.at DESC NULLS LAST LIMIT 1) f
   WHERE f.cur < ${PURGE_BELOW_USD}
+    AND t.archive_reason IS DISTINCT FROM 'Keel historical import 2026-12-18'
     AND t.first_seen_at < now() - interval '${PURGE_GRACE_MIN} minutes'
     AND NOT EXISTS (SELECT 1 FROM ${READINGS} v2(mc, at) WHERE v2.mc >= ${PURGE_BELOW_USD} AND (f.cur_at IS NULL OR v2.at >= f.cur_at - interval '15 minutes'))`;
 
@@ -90,7 +91,11 @@ export async function purgeBatch(db: Db, mints: string[]): Promise<{ purged: num
     await tx.execute(sql`DELETE FROM fomo_cache WHERE mint IN (${inList(mints)}) OR mint IN (${inList(mints.map((m) => `thesis2:${m}`))})`);
     await tx.execute(sql`DELETE FROM pipeline_jobs WHERE status = 'pending' AND payload->>'mint' IN (${inList(mints)})`);
     const have = await existingTables(tx);
-    for (const table of PURGE_TABLES) if (have.has(table)) await tx.execute(sql`DELETE FROM ${sql.raw(table)} WHERE mint IN (${inList(mints)})`);
+    for (const table of PURGE_TABLES) if (have.has(table)) {
+      // The research archive outlives an operational token purge.
+      const guard = table === "token_score_history" ? sql`AND NOT COALESCE(metrics ? 'archive_origin', false)` : sql``;
+      await tx.execute(sql`DELETE FROM ${sql.raw(table)} WHERE mint IN (${inList(mints)}) ${guard}`);
+    }
     // Only count the tokens that were actually deleted (a concurrent purge would have removed them first).
   };
   if (db.transaction) await db.transaction(async (tx) => run(tx as unknown as Pick<AppDb, "execute">));
