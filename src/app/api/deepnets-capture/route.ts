@@ -2,12 +2,14 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { isSolanaAddress } from "@/lib/logic/address";
 import { writeDenied } from "@/lib/write-auth";
-import { requestCapture, readCapture, claimCapture, finishCapture, saveCapture } from "@/lib/ui/deepnets-jobs";
+import { readCapture, claimCapture, finishCapture, saveCapture } from "@/lib/ui/deepnets-jobs";
+import { runRequestedCapture } from "@/lib/ui/deepnets-server";
 import { invalidateDegen } from "@/lib/degen/read";
 import { invalidate } from "@/lib/desk/read";
 export const dynamic="force-dynamic";
 export const runtime="nodejs";
 export const preferredRegion="sin1";
+export const maxDuration=120;
 const out=(body:unknown,status=200)=>NextResponse.json(body,{status,headers:{"Cache-Control":"no-store"}});
 const validLease=(v:unknown):v is string=>typeof v==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 export async function GET(req:Request) {
@@ -24,7 +26,7 @@ export async function POST(req:Request) {
   if(b.action==="claim")return out({job:await claimCapture(db)});
   const mint=typeof b.mint==="string"?b.mint:"";
   if(!isSolanaAddress(mint))return out({error:"Invalid mint"},400);
-  if(b.action==="request"){const job=await requestCapture(db,mint);return job?out({job}):out({error:"Token is not an eligible unreviewed active lock"},409);}
+  if(b.action==="request"){const job=await runRequestedCapture(db,mint);return job&&job.state!=="queued"?out({job}):out({error:"Token is not an eligible unreviewed active lock, or its quote needs refreshing"},409);}
   if(b.action==="finish"){
     if(!validLease(b.lease))return out({error:"Invalid lease"},400);
     const e=b.evidence;
