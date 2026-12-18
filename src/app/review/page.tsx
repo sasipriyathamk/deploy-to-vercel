@@ -1,3 +1,4 @@
+import { DeepnetsCaptureButton } from "@/components/ui/deepnets-capture-button";
 import Link from "next/link";
 import { getDb } from "@/lib/db/index";
 import { confOf, CONF_STEPS, loadReview, reviewStats, type ConfStep, type Outcome } from "@/lib/ui/data";
@@ -62,7 +63,7 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
         <Stat label="At or above lock" value={s.alive} sub="now ≥ 1x" />
       </section>
       {purged && purged.rugged + purged.ranThenRugged > 0 ? <p className="dim purged-note">Purged under $5K: {purged.rugged} rugged, {purged.ranThenRugged} ran then rugged.</p> : null}
-      <DeepnetsQueue candidates={captureCandidates} />
+      <details className="card pad"><summary>Deepnets capture queue · {captureCandidates.length} eligible</summary><DeepnetsQueue candidates={captureCandidates} /></details>
       <div className="toolbar">
         <div className="tabs">{FILTERS.map((x) => <Chip key={x} href={href(x, conf)} on={x === f}>{F_LABEL[x]} <span className="cnt">{x === "all" ? byConf.length : byConf.filter((r) => r.outcome === x).length}</span></Chip>)}</div>
         <div className="seg">{CONF_STEPS.map((c) => <Chip key={c} href={href(f, c)} on={c === conf}>{c === 0 ? "Any conf" : `${c}+`}</Chip>)}</div>
@@ -76,7 +77,7 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
             <Link key="t" href={`/tokens/${r.mint}`} className="tok"><Avatar src={r.image} label={r.symbol} size={28} /><span><b>{r.symbol}</b>{r.intel ? <Tag kind="intel">Intel</Tag> : null}{r.logOnly ? <Tag kind="muted">log only</Tag> : null}</span></Link>,
             istDateTime(r.lock?.at), <a key="c" href={`/tokens/${r.mint}#observations`} aria-label={`Lock confidence and observations for ${r.symbol}`}><ConfBadge conf={r.lock?.conf ?? null} title="Confidence at lock" /></a>, usd(r.lock?.entry), <XBadge key="p" x={r.peakX} />,
             r.hit2xAt ? istTime(r.hit2xAt) : r.outcome === "win" ? "yes" : "—", usd(r.mcap), <GainPill key="n" x={r.nowX} />,
-            <Tag key="o" kind={r.outcome}>{r.outcome === "win" ? "2x win" : r.outcome === "loss" ? "lost" : "open"}</Tag>, <ExtLinks key="l" mint={r.mint} review={reviews[r.mint]} />,
+            <Tag key="o" kind={r.outcome}>{r.outcome === "win" ? "2x win" : r.outcome === "loss" ? "lost" : "open"}</Tag>, <span key="l"><ExtLinks mint={r.mint} review={reviews[r.mint]} />{r.lock && !reviews[r.mint] && r.status === "watching" && (r.mcap ?? 0) >= 5000 && <DeepnetsCaptureButton mint={r.mint} symbol={r.symbol} confidence={r.confidence} mc={r.mcap} />}</span>,
           ],
           sv: [r.symbol, r.lock?.at ?? null, r.lock?.conf ?? null, r.lock?.entry ?? null, r.peakX, r.hit2xAt ?? (r.outcome === "win" ? 0 : null), r.mcap, r.nowX, OUTCOME_RANK[r.outcome], null],
         }))} />

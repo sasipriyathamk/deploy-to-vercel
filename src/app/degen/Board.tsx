@@ -1,4 +1,5 @@
 "use client";
+import { DeepnetsCaptureButton } from "@/components/ui/deepnets-capture-button";
 import { useState, useEffect } from "react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
@@ -886,6 +887,7 @@ export default function Board({
                   >
                     Deepnets ↗
                   </a>
+                  {!inactive && r.dn === "Unchecked" && (cap ?? 0) >= 5000 && <DeepnetsCaptureButton mint={r.mint} symbol={r.symbol} confidence={r.confidence} mc={cap} />}
                   <a href={"/tokens/" + r.mint + "#observations"}>Keel</a>
                   <button disabled={!!busy} onClick={() => inspect(r.mint)}>
                     {busy === r.mint

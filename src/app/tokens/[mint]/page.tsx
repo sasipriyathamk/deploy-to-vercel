@@ -1,3 +1,4 @@
+import { DeepnetsCaptureButton } from "@/components/ui/deepnets-capture-button";
 import { dnScore } from "@/lib/desk/quality";
 import { parseReport } from "@/lib/ui/deepnets-report";
 import { ModelObservations } from "@/components/ui/model-observations";
@@ -84,6 +85,7 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
           <span className="big-num">{usd(t.mcap)}</span>
           <span className="hero-sub"><GainPill x={t.nowX} big /> <span className="dim">{t.basis === "lock" ? "since lock" : t.basis === "intel" ? "since Intel entry" : t.basis === "seen" ? "since first seen" : ""}</span></span>
           <ExtLinks mint={t.mint} review={reviews[t.mint]} />
+          {t.lock && !dn && t.status === "watching" && (t.mcap ?? 0) >= 5000 && <DeepnetsCaptureButton mint={t.mint} symbol={t.symbol} confidence={t.confidence} mc={t.mcap} labelled />}
           <TokenSocialLinks social={social} />
         </div>
       </section>

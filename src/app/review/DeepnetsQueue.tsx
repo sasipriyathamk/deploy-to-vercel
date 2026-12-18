@@ -6,7 +6,7 @@ import s from "./deepnets-queue.module.css";
 type Candidate={mint:string;symbol:string;confidence:number|null;mc:number|null};
 type Job={mint:string;state:string;requestedAt:string;result:CaptureResult|null;failure:string|null};
 const pct=(v:number|null)=>v==null?"Unavailable":v+"%";
-export default function DeepnetsQueue({candidates}:{candidates:Candidate[]}){
+export default function DeepnetsQueue({candidates,compact=false}:{candidates:Candidate[];compact?:boolean}){
   const router=useRouter();
   const [mint,setMint]=useState(candidates[0]?.mint??"");
   const [pass,setPass]=useState("");
@@ -44,7 +44,7 @@ export default function DeepnetsQueue({candidates}:{candidates:Candidate[]}){
         await fetch("/api/deepnets-capture",{method:"POST",headers,body:JSON.stringify({action,mint,acceptAge:age})});
       const data=await res.json();
       if(!res.ok){setMessage(data.error||data.reason||"Request failed");return}
-      if(action==="save"){setJob(null);setWatch(false);setMint(candidates.find(t=>t.mint!==mint)?.mint??"");setMessage("Deepnets review saved.");router.refresh();return}
+      if(action==="save"){setJob(compact?{mint,state:"saved",requestedAt:"",result:null,failure:null}:null);setWatch(false);setAge(false);if(!compact)setMint(candidates.find(t=>t.mint!==mint)?.mint??"");setMessage("Deepnets review saved.");router.refresh();return}
       setJob(data.job);
       setWatch(Boolean(data.job&&["queued","running"].includes(data.job.state)));
       if(!data.job)setMessage("No request yet.");
@@ -54,18 +54,18 @@ export default function DeepnetsQueue({candidates}:{candidates:Candidate[]}){
   const report=job?.result;
   const stale=report&&(report.analysisAgeHoursApprox===null||report.analysisAgeHoursApprox>6||Date.now()-Date.parse(report.capturedAt)>21600000);
   return <section className={s.panel}>
-    <header className={s.header}><div><h2>Deepnets capture</h2><p>Read the existing public report for one unreviewed active lock. No credit refresh.</p></div><strong className={s.count}>{candidates.length} shown</strong></header>
+    {!compact&&<header className={s.header}><div><h2>Deepnets capture</h2><p>Read the existing public report for one unreviewed active lock. No credit refresh.</p></div><strong className={s.count}>{candidates.length} shown</strong></header>}
     {!candidates.length?<p>No fresh unreviewed locks above $5K.</p>:<>
       <div className={s.controls}>
-        <label>Token<select value={mint} onChange={e=>{setMint(e.target.value);setJob(null);setWatch(false);setAge(false);setMessage("")}} disabled={busy}>
+        {!compact&&<label>Token<select value={mint} onChange={e=>{setMint(e.target.value);setJob(null);setWatch(false);setAge(false);setMessage("")}} disabled={busy}>
           {candidates.map(t=><option key={t.mint} value={t.mint}>{t.symbol} · {t.confidence??"—"} conf · {t.mc==null?"unpriced":"$"+Math.round(t.mc).toLocaleString("en-US")}</option>)}
-        </select></label>
+        </select></label>}
         <label>Keel write passcode<input type="password" autoComplete="off" value={pass} onChange={e=>setPass(e.target.value)} disabled={busy}/></label>
-        <button type="button" onClick={()=>void act("request")} disabled={!candidate||!pass||busy||!!job&&["queued","running","draft","saved"].includes(job.state)}>Capture Deepnets</button>
+        <button type="button" onClick={()=>void act("request")} disabled={!candidate||!pass||busy||!!job&&["queued","running","draft","saved"].includes(job.state)}>Fetch Deepnets</button>
         <button type="button" className={s.secondary} onClick={()=>void act("status")} disabled={!candidate||!pass||busy}>Check status</button>
         {candidate&&<a href={"https://deepnets.ai/token/"+candidate.mint} target="_blank" rel="noreferrer">Open source ↗</a>}
       </div>
-      <p className={s.hint}>Requires the local Chromium worker. It claims one requested token, returns a draft and exits. Run the worker with the instructions in the repository.</p>
+      <p className={s.hint}>The request waits for the local Chromium worker. It reads the existing public report, returns a draft, and does not buy a refresh.</p>
       {job&&<p className={s.status} role="status"><b>{job.state==="queued"?"Waiting for worker":job.state==="running"?"Reading public report":job.state==="draft"?"Draft ready":job.state==="saved"?"Saved":"Capture failed"}</b>{job.failure&&" · "+job.failure}</p>}
       {report&&job?.state==="draft"&&<div className={s.result}>
         <div className={s.header}><h3>Captured report · {report.report.status.toUpperCase()}</h3><a href={report.source} target="_blank" rel="noreferrer">Verify source ↗</a></div>
