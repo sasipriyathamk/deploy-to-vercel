@@ -191,7 +191,7 @@ export default function Desk({ initial }: { initial: PageData }) {
         <div className={s.name}>
           <h1>Keel Trader Desk</h1>
           <small>Solana · Locked only · IST</small>
-          <div><a href="/degen">Degen Mode ↗</a></div>
+          <div><a href="/degen">Degen Mode ↗</a> · <a href="/research/history">Historical research ↗</a></div>
         </div>
         <span className={s.pill + " " + (status === "Live" ? s.up : s.warn)}>
           ● {status}
