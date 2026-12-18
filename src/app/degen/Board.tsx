@@ -644,8 +644,8 @@ export default function Board({
                     </small>
                   </div>
                   <strong className={s.score}>
-                    {r.score ?? "—"}
-                    <small>At lock</small>
+                    {r.score ?? (r.priorDepth?.estimate != null ? "~" + r.priorDepth.estimate : "N/A")}
+                    <small>{r.priorDepth?.estimate != null ? "Proxy only" : r.score == null ? "Incomplete" : "At lock"}</small>
                   </strong>
                 </div>
                 <div className={s.tags}>
@@ -708,7 +708,7 @@ export default function Board({
                             : s.gold
                       }
                     >
-                      {risk}
+                      {risk === "Unknown" ? "Needs quote" : risk}
                     </b>
                   </div>
                   <div>
@@ -719,7 +719,8 @@ export default function Board({
                 <div className={s.times}>
                   {windows.map((w, i) => (
                     <div key={w}>
-                      {w}m<Delta value={r.returns[i]} />
+                      {w}m
+                      {r.returns[i] == null ? <small>{r.checkpoints[i].status}</small> : <Delta value={r.returns[i]} />}
                     </div>
                   ))}
                 </div>
@@ -815,7 +816,7 @@ export default function Board({
                   {r.priorDepth && (
                     <p>
                       Liquidity proxy {money(r.priorDepth.liq)} at{" "}
-                      {clock(r.priorDepth.at)} IST · excluded from V0
+                      {clock(r.priorDepth.at)} IST · {r.priorDepth.source} · excluded from V0
                     </p>
                   )}
                   <p>
@@ -848,10 +849,14 @@ export default function Board({
                     {r.manual ?? "—"} · Deepnets {r.dn} ·{" "}
                     {r.catalysts.join(" · ") || "No catalyst records"}
                   </p>
-                  <p>
-                    — means pending or no sample within 5 min before the
-                    checkpoint (2.5 min for +5).
-                  </p>
+                  {!r.priorDepth && r.nextDepth && <p>First follow-up depth {money(r.nextDepth.liq)} at {clock(r.nextDepth.at)} IST · after lock, excluded from V0</p>}
+                  <p>Price readings from score history and DEX samples · {r.priceCount}</p>
+                  {r.checkpoints.map(({ status, sample }, i) => (
+                    <p key={windows[i]}>+{windows[i]}m · {status}
+                      {sample && <> · {sample.source} at {clock(sample.at)} IST · MC {money(sample.mc)}</>}
+                    </p>
+                  ))}
+                  <small>Stale readings are excluded after 5 minutes (2.5 minutes for +5). Proxy estimates never affect ranking or paper trades.</small>
                 </details>
                 <div className={s.actions}>
                   <a

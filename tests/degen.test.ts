@@ -104,6 +104,13 @@ insert into token_score_history(mint,source,confidence,observed_at,mcap_usd,liq_
       lock: 80000,
       score: null,
     });
+    await client.exec(`
+      update conf80_locks set entry_liq_usd=null where mint='1';
+      insert into token_score_history(mint,source,confidence,observed_at,mcap_usd,liq_usd)
+      values ('1','rank',81,'2026-12-12 18:28Z',28000,11000);`);
+    const proxy = (await readObservation(db, "1", now)).row;
+    expect(proxy).toMatchObject({ score: null, priorDepth: { liq: 11000, estimate: 95 }, nextDepth: { liq: 16000 } });
+    await client.exec("update conf80_locks set entry_liq_usd=15000 where mint='1'");
     const quote = {
       mint: "1",
       stamp: "2026-12-12T18:32:00Z",
@@ -123,6 +130,12 @@ insert into token_score_history(mint,source,confidence,observed_at,mcap_usd,liq_
     expect(
       (await client.query("select mint,mc from degen_samples")).rows,
     ).toEqual([{ mint: "1", mc: 34000 }]);
+    await recordSamples(db, [
+      { ...quote, stamp: "2026-12-12T18:33:00Z", mc: 35000 },
+      { ...quote, stamp: "2026-12-12T18:34:45Z", mc: 38000, price: 0.000038 },
+    ]);
+    expect((await client.query("select mc,price_usd from degen_samples where bucket=101")).rows)
+      .toEqual([{mc:38000,price_usd:0.000038}]);
     await recordIntelBatch(
       db,
       new Map([
@@ -339,4 +352,11 @@ it("compares actual observed exits and censors interrupted trails", () => {
   expect(
     run(p(30, 1.6), p(60, 1.6), p(90, 1.6), p(116, 1.6)).split?.gain,
   ).toBeCloseTo(55);
+});
+
+it("diagnoses checkpoint coverage without future leakage", () => {
+  const result = observe(entry, [p(6, 1), p(29, 1.2)], null, at + 32*m);
+  expect(result.checkpoints.map(c => c.status)).toEqual(["No quote", "Stale", "Recorded", "Pending", "Pending"]);
+  expect(result.returns[1]).toBeNull();
+  expect(result.checkpoints[1].sample?.at).toBe(at+6*m);
 });

@@ -210,8 +210,8 @@ async function pricePhase(
         WHERE mint = ${t.mint} AND (price_at IS NULL OR price_at <= ${observed.toISOString()})`);
       priced += 1;
       if (t.lockedAt) lockMints.push(t.mint);
-      if (t.lockedAt && mcap && observed > t.lockedAt && observed.getTime()-t.lockedAt.getTime() <= 125*60000) {
-        readings.push({ mint:t.mint, stamp:observed.toISOString(), mc:mcap, liq:snap.liqUsd,
+      if (t.lockedAt && snap.observedAt && mcap && observed > t.lockedAt && observed.getTime()-t.lockedAt.getTime() <= 125*60000) {
+        readings.push({ mint:t.mint, stamp:observed.toISOString(), price, mc:mcap, liq:snap.liqUsd,
           vol5:snap.volM5, vol60:snap.volH1, buys:snap.buysM5, sells:snap.sellsM5 });
       }
     }

@@ -7,7 +7,7 @@ import { getDb, type AppDb } from "@/lib/db";
 import { asRows, asNumber as n, asJson } from "@/lib/db/rows";
 import { points } from "../desk/evidence";
 import { ms, type Row } from "../desk/read";
-import { observe } from "./model";
+import { observe, rank } from "./model";
 
 export function checkPoints(rows: Row[], lock: number) {
   const seen = new Set<number>();
@@ -69,7 +69,7 @@ async function readLocks(db: AppDb, date: string, now: number, mint?: string) {
  select * from locks where ${scope}
  and at_lock<=${new Date(now).toISOString()}::timestamptz
  )
- select c.*,t.first_seen_at,t.symbol ticker,t.confidence current_conf,t.price_at,t.last_mcap_usd,case when t.score_breakdown->>'total'=t.score::text then t.score end score,
+ select c.*,t.first_seen_at,prior.at prior_at,prior.liq prior_liq,prior.src prior_src,t.symbol ticker,t.confidence current_conf,t.price_at,t.last_mcap_usd,case when t.score_breakdown->>'total'=t.score::text then t.score end score,
  d.review_status,d.manual_score,d.fomo_score,d.deepnets_intel_count,dn.status dn_status,dn.wallet_supply_pct,dn.safe_liquidity,s.cto_at,s.orders,
  t.last_liq_usd,life.stage,l.price_at intel_price_at,l.mcap_usd intel_mc,l.liq_usd intel_depth,
  e.entry_at intel_at,e.snapshot->>'smart' smart,coalesce(e.snapshot->>'momentum',(select momentum::text from token_score_history where mint=c.mint and momentum is not null and observed_at<=now() order by observed_at desc limit 1)) momentum,e.snapshot->>'flow' flow,
@@ -91,11 +91,22 @@ async function readLocks(db: AppDb, date: string, now: number, mint?: string) {
  left join fomo_cache fc on fc.mint='thesis2:'||c.mint and fc.body->>'v'='2' and fc.fetched_at<=now()
  left join lateral (select count(*)::int demand from raw_events e join wallets w on w.address=e.wallet
  where e.mint=c.mint and not e.err and e.side='buy' and e.block_time<=c.at_lock) buys on true
- left join lateral (select jsonb_agg(jsonb_build_object('observed_at',observed_at,'source',source,'mcap_usd',mcap_usd,'liq_usd',liq_usd,'pace',pace,'share',share,'volume5',volume5,'trades5',trades5) order by observed_at,source) samples
+ left join lateral (
+   select * from (
+     select observed_at as at,liq_usd as liq,'score history' as src from token_score_history
+     where mint=c.mint and observed_at between c.at_lock-interval '5 minutes' and c.at_lock and liq_usd>0
+     union all
+     select completed_at,(fields#>>'{liq_usd,v}')::float8,'capture'
+     from capture_snapshots where mint=c.mint and completed_at between c.at_lock-interval '5 minutes' and c.at_lock
+       and jsonb_typeof(fields#>'{liq_usd,v}')='number'
+   ) depth_readings where liq>0 and c.depth is null and not c.archived and buys.demand>0 and ${eligible}
+   order by at desc,src limit 1
+ ) prior on true
+ left join lateral (select jsonb_agg(jsonb_build_object('observed_at',observed_at,'source',source,'price_usd',price_usd,'mcap_usd',mcap_usd,'liq_usd',liq_usd,'pace',pace,'share',share,'volume5',volume5,'trades5',trades5) order by observed_at,source) samples
  from (
- select mint,observed_at,source,mcap_usd,liq_usd,null::float8 pace,null::float8 share,null::float8 volume5,null::integer trades5 from token_score_history
- union all select mint,recorded_at,'refresh',mc,liq,12*vol5/nullif(vol60,0),buys::float8/nullif(buys+sells,0),vol5,buys+sells from desk_evidence
- union all select mint,observed_at,'dex sample',mc,liq,12*vol5/nullif(vol60,0),buys::float8/nullif(buys+sells,0),vol5,buys+sells from degen_samples
+ select mint,observed_at,source,mcap_usd,liq_usd,null::float8 pace,null::float8 share,null::float8 volume5,null::integer trades5,price_usd from token_score_history
+ union all select mint,recorded_at,'refresh',mc,liq,12*vol5/nullif(vol60,0),buys::float8/nullif(buys+sells,0),vol5,buys+sells,null::float8 from desk_evidence
+ union all select mint,observed_at,'dex sample',mc,liq,12*vol5/nullif(vol60,0),buys::float8/nullif(buys+sells,0),vol5,buys+sells,price_usd from degen_samples
  ) a where a.mint=c.mint and observed_at>c.at_lock and observed_at<=c.at_lock+interval '8 hours' and mcap_usd>=0
  and ${eligible} and buys.demand>0 and not c.archived) h on true
  left join lateral (select jsonb_agg(jsonb_build_object('observed_at',completed_at,'source','capture '||kind,
@@ -143,9 +154,11 @@ async function readLocks(db: AppDb, date: string, now: number, mint?: string) {
       .filter((t) => Number.isFinite(t) && t > 0 && t <= now)
       .sort((a, b) => a - b)[0];
     const captures = points(asJson<Row[]>(r.captures) ?? []);
-    const prior = captures.findLast(
-      (p) => p.at <= at && p.liq != null && p.liq > 0,
-    );
+    const priorAt = ms(r.prior_at), priorLiq = n(r.prior_liq);
+    const samples = asJson<Row[]>(r.samples) ?? [];
+    const path = [...points(samples), ...captures, ...checkPoints(asJson<Row[]>(r.quotes) ?? [], at)];
+    const nextDepth = path.filter(p => p.at > at && p.at <= Math.min(now, at + 300000) && (p.liq ?? 0) > 0)
+      .sort((a,b) => a.at - b.at)[0];
     const context = (label: string, time: number | null) =>
       time
         ? label +
@@ -229,15 +242,15 @@ async function readLocks(db: AppDb, date: string, now: number, mint?: string) {
           context("DEX paid", paid),
           context("CTO", ms(r.cto_at)),
         ].filter(Boolean),
-        priorDepth:
-          !entry.liq && prior ? { at: prior.at, liq: prior.liq } : null,
+        priorDepth: entry.liq == null && priorAt && priorLiq
+          ? { at: priorAt, liq: priorLiq, source: String(r.prior_src),
+              estimate: rank({ ...entry, liq: priorLiq }).score } : null,
+        nextDepth: entry.liq == null && nextDepth
+          ? { at: nextDepth.at, liq: nextDepth.liq } : null,
+        priceCount: samples.filter(p => (n(p.price_usd) ?? 0) > 0 && (ms(p.observed_at) ?? Infinity) <= now).length,
         ...observe(
           entry,
-          [
-            ...points(asJson<Row[]>(r.samples) ?? []),
-            ...captures,
-            ...checkPoints(asJson<Row[]>(r.quotes) ?? [], at),
-          ],
+          path,
           ms(r.hit_2x_at),
           now,
         ),
