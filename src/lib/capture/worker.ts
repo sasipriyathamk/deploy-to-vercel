@@ -75,6 +75,7 @@ export async function ensureSnapshots(db: AppDb): Promise<{ discovery: number; l
       FROM tokens t
       WHERE t.first_seen_at > now() - interval '6 hours' AND t.status <> 'rejected_junk'
         AND NOT EXISTS (SELECT 1 FROM capture_snapshots s WHERE s.mint = t.mint AND s.kind = 'discovery')
+        AND NOT EXISTS (SELECT 1 FROM conf80_locks l WHERE l.mint = t.mint)
       ORDER BY t.first_seen_at DESC LIMIT 30
       ON CONFLICT DO NOTHING RETURNING mint)
     SELECT count(*)::int AS n FROM ins`));
@@ -275,7 +276,8 @@ async function finish(db: AppDb, snap: Claimed, sources: Map<SourceId, StoredSou
   const status = retry.length ? "retrying" : merged.errors > 0 ? "partial" : "done";
   const next = retry.length ? new Date(Date.now() + retryDelayMs(maxAttempts)).toISOString() : new Date().toISOString();
   await db.execute(sql`UPDATE capture_snapshots SET status = ${status}, lease_until = NULL, next_attempt_at = ${next}::timestamptz,
-    completed_at = CASE WHEN ${status} = 'retrying' THEN completed_at ELSE now() END,
+    completed_at = CASE WHEN ${status} <> 'retrying' OR jsonb_typeof(${JSON.stringify(merged.fields)}::jsonb#>'{mcap_usd,v}') = 'number'
+      THEN COALESCE(completed_at, now()) ELSE completed_at END,
     fields = ${JSON.stringify(merged.fields)}::jsonb, landed = ${merged.landed}, missing = ${merged.missing}, errors = ${merged.errors},
     na = ${merged.na}, total = ${merged.total}, disagreements = ${merged.disagreements}
     WHERE id = ${snap.id}`);

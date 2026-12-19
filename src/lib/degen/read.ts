@@ -110,8 +110,8 @@ async function readLocks(db: AppDb, date: string, now: number, mint?: string) {
  ) a where a.mint=c.mint and observed_at>c.at_lock and observed_at<=c.at_lock+interval '8 hours' and mcap_usd>=0
  and ${eligible} and buys.demand>0 and not c.archived) h on true
  left join lateral (select jsonb_agg(jsonb_build_object('observed_at',completed_at,'source','capture '||kind,
- 'mcap_usd',fields#>>'{mcap_usd,v}','liq_usd',fields#>>'{liq_usd,v}') order by completed_at,id) captures
- from capture_snapshots where mint=c.mint and completed_at between c.at_lock-interval '5 minutes' and c.at_lock+interval '8 hours'
+ 'mcap_usd',fields#>>'{mcap_usd,v}','liq_usd',fields#>>'{liq_usd,v}','kind',kind) order by completed_at,id) captures
+ from capture_snapshots where mint=c.mint and completed_at between c.at_lock-interval '60 minutes' and c.at_lock+interval '8 hours'
  and ${eligible} and buys.demand>0 and not c.archived) cap on true
  left join lateral (select jsonb_agg(jsonb_build_object('observed_at',checked_at,'stamp',payload#>>'{snap,observedAt}',
  'source','ingestion','mcap_usd',payload#>>'{snap,mcapUsd}','liq_usd',payload#>>'{snap,liqUsd}',
@@ -140,6 +140,13 @@ async function readLocks(db: AppDb, date: string, now: number, mint?: string) {
       excluded.demand++;
       return [];
     }
+    const captureRows = asJson<Row[]>(r.captures) ?? [];
+    // A discovery snapshot that finished after the lock is a late pre-lock reading stamped at its
+    // completion time; it must not act as a post-lock price (Thor: $5.5K discovery at +2 min).
+    const captures = points(captureRows.filter((x) => x.kind !== "discovery"));
+    const captureLiq = captureRows
+      .map((x) => ({ at: ms(x.observed_at), liq: n(x.liq_usd) }))
+      .filter((x): x is { at: number; liq: number } => x.at != null && x.liq != null && x.liq > 0);
     const entry = {
       at,
       lock,
@@ -147,16 +154,31 @@ async function readLocks(db: AppDb, date: string, now: number, mint?: string) {
       confidence: n(r.confidence),
       liq: n(r.depth),
     };
+    // Pre-graduation (bonding curve) locks often store no DEX liquidity. Fall back to the lock
+    // snapshot's stored liquidity, else the nearest capture liquidity within 60 min before lock.
+    if (entry.liq == null || entry.liq <= 0) {
+      const lockSnap = captureRows.find((x) => x.kind === "lock" && (n(x.liq_usd) ?? 0) > 0);
+      const before = captureLiq.filter((x) => x.at <= at).sort((a, b) => b.at - a.at)[0];
+      entry.liq = lockSnap ? n(lockSnap.liq_usd) : (before?.liq ?? entry.liq);
+    }
     const orders = asJson<Row[]>(r.orders);
     const paid = (Array.isArray(orders) ? orders : [])
       .filter((o) => o?.status === "approved")
       .map((o) => Number(o.paymentTimestamp))
       .filter((t) => Number.isFinite(t) && t > 0 && t <= now)
       .sort((a, b) => a - b)[0];
-    const captures = points(asJson<Row[]>(r.captures) ?? []);
     const priorAt = ms(r.prior_at), priorLiq = n(r.prior_liq);
     const samples = asJson<Row[]>(r.samples) ?? [];
     const path = [...points(samples), ...captures, ...checkPoints(asJson<Row[]>(r.quotes) ?? [], at)];
+    // Curve quotes carry no DEX liquidity. Borrow the nearest capture liquidity (within 15 min)
+    // so depth comparisons work; prices are never changed.
+    for (const p of path) {
+      if (p.liq != null && p.liq > 0) continue;
+      const near = captureLiq
+        .filter((x) => Math.abs(x.at - p.at) <= 15 * 60000)
+        .sort((a, b) => Math.abs(a.at - p.at) - Math.abs(b.at - p.at))[0];
+      if (near) p.liq = near.liq;
+    }
     const nextDepth = path.filter(p => p.at > at && p.at <= Math.min(now, at + 300000) && (p.liq ?? 0) > 0)
       .sort((a,b) => a.at - b.at)[0];
     const context = (label: string, time: number | null) =>
