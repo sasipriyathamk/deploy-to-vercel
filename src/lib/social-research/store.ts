@@ -1,4 +1,5 @@
 /** Saved social-research reports. Display only — not read by confidence, locks, Intel or alerts. */
+import type { NarrativeReport } from "./narrative";
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
 import { asDate, asJson, asNumber, asRows } from "@/lib/db/rows";
@@ -45,7 +46,7 @@ export type SavedReport = {
   monidCostUsd: number | null;
   aiCostUsd: number | null;
   sources: SourceNote[];
-  timing: { lockAt: number | null; firstRealAt: number | null };
+  timing: { lockAt: number | null; firstRealAt: number | null; narrative?: NarrativeReport };
   posts: JudgedPost[];
   profiles: SocialProfileView[];
 };
@@ -162,7 +163,7 @@ export async function loadSocialReport(db: Pick<AppDb, "execute">, mint: string)
   const authors: AuthorRollup[] = rollupAuthors(judged);
   const previousRow = reports[1];
   const previousAt = asDate(previousRow?.fetched_at)?.getTime() ?? null;
-  const timing = asJson<{ lockAt?: number | null; firstRealAt?: number | null }>(current.timing) ?? {};
+  const timing = asJson<{ lockAt?: number | null; firstRealAt?: number | null; narrative?: NarrativeReport }>(current.timing) ?? {};
   const story = asJson<SocialStory>(current.ai);
   return {
     id,
@@ -178,6 +179,7 @@ export async function loadSocialReport(db: Pick<AppDb, "execute">, mint: string)
     aiCostUsd: asNumber(current.ai_cost_usd),
     sources: asJson<SourceNote[]>(current.sources) ?? [],
     timing: { lockAt: typeof timing.lockAt === "number" ? timing.lockAt : null, firstRealAt: typeof timing.firstRealAt === "number" ? timing.firstRealAt : null },
+    narrative: timing.narrative?.version === 1 ? timing.narrative : null,
     posts,
     profiles: profileRows.flatMap((row) => {
       const kind = row.kind === "x" || row.kind === "telegram" || row.kind === "website" ? row.kind : null;

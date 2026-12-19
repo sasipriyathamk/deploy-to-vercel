@@ -11,16 +11,18 @@ import { normalizeMentions, searchMentions } from "@/lib/socials/monid";
 import type { Platform } from "@/lib/socials/mentions";
 import { loadSocial } from "@/lib/socials/store";
 import { twitterHandle } from "@/lib/socials/parse";
+import { buildNarrative, validateRepositories, type NarrativeInput } from "./narrative";
+import { readPump } from "./pump";
 import { writeSocialStory } from "./ai";
 import { judgePosts } from "./classify";
 import { crowdHeat, firstRealAt, type FomoScoreInput, type ProfileFlags } from "./heat";
-import { crowdVerified, engagementMismatch, linkReferenced, publicHttps, readPublicPage, telegramChannel, tickerQuery, type ProjectRef } from "./links";
-import { runMonid, telegramPostsCall, telegramSearchCall, userAboutCall, xProfileCall, xSearchCall, xTweetsCall } from "./monid";
+import { engagementMismatch, linkReferenced, publicHttps, readPublicPage, telegramChannel, tickerQuery, type ProjectRef } from "./links";
+import { runMonid, telegramPostsCall, telegramSearchCall, userAboutCall, xProfileCall, xSearchCall, xSearchFallbackCall, xTweetsCall } from "./monid";
 import { parsePosts, parseRecentTweets, parseUserAbout, parseXProfile, type RecentTweet, type UserAbout, type XProfile } from "./parse";
 import { loadSocialReport, reserveFetch, saveReport } from "./store";
 import type { LinkMatch, RawPost, SocialProfileView, SocialReportView, SourceNote } from "./types";
 
-type FetchOpts = { fetchImpl?: typeof fetch; now?: number };
+type FetchOpts = { fetchImpl?: typeof fetch; now?: number; includePump?: boolean };
 
 function safeError(error: unknown): string {
   const message = error instanceof Error ? error.message : "error";
@@ -39,7 +41,7 @@ function xUrl(post: RawPost): RawPost {
 }
 
 function markCrowd(posts: RawPost[], project: ProjectRef): RawPost[] {
-  return posts.map((post) => ({ ...xUrl(post), tickerOnly: !crowdVerified(post.text, project) }));
+  return posts.map((post) => ({ ...xUrl(post), tickerOnly: !(post.text.includes(project.mint) || (project.handle && post.text.toLowerCase().split(/[^a-z0-9_@]+/).includes("@"+project.handle.toLowerCase()))) }));
 }
 
 async function freePosts(key: string, platform: Platform, mint: string, token: { name: string | null; symbol: string | null }, fetchImpl: typeof fetch): Promise<RawPost[]> {
@@ -96,12 +98,17 @@ export async function fetchSocialResearch(db: AppDb, key: string, mint: string, 
   const lockAt = asDate(token.locked_at)?.getTime() ?? null;
   const notes: SourceNote[] = [];
   const posts: RawPost[] = [];
+  const narrativeInputs: NarrativeInput[] = [];
   let monidCost = 0;
   const addCost = (cost: number) => {
     if (cost > 0) monidCost += cost;
   };
 
-  const xMint = runMonid(key, xSearchCall(mint), fetchImpl).then((result) => {
+  const findX = async (query:string, source:string) => {
+    try { return await runMonid(key,xSearchCall(query),fetchImpl); }
+    catch(error){ if(!/HTTP 400$/.test(safeError(error))) throw error; note(notes,source+" primary","error","HTTP 400; trying bounded alternate provider"); return runMonid(key,xSearchFallbackCall(query),fetchImpl); }
+  };
+  const xMint = findX(mint, "X search (mint)").then((result) => {
     addCost(result.costUsd);
     const found = markCrowd(parsePosts(result.output, "x", true), project);
     note(notes, "X search (mint)", "ok", `${found.length} posts`);
@@ -110,7 +117,7 @@ export async function fetchSocialResearch(db: AppDb, key: string, mint: string, 
 
   const ticker = tickerQuery(token.symbol);
   const xTicker = ticker
-    ? runMonid(key, xSearchCall(ticker), fetchImpl).then((result) => {
+    ? findX(ticker, "X search (ticker)").then((result) => {
       addCost(result.costUsd);
       const found = markCrowd(parsePosts(result.output, "x", true), project);
       const unverified = found.filter((post) => post.tickerOnly).length;
@@ -163,7 +170,7 @@ export async function fetchSocialResearch(db: AppDb, key: string, mint: string, 
         ...post,
         author: post.author || telegram.channel!,
         url: post.url || (post.id ? `https://t.me/${telegram.channel}/${post.id}` : null),
-        tickerOnly: false,
+        tickerOnly: !post.text.includes(project.mint),
       }));
       note(notes, "Telegram channel", got.channelPosts.length ? "ok" : "ok", got.channelPosts.length ? `${got.channelPosts.length} posts` : "Channel has no posts.");
       posts.push(...got.channelPosts);
@@ -191,11 +198,27 @@ export async function fetchSocialResearch(db: AppDb, key: string, mint: string, 
     }
     const before = result.log.preLock?.fetched ?? (lockAt == null ? 0 : result.log.items.filter((item) => item.at <= lockAt).length);
     got.fomo = fomoInput(result.log.items, result.log.total, before);
+    narrativeInputs.push(...result.log.items.map(item=>({source:"FOMO",id:item.id,author:item.handle,text:item.text,at:item.at,mcap:item.mcap})));
     got.fomoLines = result.log.items.slice(0, 12).map((item) => `@${item.handle} ${item.likes} likes: ${item.text.slice(0, 160)}`);
     note(notes, "FOMO", "ok", `${got.fomo.count} theses, ${result.log.items.length} fetched${result.stale ? ", stale" : ""}`);
   }).catch(() => note(notes, "FOMO", "error", "Theses could not be loaded."));
 
-  await Promise.all([xMint, xTicker, ...free, linkedX, linkedTg, tgSearch, site, fomoJob]);
+  const pumpKey = process.env.PUMPFOMO_API_KEY?.trim();
+  const pumpJob = options.includePump && pumpKey ? readPump(pumpKey,mint,"callouts",fetchImpl).then(result=>{
+    if(result.error){note(notes,"PumpFOMO callouts","error",result.error);return;}
+    const envelope=result.data as {data?:{callouts?:unknown[];nextPageToken?:unknown}} | null;
+    const rows=envelope?.data?.callouts;
+    if(!Array.isArray(rows)){note(notes,"PumpFOMO callouts","error","Unrecognized callout response.");return;}
+    for(const raw of rows.slice(0,100)){
+      if(!raw || typeof raw!=="object")continue;
+      const r=raw as Record<string,unknown>;
+      if(typeof r.thesis!=="string" || !r.thesis.trim())continue;
+      const author=r.author as {username?:string;userId?:string}|undefined;
+      narrativeInputs.push({source:"PumpFOMO",id:String(r.calloutId??r.id??r.thesis),author:String(r.userId??author?.userId??author?.username??"unknown"),text:r.thesis,at:typeof r.createdAt==="number"?r.createdAt:null,mcap:typeof r.marketCap==="number"?r.marketCap:null,claims:r.factCheck??null});
+    }
+    note(notes,"PumpFOMO callouts","ok",rows.length+" returned; cost "+(result.cost??"unknown")+" credits; latest page only.");
+  }).catch(error=>note(notes,"PumpFOMO callouts","error",safeError(error))) : Promise.resolve(note(notes,"PumpFOMO callouts","skipped",options.includePump?"Provider not configured.":"Optional paid callouts not requested."));
+  await Promise.all([xMint, xTicker, ...free, linkedX, linkedTg, tgSearch, site, fomoJob, pumpJob]);
 
   const xText = [got.profile?.bio, got.profile?.website, got.profile?.location, got.profile?.name, ...got.tweets.map((tweet) => tweet.text)].filter(Boolean).join("\n");
   const xMatch: LinkMatch = !handle ? "none" : !xText ? "unknown" : linkReferenced(xText, project) ? "match" : "mismatch";
@@ -217,7 +240,7 @@ export async function fetchSocialResearch(db: AppDb, key: string, mint: string, 
       handle, url: handle ? `https://x.com/${handle}` : null, followers: got.profile?.followers ?? null, bio: got.profile?.bio ?? null,
       joinedAt: got.profile?.joinedAt ?? null, usernameChanges: got.about?.usernameChanges ?? null,
       verified: got.about?.verified ?? got.profile?.verified ?? null, country: got.about?.country ?? null, redFlags: xFlags,
-      error: notes.filter((item) => item.state === "error" && item.source.startsWith("X ") && item.source !== "X search (mint)" && item.source !== "X search (ticker)").map((item) => `${item.source}: ${item.detail}`).join(" ") || null,
+      error: notes.filter((item) => item.state === "error" && item.source.startsWith("X ") && item.source !== "X search (mint)" && item.source !== "X search (ticker)" && !item.source.startsWith("X search (")).map((item) => `${item.source}: ${item.detail}`).join(" ") || null,
     }),
     blankProfile("telegram", tgMatch, {
       handle: telegram.channel, url: telegram.channel ? `https://t.me/${telegram.channel}` : social?.telegram ?? null,
@@ -232,12 +255,15 @@ export async function fetchSocialResearch(db: AppDb, key: string, mint: string, 
   ];
 
   const judged = judgePosts(posts, mint).slice(0, 120);
-  const scored = crowdHeat({ posts: judged, fomo: got.fomo, flags, now: options.now });
-  const timing = { lockAt, firstRealAt: firstRealAt(judged) };
+  const scored = crowdHeat({ posts: judged, fomo: got.fomo, flags: { ...flags, linkMismatch: false, emptyTelegram: false }, now: options.now });
+  narrativeInputs.push(...judged.filter(post=>!post.tickerOnly && post.cls!=="spam").map(post=>({source:post.platform,id:post.id||post.url||post.text,author:post.author,text:post.text,at:post.publishedAt,url:post.url})));
+  const narrative=buildNarrative(narrativeInputs,profiles,notes,lockAt,options.now??Date.now(),mint);
+  await validateRepositories(narrative,fetchImpl);
+  const timing = { lockAt, firstRealAt: firstRealAt(judged), narrative };
   const allowedUrls = [...posts, ...got.tweets].flatMap((item) => item.url ? [item.url] : []);
   const story = await writeSocialStory({
     symbol: token.symbol, name: token.name, mint, heat: scored.heat, subscores: scored.subscores,
-    posts: judged, profiles: profiles.map((item) => `${item.kind}: ${item.linkMatch}${item.redFlags.length ? ` (${item.redFlags.join(" ")})` : ""}`),
+    posts: judged.filter(post=>!post.tickerOnly), profiles: profiles.map((item) => `${item.kind}: ${item.linkMatch}${item.redFlags.length ? ` (${item.redFlags.join(" ")})` : ""}`),
     fomoLines: got.fomoLines, allowedUrls,
   });
 

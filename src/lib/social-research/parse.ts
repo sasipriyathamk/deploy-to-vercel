@@ -59,7 +59,7 @@ function walk(value: unknown, depth: number, out: Row[]): void {
   }
   if (!isRow(value)) return;
   out.push(value);
-  for (const key of ["data", "items", "posts", "tweets", "results", "user", "profile", "output", "messages", "rows"]) {
+  for (const key of ["data", "items", "posts", "tweets", "results", "user", "profile", "output", "messages", "rows", "instructions", "entries", "content", "itemContent", "tweet_results", "result", "tweet", "search_by_raw_query", "search_timeline", "timeline"]) {
     if (key in value) walk(value[key], depth + 1, out);
   }
 }
@@ -90,23 +90,25 @@ function postText(row: Row): string {
 export function parsePosts(output: unknown, platform: PostPlatform, tickerOnly: boolean): RawPost[] {
   const posts: RawPost[] = [];
   for (const row of records(output)) {
-    const text = postText(row).slice(0, 600);
+    const legacy = isRow(row.legacy) ? row.legacy : null;
+    const r = legacy ? {...row,...legacy, id:row.rest_id??legacy.id_str, user: isRow(row.core) && isRow(row.core.user_results) && isRow(row.core.user_results.result) ? (row.core.user_results.result.legacy??row.core.user_results.result) : row.user} : row;
+    const text = postText(r).slice(0, 600);
     if (!text) continue;
-    const id = idOf(field(row, "id", "id_str", "aweme_id", "video_id"));
-    const url = textOf(field(row, "url", "permalink", "link")) || null;
+    const id = idOf(field(r, "id", "id_str", "aweme_id", "video_id"));
+    const url = textOf(field(r, "url", "permalink", "link")) || null;
     posts.push({
       platform,
       id: id || url || "",
       url,
-      author: authorOf(row).replace(/^@/, "").slice(0, 80),
-      followers: countOf(field(row, "authorFollowers", "author_followers", "channel_subscriber_count", "followers", "follower_count")),
+      author: authorOf(r).replace(/^@/, "").slice(0, 80),
+      followers: countOf(field(r, "authorFollowers", "author_followers", "channel_subscriber_count", "followers", "follower_count")),
       text,
-      publishedAt: timeOf(field(row, "createdUtc", "created_utc", "published_at", "posted_at", "created_at", "created", "createTime")),
-      likes: countOf(field(row, "likeCount", "like_count", "likes", "favorite_count")),
-      replies: countOf(field(row, "replyCount", "reply_count", "replies")),
-      reposts: countOf(field(row, "retweetCount", "retweet_count", "reposts", "retweets", "reposts_count")),
-      quotes: countOf(field(row, "quoteCount", "quote_count", "quotes")),
-      views: countOf(field(row, "viewCount", "view_count", "views")),
+      publishedAt: timeOf(field(r, "createdUtc", "created_utc", "published_at", "posted_at", "created_at", "created", "createTime")),
+      likes: countOf(field(r, "likeCount", "like_count", "likes", "favorite_count")),
+      replies: countOf(field(r, "replyCount", "reply_count", "replies")),
+      reposts: countOf(field(r, "retweetCount", "retweet_count", "reposts", "retweets", "reposts_count")),
+      quotes: countOf(field(r, "quoteCount", "quote_count", "quotes")),
+      views: countOf(field(r, "viewCount", "view_count", "views")),
       tickerOnly,
     });
   }
