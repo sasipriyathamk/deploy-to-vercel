@@ -55,6 +55,7 @@ export default async function Study() {
         <div className="card">
           {rows.map((r) => (
             <Link
+              prefetch={false}
               key={r.mint}
               href={"/tokens/" + encodeURIComponent(r.mint)}
               className="study-row"

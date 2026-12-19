@@ -1,3 +1,4 @@
+import { unstable_cache } from "next/cache";
 import Link from "next/link";
 import { Avatar } from "@/components/ui/avatar";
 import { CopyAddress } from "./copy-address";
@@ -70,7 +71,7 @@ function Filters({ query }: { query: URLSearchParams }) {
       <fieldset className="pro-stats-checks"><legend>Outcomes</legend>{Object.entries(OUTCOMES).map(([key, label]) =>
         <label key={key}><input name="outcome" type="checkbox" value={key} defaultChecked={query.getAll("outcome").includes(key)} /> {label}</label>)}</fieldset>
     </details>
-    <div className="pro-stats-actions"><button>Apply filters</button><Link href="/pro-stats">Reset</Link></div>
+    <div className="pro-stats-actions"><button>Apply filters</button><Link prefetch={false} href="/pro-stats">Reset</Link></div>
   </form>;
 }
 
@@ -182,6 +183,8 @@ function Results({ data, query, offset, limit }: {
   </>;
 }
 
+const defaultStats = unstable_cache(async () => loadProStats(await getDb(), parseProStatsQuery(new URLSearchParams())), ["keel-pro-default-v1"], { revalidate: 30 });
+
 export default async function Page({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const query = new URLSearchParams();
   for (const [key, value] of Object.entries(await searchParams)) {
@@ -191,7 +194,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
   let error: string | undefined;
   try { options = parseProStatsQuery(query); }
   catch (cause) { if (!(cause instanceof HttpError)) throw cause; error = cause.message; }
-  const data = options ? await loadProStats(await getDb(), options) : null;
+  const data = options ? (query.size === 0 ? await defaultStats() : await loadProStats(await getDb(), options)) : null;
   return <Shell current="pro-stats"><div className="pro-stats">
     <header className="pro-stats-title"><h1>PRO Stats</h1>
       <p>Paper outcomes for PRO alerts. The first observed exit sets the result at 2× entry or a 90% drop. Win rate uses closed trades. This is a separate 90+ alert cohort, not the Conf80 lock win rate in Review.</p>

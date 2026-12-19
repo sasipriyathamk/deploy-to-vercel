@@ -48,7 +48,7 @@ export function ExtLinks({ mint, review, mentions = false }: { mint: string; rev
 }
 
 export function Chip({ href, on, children }: { href: string; on: boolean; children: React.ReactNode }) {
-  return <Link href={href} className={`chip${on ? " on" : ""}`} scroll={false} aria-pressed={on}>{children}</Link>;
+  return <Link prefetch={false} href={href} className={`chip${on ? " on" : ""}`} scroll={false} aria-pressed={on}>{children}</Link>;
 }
 
 export function Stat({ label, value, sub, toneX }: { label: string; value: React.ReactNode; sub?: React.ReactNode; toneX?: number | null }) {

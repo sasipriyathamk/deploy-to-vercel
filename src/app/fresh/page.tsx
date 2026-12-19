@@ -1,10 +1,13 @@
+import { loadSharedLocks } from "@/lib/ui/lock-read-cache";
+import { pageWindow } from "@/lib/ui/page-window";
+import { ListPager } from "@/components/ui/list-pager";
 import Link from "next/link";
 import { DeepnetsCaptureButton } from "@/components/ui/deepnets-capture-button";
 import { getDb } from "@/lib/db/index";
 import { CONF_STEPS, statsEligible, isVisibleLock, type ConfStep } from "@/lib/ui/data";
 import { istDateTime, istTime, usd, xs } from "@/lib/ui/format";
 import {
-  confOf, filterFresh, freshHref, freshStats, hit2xOf, lifeOf, loadFresh, migratedLabel, stageOf,
+  confOf, filterFresh, freshHref, freshStats, hit2xOf, lifeOf, freshRowFrom, migratedLabel, stageOf,
   type Life, type Stage,
 } from "@/lib/ui/fresh";
 import { SortTable, type SortCol, type SortRow } from "@/components/ui/sort-table";
@@ -49,18 +52,21 @@ export default async function FreshPage({ searchParams }: { searchParams: Promis
     freshHref({ stage, conf, hit2x, life, dn, visibleOnly, mc, ...over });
 
   const db = await getDb();
-  const { fresh: retainedFresh, post: retainedPost } = await loadFresh(db);
-  const allLocks = [...retainedFresh, ...retainedPost];
+  const allLocks = (await loadSharedLocks()).map(freshRowFrom);
+  const retainedFresh = allLocks.filter(r => r.preGrad), retainedPost = allLocks.filter(r => !r.preGrad);
   const visible = allLocks.filter(isVisibleLock);
   const scoped = (r: import("@/lib/ui/fresh").FreshRow) => (!visibleOnly || isVisibleLock(r)) && (!conf || r.conf >= conf) && matchesEntryBand(r.entryMcap, mc);
   const fresh = retainedFresh.filter(scoped);
   const post = retainedPost.filter(scoped);
-  const reviews = await loadDeepnetsReviews(db, [...fresh, ...post].map((r) => r.mint));
-  const cohort = filterByDeepnets(fresh, reviews, dn);
-  const postCohort = filterByDeepnets(post, reviews, dn);
+  const filterReviews = dn === "any" ? {} : await loadDeepnetsReviews(db, [...fresh, ...post].map((r) => r.mint));
+  const cohort = filterByDeepnets(fresh, filterReviews, dn);
+  const postCohort = filterByDeepnets(post, filterReviews, dn);
   const pre = freshStats(cohort);
   const after = freshStats(postCohort);
-  const rows = filterFresh(cohort, stage, 0, hit2x, life);
+  const window = pageWindow(filterFresh(cohort, stage, 0, hit2x, life), sp.page);
+  const rows = window.rows;
+  const reviews = dn === "any" ? await loadDeepnetsReviews(db, rows.map(r => r.mint)) : filterReviews;
+  const pageHref = (p: number) => href({}) + (href({}).includes("?") ? "&" : "?") + "page=" + p;
   // eslint-disable-next-line react-hooks/purity
   const now = Date.now();
 
@@ -106,7 +112,7 @@ export default async function FreshPage({ searchParams }: { searchParams: Promis
       </div>
       <EntryBands value={mc} href={band => href({ mc: band })} />
       <div className="tabs" aria-label="Migration">{STAGES_CHIPS(stage, 0, hit2x, life, cohort, href)}</div>
-      <p className="note">Showing {rows.length} of {cohort.length} fresh logs · cards reflect the scope, confidence, entry MC and Deepnets filters, not the migration or result tabs.</p>
+      <p className="note">Showing {rows.length} of {window.total} matching fresh logs ({cohort.length} in cohort) · cards reflect the scope, confidence, entry MC and Deepnets filters, not the migration or result tabs.</p>
       {rows.length === 0 ? (
         <div className="card empty">No tokens match this filter.</div>
       ) : (
@@ -118,7 +124,7 @@ export default async function FreshPage({ searchParams }: { searchParams: Promis
               cc: [undefined, undefined, "num", "dim", undefined, undefined, "num", undefined, undefined, undefined, undefined],
               title: [undefined, "Confidence at lock", undefined, undefined, r.migratedAt ? new Date(r.migratedAt).toISOString() : r.migrated ? "Migration timestamp unavailable" : "Still on the bonding curve"],
               cells: [
-                <Link key="t" href={`/tokens/${r.mint}`} className="tok"><Avatar src={r.image} label={r.symbol} size={28} /><span><b>{r.symbol}</b><small>{r.name ?? ""}</small>{!statsEligible(r) && <Tag kind="muted">excluded</Tag>}{!isVisibleLock(r) && <Tag kind="dead">below $5K</Tag>}</span></Link>,
+                <Link prefetch={false} key="t" href={`/tokens/${r.mint}`} className="tok"><Avatar src={r.image} label={r.symbol} size={28} /><span><b>{r.symbol}</b><small>{r.name ?? ""}</small>{!statsEligible(r) && <Tag kind="muted">excluded</Tag>}{!isVisibleLock(r) && <Tag kind="dead">below $5K</Tag>}</span></Link>,
                 <a key="c" href={`/tokens/${r.mint}#observations`} aria-label={`Lock confidence and observations for ${r.symbol}`}><ConfBadge conf={r.conf} title="Confidence at lock" /></a>,
                 usd(r.entryMcap),
                 istDateTime(r.lockAt),
@@ -134,6 +140,7 @@ export default async function FreshPage({ searchParams }: { searchParams: Promis
           </div>
         </>
       )}
+      <ListPager page={window.page} pages={window.pages} total={window.total} shown={rows.length} href={pageHref} />
     </Shell>
   );
 }

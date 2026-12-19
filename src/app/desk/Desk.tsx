@@ -28,6 +28,7 @@ import {
   type Scored,
   type Order,
 } from "@/lib/desk/model";
+import { DESK_PAGE_SIZE } from "@/lib/desk/page-size";
 import Card, { tone } from "./Card";
 import { useLiveDexPrices } from "./useLiveDexPrices";
 import s from "./desk.module.css";
@@ -94,6 +95,7 @@ export default function Desk({ initial }: { initial: PageData }) {
         filter: f,
         order: o,
         offset: String(start),
+        limit: String(DESK_PAGE_SIZE),
       });
       const res = await fetch(
         "/api/desk/locked?" + (days ? "summary=1" : params.toString()),
@@ -381,18 +383,18 @@ export default function Desk({ initial }: { initial: PageData }) {
               {date} · {visible.length ? offset + 1 : 0}–
               {offset + visible.length} of {page.matches}
             </small>
-            {page.matches > 50 || offset ? (
+            {page.matches > DESK_PAGE_SIZE || offset ? (
               <div>
                 <button
                   aria-label="Previous page"
                   disabled={busy || !offset}
-                  onClick={() => load(date, filter, order, offset - 50)}
+                  onClick={() => load(date, filter, order, offset - DESK_PAGE_SIZE)}
                 >
                   Prev
                 </button>
                 <button
-                  disabled={busy || offset + 50 >= page.matches}
-                  onClick={() => load(date, filter, order, offset + 50)}
+                  disabled={busy || offset + DESK_PAGE_SIZE >= page.matches}
+                  onClick={() => load(date, filter, order, offset + DESK_PAGE_SIZE)}
                 >
                   Next
                 </button>

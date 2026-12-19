@@ -3,6 +3,7 @@ import "@fontsource-variable/inter/index.css";
 import "@fontsource-variable/manrope/index.css";
 import "./globals.css";
 import "./desk.css";
+import { AppNavigation } from "@/components/ui/app-navigation";
 import { DbUsageBanner } from "@/components/ui/db-usage-banner";
 
 export const viewport: Viewport = {
@@ -23,6 +24,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en">
       <body>
         <DbUsageBanner />
+        <AppNavigation />
         {children}
       </body>
     </html>

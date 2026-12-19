@@ -1,7 +1,10 @@
+import { loadSharedLocks } from "@/lib/ui/lock-read-cache";
+import { pageWindow } from "@/lib/ui/page-window";
+import { ListPager } from "@/components/ui/list-pager";
 import { DeepnetsCaptureButton } from "@/components/ui/deepnets-capture-button";
 import Link from "next/link";
 import { getDb } from "@/lib/db/index";
-import { confOf, CONF_STEPS, loadReview, reviewStats, statsEligible, isVisibleLock, type ConfStep, type Outcome } from "@/lib/ui/data";
+import { confOf, CONF_STEPS, reviewStats, statsEligible, isVisibleLock, type ConfStep, type Outcome } from "@/lib/ui/data";
 import { istDateTime, istTime, usd, xs } from "@/lib/ui/format";
 import { loadPurgeCounts } from "@/lib/purge/sub5k";
 import { SortTable, type SortCol, type SortRow } from "@/components/ui/sort-table";
@@ -28,13 +31,14 @@ const REVIEW_COLS: SortCol[] = [
   { label: "Hit 2x (IST)", sort: "num" }, { label: "Milestones", sort: "num" }, { label: "Now MC", cls: "r", sort: "num" }, { label: "Now", cls: "r", sort: "num" }, { label: "Result", sort: "num" }, { label: "Links", cls: "r" },
 ];
 
-function href(f: Filter, conf: ConfStep, dn: DnFilter, visibleOnly: boolean, mc: EntryBand) {
+function href(f: Filter, conf: ConfStep, dn: DnFilter, visibleOnly: boolean, mc: EntryBand, page = 1) {
   const p = new URLSearchParams();
   if (f !== "all") p.set("o", f);
   if (conf) p.set("conf", String(conf));
   if (dn !== "any") p.set("dn", dn);
   if (visibleOnly) p.set("scope", "visible");
   if (mc !== "any") p.set("mc", mc);
+  if (page > 1) p.set("page", String(page));
   const q = p.toString();
   return q ? `/review?${q}` : "/review";
 }
@@ -47,16 +51,17 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
   const visibleOnly = sp.scope === "visible";
   const mc = entryBandOf(sp.mc);
   const db = await getDb();
-  const [all, purged] = await Promise.all([loadReview(db, true), loadPurgeCounts(db).catch(() => null)]);
+  const [all, purged, captureCandidates] = await Promise.all([loadSharedLocks(), loadPurgeCounts(db).catch(() => null), loadCaptureCandidates(db)]);
   const visible = all.filter(isVisibleLock);
   const scoped = visibleOnly ? visible : all;
   const byConf = scoped.filter(r => (!conf || (r.lock?.conf ?? 0) >= conf) && matchesEntryBand(r.lock?.entry, mc));
-  const reviews = await loadDeepnetsReviews(db, byConf.map((r) => r.mint));
-  const cohort = filterByDeepnets(byConf, reviews, dn);
+  const filterReviews = dn === "any" ? {} : await loadDeepnetsReviews(db, byConf.map((r) => r.mint));
+  const cohort = filterByDeepnets(byConf, filterReviews, dn);
   const s = reviewStats(cohort);
   const matches = (x: Filter) => cohort.filter((r) => x === "all" || (x === "excluded" ? !statsEligible(r) : statsEligible(r) && (x === "eligible" || r.outcome === x)));
-  const rows = matches(f);
-  const captureCandidates = await loadCaptureCandidates(db);
+  const window = pageWindow(matches(f), sp.page);
+  const rows = window.rows;
+  const reviews = dn === "any" ? await loadDeepnetsReviews(db, rows.map(r => r.mint)) : filterReviews;
   // eslint-disable-next-line react-hooks/purity
   const now = Date.now();
   return (
@@ -87,14 +92,14 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
       </div>
       <EntryBands value={mc} href={band => href(f, conf, dn, visibleOnly, band)} />
       <div className="tabs" aria-label="Lock outcome">{FILTERS.map((x) => <Chip key={x} href={href(x, conf, dn, visibleOnly, mc)} on={x === f}>{F_LABEL[x]} <span className="cnt">{matches(x).length}</span></Chip>)}</div>
-      <p className="note">Showing {rows.length} of {cohort.length} logs · cards reflect the scope, confidence, entry MC and Deepnets filters, not the result tab.</p>
+      <p className="note">Showing {rows.length} of {window.total} matching logs ({cohort.length} in cohort) · cards reflect the scope, confidence, entry MC and Deepnets filters, not the result tab.</p>
       <div className="tbl-wrap card">
         <SortTable wrap={null} cols={REVIEW_COLS} rows={rows.map((r): SortRow => ({
           key: r.mint,
           cls: !statsEligible(r) ? "muted" : undefined,
           cc: [undefined, "dim", undefined, "num", undefined, "dim", undefined, "num", undefined, undefined, undefined],
           cells: [
-            <Link key="t" href={`/tokens/${r.mint}`} className="tok"><Avatar src={r.image} label={r.symbol} size={28} /><span><b>{r.symbol}</b>{r.intel ? <Tag kind="intel">Intel</Tag> : null}{!statsEligible(r) ? <Tag kind="muted">{r.logOnly ? "log only" : r.relock ? "re-lock" : "out of band"}</Tag> : null}{!isVisibleLock(r) ? <Tag kind="dead">below $5K</Tag> : null}</span></Link>,
+            <Link prefetch={false} key="t" href={`/tokens/${r.mint}`} className="tok"><Avatar src={r.image} label={r.symbol} size={28} /><span><b>{r.symbol}</b>{r.intel ? <Tag kind="intel">Intel</Tag> : null}{!statsEligible(r) ? <Tag kind="muted">{r.logOnly ? "log only" : r.relock ? "re-lock" : "out of band"}</Tag> : null}{!isVisibleLock(r) ? <Tag kind="dead">below $5K</Tag> : null}</span></Link>,
             istDateTime(r.lock?.at), <a key="c" href={`/tokens/${r.mint}#observations`} aria-label={`Lock confidence and observations for ${r.symbol}`}><ConfBadge conf={r.lock?.conf ?? null} title="Confidence at lock" /></a>, usd(r.lock?.entry), <XBadge key="p" x={r.peakX} />,
             r.hit2xAt ? istDateTime(r.hit2xAt) : r.outcome === "win" ? "yes" : "—", <PeakMilestones key="milestones" peak={r.peakX} />, usd(r.mcap), <GainPill key="n" x={r.nowX} />,
             <OutcomeTag key="o" outcome={r.outcome} />, <span key="l"><ExtLinks mint={r.mint} review={reviews[r.mint]} mentions />{r.lock && !reviews[r.mint] && r.status === "watching" && (r.mcap ?? 0) >= 5000 && <DeepnetsCaptureButton mint={r.mint} symbol={r.symbol} confidence={r.confidence} mc={r.mcap} />}</span>,
@@ -103,6 +108,7 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
         }))} />
         {rows.length === 0 ? <div className="empty">No locks match.</div> : null}
       </div>
+      <ListPager page={window.page} pages={window.pages} total={window.total} shown={rows.length} href={p => href(f, conf, dn, visibleOnly, mc, p)} />
     </Shell>
   );
 }

@@ -50,7 +50,7 @@ function Source({ origin }: { origin: string }) {
 
 function Token({ row }: { row: Row }) {
   return <div className={s.token}>
-    <Link href={"/tokens/" + encodeURIComponent(row.mint)} className={s.tokenName}>{row.symbol || "Unnamed token"} <ArrowUpRight size={14} aria-hidden /></Link>
+    <Link prefetch={false} href={"/tokens/" + encodeURIComponent(row.mint)} className={s.tokenName}>{row.symbol || "Unnamed token"} <ArrowUpRight size={14} aria-hidden /></Link>
     <span className={s.mint} title={row.mint}>{row.mint}</span>
     <a className={s.external} href={"https://dexscreener.com/solana/" + encodeURIComponent(row.mint)} target="_blank" rel="noopener noreferrer">DEX <ArrowUpRight size={12} aria-hidden /></a>
   </div>;
@@ -114,7 +114,7 @@ function WavesSection({ data }: { data: HistoryData }) {
     </div><span className={s.badge}>{number(secondWave.observed)} / {number(secondWave.eligible)} observed</span></header>
     {secondWave.examples.length ? <div className={s.waveGrid}>
       {secondWave.examples.map(row => <div className={s.waveCard} key={row.mint}>
-        <Link href={"/research/history?mint=" + encodeURIComponent(row.mint)} className={s.tokenName}>{row.symbol || "Token"} <ArrowUpRight size={14} /></Link>
+        <Link prefetch={false} href={"/research/history?mint=" + encodeURIComponent(row.mint)} className={s.tokenName}>{row.symbol || "Token"} <ArrowUpRight size={14} /></Link>
         <small className={s.muted}>{row.basis} basis</small>
         <div className={s.wavePath}>
           <div><small>First peak</small><b className={tone(row.peakPct)}>{signed(row.peakPct)}</b><span>{stamp(row.peakAt)}</span></div>
@@ -164,7 +164,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Par
   try {
     data = await loadHistory();
   } catch {
-    return <Shell current="history"><section className={s.panel}><h1>Historical research</h1><p>Historical evidence is temporarily unavailable. The current monitoring system remains separate.</p><Link href="/research/history">Retry history</Link></section></Shell>;
+    return <Shell current="history"><section className={s.panel}><h1>Historical research</h1><p>Historical evidence is temporarily unavailable. The current monitoring system remains separate.</p><Link prefetch={false} href="/research/history">Retry history</Link></section></Shell>;
   }
   const matched = data.rows.filter(row => {
     const textMatch = exactMint && !asString(params.q) ? row.mint === exactMint : !search || row.mint.toLowerCase().includes(search.toLowerCase()) || (row.symbol || "").toLowerCase().includes(search.toLowerCase());
@@ -183,7 +183,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Par
           <h1>Lock performance</h1>
           <p>Stored lock timestamps, recorded confidence and measured follow-up quotes from the available Keel archives and current locks.</p>
         </div>
-        <div className={s.heroActions}><Link href="/desk" className={s.secondary}>Trader Desk <ArrowUpRight size={15} /></Link><a href="/research/history/export" className={s.primary}><ArrowDownToLine size={16} /> First-lock CSV</a><a href="/research/history/events" className={s.secondary}><ArrowDownToLine size={16} /> All lock events CSV</a></div>
+        <div className={s.heroActions}><Link prefetch={false} href="/desk" className={s.secondary}>Trader Desk <ArrowUpRight size={15} /></Link><a href="/research/history/export" className={s.primary}><ArrowDownToLine size={16} /> First-lock CSV</a><a href="/research/history/events" className={s.secondary}><ArrowDownToLine size={16} /> All lock events CSV</a></div>
       </header>
       <div className={s.timestamp}><Database size={15} aria-hidden /><span>Stored evidence · Generated {stamp(data.generatedAt)} IST · No live provider requests</span></div>
       <div className={s.stats}>
@@ -212,11 +212,11 @@ export default async function Page({ searchParams }: { searchParams: Promise<Par
           <label className={s.search}><Search size={18} aria-hidden /><input type="search" aria-label="Search symbol or mint" name="q" defaultValue={search} placeholder="Token symbol or mint" maxLength={90} /></label>
           <label><span className={s.srOnly}>Filter evidence</span><select aria-label="Filter evidence" name="status" defaultValue={status}>
             <option value="">All first locks</option><option value="qualifying">Qualifying cohort</option><option value="recorded">Recorded 2×</option><option value="unconfirmed">Unconfirmed qualifying</option><option value="reviewed">Deepnets reviewed</option>
-          </select></label><button className={s.primary} type="submit">Search</button>{(search || status || pattern) && <Link className={s.secondary} href="/research/history">Clear</Link>}
+          </select></label><button className={s.primary} type="submit">Search</button>{(search || status || pattern) && <Link prefetch={false} className={s.secondary} href="/research/history">Clear</Link>}
         </form>
         <EvidenceTable rows={matched.slice(start, start + PAGE_SIZE)} />
         <div className={s.pagination}><span>{matched.length ? `${number(start + 1)}–${number(Math.min(start + PAGE_SIZE, matched.length))} of ${number(matched.length)}` : "0 results"}</span>
-          <div>{page > 1 ? <Link href={pageLink(page - 1)} className={s.secondary} aria-label="Previous page"><ArrowLeft size={16} /></Link> : <button type="button" disabled className={s.secondary} aria-label="Previous page"><ArrowLeft size={16} /></button>}<span>Page {page} / {pages}</span>{page < pages ? <Link href={pageLink(page + 1)} className={s.secondary} aria-label="Next page"><ArrowRight size={16} /></Link> : <button type="button" disabled className={s.secondary} aria-label="Next page"><ArrowRight size={16} /></button>}</div>
+          <div>{page > 1 ? <Link prefetch={false} href={pageLink(page - 1)} className={s.secondary} aria-label="Previous page"><ArrowLeft size={16} /></Link> : <button type="button" disabled className={s.secondary} aria-label="Previous page"><ArrowLeft size={16} /></button>}<span>Page {page} / {pages}</span>{page < pages ? <Link prefetch={false} href={pageLink(page + 1)} className={s.secondary} aria-label="Next page"><ArrowRight size={16} /></Link> : <button type="button" disabled className={s.secondary} aria-label="Next page"><ArrowRight size={16} /></button>}</div>
         </div>
       </section>
       <details className={s.panel} open>

@@ -3,7 +3,6 @@ import { figureWalletLinks } from "@/lib/figures/store";
 import { FigureWalletToggle } from "@/components/ui/figure-wallet-toggle";
 import { getDb } from "@/lib/db/index";
 import { loadDeepnetsReviews } from "@/lib/ui/deepnets-data";
-import { loadTrackedWallets } from "@/lib/ui/data";
 import { walletReview, walletTokens, windowOf, WINDOWS, type ReviewWindow } from "@/lib/wallets/review";
 import { ago, gmgnWallet, istDateTime, istTime, short, usd, xs } from "@/lib/ui/format";
 import { SortTable, type SortCol, type SortRow } from "@/components/ui/sort-table";
@@ -40,7 +39,7 @@ export default async function WalletsPage({ searchParams }: { searchParams: Prom
   const win = windowOf(sp.w);
   const visibleOnly = sp.scope === "visible";
   const db = await getDb();
-  const [fullReview, allTracked, figureLinks] = await Promise.all([walletReview(db, win, !visibleOnly), loadTrackedWallets(db), figureWalletLinks(db)]);
+  const [fullReview, figureLinks] = await Promise.all([walletReview(db, win, !visibleOnly), figureWalletLinks(db)]);
   const byAddress = new Map<string, typeof figureLinks>();
   for (const row of figureLinks) {
     const group = byAddress.get(row.address);
@@ -48,7 +47,7 @@ export default async function WalletsPage({ searchParams }: { searchParams: Prom
     else byAddress.set(row.address, [row]);
   }
   const review = fullReview;
-  const tracked = allTracked;
+  const tracked = fullReview.tracked;
   const meta = new Map(tracked.map((w) => [w.address, w]));
   const ws = [...review.wallets].sort((a, b) => b.tokens - a.tokens || a.label.localeCompare(b.label));
   const status = sp.status === "off" || sp.status === "all" ? sp.status : "on";
@@ -91,13 +90,13 @@ export default async function WalletsPage({ searchParams }: { searchParams: Prom
       <p className="note">{visibleOnly ? "Discovery-visible tokens (current MC ≥ $5K or unknown)." : "All retained tokens, including those below $5K; purged tokens are unavailable."} Time window is based on the first recorded buy of a token by each wallet. The same token can appear under multiple wallets.</p>
       <section className={styles.controls} aria-label="Wallet evidence filters">
         <div className="seg">{(["on", "off", "all"] as const).map(v => <Chip key={v} href={href(win, undefined, visibleOnly, { ...filters, status: v, tier: "" })} on={status === v}>{v === "on" ? `Enabled · ${enabled}` : v === "off" ? `Disabled · ${tracked.length - enabled}` : "All wallets"}</Chip>)}</div>
-        <div className={styles.tiers}>{WALLET_TIERS.map(t => <Link key={t} href={href(win, undefined, visibleOnly, { ...filters, tier: tier === t ? "" : t })} className={styles.tierCard} aria-pressed={tier === t}>
+        <div className={styles.tiers}>{WALLET_TIERS.map(t => <Link prefetch={false} key={t} href={href(win, undefined, visibleOnly, { ...filters, tier: tier === t ? "" : t })} className={styles.tierCard} aria-pressed={tier === t}>
           <span className={styles[t]}>{t}</span><b>{TIER_INFO[t].label}</b><strong>{counts[t]}</strong><small>{TIER_INFO[t].explanation}</small>
         </Link>)}</div>
         <form action="/wallets" className={styles.search}>
           {visibleOnly && <input type="hidden" name="scope" value="visible"/>}<input type="hidden" name="w" value={win}/><input type="hidden" name="status" value={status}/><input type="hidden" name="tier" value={tier}/>
           <label>Search wallet <input name="q" defaultValue={q} placeholder="Name or address" maxLength={100}/></label><button type="submit">Search</button>
-          {(q || tier) && <Link href={href(win, undefined, visibleOnly, {status})}>Clear filters</Link>}
+          {(q || tier) && <Link prefetch={false} href={href(win, undefined, visibleOnly, {status})}>Clear filters</Link>}
         </form>
         <p className="note">Tiers use retained token outcomes for the selected window; they are advisory only and never change tracking. Disabled wallets retain all stored history. Sorting applies to the displayed page.</p>
       </section>
@@ -106,7 +105,7 @@ export default async function WalletsPage({ searchParams }: { searchParams: Prom
         <section className="card pad">
           <div className="sec-h">
             <h2>{sel.label} {sel.enabled ? <Tag kind="win">On</Tag> : <Tag kind="muted">Off</Tag>}</h2>
-            <span className="ext"><a href={gmgnWallet(sel.address)} target="_blank" rel="noreferrer">GMGN</a><Link href={href(win, undefined, visibleOnly, {...filters, page: String(page)})}>Close</Link></span>
+            <span className="ext"><a href={gmgnWallet(sel.address)} target="_blank" rel="noreferrer">GMGN</a><Link prefetch={false} href={href(win, undefined, visibleOnly, {...filters, page: String(page)})}>Close</Link></span>
           </div>
           <p className="dim"><span className={styles[classifyWallet(sel)]}>{classifyWallet(sel)} · {TIER_INFO[classifyWallet(sel)].label}</span> · {sel.tokens} tokens · {sel.first} first in · {sel.locks} locks · {sel.intel} Intel · {sel.hit2x} hit 2x from ref · {sel.lockWins}/{sel.eligibleLocks} eligible locks hit 2x · {sel.rugged} weak market · median peak {xs(sel.medPeakX)}</p>
           <div className="tbl-wrap">
@@ -114,7 +113,7 @@ export default async function WalletsPage({ searchParams }: { searchParams: Prom
               key: t.mint,
               cc: [undefined, "dim", undefined, undefined, "num", undefined, undefined, undefined],
               cells: [
-                <><Link href={`/tokens/${t.mint}`}><b>{t.symbol}</b></Link>{t.first ? <Tag kind="muted">first</Tag> : null}</>,
+                <><Link prefetch={false} href={`/tokens/${t.mint}`}><b>{t.symbol}</b></Link>{t.first ? <Tag kind="muted">first</Tag> : null}</>,
                 istDateTime(t.boughtAt), `${PATH[t.path] ?? t.path}${t.multi >= 2 ? ` · x${t.multi}` : ""}`, <ConfBadge key="c" conf={t.conf} title={t.locked ? "Confidence at lock" : "Current confidence"} />, <>{usd(t.refMcap)}<small className="basis">{t.refKind?.replace("_", " ")}</small></>,
                 <XBadge key="p" x={t.peakX} />, <XBadge key="n" x={t.nowX} />, t.lockOutcome ? <OutcomeTag key="o" outcome={t.lockOutcome} /> : "—", t.rug ? <Tag kind="muted">weak</Tag> : "—", <ExtLinks key="l" mint={t.mint} review={detailReviews[t.mint]} mentions /> ,
               ],
@@ -132,9 +131,9 @@ export default async function WalletsPage({ searchParams }: { searchParams: Prom
           cls: w.address === sel?.address ? "sel" : w.enabled ? undefined : "muted",
           cc: [undefined, undefined, "num", "num", "num", "num", "num", "num", "num", undefined, "dim", "dim"],
           cells: [
-            <div key="w"><Link href={href(win, w.address, visibleOnly, {...filters, page: String(page)})} className="tok"><span><b>{w.label}</b><small className="mono">{short(w.address)}{w.enabled ? "" : " · off"}</small></span></Link>
+            <div key="w"><Link prefetch={false} href={href(win, w.address, visibleOnly, {...filters, page: String(page)})} className="tok"><span><b>{w.label}</b><small className="mono">{short(w.address)}{w.enabled ? "" : " · off"}</small></span></Link>
               {byAddress.get(w.address)?.map((f) => <div key={f.slug} className="token-social-links">
-                <Link href={`/figures?q=${encodeURIComponent(f.name)}`}>{f.name}</Link>
+                <Link prefetch={false} href={`/figures?q=${encodeURIComponent(f.name)}`}>{f.name}</Link>
                 {f.socials.map((social, i) => <a key={`${social.url}-${i}`} href={social.url} target="_blank" rel="noreferrer">{social.label}</a>)}
               </div>)}
               {byAddress.has(w.address) ? <FigureWalletToggle key={`${w.address}-${w.enabled}`}
@@ -150,8 +149,8 @@ export default async function WalletsPage({ searchParams }: { searchParams: Prom
         }))} />
       </div>
       <div className={styles.pagination}><span>{filtered.length ? `${(page - 1) * 100 + 1}–${Math.min(page * 100, filtered.length)} of ${filtered.length}` : "No matching wallets"}</span>
-        {page > 1 && <Link href={href(win, undefined, visibleOnly, {...filters, page: String(page - 1)})}>Previous</Link>}<span>Page {page} / {pageCount}</span>
-        {page < pageCount && <Link href={href(win, undefined, visibleOnly, {...filters, page: String(page + 1)})}>Next</Link>}
+        {page > 1 && <Link prefetch={false} href={href(win, undefined, visibleOnly, {...filters, page: String(page - 1)})}>Previous</Link>}<span>Page {page} / {pageCount}</span>
+        {page < pageCount && <Link prefetch={false} href={href(win, undefined, visibleOnly, {...filters, page: String(page + 1)})}>Next</Link>}
       </div>
       <p className="note">Reference MC = frozen lock MC, else Intel entry MC, else first-seen MC, then first buy MC. Ref performance excludes log-only and ineligible locks; Locked 2x uses the same eligible lock rules as Review. Weak market = current MC below 0.5x reference or liquidity below $500; not proof of a rug.</p>
     </Shell>

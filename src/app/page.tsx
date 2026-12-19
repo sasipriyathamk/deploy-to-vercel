@@ -44,17 +44,22 @@ const TAB_LABEL: Record<Tab, string> = {
   locked: "Locked",
   intel: "Keel Intel",
 };
+// Share global overview across filter combinations.
+const overviewData = unstable_cache(async () => {
+  const db = await getDb();
+  const [counts, performers, bars] = await Promise.all([
+    loadCounts(db, 0), loadPerformers(db), loadActivity(db).catch(() => null),
+  ]);
+  return { counts, performers, bars };
+}, ["keel-discovery-overview-v2"], { revalidate: 20 });
 // One cached bundle per filter combination: the page opens without running seven Neon queries, and every
 // visitor within the window shares it. Live prices come from the browser, so this can stay a little stale.
 const pageData = (tab: Tab, conf: ConfStep, q: string, dn: DnFilter, page: number, mc: EntryBand) =>
   unstable_cache(
     async () => {
       const db = await getDb();
-      const [{ items: shown, total }, counts, performers, bars] = await Promise.all([
-        loadList(db, tab, conf, q, dn, page, mc),
-        loadCounts(db, 0),
-        loadPerformers(db),
-        loadActivity(db).catch(() => null),
+      const [{ items: shown, total }, { counts, performers, bars }] = await Promise.all([
+        loadList(db, tab, conf, q, dn, page, mc), overviewData(),
       ]);
       const mints = [...new Set([...shown, ...performers].map((item) => item.mint))];
       const [reviews, socials, mentions] = await Promise.all([
@@ -64,7 +69,7 @@ const pageData = (tab: Tab, conf: ConfStep, q: string, dn: DnFilter, page: numbe
       ]);
       return { shown, total, counts, performers, bars, reviews, socials: [...socials.entries()], mentions };
     },
-    ["keel-home", tab, String(conf), q, dn, String(page), mc],
+    ["keel-home-v2", tab, String(conf), q, dn, String(page), mc],
     { revalidate: 20 },
   )().then((d) => ({ ...d, socials: new Map(d.socials) }));
 
@@ -119,6 +124,7 @@ export default async function Home({
           ] as const
         ).map(([key, Icon]) => (
           <Link
+              prefetch={false}
             href={href({ tab: key, conf: 0, dn: "any", mc: "any", q: "" })}
             className="metric"
             key={key}
@@ -249,7 +255,7 @@ export default async function Home({
               : "Current confidence"}
           </span>
           {(q || dn !== "any" || mc !== "any" || conf !== 0) && (
-            <Link href={href({ q: "", dn: "any", mc: "any", conf: 0 })}>
+            <Link prefetch={false} href={href({ q: "", dn: "any", mc: "any", conf: 0 })}>
               Clear filters
             </Link>
           )}
@@ -257,7 +263,7 @@ export default async function Home({
         {shown.length === 0 ? (
           <div className="card empty">
             No tokens on this page.
-            <Link href={href({ page: 1, q: "", dn: "any", mc: "any", conf: 0 })}>
+            <Link prefetch={false} href={href({ page: 1, q: "", dn: "any", mc: "any", conf: 0 })}>
               Reset list
             </Link>
           </div>
@@ -283,7 +289,7 @@ export default async function Home({
         {pages > 1 && (
           <nav className="pager" aria-label="Token pages">
             {page > 1 && (
-              <Link href={href({ page: page - 1 })}>
+              <Link prefetch={false} href={href({ page: page - 1 })}>
                 <ChevronLeft size={16} />
                 Previous
               </Link>
@@ -292,7 +298,7 @@ export default async function Home({
               Page {page} of {pages}
             </span>
             {page < pages && (
-              <Link href={href({ page: page + 1 })}>
+              <Link prefetch={false} href={href({ page: page + 1 })}>
                 Next
                 <ChevronRight size={16} />
               </Link>

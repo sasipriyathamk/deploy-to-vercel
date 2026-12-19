@@ -43,7 +43,7 @@ function SocialSummary({ mint, summary, social }: { mint: string; summary?: Ment
   return (
     <div className="token-social-summary">
       <TokenSocialLinks social={social} />
-      <Link className="mention-link" href={`/tokens/${mint}#socials`}>{label}</Link>
+      <Link prefetch={false} className="mention-link" href={`/tokens/${mint}#socials`}>{label}</Link>
     </div>
   );
 }
@@ -53,7 +53,7 @@ export function TokenCards({ items, now, reviews, socials, mentions, lockConfide
     <div className="cards">
       {items.map((t) => (
         <article key={t.mint} className="card tcard">
-          <Link href={`/tokens/${t.mint}`} className="tcard-main">
+          <Link prefetch={false} href={`/tokens/${t.mint}`} className="tcard-main">
             <Avatar src={t.image} label={t.symbol} size={44} />
             <span className="tcard-id">
               <span className="sym">{t.symbol}</span>
@@ -91,7 +91,7 @@ export function TokenTable({ items, now, reviews, socials, mentions, lockConfide
     cc: [undefined, "dim", "num", undefined, undefined, "dim", undefined, undefined, undefined],
     title: [undefined, `First seen ${istTime(t.seenAt)} IST`, undefined, undefined, undefined, t.basis ? BASIS[t.basis] : undefined],
     cells: [
-      <Link key="t" href={`/tokens/${t.mint}`} className="tok">
+      <Link prefetch={false} key="t" href={`/tokens/${t.mint}`} className="tok">
         <Avatar src={t.image} label={t.symbol} size={32} />
         <span><b>{t.symbol}</b><small>{t.name ?? ""}</small></span>
       </Link>,
@@ -117,7 +117,7 @@ export function Performers({ items, now, socials, mentions }: TokenListProps) {
         <div className="perf-row">
           {items.map((t, i) => (
             <article key={t.mint} className="card pcard">
-              <Link href={`/tokens/${t.mint}`} className="pcard-main">
+              <Link prefetch={false} href={`/tokens/${t.mint}`} className="pcard-main">
                 <span className="rank">#{i + 1}</span>
                 <span className="pcard-top">
                   <Avatar src={t.image} label={t.symbol} size={36} />

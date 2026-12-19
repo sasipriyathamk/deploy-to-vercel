@@ -53,8 +53,8 @@ export default async function FiguresPage({ searchParams }: { searchParams: Prom
           <button type="submit">Search</button>
         </form>
         <nav className="pf-filters" aria-label="Filter">
-          {FIGURE_FILTERS.map((key) => <Link key={key} href={href({ filter: key })} aria-current={filter === key ? "page" : undefined}>{FILTER_LABEL[key]}</Link>)}
-          {q ? <Link href={filter === "all" ? "/figures" : `/figures?filter=${filter}`} className="pf-clear">Clear</Link> : null}
+          {FIGURE_FILTERS.map((key) => <Link prefetch={false} key={key} href={href({ filter: key })} aria-current={filter === key ? "page" : undefined}>{FILTER_LABEL[key]}</Link>)}
+          {q ? <Link prefetch={false} href={filter === "all" ? "/figures" : `/figures?filter=${filter}`} className="pf-clear">Clear</Link> : null}
         </nav>
 
         {cards.length === 0 ? <p className="pf-empty">{total.figures ? "No matching figures." : "No figures yet."}</p> : null}
@@ -96,9 +96,9 @@ export default async function FiguresPage({ searchParams }: { searchParams: Prom
         </ul>
 
         {last > 1 ? <nav className="pf-pager" aria-label="Pages">
-          {page > 1 ? <Link href={href({ page: page - 1 })}><ArrowLeft size={16} /> Prev</Link> : <span aria-disabled>Prev</span>}
+          {page > 1 ? <Link prefetch={false} href={href({ page: page - 1 })}><ArrowLeft size={16} /> Prev</Link> : <span aria-disabled>Prev</span>}
           <span>{page} / {last} · {matching.toLocaleString("en-US")}</span>
-          {page < last ? <Link href={href({ page: page + 1 })}>Next <ArrowRight size={16} /></Link> : <span aria-disabled>Next</span>}
+          {page < last ? <Link prefetch={false} href={href({ page: page + 1 })}>Next <ArrowRight size={16} /></Link> : <span aria-disabled>Next</span>}
         </nav> : null}
       </div>
     </Shell>
