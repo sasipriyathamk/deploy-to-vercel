@@ -13,7 +13,7 @@ export default async function Validator({searchParams}:{searchParams:Promise<{ru
   const data=await validationLog(await getDb(),run).catch(()=>null);
   if(!data)return <Shell current="/validator"><h1>Keel Validator</h1><p>Validation log unavailable. Check the database and migration.</p></Shell>;
   const count=(statuses:string[])=>data.checks.filter(c=>statuses.includes(c.observation?.status??"")).length;
-  const latest=data.runs[0],late=!latest||Date.now()-new Date(latest.started_at).getTime()>45*60000;
+  const latest=data.runs[0],late=!latest||data.asOf-new Date(latest.started_at).getTime()>45*60000;
   const groups=[["All",data.checks.length],["Validated",count(["pass"])],["Data gaps",count(["partial"])],["Failed / stale",count(["failed","stale"])],["Limited / pending",data.checks.length-count(["pass","partial","failed","stale"])] ] as const;
   const matches=(s:string|undefined)=>filter==="Validated"?s==="pass":filter==="Data gaps"?s==="partial":filter==="Failed / stale"?s==="failed"||s==="stale":filter==="Limited / pending"?!["pass","partial","failed","stale"].includes(s??""):true;
   return <Shell current="/validator"><div className={styles.head}><div><h1>Keel Validator</h1><p>30-minute endpoint and data-quality audit · IST · 14-day retention</p></div><Link href="/api/validator" className={styles.link}>Validation API</Link></div>

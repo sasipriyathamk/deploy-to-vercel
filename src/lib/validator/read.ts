@@ -17,5 +17,5 @@ export async function validationLog(db:AppDb,selected?:string) {
     SELECT c.check_id,c.observed_at,c.source_at,c.status,c.http_status,c.duration_ms,c.findings,
       (SELECT max(h.observed_at) FROM keel_validator_checks h WHERE h.check_id=c.check_id AND h.status='pass' AND h.observed_at<=c.observed_at) AS last_pass
     FROM keel_validator_checks c WHERE run_id=${run.id}::uuid`)):[];
-  return {scheduleMinutes:30,retentionDays:14,run:run??null,runs,checks:catalog.map(p=>({id:p.id,route:p.route,method:p.method,mode:p.mode,observation:checks.find(c=>c.check_id===p.id)??null}))};
+  return {asOf:Date.now(),scheduleMinutes:30,retentionDays:14,run:run??null,runs,checks:catalog.map(p=>({id:p.id,route:p.route,method:p.method,mode:p.mode,observation:checks.find(c=>c.check_id===p.id)??null}))};
 }
