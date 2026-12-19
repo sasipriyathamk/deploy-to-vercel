@@ -1,156 +1,87 @@
-import { loadSharedLocks } from "@/lib/ui/lock-read-cache";
-import { pageWindow } from "@/lib/ui/page-window";
-import { ListPager } from "@/components/ui/list-pager";
 import Link from "next/link";
-import { DeepnetsCaptureButton } from "@/components/ui/deepnets-capture-button";
+import { unstable_cache } from "next/cache";
 import { getDb } from "@/lib/db/index";
-import { CONF_STEPS, statsEligible, isVisibleLock, type ConfStep } from "@/lib/ui/data";
-import { istDateTime, istTime, usd, xs } from "@/lib/ui/format";
-import {
-  confOf, filterFresh, freshHref, freshStats, hit2xOf, lifeOf, freshRowFrom, migratedLabel, stageOf,
-  type Life, type Stage,
-} from "@/lib/ui/fresh";
-import { SortTable, type SortCol, type SortRow } from "@/components/ui/sort-table";
+import { loadFreshSurvival } from "@/lib/ui/fresh-survival";
 import { Shell } from "@/components/ui/shell";
 import { Avatar } from "@/components/ui/avatar";
-import { Chip, ConfBadge, EntryBands, ExtLinks, GainPill, OutcomeTag, PeakMilestones, Stat, Tag, XBadge } from "@/components/ui/bits";
-import { entryBandOf, matchesEntryBand, type EntryBand } from "@/lib/ui/entry-bands";
-import { DN_FILTERS, DN_FILTER_LABEL, dnFilterOf, filterByDeepnets, type DnFilter } from "@/lib/ui/deepnets";
-import { loadDeepnetsReviews } from "@/lib/ui/deepnets-data";
+import { AutoRefresh } from "@/components/ui/auto-refresh";
+import { Stat } from "@/components/ui/bits";
+import { istDateTime,usd } from "@/lib/ui/format";
+import styles from "./fresh.module.css";
 
-export const dynamic = "force-dynamic";
-export const runtime = "nodejs";
-export const metadata = { title: "Keel · Fresh Tokens" };
-
-const STAGE_LABEL: Record<Stage, string> = { all: "All", migrated: "Migrated", curve: "On curve" };
-const LIFE_LABEL: Record<Life, string> = { all: "All", win: "Hit 2x", open: "Open", loss: "Lost" };
-
-const COLS: SortCol[] = [
-  { label: "Token", sort: "text" },
-  { label: "Conf", cls: "c", sort: "num" },
-  { label: "Lock MC", cls: "r", sort: "num" },
-  { label: "Locked (IST)", sort: "num" },
-  { label: "Migrated", sort: "num", title: "Time from lock to the new pool, or still on the curve" },
-  { label: "Peak", cls: "r", sort: "num" },
-  { label: "Now MC", cls: "r", sort: "num" },
-  { label: "Now", cls: "r", sort: "num" },
-  { label: "Milestones", sort: "num" },
-  { label: "Result", sort: "num" },
-  { label: "Links", cls: "r" },
-];
-
-export default async function FreshPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
-  const sp = await searchParams;
-  const stage = stageOf(sp.stage);
-  const conf = confOf(sp.conf);
-  const hit2x = hit2xOf(sp.hit2x);
-  const life = lifeOf(sp.status);
-  const dn = dnFilterOf(sp.dn);
-  const visibleOnly = sp.scope === "visible";
-  const mc = entryBandOf(sp.mc);
-  const href = (over: Partial<{ stage: Stage; conf: ConfStep; hit2x: boolean; life: Life; dn: DnFilter; visibleOnly: boolean; mc: EntryBand }>) =>
-    freshHref({ stage, conf, hit2x, life, dn, visibleOnly, mc, ...over });
-
-  const db = await getDb();
-  const allLocks = (await loadSharedLocks()).map(freshRowFrom);
-  const retainedFresh = allLocks.filter(r => r.preGrad), retainedPost = allLocks.filter(r => !r.preGrad);
-  const visible = allLocks.filter(isVisibleLock);
-  const scoped = (r: import("@/lib/ui/fresh").FreshRow) => (!visibleOnly || isVisibleLock(r)) && (!conf || r.conf >= conf) && matchesEntryBand(r.entryMcap, mc);
-  const fresh = retainedFresh.filter(scoped);
-  const post = retainedPost.filter(scoped);
-  const filterReviews = dn === "any" ? {} : await loadDeepnetsReviews(db, [...fresh, ...post].map((r) => r.mint));
-  const cohort = filterByDeepnets(fresh, filterReviews, dn);
-  const postCohort = filterByDeepnets(post, filterReviews, dn);
-  const pre = freshStats(cohort);
-  const after = freshStats(postCohort);
-  const window = pageWindow(filterFresh(cohort, stage, 0, hit2x, life), sp.page);
-  const rows = window.rows;
-  const reviews = dn === "any" ? await loadDeepnetsReviews(db, rows.map(r => r.mint)) : filterReviews;
-  const pageHref = (p: number) => href({}) + (href({}).includes("?") ? "&" : "?") + "page=" + p;
-  // eslint-disable-next-line react-hooks/purity
-  const now = Date.now();
-
-  return (
-    <Shell current="fresh" updatedAt={`${istTime(now)} IST`}>
-      <div className="page-h">
-        <h1>Fresh Tokens</h1>
-        <p className="dim">Retained pre-graduation lock tags. Historical tags may be unverified; use the dedicated <Link href="/fresh/survival">Migration Survival audit</Link> for entry evidence, cooling and recovery.</p>
-      </div>
-      <section className="stats">
-        <Stat label="Fresh eligible locks" value={pre.n} sub={`${cohort.length} logs · ${cohort.length - pre.n} excluded`} />
-        <Stat label="Hit 2x" value={pre.hit2x} sub={`${pre.hit2xPct == null ? "—" : pre.hit2xPct + "%"} of eligible · other ${after.hit2xPct == null ? "—" : after.hit2xPct + "%"}`} />
-        <Stat label="Hit 3x / 5x / 10x" value={`${pre.hit3x} / ${pre.hit5x} / ${pre.hit10x}`} sub={`4x: ${pre.hit4x}`} />
-        <Stat label="Resolved win rate" value={pre.winRate == null ? "—" : `${Math.round(pre.winRate * 100)}%`} sub={`${pre.win} / ${pre.win + pre.loss} resolved · ${pre.open} open`} />
-        <Stat label="Median peak" value={xs(pre.medPeakX)} sub={`post ${xs(after.medPeakX)}`} toneX={pre.medPeakX} />
-        <Stat label="Migrated" value={pre.migratedPct == null ? "—" : `${pre.migratedPct}%`} sub={`${pre.migrated} of ${pre.n} eligible`} />
-        <Stat label="Other eligible locks" value={after.n} sub={`${postCohort.length} logs · ${after.hit2x} hit 2x · ${after.loss} lost`} />
-      </section>
-      <p className="note">Retained logs: {allLocks.length} ({retainedFresh.length} fresh + {retainedPost.length} other) · discovery-visible: {visible.length}. Other = not marked pre-graduation. Stats exclude re-locks, invalid/out-of-band entry MC and permanently purged locks.</p>
-      <div className="toolbar">
-        <div className="seg" aria-label="Lock scope">
-          <Chip href={href({ visibleOnly: false })} on={!visibleOnly}>All retained</Chip>
-          <Chip href={href({ visibleOnly: true })} on={visibleOnly}>Discovery-visible</Chip>
-        </div>
-        <div className="tools">
-          <div className="seg" aria-label="Confidence">
-            {CONF_STEPS.map((c) => (
-              <Chip key={c} href={href({ conf: c })} on={c === conf}>{c === 0 ? "Any" : `${c}+`}</Chip>
-            ))}
-          </div>
-
-          <div className="seg" aria-label="Status">
-            {LIVES.map((s) => (
-              <Chip key={s} href={href({ life: s, hit2x: false })} on={s === (hit2x ? "win" : life)}>{LIFE_LABEL[s]}</Chip>
-            ))}
-          </div>
-          <div className="seg" aria-label="Deepnets">
-            {DN_FILTERS.map((d) => (
-              <Chip key={d} href={href({ dn: d })} on={d === dn}>{DN_FILTER_LABEL[d]}</Chip>
-            ))}
-          </div>
-        </div>
-      </div>
-      <EntryBands value={mc} href={band => href({ mc: band })} />
-      <div className="tabs" aria-label="Migration">{STAGES_CHIPS(stage, 0, hit2x, life, cohort, href)}</div>
-      <p className="note">Showing {rows.length} of {window.total} matching fresh logs ({cohort.length} in cohort) · cards reflect the scope, confidence, entry MC and Deepnets filters, not the migration or result tabs.</p>
-      {rows.length === 0 ? (
-        <div className="card empty">No tokens match this filter.</div>
-      ) : (
-        <>
-          <div className="fresh-lock-table">
-            <SortTable cols={COLS} rows={rows.map((r): SortRow => ({
-              key: r.mint,
-              cls: !statsEligible(r) ? "muted" : undefined,
-              cc: [undefined, undefined, "num", "dim", undefined, undefined, "num", undefined, undefined, undefined, undefined],
-              title: [undefined, "Confidence at lock", undefined, undefined, r.migratedAt ? new Date(r.migratedAt).toISOString() : r.migrated ? "Migration timestamp unavailable" : "Still on the bonding curve"],
-              cells: [
-                <Link prefetch={false} key="t" href={`/tokens/${r.mint}`} className="tok"><Avatar src={r.image} label={r.symbol} size={28} /><span><b>{r.symbol}</b><small>{r.name ?? ""}</small>{!statsEligible(r) && <Tag kind="muted">excluded</Tag>}{!isVisibleLock(r) && <Tag kind="dead">below $5K</Tag>}</span></Link>,
-                <a key="c" href={`/tokens/${r.mint}#observations`} aria-label={`Lock confidence and observations for ${r.symbol}`}><ConfBadge conf={r.conf} title="Confidence at lock" /></a>,
-                usd(r.entryMcap),
-                istDateTime(r.lockAt),
-                migratedLabel(r.migratedAt, r.lockAt, r.migrated),
-                <XBadge key="p" x={r.peakX} />,
-                usd(r.mcap), <GainPill key="n" x={r.nowX} />,
-                <PeakMilestones key="b" peak={r.peakX} />,
-                <OutcomeTag key="s" outcome={r.outcome} />,
-                <span key="l"><ExtLinks mint={r.mint} review={reviews[r.mint]} mentions />{!reviews[r.mint] && r.status === "watching" && (r.mcap ?? 0) >= 5000 && <DeepnetsCaptureButton mint={r.mint} symbol={r.symbol} confidence={r.confidence} mc={r.mcap} />}</span>,
-              ],
-              sv: [r.symbol, r.conf, r.entryMcap, r.lockAt, r.migratedAt, r.peakX, r.mcap, r.nowX, r.peakX, r.outcome === "win" ? 2 : r.outcome === "open" ? 1 : 0, null],
-            }))} />
-          </div>
-        </>
-      )}
-      <ListPager page={window.page} pages={window.pages} total={window.total} shown={rows.length} href={pageHref} />
-    </Shell>
-  );
+export const dynamic="force-dynamic";
+export const runtime="nodejs";
+export const metadata={title:"Keel · Fresh"};
+const read=unstable_cache(async()=>loadFreshSurvival(await getDb()),["fresh-lifecycle-v2"],{revalidate:15});
+type Row=Awaited<ReturnType<typeof loadFreshSurvival>>[number];
+const states=["on curve","cooling","recovered","expansion","holding","weak","below $5K","stale observation","insufficient data","migration unknown","entry conflict","entry unverified"];
+const stamp=(v:number|null)=>v==null?"—":istDateTime(v);
+const x=(v:number|null)=>v==null?"—":v.toFixed(2)+"x";
+const ratio=(a:number|null,b:number|null)=>a!=null&&b!=null&&b>0?a/b:null;
+const pct=(v:number|null)=>v==null?"—":v.toFixed(1)+"%";
+const age=(a:number|null,b:number|null)=>a==null||b==null||a<b?"—":Math.round((a-b)/60000)+"m";
+const livePrice=(v:number|null)=>v==null?"—":"$"+v.toPrecision(5);
+const levels=[2,5,10,15,30,50];
+const tone=(s:string)=>["recovered","expansion"].includes(s)?styles.green:["below $5K","entry conflict"].includes(s)?styles.red:["cooling","weak"].includes(s)?styles.amber:styles.blue;
+const bands=[["under 11K",0,11000],["11–18K",11000,18000],["18–25K",18000,25000],["25–50K",25000,50000],["50K+",50000,Infinity]] as const;
+const num=(v:unknown)=>typeof v==="number"&&Number.isFinite(v)?v:null;
+function Metric({label,value,extra}:{label:string;value:React.ReactNode;extra?:React.ReactNode}){return <div className={styles.metric}><small>{label}</small><strong>{value}</strong>{extra!=null&&<span>{extra}</span>}</div>}
+function research(rows:Row[]){
+ const defs:{label:string;match:(r:Row)=>boolean}[]=[
+ ...bands.map(([label,min,max])=>({label:"Entry MC "+label,match:(r:Row)=>r.entryMc!=null&&r.entryMc>=min&&r.entryMc<max})),
+ {label:"Entry liquidity ≥ $5K",match:r=>r.entryLiq!=null&&r.entryLiq>=5000},
+ {label:"Entry liquidity below $5K",match:r=>r.entryLiq!=null&&r.entryLiq<5000},
+ {label:"Pre-lock buys > sells (5m)",match:r=>{const a=num(r.entrySnapshot?.buysM5),b=num(r.entrySnapshot?.sellsM5);return a!=null&&b!=null&&a>b}},
+ {label:"Pre-lock buys ≤ sells (5m)",match:r=>{const a=num(r.entrySnapshot?.buysM5),b=num(r.entrySnapshot?.sellsM5);return a!=null&&b!=null&&a<=b}},
+ ];
+ return defs.map(d=>({label:d.label,rows:rows.filter(d.match)}));
 }
-
-function STAGES_CHIPS(stage: Stage, conf: ConfStep, hit2x: boolean, life: Life, all: import("@/lib/ui/fresh").FreshRow[], href: (o: Partial<{ stage: Stage }>) => string) {
-  return (["all", "migrated", "curve"] as Stage[]).map((s) => (
-    <Chip key={s} href={href({ stage: s })} on={s === stage}>
-      {STAGE_LABEL[s]} <span className="cnt">{filterFresh(all, s, conf, hit2x, life).length}</span>
-    </Chip>
-  ));
+export default async function FreshPage({searchParams}:{searchParams:Promise<Record<string,string|undefined>>}){
+ const p=await searchParams, all=await read(),now=Date.now();
+ const migration=(r:Row)=>r.entry==="verified curve"&&r.poolAt!=null&&r.poolAt>=r.lockAt;
+ const verified=all.filter(r=>r.entry==="verified curve");
+ const unique=verified.filter((r,i)=>!verified.slice(i+1).some(t=>t.mint===r.mint));
+ const cohort=unique.filter(r=>r.peakX!=null);
+ const rows=all.filter(r=>
+ (!p.state||p.state==="all"||r.state===p.state)&&(!p.conf||Number(p.conf)===0||(r.confidence??0)>=Number(p.conf))&&
+ (!p.stage||p.stage==="all"||(p.stage==="migrated"?migration(r):r.state==="on curve"))&&
+ (!p.peak||p.peak==="all"||(r.peakX!=null&&r.peakX>=Number(p.peak)))&&
+ (!p.gain||p.gain==="all"||(r.peakX!=null&&(p.gain==="1.3"?r.peakX>=1.3&&r.peakX<1.6:p.gain==="1.6"?r.peakX>=1.6&&r.peakX<2:r.peakX>=2)))&&
+ (!p.mc||p.mc==="all"||bands.some(([name,min,max])=>p.mc===name&&r.entryMc!=null&&r.entryMc>=min&&r.entryMc<max))&&
+ (!p.q||r.symbol.toLowerCase().includes(p.q.toLowerCase())||r.mint.includes(p.q))&&
+ (!(p.hit2x==="1"||p.status==="win")||(r.peakX??0)>=2)
+ ).sort((a,b)=>p.sort==="new"?b.lockAt-a.lockAt:p.sort==="mc"?(b.currentMc??0)-(a.currentMc??0):p.sort==="dd"?(b.dd60??-1)-(a.dd60??-1):(b.peakX??0)-(a.peakX??0));
+ const page=Math.max(1,Number(p.page)||1),pages=Math.max(1,Math.ceil(rows.length/40)),current=Math.min(page,pages);
+ const shown=rows.slice((current-1)*40,current*40);
+ const href=(over:Record<string,string>)=>"/fresh?"+new URLSearchParams(Object.entries({...p,...over}).filter((e):e is [string,string]=>typeof e[1]==="string")).toString();
+ return <Shell current="fresh"><AutoRefresh seconds={15}/>
+ <div className="page-h"><h1>Fresh Tokens</h1><p className="dim">From first curve lock to migration, cooling, recovery and long-running peaks.</p><span className={styles.live}>● Auto-refresh 15s · price timestamps shown per token</span></div>
+ <section className="stats"><Stat label="Lock sessions" value={all.length} sub="Permanent Fresh ledger"/><Stat label="Verified curve" value={verified.length} sub={all.length-verified.length+" conflicts / unknown"}/><Stat label="Post-lock migrated" value={verified.filter(migration).length} sub="Observed PumpSwap pool"/><Stat label="Recovered / expanding" value={verified.filter(r=>["recovered","expansion"].includes(r.state)).length} sub="Based on sampled recovery"/><Stat label="Below $5K now" value={all.filter(r=>r.currentMc!=null&&r.currentMc<5000).length} sub="Latest recorded quote"/></section>
+ <div className={styles.milestones}>{levels.map(l=><Link className={styles.mile} href={href({peak:String(l),page:"1"})} key={l}><small>{l}x+ peak</small><b>{cohort.filter(r=>(r.peakX??0)>=l).length}</b></Link>)}</div>
+ <p className="note">Milestones count first verified lock per mint with a known peak. Cumulative, not exclusive. Archived sessions remain in the ledger. Live quotes are sampled, not a continuous trade feed.</p>
+ <form action="/fresh" className={styles.filters}>
+ <label>Token<input name="q" placeholder="Symbol or mint" defaultValue={p.q??""}/></label>
+ <label>Stage<select name="stage" defaultValue={p.stage??"all"}><option value="all">All stages</option><option value="curve">On curve</option><option value="migrated">Migrated</option></select></label>
+ <label>State<select name="state" defaultValue={p.state??"all"}><option value="all">All states</option>{states.map(v=><option key={v}>{v}</option>)}</select></label>
+ <label>Confidence<select name="conf" defaultValue={p.conf??"0"}>{[0,80,85,90,95].map(v=><option value={v} key={v}>{v?v+"+":"Any"}</option>)}</select></label>
+ <label>Entry MC<select name="mc" defaultValue={p.mc??"all"}><option value="all">Any</option>{bands.map(([v])=><option key={v}>{v}</option>)}</select></label>
+ <label>Peak milestone<select name="peak" defaultValue={p.peak??"all"}><option value="all">Any</option>{levels.map(v=><option value={v} key={v}>{v}x+</option>)}</select></label>
+ <label>Peak gain band<select name="gain" defaultValue={p.gain??"all"}><option value="all">Any</option><option value="1.3">30–60%</option><option value="1.6">60–100%</option><option value="2">2x+</option></select></label>
+ <label>Sort<select name="sort" defaultValue={p.sort??"peak"}><option value="peak">Highest peak</option><option value="new">Newest lock</option><option value="mc">Current MC</option><option value="dd">Cooling drawdown</option></select></label>
+ <button type="submit">Apply filters</button><Link href="/fresh">Reset</Link>
+ </form>
+ <details className={styles.research}><summary>Runner research · compare pre-lock factors ({cohort.length} unique verified entries)</summary><div className={styles.scroll}><table><thead><tr><th>Factor</th><th>Known entries</th><th>2x+</th><th>10x+</th><th>15x+</th><th>2x rate</th></tr></thead><tbody>{research(cohort).map(g=><tr key={g.label}><td>{g.label}</td><td>{g.rows.length}</td>{[2,10,15].map(v=><td key={v}>{g.rows.filter(r=>(r.peakX??0)>=v).length}</td>)}<td>{g.rows.length?Math.round(100*g.rows.filter(r=>(r.peakX??0)>=2).length/g.rows.length)+"%":"—"}</td></tr>)}</tbody></table></div><p className="note">Observed outcomes only, including immature entries. Missing metrics are excluded from each factor; groups overlap. No causal or predictive claim.</p></details>
+ <p className="note">Showing {shown.length} of {rows.length} matching sessions · expand a token to inspect the full lifecycle and recent source logs.</p>
+ <div className={styles.list}>{shown.map(r=><article className={styles.token} key={r.mint+":"+r.lockAt}>
+ <div className={styles.top}><Link prefetch={false} className={styles.identity} href={"/tokens/"+r.mint}><Avatar src={r.imageUrl} label={r.symbol} size={36}/><span><strong>{r.symbol}</strong><small>{r.mint.slice(0,8)}… · {r.confidence??"—"} conf</small></span></Link><span className={tone(r.state)}>{r.state}</span><span className={styles.peak}>{x(r.peakX)}<small>lock peak</small></span></div>
+ <div className={styles.metrics}><Metric label="Lock MC" value={usd(r.entryMc)} extra={stamp(r.lockAt)}/><Metric label="Current MC" value={usd(r.currentMc)} extra={r.currentAt==null?"No quote":age(now,r.currentAt)+" ago"}/><Metric label="Current price" value={livePrice(r.currentPrice)} extra={x(r.currentPrice!=null&&r.entryPrice?ratio(r.currentPrice,r.entryPrice):ratio(r.currentMc,r.entryMc))+" from lock"}/><Metric label="Migration MC" value={usd(r.base)} extra={age(r.poolAt,r.lockAt)+" from lock"}/><Metric label="Cooling drawdown" value={pct(r.dd60)} extra={usd(r.low60)+" low"}/><Metric label="Post-migration peak" value={x(ratio(r.postPeak,r.base))} extra={usd(r.postPeak)}/></div>
+ <details className={styles.details}><summary>Lifecycle & observation logs <span>{r.entry}</span></summary>
+ <div className={styles.metrics}><Metric label="Entry evidence" value={r.entry}/><Metric label="Entry liquidity" value={usd(r.entryLiq)}/><Metric label="Pool created" value={stamp(r.poolAt)}/><Metric label="First pool quote" value={stamp(r.baseAt)} extra={r.source??"—"}/><Metric label="30m / 60m lows" value={usd(r.low30)+" / "+usd(r.low60)}/><Metric label="60m peak drawdown" value={pct(r.peakDD60)}/><Metric label="Coverage" value={r.n60+" quotes"} extra={age(r.coverageAt,r.baseAt)}/><Metric label="Reclaimed baseline" value={stamp(r.reclaimAt)} extra={age(r.reclaimAt,r.baseAt)}/><Metric label="Lock peak MC" value={usd(r.peakMc)} extra={stamp(r.peakAt)}/><Metric label="Latest quote" value={stamp(r.currentAt)}/></div>
+ <div className={styles.links}><a href={"https://gmgn.ai/sol/token/"+r.mint} target="_blank" rel="noreferrer">GMGN ↗</a><a href={"https://deepnets.ai/token/"+r.mint} target="_blank" rel="noreferrer">Deepnets ↗</a><Link href={"/tokens/"+r.mint}>Token details ↗</Link></div>
+ <div className={styles.scroll}><table><thead><tr><th>Recent observed (IST)</th><th>Source / DEX</th><th>MC</th><th>Price</th><th>Liquidity</th><th>Buys / sells</th></tr></thead><tbody>{r.samples.map((s,i)=><tr key={i}><td>{stamp(new Date(s.observed_at).getTime())}</td><td>{s.source} / {s.dex??"—"}</td><td>{usd(s.mc)}</td><td>{livePrice(s.price)}</td><td>{usd(s.liq)}</td><td>{s.buys??"—"} / {s.sells??"—"}</td></tr>)}</tbody></table>{!r.samples.length&&<p>No retained observations.</p>}</div>
+ </details></article>)}</div>
+ {!shown.length&&<div className="card empty">No matching Fresh sessions.</div>}
+ <div className={styles.links}>{current>1&&<Link href={href({page:String(current-1)})}>← Previous</Link>}<span>Page {current} of {pages}</span>{current<pages&&<Link href={href({page:String(current+1)})}>Next →</Link>}</div>
+ <p className="note">PumpSwap timestamps are provider evidence, not transaction proof. A 60-minute recovery classification requires at least three subsequent distinct readings spanning 45 minutes. No new provider calls from this page. Quotes may be stale; older runners remain eligible for existing worker polling for up to 30 days while retained and above $5K.</p>
+ </Shell>
 }
-
-const LIVES: Life[] = ["all", "win", "open", "loss"];

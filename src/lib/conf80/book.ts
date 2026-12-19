@@ -163,7 +163,15 @@ export async function syncConf80(db: AppDb): Promise<{ locked: number; updated: 
         WHERE cand.eff_mcap >= ${CONF80_MIN_MCAP_USD}
           AND (cand.holders_known OR (r.holders_pending_at <= now() - interval '${HOLDERS_HOLD_MIN} minutes'
             AND COALESCE(t.rug_insiders, 0) < ${INSIDER_COUNT_NEEDS_SHARE}))
-        RETURNING mint, locked_at, entry_mcap_usd, entry_price_usd, entry_liq_usd, entry_confidence
+        RETURNING mint, locked_at, entry_mcap_usd, entry_price_usd, entry_liq_usd, entry_confidence, pre_graduation
+      ),
+      fresh AS (
+ INSERT INTO fresh_lifecycle_entries (mint,locked_at,symbol,tagged,entry_mcap_usd,entry_price_usd,entry_liq_usd,entry_confidence,pre_at,pre_dex,pre_migrated,pre_gmgn_at,pre_gmgn_exchange,prior_pool,entry_snapshot,entry_gmgn,peak_mc,peak_price,peak_at) SELECT c.mint,c.locked_at,t.symbol,COALESCE(c.pre_graduation,false),c.entry_mcap_usd,c.entry_price_usd,c.entry_liq_usd,c.entry_confidence,p.checked_at,p.snap->>'dexId',COALESCE(p.snap->>'migrated','false')='true',g.observed_at,g.metrics->>'exchange',
+ EXISTS(SELECT 1 FROM token_checks ch WHERE ch.mint=c.mint AND ch.checked_at<=c.locked_at AND (ch.payload->'snap'->>'dexId' IN ('pumpswap','pump_amm','raydium','meteora','orca') OR ch.payload->'snap'->>'migrated'='true')),
+ CASE WHEN p.checked_at>=c.locked_at-interval '15 minutes' THEN p.snap END,
+ CASE WHEN g.observed_at>=c.locked_at-interval '15 minutes' THEN g.metrics END,c.entry_mcap_usd,c.entry_price_usd,c.locked_at FROM ins c JOIN tokens t ON t.mint=c.mint
+ LEFT JOIN LATERAL (SELECT checked_at,payload->'snap' snap FROM token_checks WHERE mint=c.mint AND checked_at<=c.locked_at AND payload->'snap'->>'dexId' IS NOT NULL ORDER BY checked_at DESC LIMIT 1) p ON true
+ LEFT JOIN LATERAL (SELECT observed_at,metrics FROM token_score_history WHERE mint=c.mint AND observed_at<=c.locked_at AND metrics->>'exchange' IS NOT NULL ORDER BY observed_at DESC LIMIT 1) g ON true WHERE (c.pre_graduation OR (t.graduated IS FALSE AND lower(COALESCE(t.dex_id,'')) IN ('pumpfun','pump.fun','meteoradbc','launchlab','raydium_launchlab'))) ON CONFLICT DO NOTHING RETURNING mint
       ),
       led AS (
         INSERT INTO conf80_lock_ledger (mint, first_locked_at, first_entry_mcap_usd, first_entry_price_usd, last_locked_at, first_liq_usd, first_confidence, first_seen_at)
@@ -245,7 +253,11 @@ export async function syncConf80(db: AppDb): Promise<{ locked: number; updated: 
           entry_gmgn_at = CASE WHEN c.entry_safety IS NULL AND ${ENTRY_WINDOW_SQL} THEN to_timestamp((t.gmgn->>'at')::bigint / 1000.0) ELSE c.entry_gmgn_at END
         FROM tokens t
         WHERE t.mint = c.mint
-        RETURNING c.mint
+        RETURNING c.mint,c.locked_at,c.peak_mcap_usd,c.peak_price_usd,c.peak_at
+      ), fresh AS (
+        UPDATE fresh_lifecycle_entries f SET peak_mc=GREATEST(f.peak_mc,u.peak_mcap_usd),peak_price=GREATEST(f.peak_price,u.peak_price_usd),
+          peak_at=CASE WHEN u.peak_price_usd>COALESCE(f.peak_price,0) OR (f.peak_price IS NULL AND u.peak_mcap_usd>COALESCE(f.peak_mc,0)) THEN u.peak_at ELSE f.peak_at END
+        FROM upd u WHERE f.mint=u.mint AND f.locked_at=u.locked_at RETURNING f.mint
       )
       SELECT COUNT(*)::int AS n FROM upd
     `)),
@@ -323,7 +335,11 @@ export async function refreshLockStats(db: AppDb, mints: string[]): Promise<numb
         last_updated_at = now()
       FROM tokens t
       WHERE t.mint = c.mint AND c.mint IN (${list})
-      RETURNING c.mint
+      RETURNING c.mint,c.locked_at,c.peak_mcap_usd,c.peak_price_usd,c.peak_at
+    ), fresh AS (
+      UPDATE fresh_lifecycle_entries f SET peak_mc=GREATEST(f.peak_mc,u.peak_mcap_usd),peak_price=GREATEST(f.peak_price,u.peak_price_usd),
+        peak_at=CASE WHEN u.peak_price_usd>COALESCE(f.peak_price,0) OR (f.peak_price IS NULL AND u.peak_mcap_usd>COALESCE(f.peak_mc,0)) THEN u.peak_at ELSE f.peak_at END
+      FROM upd u WHERE f.mint=u.mint AND f.locked_at=u.locked_at RETURNING f.mint
     )
     SELECT COUNT(*)::int AS n FROM upd`)));
   await stampConf80Hit2x(db);
