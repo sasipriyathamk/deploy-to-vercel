@@ -4,6 +4,8 @@ import { Shell } from "@/components/ui/shell";
 import { loadHistory } from "@/lib/history/read";
 import s from "./history.module.css";
 import Surveillance from "./Surveillance";
+import PatternRegistry from "./PatternRegistry";
+import { patternOf, matchesPattern } from "@/lib/history/patterns";
 
 export const preferredRegion = "sin1";
 export const dynamic = "force-dynamic";
@@ -156,6 +158,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<Par
   const exactMint = cleanSearch(asString(params.mint));
   const search = cleanSearch(asString(params.q) || exactMint);
   const status = asString(params.status);
+  const candidate = patternOf(asString(params.pattern));
+  const pattern = candidate?.evaluate ? candidate.id : "";
   let data: HistoryData;
   try {
     data = await loadHistory();
@@ -164,13 +168,13 @@ export default async function Page({ searchParams }: { searchParams: Promise<Par
   }
   const matched = data.rows.filter(row => {
     const textMatch = exactMint && !asString(params.q) ? row.mint === exactMint : !search || row.mint.toLowerCase().includes(search.toLowerCase()) || (row.symbol || "").toLowerCase().includes(search.toLowerCase());
-    return textMatch && (status === "recorded" ? row.recordedDouble : status === "unconfirmed" ? row.eligible && !row.recordedDouble : status === "reviewed" ? !!row.reviewStatus : status === "qualifying" ? row.eligible : true);
+    return textMatch && (!pattern || matchesPattern(row, pattern)) && (status === "recorded" ? row.recordedDouble : status === "unconfirmed" ? row.eligible && !row.recordedDouble : status === "reviewed" ? !!row.reviewStatus : status === "qualifying" ? row.eligible : true);
   });
   const pages = Math.max(1, Math.ceil(matched.length / PAGE_SIZE));
   const requested = Number(asString(params.page) || "1");
   const page = Number.isSafeInteger(requested) ? Math.min(pages, Math.max(1, requested)) : 1;
   const start = (page - 1) * PAGE_SIZE;
-  const pageLink = (p: number) => "/research/history?" + new URLSearchParams({ ...(search ? { q: search } : {}), ...(status ? { status } : {}), page: String(p) }).toString();
+  const pageLink = (p: number) => "/research/history?" + new URLSearchParams({ ...(search ? { q: search } : {}), ...(status ? { status } : {}), ...(pattern ? { pattern } : {}), page: String(p) }).toString();
 
   return <Shell current="history">
     <div className={s.dash}>
@@ -197,16 +201,18 @@ export default async function Page({ searchParams }: { searchParams: Promise<Par
         <div className={s.sectionHead}><div><h2>Standardized checkpoint results</h2><p>Returns relative to the earliest available lock in the qualifying cohort, with explicit observation coverage at each horizon.</p></div></div>
         <HorizonCards data={data} />
       </section>
+      <PatternRegistry rows={data.rows} selected={pattern} />
       <GroupCards data={data} />
       <WavesSection data={data} />
       <Surveillance />
-      <section className={s.panel}>
-        <header className={s.sectionHead}><div><h2>First-lock evidence</h2><p>Search by symbol or full mint. The first-lock CSV includes the recorded quote times and calculation basis. The all-events CSV retains subsequent lock records.</p></div><span className={s.badge}>{number(matched.length)} matched</span></header>
+      <section className={s.panel} id="first-lock-evidence">
+        <header className={s.sectionHead}><div><h2>First-lock evidence{pattern ? ` · ${pattern} ${candidate?.name}` : ""}</h2><p>Search by symbol or full mint. The first-lock CSV includes the recorded quote times and calculation basis. The all-events CSV retains subsequent lock records.</p></div><span className={s.badge}>{number(matched.length)} matched</span></header>
         <form className={s.filters} action="/research/history" method="get">
+          {pattern && <input type="hidden" name="pattern" value={pattern} />}
           <label className={s.search}><Search size={18} aria-hidden /><input type="search" aria-label="Search symbol or mint" name="q" defaultValue={search} placeholder="Token symbol or mint" maxLength={90} /></label>
           <label><span className={s.srOnly}>Filter evidence</span><select aria-label="Filter evidence" name="status" defaultValue={status}>
             <option value="">All first locks</option><option value="qualifying">Qualifying cohort</option><option value="recorded">Recorded 2×</option><option value="unconfirmed">Unconfirmed qualifying</option><option value="reviewed">Deepnets reviewed</option>
-          </select></label><button className={s.primary} type="submit">Search</button>{(search || status) && <Link className={s.secondary} href="/research/history">Clear</Link>}
+          </select></label><button className={s.primary} type="submit">Search</button>{(search || status || pattern) && <Link className={s.secondary} href="/research/history">Clear</Link>}
         </form>
         <EvidenceTable rows={matched.slice(start, start + PAGE_SIZE)} />
         <div className={s.pagination}><span>{matched.length ? `${number(start + 1)}–${number(Math.min(start + PAGE_SIZE, matched.length))} of ${number(matched.length)}` : "0 results"}</span>
