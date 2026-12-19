@@ -177,7 +177,9 @@ async function readLocks(db: AppDb, date: string, now: number, mint?: string) {
       const near = captureLiq
         .filter((x) => Math.abs(x.at - p.at) <= 15 * 60000)
         .sort((a, b) => Math.abs(a.at - p.at) - Math.abs(b.at - p.at))[0];
-      if (near) p.liq = near.liq;
+      // Otherwise carry the latest capture liquidity recorded at or before this quote.
+      const prev = captureLiq.filter((x) => x.at <= p.at).sort((a, b) => b.at - a.at)[0];
+      if (near ?? prev) p.liq = (near ?? prev)!.liq;
     }
     const nextDepth = path.filter(p => p.at > at && p.at <= Math.min(now, at + 300000) && (p.liq ?? 0) > 0)
       .sort((a,b) => a.at - b.at)[0];
