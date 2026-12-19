@@ -2,7 +2,7 @@
 
 import Link, { useLinkStatus } from "next/link";
 import { usePathname } from "next/navigation";
-import { Compass, Sprout, History, Wallet, ChartNoAxesCombined, Users, FlaskConical, Sailboat, Gauge, LayoutDashboard, ChevronDown } from "lucide-react";
+import { Compass, Sprout, History, Wallet, ChartNoAxesCombined, Users, FlaskConical, Sailboat, Gauge, LayoutDashboard, ChevronDown, ShieldCheck } from "lucide-react";
 import { Refresh } from "./refresh";
 
 const nav = [
@@ -17,6 +17,7 @@ const nav = [
   ["/omega", "Omega Score", Gauge],
   ["/research/history", "Historical Research", History],
   ["/pumpfomo", "PumpFomo", FlaskConical],
+  ["/validator", "Validator", ShieldCheck],
 ] as const;
 
 function Pending() {
