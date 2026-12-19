@@ -7,6 +7,7 @@
  * Top-up of a good Dex row (null liquidity or volume filled from Jupiter) is source "dex+jupiter".
  * Nothing here changes a healthy Dex answer, a real curve token, or a genuine zero.
  */
+import { suspiciousQuote } from "@/lib/logic/quote-integrity";
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
 import { asNumber, asRows } from "@/lib/db/rows";
@@ -49,7 +50,7 @@ export type GmgnRow = {
   at: number | null; mcap: number | null; liq: number | null; vol1h: number | null; price: number | null; exchange: string | null;
   buys1h: number | null; sells1h: number | null; change1h: number | null;
 };
-export type TokenCtx = { gmgn: GmgnRow | null; prevSource: string | null };
+export type TokenCtx = { gmgn: GmgnRow | null; prevSource: string | null; lastPrice?:number|null;lastMc?:number|null;lastAt?:number|null };
 
 function stats(raw: unknown): JupStats {
   const s = (raw ?? {}) as Record<string, unknown>;
@@ -79,8 +80,9 @@ export function gmgnRowFrom(g: unknown): GmgnRow | null {
 const gmgnAge = (g: GmgnRow | null, now: number): number => (g?.at != null ? now - g.at : Infinity);
 
 /** Why a Dex snapshot needs a second opinion. Null = healthy, leave it alone. Pure. */
-export function suspectReason(snap: MarketSnapshot, ctx: TokenCtx, now = Date.now()): "no_data" | "curve_pair" | "mc_diverge" | "partial_null" | null {
+export function suspectReason(snap: MarketSnapshot, ctx: TokenCtx, now = Date.now()): "no_data" | "curve_pair" | "mc_diverge" | "partial_null" | "jump" | null {
   if (snap.pairCount === 0 || (pos(snap.priceUsd) == null && pos(snap.mcapUsd) == null)) return "no_data";
+  if(suspiciousQuote(snap,{price:ctx.lastPrice??null,mc:ctx.lastMc??null,at:ctx.lastAt??null},now)) return "jump";
   if (isCurveDex(snap.dexId)) return "curve_pair";
   const g = ctx.gmgn;
   if (g && gmgnAge(g, now) <= GMGN_CHECK_MS && g.mcap && pos(snap.mcapUsd)) {
@@ -117,6 +119,11 @@ export function planFallback(reason: NonNullable<ReturnType<typeof suspectReason
     }
     // Still on the curve, or no evidence either way. Only an explicit "no graduated pool" from Jupiter clears a stale graduated flag.
     return { kind: "keep", migrated: jup && !jup.none && !migratedByGmgn ? false : null, note: "curve pair confirmed" };
+  }
+  if(reason==="jump"){
+    if(jup?.price&&snap.priceUsd&&Math.abs(jup.price/snap.priceUsd-1)<=DIVERGE)return {kind:"keep",note:"extreme move second opinion obtained"};
+    // The integrity guard will quarantine the raw candidate if it lacks corroboration.
+    return {kind:"keep",note:"extreme move unconfirmed"};
   }
   if (reason === "mc_diverge") {
     if (jm && g?.mcap && Math.abs(jm / g.mcap - 1) <= DIVERGE) {
@@ -235,8 +242,8 @@ async function jupiterRows(db: AppDb, mints: string[]): Promise<Map<string, JupR
 async function contexts(db: AppDb, mints: string[]): Promise<Map<string, TokenCtx>> {
   const out = new Map<string, TokenCtx>();
   if (mints.length === 0) return out;
-  const rows = asRows<Record<string, unknown>>(await db.execute(sql`SELECT mint, gmgn, market_source FROM tokens WHERE mint IN (${sql.join(mints.map((m) => sql`${m}`), sql`, `)})`));
-  for (const r of rows) out.set(String(r.mint), { gmgn: gmgnRowFrom(r.gmgn), prevSource: typeof r.market_source === "string" ? r.market_source : null });
+  const rows = asRows<Record<string, unknown>>(await db.execute(sql`SELECT mint, gmgn, market_source,last_price_usd,last_mcap_usd,price_at FROM tokens WHERE mint IN (${sql.join(mints.map((m) => sql`${m}`), sql`, `)})`));
+  for (const r of rows) out.set(String(r.mint), { gmgn: gmgnRowFrom(r.gmgn), prevSource: typeof r.market_source === "string" ? r.market_source : null,lastPrice:pos(r.last_price_usd),lastMc:pos(r.last_mcap_usd),lastAt:r.price_at?new Date(r.price_at as string).getTime():null });
   return out;
 }
 

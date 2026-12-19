@@ -1,3 +1,4 @@
+import { guardQuotes } from "@/lib/logic/quote-integrity";
 import type { AppDb } from "@/lib/db/index";
 import { PROTOCOL_VAULT_OWNERS, knownPoolAccounts } from "@/lib/protocol-accounts";
 import {
@@ -372,6 +373,7 @@ export async function getDexSnapshots(db: AppDb, mints: string[], options?: {fre
     if (hit?.observedAt && (!options?.freshAfter || new Date(hit.observedAt)>=options.freshAfter)) out.set(mint, hit);
     else missing.push(mint);
   }
+  await guardQuotes(db,out,"dexscreener");
   if (missing.length === 0) return out;
   const { reconcileSnapshots } = await import("@/lib/market-fallback");
   const fresh = new Map<string, MarketSnapshot>();
@@ -392,6 +394,7 @@ export async function getDexSnapshots(db: AppDb, mints: string[], options?: {fre
   }
   // Second opinion for empty, curve-pair, diverging or partly null Dex answers (Jupiter, then stored GMGN). Never throws.
   await reconcileSnapshots(db, fresh, missing, dexError != null);
+  await guardQuotes(db,fresh,"dexscreener");
   let usable = 0;
   for (const mint of missing) {
     const snap = fresh.get(mint);
@@ -419,7 +422,7 @@ export async function getJupiterPrices(
     if (hit?.observedAt) out.set(mint, hit);
     else missing.push(mint);
   }
-  if (missing.length === 0) return out;
+  if (missing.length === 0) return guardQuotes(db,out,"jupiter");
   const headers: Record<string, string> = {};
   if (process.env.JUPITER_API_KEY) headers["x-api-key"] = process.env.JUPITER_API_KEY;
   const response = await providerFetch(db, "jupiter", `https://api.jup.ag/price/v3?ids=${missing.join(",")}`, {
@@ -436,7 +439,7 @@ export async function getJupiterPrices(
       await cachePut(db, `jup:${mint}`, value);
     }
   }
-  return out;
+  return guardQuotes(db,out,"jupiter");
 }
 
 export type RugReport = {
@@ -819,6 +822,7 @@ export async function loadMarket(db: AppDb, mint: string, allowGecko: boolean): 
       if (error instanceof RateLimitError) throw error;
     }
   }
+  if(snap!==dex.get(mint)) {const checked=await guardQuotes(db,new Map([[mint,snap]]),snap.source);return checked.get(mint)??emptySnapshot("quarantined");}
   return snap;
 }
 
