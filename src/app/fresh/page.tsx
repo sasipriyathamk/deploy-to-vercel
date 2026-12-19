@@ -1,7 +1,8 @@
 import Link from "next/link";
+import { DeepnetsCaptureButton } from "@/components/ui/deepnets-capture-button";
 import { getDb } from "@/lib/db/index";
-import { CONF_STEPS, type ConfStep } from "@/lib/ui/data";
-import { istDateTime, istTime, usd } from "@/lib/ui/format";
+import { CONF_STEPS, statsEligible, isVisibleLock, type ConfStep } from "@/lib/ui/data";
+import { istDateTime, istTime, usd, xs } from "@/lib/ui/format";
 import {
   confOf, filterFresh, freshHref, freshStats, hit2xOf, lifeOf, loadFresh, migratedLabel, stageOf,
   type Life, type Stage,
@@ -9,7 +10,8 @@ import {
 import { SortTable, type SortCol, type SortRow } from "@/components/ui/sort-table";
 import { Shell } from "@/components/ui/shell";
 import { Avatar } from "@/components/ui/avatar";
-import { Chip, ConfBadge, ExtLinks, Stat, Tag, XBadge } from "@/components/ui/bits";
+import { Chip, ConfBadge, EntryBands, ExtLinks, GainPill, OutcomeTag, PeakMilestones, Stat, Tag, XBadge } from "@/components/ui/bits";
+import { entryBandOf, matchesEntryBand, type EntryBand } from "@/lib/ui/entry-bands";
 import { DN_FILTERS, DN_FILTER_LABEL, dnFilterOf, filterByDeepnets, type DnFilter } from "@/lib/ui/deepnets";
 import { loadDeepnetsReviews } from "@/lib/ui/deepnets-data";
 
@@ -18,18 +20,19 @@ export const runtime = "nodejs";
 export const metadata = { title: "Keel · Fresh Tokens" };
 
 const STAGE_LABEL: Record<Stage, string> = { all: "All", migrated: "Migrated", curve: "On curve" };
-const LIFE_LABEL: Record<Life, string> = { all: "All", alive: "Alive", dead: "Dead" };
+const LIFE_LABEL: Record<Life, string> = { all: "All", win: "Hit 2x", open: "Open", loss: "Lost" };
 
 const COLS: SortCol[] = [
   { label: "Token", sort: "text" },
   { label: "Conf", cls: "c", sort: "num" },
-  { label: "Entry", cls: "r", sort: "num" },
-  { label: "Lock (IST)", sort: "num" },
+  { label: "Lock MC", cls: "r", sort: "num" },
+  { label: "Locked (IST)", sort: "num" },
   { label: "Migrated", sort: "num", title: "Time from lock to the new pool, or still on the curve" },
   { label: "Peak", cls: "r", sort: "num" },
+  { label: "Now MC", cls: "r", sort: "num" },
   { label: "Now", cls: "r", sort: "num" },
-  { label: "2x / 4x", sort: "num" },
-  { label: "Status", sort: "num" },
+  { label: "Milestones", sort: "num" },
+  { label: "Result", sort: "num" },
   { label: "Links", cls: "r" },
 ];
 
@@ -40,16 +43,24 @@ export default async function FreshPage({ searchParams }: { searchParams: Promis
   const hit2x = hit2xOf(sp.hit2x);
   const life = lifeOf(sp.status);
   const dn = dnFilterOf(sp.dn);
-  const href = (over: Partial<{ stage: Stage; conf: ConfStep; hit2x: boolean; life: Life; dn: DnFilter }>) =>
-    freshHref({ stage, conf, hit2x, life, dn, ...over });
+  const visibleOnly = sp.scope === "visible";
+  const mc = entryBandOf(sp.mc);
+  const href = (over: Partial<{ stage: Stage; conf: ConfStep; hit2x: boolean; life: Life; dn: DnFilter; visibleOnly: boolean; mc: EntryBand }>) =>
+    freshHref({ stage, conf, hit2x, life, dn, visibleOnly, mc, ...over });
 
   const db = await getDb();
-  const { fresh, post } = await loadFresh(db);
-  const pre = freshStats(fresh);
-  const after = freshStats(post);
-  const filtered = filterFresh(fresh, stage, conf, hit2x, life);
-  const reviews = await loadDeepnetsReviews(db, filtered.map((r) => r.mint));
-  const rows = filterByDeepnets(filtered, reviews, dn);
+  const { fresh: retainedFresh, post: retainedPost } = await loadFresh(db);
+  const allLocks = [...retainedFresh, ...retainedPost];
+  const visible = allLocks.filter(isVisibleLock);
+  const scoped = (r: import("@/lib/ui/fresh").FreshRow) => (!visibleOnly || isVisibleLock(r)) && (!conf || r.conf >= conf) && matchesEntryBand(r.entryMcap, mc);
+  const fresh = retainedFresh.filter(scoped);
+  const post = retainedPost.filter(scoped);
+  const reviews = await loadDeepnetsReviews(db, [...fresh, ...post].map((r) => r.mint));
+  const cohort = filterByDeepnets(fresh, reviews, dn);
+  const postCohort = filterByDeepnets(post, reviews, dn);
+  const pre = freshStats(cohort);
+  const after = freshStats(postCohort);
+  const rows = filterFresh(cohort, stage, 0, hit2x, life);
   // eslint-disable-next-line react-hooks/purity
   const now = Date.now();
 
@@ -57,20 +68,22 @@ export default async function FreshPage({ searchParams }: { searchParams: Promis
     <Shell current="fresh" updatedAt={`${istTime(now)} IST`}>
       <div className="page-h">
         <h1>Fresh Tokens</h1>
-        <p className="dim">Tokens Keel first saw and locked while they were still on the bonding curve. Gains are vs the lock entry MC.</p>
+        <p className="dim">Locks marked pre-graduation at entry. Performance uses the same frozen lock MC, outcome rules and visibility scope as Review.</p>
       </div>
       <section className="stats">
-        <Stat label="Fresh locks" value={pre.n} sub="before migration" />
-        <Stat label="Hit 2x" value={pre.hit2xPct != null ? `${pre.hit2xPct}%` : "—"} sub={`${pre.hit2x} of ${pre.n} · post-mig ${after.hit2xPct ?? "—"}%`} />
-        <Stat label="Hit 4x" value={pre.hit4xPct != null ? `${pre.hit4xPct}%` : "—"} sub={`${pre.hit4x} of ${pre.n} · post-mig ${after.hit4xPct ?? "—"}%`} />
-        <Stat label="Median peak" value={pre.medPeakX != null ? `${pre.medPeakX >= 10 ? pre.medPeakX.toFixed(1) : pre.medPeakX.toFixed(2)}x` : "—"} sub={`post-mig ${after.medPeakX != null ? (after.medPeakX >= 10 ? after.medPeakX.toFixed(1) : after.medPeakX.toFixed(2)) + "x" : "—"}`} toneX={pre.medPeakX} />
-        <Stat label="Migrated" value={pre.migratedPct != null ? `${pre.migratedPct}%` : "—"} sub={`${pre.migrated} now have a pool`} />
-        <Stat label="Post-mig locks" value={after.n} sub={`${after.hit2xPct ?? "—"}% 2x · ${after.deadPct ?? "—"}% dead`} />
+        <Stat label="Fresh eligible locks" value={pre.n} sub={`${cohort.length} logs · ${cohort.length - pre.n} excluded`} />
+        <Stat label="Hit 2x" value={pre.hit2x} sub={`${pre.hit2xPct == null ? "—" : pre.hit2xPct + "%"} of eligible · other ${after.hit2xPct == null ? "—" : after.hit2xPct + "%"}`} />
+        <Stat label="Hit 3x / 5x / 10x" value={`${pre.hit3x} / ${pre.hit5x} / ${pre.hit10x}`} sub={`4x: ${pre.hit4x}`} />
+        <Stat label="Resolved win rate" value={pre.winRate == null ? "—" : `${Math.round(pre.winRate * 100)}%`} sub={`${pre.win} / ${pre.win + pre.loss} resolved · ${pre.open} open`} />
+        <Stat label="Median peak" value={xs(pre.medPeakX)} sub={`post ${xs(after.medPeakX)}`} toneX={pre.medPeakX} />
+        <Stat label="Migrated" value={pre.migratedPct == null ? "—" : `${pre.migratedPct}%`} sub={`${pre.migrated} of ${pre.n} eligible`} />
+        <Stat label="Other eligible locks" value={after.n} sub={`${postCohort.length} logs · ${after.hit2x} hit 2x · ${after.loss} lost`} />
       </section>
-      <p className="dim purged-note">Tokens under $5K are hidden, and purged locks are gone, so these numbers can look a little better than the full set.</p>
+      <p className="note">Retained logs: {allLocks.length} ({retainedFresh.length} fresh + {retainedPost.length} other) · discovery-visible: {visible.length}. Other = not marked pre-graduation. Stats exclude re-locks, invalid/out-of-band entry MC and permanently purged locks.</p>
       <div className="toolbar">
-        <div className="tabs" aria-label="Migration">
-          {STAGES_CHIPS(stage, conf, hit2x, life, fresh, href)}
+        <div className="seg" aria-label="Lock scope">
+          <Chip href={href({ visibleOnly: false })} on={!visibleOnly}>All retained</Chip>
+          <Chip href={href({ visibleOnly: true })} on={visibleOnly}>Discovery-visible</Chip>
         </div>
         <div className="tools">
           <div className="seg" aria-label="Confidence">
@@ -78,13 +91,10 @@ export default async function FreshPage({ searchParams }: { searchParams: Promis
               <Chip key={c} href={href({ conf: c })} on={c === conf}>{c === 0 ? "Any" : `${c}+`}</Chip>
             ))}
           </div>
-          <div className="seg" aria-label="Hit 2x">
-            <Chip href={href({ hit2x: false })} on={!hit2x}>All</Chip>
-            <Chip href={href({ hit2x: true })} on={hit2x}>Hit 2x</Chip>
-          </div>
+
           <div className="seg" aria-label="Status">
             {LIVES.map((s) => (
-              <Chip key={s} href={href({ life: s })} on={s === life}>{LIFE_LABEL[s]}</Chip>
+              <Chip key={s} href={href({ life: s, hit2x: false })} on={s === (hit2x ? "win" : life)}>{LIFE_LABEL[s]}</Chip>
             ))}
           </div>
           <div className="seg" aria-label="Deepnets">
@@ -94,51 +104,33 @@ export default async function FreshPage({ searchParams }: { searchParams: Promis
           </div>
         </div>
       </div>
-      <p className="note">Showing {rows.length} of {fresh.length}.</p>
+      <EntryBands value={mc} href={band => href({ mc: band })} />
+      <div className="tabs" aria-label="Migration">{STAGES_CHIPS(stage, 0, hit2x, life, cohort, href)}</div>
+      <p className="note">Showing {rows.length} of {cohort.length} fresh logs · cards reflect the scope, confidence, entry MC and Deepnets filters, not the migration or result tabs.</p>
       {rows.length === 0 ? (
         <div className="card empty">No tokens match this filter.</div>
       ) : (
         <>
-          <div className="fresh-tbl">
+          <div className="fresh-lock-table">
             <SortTable cols={COLS} rows={rows.map((r): SortRow => ({
               key: r.mint,
-              cc: [undefined, undefined, "num", "dim", undefined, undefined, undefined, undefined, undefined, undefined],
-              title: [undefined, "Confidence at lock", undefined, undefined, r.migratedAt ? new Date(r.migratedAt).toISOString() : "Still on the bonding curve"],
+              cls: !statsEligible(r) ? "muted" : undefined,
+              cc: [undefined, undefined, "num", "dim", undefined, undefined, "num", undefined, undefined, undefined, undefined],
+              title: [undefined, "Confidence at lock", undefined, undefined, r.migratedAt ? new Date(r.migratedAt).toISOString() : r.migrated ? "Migration timestamp unavailable" : "Still on the bonding curve"],
               cells: [
-                <Link key="t" href={`/tokens/${r.mint}`} className="tok"><Avatar src={r.image} label={r.symbol} size={28} /><span><b>{r.symbol}</b><small>{r.name ?? ""}</small></span></Link>,
+                <Link key="t" href={`/tokens/${r.mint}`} className="tok"><Avatar src={r.image} label={r.symbol} size={28} /><span><b>{r.symbol}</b><small>{r.name ?? ""}</small>{!statsEligible(r) && <Tag kind="muted">excluded</Tag>}{!isVisibleLock(r) && <Tag kind="dead">below $5K</Tag>}</span></Link>,
                 <a key="c" href={`/tokens/${r.mint}#observations`} aria-label={`Lock confidence and observations for ${r.symbol}`}><ConfBadge conf={r.conf} title="Confidence at lock" /></a>,
                 usd(r.entryMcap),
-                `${istDateTime(r.lockAt)} IST`,
-                migratedLabel(r.migratedAt, r.lockAt),
+                istDateTime(r.lockAt),
+                migratedLabel(r.migratedAt, r.lockAt, r.migrated),
                 <XBadge key="p" x={r.peakX} />,
-                <XBadge key="n" x={r.nowX} />,
-                <span key="b" className="badges">{r.hit2x ? <Tag kind="win">2x</Tag> : null}{r.hit4x ? <Tag kind="win">4x</Tag> : r.hit2x ? null : "—"}</span>,
-                <Tag key="s" kind={r.dead ? "dead" : "open"}>{r.dead ? "dead" : "alive"}</Tag>,
-                <ExtLinks key="l" mint={r.mint} review={reviews[r.mint]} />,
+                usd(r.mcap), <GainPill key="n" x={r.nowX} />,
+                <PeakMilestones key="b" peak={r.peakX} />,
+                <OutcomeTag key="s" outcome={r.outcome} />,
+                <span key="l"><ExtLinks mint={r.mint} review={reviews[r.mint]} mentions />{!reviews[r.mint] && r.status === "watching" && (r.mcap ?? 0) >= 5000 && <DeepnetsCaptureButton mint={r.mint} symbol={r.symbol} confidence={r.confidence} mc={r.mcap} />}</span>,
               ],
-              sv: [r.symbol, r.conf, r.entryMcap, r.lockAt, r.migratedAt, r.peakX, r.nowX, r.hit4x ? 2 : r.hit2x ? 1 : 0, r.dead ? 0 : 1, null],
+              sv: [r.symbol, r.conf, r.entryMcap, r.lockAt, r.migratedAt, r.peakX, r.mcap, r.nowX, r.peakX, r.outcome === "win" ? 2 : r.outcome === "open" ? 1 : 0, null],
             }))} />
-          </div>
-          <div className="cards fresh-cards">
-            {rows.map((r) => (
-              <article key={r.mint} className="card tcard">
-                <Link href={`/tokens/${r.mint}`} className="tcard-main">
-                  <Avatar src={r.image} label={r.symbol} size={44} />
-                  <span className="tcard-id"><span className="sym">{r.symbol}</span><span className="nm">{r.name ?? "—"}</span></span>
-                  <span className="tcard-mc"><XBadge x={r.nowX} /><span className="dim">peak <XBadge x={r.peakX} /></span></span>
-                </Link>
-                <div className="tcard-meta">
-                  <a href={`/tokens/${r.mint}#observations`} aria-label={`Lock confidence and observations for ${r.symbol}`}><ConfBadge conf={r.conf} title="Confidence at lock" /></a>
-                  {r.hit2x ? <Tag kind="win">2x</Tag> : null}
-                  {r.hit4x ? <Tag kind="win">4x</Tag> : null}
-                  <Tag kind={r.dead ? "dead" : "open"}>{r.dead ? "dead" : "alive"}</Tag>
-                </div>
-                <div className="tcard-foot">
-                  <span className="dim">{usd(r.entryMcap)} · {istDateTime(r.lockAt)} IST · {migratedLabel(r.migratedAt, r.lockAt)}</span>
-                  <ExtLinks mint={r.mint} review={reviews[r.mint]} />
-                </div>
-              </article>
-            ))}
           </div>
         </>
       )}
@@ -154,4 +146,4 @@ function STAGES_CHIPS(stage: Stage, conf: ConfStep, hit2x: boolean, life: Life, 
   ));
 }
 
-const LIVES: Life[] = ["all", "alive", "dead"];
+const LIVES: Life[] = ["all", "win", "open", "loss"];

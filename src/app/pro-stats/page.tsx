@@ -194,7 +194,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
   const data = options ? await loadProStats(await getDb(), options) : null;
   return <Shell current="pro-stats"><div className="pro-stats">
     <header className="pro-stats-title"><h1>PRO Stats</h1>
-      <p>Paper outcomes for PRO alerts. The first observed exit sets the result at 2× entry or a 90% drop. Win rate uses closed trades.</p>
+      <p>Paper outcomes for PRO alerts. The first observed exit sets the result at 2× entry or a 90% drop. Win rate uses closed trades. This is a separate 90+ alert cohort, not the Conf80 lock win rate in Review.</p>
     </header>
     <Filters query={query} />
     {error ? <p className="card pro-stats-panel" role="alert">{error}</p> : null}

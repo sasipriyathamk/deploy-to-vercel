@@ -30,7 +30,7 @@ describe("ui data", () => {
     expect(outcomeOf(20_000, 15_000, 1.2, false)).toBe("open");
   });
   it("stats exclude log-only entries", () => {
-    const r = (o: ReviewRow["outcome"], logOnly = false) => ({ outcome: o, logOnly, relock: false, peakX: 1, nowX: 1 }) as ReviewRow;
+    const r = (o: ReviewRow["outcome"], logOnly = false) => ({ outcome: o, logOnly, relock: false, lock: { entry: 20000 }, peakX: 1, nowX: 1 }) as ReviewRow;
     const s = reviewStats([r("win"), r("loss"), r("open"), r("win", true)]);
     expect(s.locks).toBe(3);
     expect(s.winRate).toBeCloseTo(0.5);

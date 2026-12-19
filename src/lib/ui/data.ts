@@ -2,12 +2,13 @@
  * Read-only data for the app screens. Neon only: no provider calls, no writes, no syncs.
  * Ingestion (crons, scoring, locks, Intel, lifecycle, gains) fills these tables; the UI just reads them.
  */
+import { entryBandSql, type EntryBand } from "./entry-bands";
 import type { DnFilter } from "./deepnets";
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
 import { asDate, asNumber, asRows } from "@/lib/db/rows";
 import { WALLET_ORIGIN_SQL } from "@/lib/sources/enabled";
-import { INTEL_MAX_MCAP_USD, INTEL_MIN_CONF } from "@/lib/intel/gate";
+import { INTEL_MAX_MCAP_USD, INTEL_MIN_CONF, INTEL_MIN_MCAP_USD } from "@/lib/intel/gate";
 import { DEAD_MC_USD } from "@/lib/logic/lifecycle";
 
 export type Tab = "all" | "locked" | "intel";
@@ -40,7 +41,7 @@ export type TokenItem = {
   confidence: number | null;
   status: string;
   graduated: boolean;
-  lock: { at: number; conf: number; entry: number | null; peak: number | null; hit2x: boolean } | null;
+  lock: { at: number; conf: number; entry: number | null; peak: number | null; hit2x: boolean; relock: boolean } | null;
   intel: { at: number; entry: number | null; source: string | null } | null;
   /** Gain basis: "lock" (vs lock entry MC), "intel" (vs Intel entry MC) or "seen" (vs first-seen MC). */
   basis: "lock" | "intel" | "seen" | null;
@@ -52,7 +53,7 @@ export type TokenItem = {
 };
 
 /** Hide any token whose current MC is under $5K (aliases t tokens, c conf80_locks, l intel_live). Unpriced tokens stay. */
-export const MC_OK_SQL = `COALESCE((SELECT v.mc FROM (VALUES (t.last_mcap_usd, GREATEST(t.price_at, t.last_checked_at)), (c.cur_mcap_usd, c.last_updated_at), (l.mcap_usd, l.price_at)) v(mc, at) WHERE v.mc > 0 ORDER BY v.at DESC NULLS LAST LIMIT 1), ${DEAD_MC_USD}) >= ${DEAD_MC_USD}`;
+export const MC_OK_SQL = `COALESCE((SELECT v.mc FROM (VALUES (t.last_mcap_usd, GREATEST(t.price_at, t.last_checked_at), 1), (c.cur_mcap_usd, c.last_updated_at, 2), (l.mcap_usd, l.price_at, 3)) v(mc, at, src) WHERE v.mc > 0 ORDER BY v.at DESC NULLS LAST, v.src LIMIT 1), ${DEAD_MC_USD}) >= ${DEAD_MC_USD}`;
 
 const ms = (v: unknown): number | null => asDate(v)?.getTime() ?? null;
 const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
@@ -64,7 +65,7 @@ const ITEM_SELECT = `
   t.ath_mcap_usd, t.pair_created_at, t.gmgn->>'createdAt' AS gmgn_created,
   t.last_mcap_usd AS tok_mcap, GREATEST(t.price_at, t.last_checked_at) AS tok_at,
   c.locked_at, c.entry_confidence, c.entry_mcap_usd AS lock_entry, c.peak_mcap_usd AS lock_peak, c.cur_mcap_usd AS lock_cur,
-  c.last_updated_at AS lock_at_upd, c.hit_2x_at AS lock_hit2x,
+  c.last_updated_at AS lock_at_upd, c.hit_2x_at AS lock_hit2x, c.relock AS lock_relock,
   ie.entry_at AS intel_at, ie.entry_mcap_usd AS intel_entry, ie.entry_source AS intel_source,
   l.mcap_usd AS live_mcap, l.price_at AS live_at, l.peak_mcap_usd AS intel_peak`;
 
@@ -102,6 +103,7 @@ export function itemFromRow(r: Record<string, unknown>): TokenItem {
     entry: asNumber(r.lock_entry),
     peak: asNumber(r.lock_peak),
     hit2x: r.lock_hit2x != null,
+    relock: bool(r.lock_relock),
   } : null;
   const intelAt = ms(r.intel_at);
   const intel = intelAt != null ? { at: intelAt, entry: asNumber(r.intel_entry), source: str(r.intel_source) } : null;
@@ -109,7 +111,7 @@ export function itemFromRow(r: Record<string, unknown>): TokenItem {
   let basis: TokenItem["basis"] = null;
   let base: number | null = null;
   let peak: number | null = null;
-  if (lock?.entry && lock.entry > 0) { basis = "lock"; base = lock.entry; peak = lock.peak; }
+  if (lock) { basis = "lock"; base = lock.entry != null && lock.entry > 0 ? lock.entry : null; peak = lock.peak; }
   else if (intel?.entry && intel.entry > 0) { basis = "intel"; base = intel.entry; peak = asNumber(r.intel_peak); }
   else if (seenMc && seenMc > 0) { basis = "seen"; base = seenMc; peak = asNumber(r.ath_mcap_usd); }
   const nowX = base && now.mc != null ? now.mc / base : null;
@@ -132,12 +134,12 @@ export function itemFromRow(r: Record<string, unknown>): TokenItem {
     basis,
     baseMcap: base,
     nowX,
-    peakX: lock?.hit2x && peakX != null ? Math.max(peakX, 2) : peakX,
+    peakX: basis === "lock" && base != null && lock?.hit2x ? Math.max(peakX ?? 0, 2) : peakX,
   };
 }
 
 /** Filter before limiting so a review or mint can be found beyond the first page. */
-export async function loadList(db:AppDb,tab:Tab,conf:ConfStep,query:string,dn:DnFilter,page:number) {
+export async function loadList(db:AppDb,tab:Tab,conf:ConfStep,query:string,dn:DnFilter,page:number,mc:EntryBand="any") {
   const confSql = conf === 0 ? "" : tab === "locked" ? `AND c.entry_confidence >= ${conf}` : `AND t.confidence >= ${conf}`;
   const where =
     tab === "locked" ? `c.mint IS NOT NULL` :
@@ -146,11 +148,12 @@ export async function loadList(db:AppDb,tab:Tab,conf:ConfStep,query:string,dn:Dn
   const order = tab === "locked" ? `c.locked_at DESC` : tab === "intel" ? `ie.entry_at DESC` : `t.first_seen_at DESC`;
   const search = query ? sql`AND (strpos(lower(t.symbol),lower(${query}))>0 OR strpos(lower(t.name),lower(${query}))>0 OR strpos(t.mint,${query})>0)` : sql``;
   const review = dn==="any" ? sql`` : dn==="unreviewed" ? sql`AND d.mint IS NULL` : sql`AND d.status=${dn}`;
+  const entry = "CASE WHEN c.locked_at IS NOT NULL THEN c.entry_mcap_usd WHEN ie.entry_at IS NOT NULL AND ie.entry_mcap_usd > 0 THEN ie.entry_mcap_usd ELSE t.first_seen_mcap_usd END";
   const rows = asRows<Record<string,unknown>>(await db.execute(sql`
     SELECT ${sql.raw(ITEM_SELECT)}, count(*) over()::int AS matches ${sql.raw(ITEM_JOINS)}
     LEFT JOIN keel_deepnets_reviews d ON d.mint=t.mint
     WHERE ${sql.raw(where+ " "+confSql)} AND ${sql.raw(WALLET_ORIGIN_SQL)} AND ${sql.raw(MC_OK_SQL)}
-    ${search} ${review}
+    ${search} ${review} ${sql.raw(entryBandSql(entry, mc))}
     ORDER BY ${sql.raw(order)} NULLS LAST,t.mint LIMIT ${LIST_LIMIT} OFFSET ${(page-1)*LIST_LIMIT}`));
   return {items:rows.map(itemFromRow),total:Number(rows[0]?.matches??0)};
 }
@@ -175,7 +178,7 @@ export async function loadCounts(db: AppDb, conf: ConfStep): Promise<Record<Tab,
 export async function loadPerformers(db: AppDb, limit = 8): Promise<TokenItem[]> {
   const rows = asRows<Record<string, unknown>>(await db.execute(sql.raw(`
     SELECT ${ITEM_SELECT} ${ITEM_JOINS}
-    WHERE c.mint IS NOT NULL AND c.entry_mcap_usd > 0 AND c.entry_mcap_usd <= ${INTEL_MAX_MCAP_USD} AND ${WALLET_ORIGIN_SQL} AND ${MC_OK_SQL}`)));
+    WHERE c.mint IS NOT NULL AND c.entry_mcap_usd >= ${INTEL_MIN_MCAP_USD} AND c.entry_mcap_usd <= ${INTEL_MAX_MCAP_USD} AND NOT COALESCE(c.relock, false) AND ${WALLET_ORIGIN_SQL} AND ${MC_OK_SQL}`)));
   const cutoff = Date.now() - LIVE_FRESH_MS;
   return rows.map(itemFromRow)
     .filter((t) => t.nowX != null && t.nowX > 1 && t.mcap != null && t.mcap >= DEAD_MC_USD && (t.priceAt ?? 0) >= cutoff)
@@ -190,13 +193,13 @@ export function outcomeOf(entry: number | null, nowMc: number | null, peakX: num
   return "open";
 }
 
-export type ReviewRow = TokenItem & { outcome: Outcome; logOnly: boolean; peakAt: number | null; hit2xAt: number | null; relock: boolean; preGrad: boolean };
+export type ReviewRow = TokenItem & { outcome: Outcome; logOnly: boolean; peakAt: number | null; hit2xAt: number | null; relock: boolean; preGrad: boolean; pairCreatedAt: number | null };
 
 /** Every Conf80 lock with its outcome, newest first. */
-export async function loadReview(db: AppDb): Promise<ReviewRow[]> {
+export async function loadReview(db: AppDb, includeHidden = false): Promise<ReviewRow[]> {
   const rows = asRows<Record<string, unknown>>(await db.execute(sql.raw(`
     SELECT ${ITEM_SELECT}, c.peak_at AS lock_peak_at, c.hit_2x_at AS lock_hit2x_at, c.relock, c.pre_graduation ${ITEM_JOINS}
-    WHERE c.mint IS NOT NULL AND ${WALLET_ORIGIN_SQL} AND ${MC_OK_SQL}
+    WHERE c.mint IS NOT NULL AND ${WALLET_ORIGIN_SQL} ${includeHidden ? "" : `AND ${MC_OK_SQL}`}
     ORDER BY c.locked_at DESC`)));
   return rows.map((r) => {
     const it = itemFromRow(r);
@@ -209,11 +212,22 @@ export async function loadReview(db: AppDb): Promise<ReviewRow[]> {
       hit2xAt: ms(r.lock_hit2x_at),
       relock: bool(r.relock),
       preGrad: bool(r.pre_graduation),
+      pairCreatedAt: ms(r.pair_created_at),
     };
   });
 }
 
-export type ReviewStats = { locks: number; win: number; loss: number; open: number; winRate: number | null; medPeakX: number | null; medNowX: number | null; alive: number };
+/** The same frozen-entry cohort is used by all lock performance views. */
+export function eligibleLockEntry(entry: number | null | undefined, relock = false): boolean {
+  return !relock && entry != null && Number.isFinite(entry) && entry >= INTEL_MIN_MCAP_USD && entry <= INTEL_MAX_MCAP_USD;
+}
+export function statsEligible(r: ReviewRow): boolean {
+  return !r.logOnly && eligibleLockEntry(r.lock?.entry, r.relock);
+}
+export function isVisibleLock(r: ReviewRow): boolean {
+  return r.mcap == null || r.mcap >= DEAD_MC_USD;
+}
+export type ReviewStats = { locks: number; win: number; loss: number; open: number; winRate: number | null; medPeakX: number | null; medNowX: number | null; alive: number; hit3x: number; hit4x: number; hit5x: number; hit10x: number };
 const median = (v: number[]): number | null => {
   if (!v.length) return null;
   const s = [...v].sort((a, b) => a - b);
@@ -222,11 +236,15 @@ const median = (v: number[]): number | null => {
 };
 /** Stats over first locks in the $11K–$600K band (log-only and re-locks excluded). Win rate = win / (win + loss). */
 export function reviewStats(rows: ReviewRow[]): ReviewStats {
-  const s = rows.filter((r) => !r.logOnly && !r.relock);
+  const s = rows.filter(statsEligible);
   const win = s.filter((r) => r.outcome === "win").length;
   const loss = s.filter((r) => r.outcome === "loss").length;
   return {
     locks: s.length, win, loss, open: s.length - win - loss,
+    hit3x: s.filter((r) => (r.peakX ?? 0) >= 3).length,
+    hit4x: s.filter((r) => (r.peakX ?? 0) >= 4).length,
+    hit5x: s.filter((r) => (r.peakX ?? 0) >= 5).length,
+    hit10x: s.filter((r) => (r.peakX ?? 0) >= 10).length,
     winRate: win + loss ? win / (win + loss) : null,
     medPeakX: median(s.map((r) => r.peakX).filter((n): n is number => n != null)),
     medNowX: median(s.map((r) => r.nowX).filter((n): n is number => n != null)),
