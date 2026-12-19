@@ -875,3 +875,6 @@
 .rating details .metrics {
   margin: 10px 0;
 }
+
+/* The shared Keel shell now owns the page gutters and bottom-dock clearance. */
+.desk { padding: 0; background: transparent; min-height: 0; }

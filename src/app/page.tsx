@@ -27,7 +27,8 @@ import { DN_FILTERS, DN_FILTER_LABEL, dnFilterOf, type DnFilter } from "@/lib/ui
 import { loadDeepnetsReviews } from "@/lib/ui/deepnets-data";
 import { istTime } from "@/lib/ui/format";
 import { Shell } from "@/components/ui/shell";
-import { Chip } from "@/components/ui/bits";
+import { entryBandOf, ENTRY_BANDS, type EntryBand } from "@/lib/ui/entry-bands";
+import { Chip, EntryBands } from "@/components/ui/bits";
 import { Performers, TokenCards, TokenTable } from "@/components/ui/token-list";
 import { loadMentionSummaries } from "@/lib/socials/mention-store";
 import { loadSocials } from "@/lib/socials/store";
@@ -45,12 +46,12 @@ const TAB_LABEL: Record<Tab, string> = {
 };
 // One cached bundle per filter combination: the page opens without running seven Neon queries, and every
 // visitor within the window shares it. Live prices come from the browser, so this can stay a little stale.
-const pageData = (tab: Tab, conf: ConfStep, q: string, dn: DnFilter, page: number) =>
+const pageData = (tab: Tab, conf: ConfStep, q: string, dn: DnFilter, page: number, mc: EntryBand) =>
   unstable_cache(
     async () => {
       const db = await getDb();
       const [{ items: shown, total }, counts, performers, bars] = await Promise.all([
-        loadList(db, tab, conf, q, dn, page),
+        loadList(db, tab, conf, q, dn, page, mc),
         loadCounts(db, 0),
         loadPerformers(db),
         loadActivity(db).catch(() => null),
@@ -63,7 +64,7 @@ const pageData = (tab: Tab, conf: ConfStep, q: string, dn: DnFilter, page: numbe
       ]);
       return { shown, total, counts, performers, bars, reviews, socials: [...socials.entries()], mentions };
     },
-    ["keel-home", tab, String(conf), q, dn, String(page)],
+    ["keel-home", tab, String(conf), q, dn, String(page), mc],
     { revalidate: 20 },
   )().then((d) => ({ ...d, socials: new Map(d.socials) }));
 
@@ -79,7 +80,8 @@ export default async function Home({
   const q = typeof sp.q === "string" ? sp.q.trim().slice(0, 100) : "";
   const page = Math.max(1, Math.min(100000, Math.floor(Number(sp.page) || 1)));
   const dn = dnFilterOf(sp.dn);
-  const { shown, total, counts, performers, bars, reviews, socials, mentions } = await pageData(tab, conf, q, dn, page);
+  const mc = entryBandOf(sp.mc);
+  const { shown, total, counts, performers, bars, reviews, socials, mentions } = await pageData(tab, conf, q, dn, page, mc);
   const href = (patch: Record<string, string | number>) =>
     "/?" +
     new URLSearchParams({
@@ -87,6 +89,7 @@ export default async function Home({
       conf: String(conf),
       view,
       dn,
+      mc,
       q,
       ...Object.fromEntries(
         Object.entries(patch).map(([k, v]) => [k, String(v)]),
@@ -105,7 +108,7 @@ export default async function Home({
 
       <div className="page-h intro">
         <h1>Token discovery</h1>
-        <p>Tokens bought by the Solana wallets you track.</p>
+        <p>Tokens bought by the Solana wallets you track. Discovery hides tokens below $5K; Review retains their historical outcomes.</p>
       </div>
       <section className="overview" aria-label="Discovery overview">
         {(
@@ -116,13 +119,13 @@ export default async function Home({
           ] as const
         ).map(([key, Icon]) => (
           <Link
-            href={href({ tab: key, conf: 0, dn: "any", q: "" })}
+            href={href({ tab: key, conf: 0, dn: "any", mc: "any", q: "" })}
             className="metric"
             key={key}
           >
             <span>
               <Icon size={17} />
-              {TAB_LABEL[key]}
+              {TAB_LABEL[key]}{key === "locked" ? " · visible" : ""}
             </span>
             <b>{counts[key].toLocaleString("en-US")}</b>
           </Link>
@@ -190,7 +193,7 @@ export default async function Home({
             ))}
           </div>
           <form className="finder" key={q} action="/" role="search">
-            {Object.entries({ tab, conf, view, dn }).map(([k, v]) => (
+            {Object.entries({ tab, conf, view, dn, mc }).map(([k, v]) => (
               <input key={k} type="hidden" name={k} value={v} />
             ))}
             <Search size={16} />
@@ -217,7 +220,7 @@ export default async function Home({
             <SlidersHorizontal size={15} /> Filters{" "}
             <span>
               {conf ? conf + "+ confidence" : "Any confidence"} ·{" "}
-              {DN_FILTER_LABEL[dn]} Deepnets
+              {DN_FILTER_LABEL[dn]} Deepnets · {ENTRY_BANDS.find(b => b.key === mc)?.label}
             </span>
           </summary>
           <div className="tools">
@@ -236,6 +239,7 @@ export default async function Home({
               ))}
             </div>
           </div>
+          <EntryBands value={mc} href={band => href({ mc: band })} />
         </details>
         <div className="result-line">
           <span>
@@ -244,8 +248,8 @@ export default async function Home({
               ? "Filtered by confidence at lock"
               : "Current confidence"}
           </span>
-          {(q || dn !== "any" || conf !== 0) && (
-            <Link href={href({ q: "", dn: "any", conf: 0 })}>
+          {(q || dn !== "any" || mc !== "any" || conf !== 0) && (
+            <Link href={href({ q: "", dn: "any", mc: "any", conf: 0 })}>
               Clear filters
             </Link>
           )}
@@ -253,7 +257,7 @@ export default async function Home({
         {shown.length === 0 ? (
           <div className="card empty">
             No tokens on this page.
-            <Link href={href({ page: 1, q: "", dn: "any", conf: 0 })}>
+            <Link href={href({ page: 1, q: "", dn: "any", mc: "any", conf: 0 })}>
               Reset list
             </Link>
           </div>
@@ -264,6 +268,7 @@ export default async function Home({
             reviews={reviews}
             socials={socials}
             mentions={mentions}
+            lockConfidence={tab === "locked"}
           />
         ) : (
           <TokenCards
@@ -272,6 +277,7 @@ export default async function Home({
             reviews={reviews}
             socials={socials}
             mentions={mentions}
+            lockConfidence={tab === "locked"}
           />
         )}
         {pages > 1 && (

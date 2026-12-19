@@ -321,7 +321,7 @@ export default function Board({
     save((old) => ({ ...old, [mint]: { ...old[mint], ...patch } }));
   }
   return (
-    <main className={base.desk}>
+    <div className={base.desk}>
       <div className={s.board}>
         <header className={s.bar}>
           <a href="/desk">
@@ -936,6 +936,6 @@ export default function Board({
           />
         )}
       </div>
-    </main>
+    </div>
   );
 }

@@ -3,7 +3,7 @@ import Link from "next/link";
 import { TokenSocialLinks } from "./token-social-links";
 import type { MentionSummary } from "@/lib/socials/mentions";
 import type { TokenSocialRow } from "@/lib/socials/store";
-import type { TokenItem } from "@/lib/ui/data";
+import { eligibleLockEntry, type TokenItem } from "@/lib/ui/data";
 import type { DeepnetsReview } from "@/lib/ui/deepnets";
 import { ago, istTime, usd } from "@/lib/ui/format";
 import { Avatar } from "./avatar";
@@ -20,6 +20,7 @@ function Badges({ t }: { t: TokenItem }) {
   return (
     <span className="badges">
       {t.lock ? <a href={`/tokens/${t.mint}#observations`} aria-label={`Model observations for ${t.symbol}`}><Tag kind="lock" title={`Locked ${istTime(t.lock.at)} IST at conf ${t.lock.conf}`}>Locked {t.lock.conf}</Tag></a> : null}
+      {t.lock && !eligibleLockEntry(t.lock.entry, t.lock.relock) ? <Tag kind="muted">{t.lock.relock ? "re-lock" : (t.lock.entry ?? 0) > 600000 ? "log only" : "out of band"}</Tag> : null}
       {t.intel ? <Tag kind="intel" title={`Keel Intel ${istTime(t.intel.at)} IST`}>Intel</Tag> : null}
       {t.graduated ? <Tag kind="grad" title="Graduated from the bonding curve">Grad</Tag> : null}
     </span>
@@ -28,6 +29,7 @@ function Badges({ t }: { t: TokenItem }) {
 
 type TokenListProps = {
   items: TokenItem[];
+  lockConfidence?: boolean;
   now: number;
   reviews?: Record<string, DeepnetsReview>;
   socials?: Map<string, TokenSocialRow>;
@@ -46,7 +48,7 @@ function SocialSummary({ mint, summary, social }: { mint: string; summary?: Ment
   );
 }
 
-export function TokenCards({ items, now, reviews, socials, mentions }: TokenListProps) {
+export function TokenCards({ items, now, reviews, socials, mentions, lockConfidence }: TokenListProps) {
   return (
     <div className="cards">
       {items.map((t) => (
@@ -63,7 +65,7 @@ export function TokenCards({ items, now, reviews, socials, mentions }: TokenList
             </span>
           </Link>
           <div className="tcard-meta">
-            <ConfBadge conf={t.confidence} />
+            <ConfBadge conf={lockConfidence ? t.lock?.conf ?? null : t.confidence} title={lockConfidence ? "Confidence at lock" : "Current confidence"} />
             <Badges t={t} />
             {t.lock && !reviews?.[t.mint] && t.status === "watching" && (t.mcap ?? 0) >= 5000 && <DeepnetsCaptureButton mint={t.mint} symbol={t.symbol} confidence={t.confidence} mc={t.mcap} />}
             <span className="dim" title="Time since Keel first saw it">{ago(t.seenAt, now)} ago</span>
@@ -79,9 +81,9 @@ export function TokenCards({ items, now, reviews, socials, mentions }: TokenList
   );
 }
 
-export function TokenTable({ items, now, reviews, socials, mentions }: TokenListProps) {
+export function TokenTable({ items, now, reviews, socials, mentions, lockConfidence }: TokenListProps) {
   const cols: SortCol[] = [
-    { label: "Token", sort: "text" }, { label: "Age", sort: "num", title: "Time since Keel first saw it" }, { label: "MC", cls: "r", sort: "num" }, { label: "Conf", cls: "c", sort: "num" },
+    { label: "Token", sort: "text" }, { label: "Age", sort: "num", title: "Time since Keel first saw it" }, { label: "MC", cls: "r", sort: "num" }, { label: "Conf", cls: "c", sort: "num", title: lockConfidence ? "Confidence at lock" : "Current confidence" },
     { label: "Status", sort: "num", title: "Locked tokens first (by lock confidence), then Intel" }, { label: "Entry", cls: "r", sort: "num" }, { label: "Gain", cls: "r", sort: "num" }, { label: "Peak", cls: "r", sort: "num" }, { label: "Links", cls: "r" },
   ];
   const rows: SortRow[] = items.map((t) => ({
@@ -93,11 +95,11 @@ export function TokenTable({ items, now, reviews, socials, mentions }: TokenList
         <Avatar src={t.image} label={t.symbol} size={32} />
         <span><b>{t.symbol}</b><small>{t.name ?? ""}</small></span>
       </Link>,
-      ago(t.seenAt, now), <LiveMc key="m" mint={t.mint} mcap={t.mcap} live={isLive(t)} />, <ConfBadge key="c" conf={t.confidence} />, <Badges key="b" t={t} />,
+      ago(t.seenAt, now), <LiveMc key="m" mint={t.mint} mcap={t.mcap} live={isLive(t)} />, <ConfBadge key="c" conf={lockConfidence ? t.lock?.conf ?? null : t.confidence} title={lockConfidence ? "Confidence at lock" : "Current confidence"} />, <Badges key="b" t={t} />,
       <>{usd(t.baseMcap)}<small className="basis">{t.basis ?? ""}</small></>, isLive(t) ? <LiveGain key="g" mint={t.mint} x={t.nowX} base={t.baseMcap} live /> : <GainPill key="g" x={t.nowX} />, <XBadge key="p" x={t.peakX} />, <div key="l"><ExtLinks mint={t.mint} review={reviews?.[t.mint]} />{t.lock && !reviews?.[t.mint] && t.status === "watching" && (t.mcap ?? 0) >= 5000 && <DeepnetsCaptureButton mint={t.mint} symbol={t.symbol} confidence={t.confidence} mc={t.mcap} />}<SocialSummary mint={t.mint} summary={mentions?.[t.mint]} social={socials?.get(t.mint)} /></div>,
     ],
     // Age sorts by first-seen time: high to low is newest first.
-    sv: [t.symbol, t.seenAt, t.mcap, t.confidence, t.lock ? 100 + t.lock.conf : t.intel ? 1 : 0, t.baseMcap, t.nowX, t.peakX, null],
+    sv: [t.symbol, t.seenAt, t.mcap, lockConfidence ? t.lock?.conf ?? null : t.confidence, t.lock ? 100 + t.lock.conf : t.intel ? 1 : 0, t.baseMcap, t.nowX, t.peakX, null],
   }));
   return <SortTable cols={cols} rows={rows} />;
 }

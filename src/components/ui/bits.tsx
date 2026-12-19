@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ENTRY_BANDS, type EntryBand } from "@/lib/ui/entry-bands";
 import { deepnetsToken, gainPct, gmgnToken, pumpToken, tone, xs } from "@/lib/ui/format";
 import type { DeepnetsReview } from "@/lib/ui/deepnets";
 import { DeepnetsMark } from "./deepnets-mark";
@@ -21,7 +22,16 @@ export function Tag({ kind, children, title }: { kind: "lock" | "intel" | "grad"
   return <span className={`tag t-${kind}`} title={title}>{children}</span>;
 }
 
-export function ExtLinks({ mint, review }: { mint: string; review?: DeepnetsReview | null }) {
+export function OutcomeTag({ outcome }: { outcome: "win" | "loss" | "open" }) {
+  return <Tag kind={outcome}>{outcome === "win" ? "2x win" : outcome === "loss" ? "lost" : "open"}</Tag>;
+}
+
+export function PeakMilestones({ peak }: { peak: number | null }) {
+  const milestones = [2, 3, 4, 5, 10].filter((x) => peak != null && peak >= x);
+  return milestones.length ? <span className="badges">{milestones.map((x) => <Tag key={x} kind="win">{x}x</Tag>)}</span> : <>—</>;
+}
+
+export function ExtLinks({ mint, review, mentions = false }: { mint: string; review?: DeepnetsReview | null; mentions?: boolean }) {
   const pump = mint.endsWith("pump");
   return (
     <span className="ext">
@@ -32,6 +42,7 @@ export function ExtLinks({ mint, review }: { mint: string; review?: DeepnetsRevi
       </a>
       {pump ? <a href={pumpToken(mint)} target="_blank" rel="noopener noreferrer" title="Open on pump.fun">pump</a> : null}
       <DeepnetsMark mint={mint} review={review} />
+      {mentions && <Link href={`/tokens/${mint}#socials`} title="Public mentions and social research">Social</Link>}
     </span>
   );
 }
@@ -48,4 +59,8 @@ export function Stat({ label, value, sub, toneX }: { label: string; value: React
       {sub ? <span className="stat-s">{sub}</span> : null}
     </div>
   );
+}
+
+export function EntryBands({ value, href }: { value: EntryBand; href: (band: EntryBand) => string }) {
+  return <div className="seg entry-bands" aria-label="Entry market cap">{ENTRY_BANDS.map(b => <Chip key={b.key} href={href(b.key)} on={value === b.key}>{b.label}</Chip>)}</div>;
 }

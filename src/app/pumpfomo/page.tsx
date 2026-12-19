@@ -1,5 +1,6 @@
 "use client";
 import {useState} from "react";
+import { Shell } from "@/components/ui/shell";
 type Report={error?:string;cost?:string;left?:string;data?:unknown};
 type Log={ok:boolean;lockAt?:number;items?:{text:string;at:number}[]};
 const date=(t:number)=>new Date(t).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"});
@@ -12,16 +13,16 @@ function records(x:unknown):unknown[]{
 export default function Research(){
  const [busy,setBusy]=useState(false);
  const [result,set]=useState<{mint:string;kind:string;p:Report;k:Log}|null>(null);
- return <main className="pf">
+ return <Shell current="pumpfomo"><div className="pf">
  <style>{`
- .pf{max-width:1150px;margin:auto;padding:24px 16px;color:#e5edf7;background:#090e17;min-height:100vh;overflow-wrap:anywhere}
+ .pf{width:100%;color:var(--text);overflow-wrap:anywhere}
  .pf h1{font-size:30px;font-weight:750}.pf h2{font-size:19px;font-weight:650}
- .pf small,.pf a{color:#59dfcb}.pf p{margin:10px 0;color:#afbed4}
+ .pf small,.pf a{color:var(--accent)}.pf p{margin:10px 0;color:var(--dim)}
  .pf form,.pf section{display:grid;gap:14px;margin:18px 0;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))}
- .pf article,.pf input,.pf select,.pf button{background:#111c2c;border:1px solid #293952;border-radius:14px;padding:14px;min-width:0}
+ .pf article,.pf input,.pf select,.pf button{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;min-width:0}
  .pf input,.pf select,.pf button{width:100%;min-height:48px;font-size:16px}
- .pf button{background:#6ce4ce;color:#062621;font-weight:700;cursor:pointer}
- .pf details,.pf aside{padding:12px 0;border-top:1px solid #283549}.pf summary{cursor:pointer;padding:10px 0}
+ .pf button{background:var(--accent);color:var(--bg);font-weight:700;cursor:pointer}
+ .pf details,.pf aside{padding:12px 0;border-top:1px solid var(--line)}.pf summary{cursor:pointer;padding:10px 0}
  .pf pre{white-space:pre-wrap;word-break:break-word;font-size:13px}
  `}</style>
  <a href="/desk">← Trader Desk</a><h1>PumpFomo research</h1>
@@ -53,5 +54,5 @@ export default function Research(){
  {!result.k.items?.length&&<p>No Keel posts available for this mint.</p>}
  {result.k.items?.map((item,i)=><aside key={i}><small>{date(item.at)} {result.k.lockAt?(item.at<=result.k.lockAt?"· Posted by lock":"· After lock"):""}</small><p>{item.text}</p></aside>)}</article>
  </section>}</>}
- </main>
+ </div></Shell>
 }

@@ -2,6 +2,7 @@ import { isSolanaAddress } from "@/lib/logic/address";
 import { day } from "@/lib/desk/model";
 import { loadDay } from "@/lib/degen/read";
 import Board from "./Board";
+import { Shell } from "@/components/ui/shell";
 export const preferredRegion = "sin1";
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Degen Mode · Keel" };
@@ -25,9 +26,9 @@ export default async function Page({
     new Date(date).toISOString().slice(0, 10) !== date
   )
     return (
-      <main className="wrap">
+      <Shell current="desk">
         Invalid review day. <a href="/degen">Open today</a>
-      </main>
+      </Shell>
     );
   const data = await loadDay(date).catch((error: unknown) => {
     const loadError =
@@ -36,11 +37,11 @@ export default async function Page({
     return null;
   });
   return data ? (
-    <Board key={date + mint} initialMint={mint} data={data} today={today} />
+    <Shell current="desk"><Board key={date + mint} initialMint={mint} data={data} today={today} /></Shell>
   ) : (
-    <main className="wrap">
+    <Shell current="desk">
       Lock history unavailable.{" "}
       <a href={"/degen?day=" + date + (mint ? "&mint=" + mint : "")}>Retry</a>
-    </main>
+    </Shell>
   );
 }

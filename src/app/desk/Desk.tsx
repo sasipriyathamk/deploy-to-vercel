@@ -183,7 +183,7 @@ export default function Desk({ initial }: { initial: PageData }) {
     return () => window.removeEventListener("keydown", keyboard);
   }, [opened, daily, busy, visible, focus, limit]);
   return (
-    <main className={s.desk}>
+    <div className={s.desk}>
       <header className={s.row}>
         <span className={s.logo}>
           <ChartCandlestick />
@@ -254,7 +254,7 @@ export default function Desk({ initial }: { initial: PageData }) {
             {page.otherGains || full
               ? "Live prices where available, stored prices elsewhere."
               : "Stored all-time prices."}{" "}
-            Performance uses first lock MC and excludes entries above $600K.
+            Performance uses first lock MC and excludes entries above $600K. Above lock measures current positive returns, not Review’s sticky 2x win rate.
             Live sorting applies within each page.
           </p>
         </details>
@@ -467,6 +467,6 @@ export default function Desk({ initial }: { initial: PageData }) {
           }}
         />
       )}
-    </main>
+    </div>
   );
 }
