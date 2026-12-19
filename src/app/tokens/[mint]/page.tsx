@@ -12,6 +12,8 @@ import { loadProAlert } from "@/lib/pro-alerts/store";
 import { ProAlertCard } from "@/components/ui/pro-alert-card";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { sql } from "drizzle-orm";
+import { asRows,asNumber } from "@/lib/db/rows";
 import { getDb } from "@/lib/db/index";
 import { loadTokenDetail } from "@/lib/ui/data";
 import { loadLifecycle } from "@/lib/lifecycle/sync";
@@ -57,6 +59,7 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
   const [d, life, snaps, reviews, social, report, proAlert, quality] = await Promise.all([pro.then((alert) => loadTokenDetail(db, mint, Boolean(alert))), loadLifecycle(db, mint), loadSnapshots(db, mint).catch(() => [] as SnapRow[]), loadDeepnetsReviews(db, [mint]), loadSocial(db, mint), loadSocialReport(db, mint).catch(() => null), pro, loadBuyerQuality(db, mint).catch(() => null)]);
   if (!d) notFound();
   const t = d.item;
+  const incidents=asRows<{observed_at:string;source:string;reason:string;price_usd:unknown;mcap_usd:unknown;baseline_mcap:unknown}>(await db.execute(sql`SELECT observed_at,source,reason,price_usd,mcap_usd,baseline_mcap FROM market_quote_quarantine WHERE mint=${mint} ORDER BY observed_at DESC LIMIT 5`));
   const deepnetsApiReports = await loadDeepnetsApiReports(db, mint).catch(() => []);
   const dn=reviews[mint], parsed=parseReport(dn?.note??"");
   // eslint-disable-next-line react-hooks/purity
@@ -92,6 +95,7 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
           <TokenSocialLinks social={social} />
         </div>
       </section>
+      {incidents.length>0&&<section className="card pad" role="status" style={{border:"1px solid #eab308",background:"#eab3080c"}}><div className="sec-h"><h2>⚠ Market data integrity</h2><span className="dim">Rejected observations</span></div><p>One or more price readings could not be verified. These observations are retained for audit, not used as valid gains, peaks or milestones. Other readings may still be incomplete.</p><details><summary>View rejected readings ({incidents.length} recent)</summary>{incidents.map(r=><p key={r.observed_at+r.source}><b>{istDateTime(Date.parse(r.observed_at))} IST</b> · {r.source} · {r.reason.replaceAll("_"," ")} · reported MC {usd(asNumber(r.mcap_usd))} · prior MC {usd(asNumber(r.baseline_mcap))}</p>)}</details></section>}
       {t.lock && <ModelObservations data={observation} report={report} now={now} />}
 
       {dn && <section className="card pad dn-snapshot">
