@@ -606,6 +606,34 @@ async function runParseRpc(db: AppDb, signature: string): Promise<void> {
   }
 }
 
+/**
+ * Archived tokens that never passed T0 (e.g. historical imports) have no first-alert anchor, so a revive
+ * leaves confidence capped at 80. Give the revive quote as the first alert, but only when it has a real
+ * price or MC. Tokens that already have a first alert keep it unchanged.
+ */
+export function reviveFirstAlert(
+  token: Pick<TokenRecord, "firstAlertAt">,
+  snap: Pick<MarketSnapshot, "priceUsd" | "mcapUsd">,
+  now: Date,
+): FirstAlertFields | null {
+  if (token.firstAlertAt) return null;
+  if (positive(snap.priceUsd) == null && positive(snap.mcapUsd) == null) return null;
+  return stampFirstAlert(
+    { firstAlertAt: null, firstAlertPriceUsd: null, firstAlertMcapUsd: null },
+    { at: now, priceUsd: snap.priceUsd, mcapUsd: snap.mcapUsd },
+  );
+}
+
+function firstAlertPatch(alert: FirstAlertFields | null): Partial<TokenPatch> {
+  return alert
+    ? {
+        firstAlertAt: alert.firstAlertAt,
+        firstAlertPriceUsd: alert.firstAlertPriceUsd,
+        firstAlertMcapUsd: alert.firstAlertMcapUsd,
+      }
+    : {};
+}
+
 async function runT0(db: AppDb, mint: string, retried: boolean): Promise<void> {
   const token = await getToken(db, mint);
   if (!token || token.status === "rejected_junk" || token.status === "archived") return;
@@ -872,6 +900,7 @@ async function runTradeRecheck(db: AppDb, mint: string): Promise<void> {
       status: "watching",
       reviveCount: token.reviveCount + 1,
       revivedAt: now,
+      ...firstAlertPatch(reviveFirstAlert(token, snap, now)),
     });
     if (!token.entryAt) await copyFirstAlertToEntry(db, mint);
     await applyRefresh(db, mint, snap, "trade_recheck");
@@ -1466,6 +1495,7 @@ export async function runArchiveAndRevive(
       lastVolH1: snap.volH1,
       lastVolM5: snap.volM5,
       ...missingMetadata(token, snap),
+      ...firstAlertPatch(reviveFirstAlert(token, snap, now)),
     });
     if (!token.entryAt) await copyFirstAlertToEntry(db, mint);
     await insertCheck(db, {
@@ -1501,13 +1531,16 @@ export async function reviveToken(db: AppDb, mint: string): Promise<TokenRecord 
     if (!(error instanceof RateLimitError)) console.warn("[keel] revive market fetch failed", error);
   }
   const now = new Date();
-  const patch = marketPatch(token, snap.pairCount > 0 ? snap : { ...snap, priceUsd: token.lastPriceUsd, mcapUsd: token.lastMcapUsd, liqUsd: token.lastLiqUsd, volH1: token.lastVolH1, volM5: token.lastVolM5, buysM5: token.lastBuysM5, sellsM5: token.lastSellsM5, buysH1: token.lastBuysH1, sellsH1: token.lastSellsH1 }, null, now, {
-    keepPerformance: skipPerformance(token, null),
+  const reviveSnap = snap.pairCount > 0 ? snap : { ...snap, priceUsd: token.lastPriceUsd, mcapUsd: token.lastMcapUsd, liqUsd: token.lastLiqUsd, volH1: token.lastVolH1, volM5: token.lastVolM5, buysM5: token.lastBuysM5, sellsM5: token.lastSellsM5, buysH1: token.lastBuysH1, sellsH1: token.lastSellsH1 };
+  const alert = reviveFirstAlert(token, reviveSnap, now);
+  const patch = marketPatch(token, reviveSnap, null, now, {
+    keepPerformance: skipPerformance(token, alert),
+    alert,
   });
   patch.status = "watching";
   patch.reviveCount = token.reviveCount + 1;
   patch.revivedAt = now;
-  if (!token.entryAt && !token.firstAlertAt) {
+  if (!token.entryAt && !token.firstAlertAt && !alert) {
     delete patch.gainPct;
     delete patch.gainBasis;
     delete patch.athPriceUsd;
