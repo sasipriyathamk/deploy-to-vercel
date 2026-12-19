@@ -62,6 +62,7 @@ type Target = {
   nextTryAt: Date | null;
   lastPrice: number | null;
   lastMcap: number | null;
+  lastPricedAt: Date | null;
 };
 
 const asDate = (v: unknown): Date | null => (v ? new Date(v as string) : null);
@@ -79,13 +80,14 @@ export async function loadLiveTargets(db: AppDb, mints?: string[]): Promise<Targ
   const filter = mints?.length ? sql`AND t.mint IN (SELECT jsonb_array_elements_text(${JSON.stringify(mints)}::jsonb))` : sql``;
   const rows = asRows<Record<string, unknown>>(await db.execute(sql`
     SELECT t.mint, t.entry_at, t.first_alert_at, t.entry_price_usd, t.entry_mcap_usd, t.first_alert_price_usd, t.first_alert_mcap_usd,
-      t.gain_pct, t.gain_basis, t.ath_price_usd, t.ath_mcap_usd, t.ath_at, t.last_price_usd, t.last_mcap_usd,
+      t.gain_pct, t.gain_basis, t.ath_price_usd, t.ath_mcap_usd, t.ath_at, t.last_price_usd, t.last_mcap_usd,t.price_at,
       c.locked_at,
       p.pool_address, p.status, p.last_candle_at, p.high_usd, p.high_at, p.lock_high_usd, p.lock_high_at, p.ohlcv_checked_at, p.next_try_at
     FROM tokens t
     LEFT JOIN conf80_locks c ON c.mint = t.mint
     LEFT JOIN price_tracker p ON p.mint = t.mint
     WHERE ((c.mint IS NOT NULL AND c.locked_at > now() - make_interval(hours => ${LIVE_LOCK_WINDOW_H}))
+        OR (c.locked_at > now()-interval '30 days' AND c.peak_gain_pct>=100 AND t.last_mcap_usd>=5000 AND EXISTS (SELECT 1 FROM fresh_lifecycle_entries f WHERE f.mint=c.mint AND f.locked_at=c.locked_at))
         OR (t.status = 'watching' AND COALESCE(t.entry_at, t.first_alert_at) > now() - make_interval(hours => ${LIVE_WATCH_WINDOW_H})))
       ${filter}`));
   const out: Target[] = [];
@@ -118,7 +120,7 @@ export async function loadLiveTargets(db: AppDb, mints?: string[]): Promise<Targ
       checkedAt: asDate(r.ohlcv_checked_at),
       nextTryAt: asDate(r.next_try_at),
       lastPrice: asNum(r.last_price_usd),
-      lastMcap: asNum(r.last_mcap_usd),
+      lastMcap: asNum(r.last_mcap_usd),lastPricedAt:asDate(r.price_at),
     });
   }
   return out;
@@ -175,6 +177,7 @@ async function pricePhase(
       continue;
     }
     const readings: Observation[] = [];
+    const freshReadings: Record<string,unknown>[] = [];
     for (const t of batch) {
       const snap = snaps.get(t.mint);
       const price = positive(snap?.priceUsd);
@@ -209,12 +212,20 @@ async function pricePhase(
           ath_gain_pct = CASE WHEN ${ath.athPriceUsd}::float8 >= COALESCE(ath_price_usd, 0) THEN COALESCE(${ath.athGainPct}, ath_gain_pct) ELSE ath_gain_pct END
         WHERE mint = ${t.mint} AND (price_at IS NULL OR price_at <= ${observed.toISOString()})`);
       priced += 1;
-      if (t.lockedAt) lockMints.push(t.mint);
+      if (t.lockedAt) {
+        lockMints.push(t.mint);
+        if (snap.observedAt && observed>=t.lockedAt) freshReadings.push({mint:t.mint,locked_at:t.lockedAt.toISOString(),observed_at:observed.toISOString(),dex:snap.dexId,pair_created_at:snap.pairCreatedAt??null,pool:snap.poolAddress,mc:mcap,price,liq:snap.liqUsd,vol5:snap.volM5,vol60:snap.volH1,buys:snap.buysM5,sells:snap.sellsM5});
+      }
       if (t.lockedAt && snap.observedAt && mcap && observed > t.lockedAt && observed.getTime()-t.lockedAt.getTime() <= 125*60000) {
         readings.push({ mint:t.mint, stamp:observed.toISOString(), price, mc:mcap, liq:snap.liqUsd,
           vol5:snap.volM5, vol60:snap.volH1, buys:snap.buysM5, sells:snap.sellsM5 });
       }
     }
+    if(freshReadings.length) await db.execute(sql`
+      INSERT INTO fresh_lifecycle_quotes(mint,locked_at,observed_at,source,dex,pair_created_at,pool,mc,price,liq,vol5,vol60,buys,sells)
+      SELECT q.mint,q.locked_at,q.observed_at,'live_dex',q.dex,q.pair_created_at,q.pool,q.mc,q.price,q.liq,q.vol5,q.vol60,q.buys,q.sells
+      FROM jsonb_to_recordset(${JSON.stringify(freshReadings)}::jsonb) AS q(mint text,locked_at timestamptz,observed_at timestamptz,dex text,pair_created_at timestamptz,pool text,mc float8,price float8,liq float8,vol5 float8,vol60 float8,buys int,sells int)
+      JOIN fresh_lifecycle_entries e USING(mint,locked_at) ON CONFLICT DO NOTHING`);
     if(readings.length) await recordSamples(db,readings).catch(()=>console.warn("Degen sample batch skipped"));
   }
   return { priced, lockMints, rateLimited };
@@ -284,7 +295,10 @@ export async function runLiveStep(db: AppDb, opts: LiveOptions = {}): Promise<Li
   const now = opts.now ?? new Date();
   const deadline = opts.deadline ?? Date.now() + 20_000;
   const run: LiveRun = { targets: 0, priced: 0, ohlcvCalls: 0, peaksRaised: 0, noPool: 0, rateLimited: false, errors: 0 };
-  const targets = (await loadLiveTargets(db, opts.mints)).sort((a, b) => (b.lockedAt?.getTime() ?? 0) - (a.lockedAt?.getTime() ?? 0));
+  const universe = (await loadLiveTargets(db, opts.mints)).sort((a, b) => (b.lockedAt?.getTime() ?? 0) - (a.lockedAt?.getTime() ?? 0));
+  const extended=universe.filter(t=>t.lockedAt&&now.getTime()-t.lockedAt.getTime()>LIVE_LOCK_WINDOW_H*3600000).sort((a,b)=>(a.lastPricedAt?.getTime()??0)-(b.lastPricedAt?.getTime()??0));
+  const recent=universe.filter(t=>!extended.includes(t));
+  const targets=[...extended.slice(0,5),...recent,...extended.slice(5,30)];
   run.targets = targets.length;
   if (!targets.length) return run;
 
