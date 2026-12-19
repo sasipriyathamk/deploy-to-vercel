@@ -60,7 +60,7 @@ describe("Conf80 lock integrity (pglite)", () => {
   const client = new PGlite();
   const db = drizzle(client, { schema });
   const mk = (p: string) => p.padEnd(44, "1");
-  const JOB = mk("Job"), HEAVY = mk("Heavy"), PEND = mk("Pend"), RE = mk("Relock"), CURVE = mk("Curve");
+  const JOB = mk("Job"), HEAVY = mk("Heavy"), PEND = mk("Pend"), RE = mk("Relock"), CURVE = mk("Curve"), UNKNOWN = mk("Uncertain"), CONFLICT = mk("Conflict");
   const lock = async (mint: string) => asRows<Record<string, unknown>>(await db.execute(sql`SELECT * FROM conf80_locks WHERE mint = ${mint}`))[0];
   const ready = async (mint: string) => asRows<Record<string, unknown>>(await db.execute(sql`SELECT * FROM conf80_ready WHERE mint = ${mint}`))[0];
   beforeAll(async () => {
@@ -72,6 +72,8 @@ describe("Conf80 lock integrity (pglite)", () => {
       [PEND, null, null, null, true],
       [RE, 20, 0, 0, true],
       [CURVE, 20, 0, 0, false],
+      [UNKNOWN, 20, 0, 0, false],
+      [CONFLICT, 20, 0, 0, false],
     ];
     for (const [mint, top10, ins, pct, grad] of rows) {
       await db.execute(sql`INSERT INTO tokens (mint, symbol, status, score, confidence, last_mcap_usd, last_price_usd, last_checked_at, price_at,
@@ -79,6 +81,11 @@ describe("Conf80 lock integrity (pglite)", () => {
         VALUES (${mint}, ${mint.slice(0, 5)}, 'watching', 90, 85, 20000, 0.00002, now(), now(), now() - interval '5 hours',
           ${top10}, ${ins}, ${pct}, 7897, ${pct == null ? null : new Date().toISOString()}::timestamptz, ${grad})`);
     }
+    await db.execute(sql`UPDATE tokens SET dex_id='pumpfun' WHERE mint IN (${CURVE},${UNKNOWN},${CONFLICT})`);
+    await db.execute(sql`UPDATE tokens SET gmgn='{"exchange":"pump_amm"}'::jsonb WHERE mint=${CONFLICT}`);
+    await db.execute(sql`INSERT INTO token_checks(mint,stage,payload) VALUES
+      (${CURVE},'gain_refresh','{"snap":{"dexId":"pumpfun","migrated":false}}'::jsonb),
+      (${CONFLICT},'gain_refresh','{"snap":{"dexId":"pumpfun","migrated":false}}'::jsonb)`);
     // RE was locked before a rebuild at $9K.
     await db.execute(sql`INSERT INTO conf80_lock_ledger (mint, first_locked_at, first_entry_mcap_usd, last_locked_at)
       VALUES (${RE}, now() - interval '6 hours', 9000, now() - interval '6 hours')`);
@@ -151,6 +158,8 @@ describe("Conf80 lock integrity (pglite)", () => {
 
   it("tags a lock taken on the bonding curve", async () => {
     expect((await lock(CURVE))!.pre_graduation).toBe(true);
+    expect((await lock(UNKNOWN))!.pre_graduation).toBe(false);
+    expect((await lock(CONFLICT))!.pre_graduation).toBe(false);
     expect((await lock(JOB))!.pre_graduation).toBe(false);
   });
 
