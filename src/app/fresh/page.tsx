@@ -74,7 +74,7 @@ export default async function FreshPage({ searchParams }: { searchParams: Promis
     <Shell current="fresh" updatedAt={`${istTime(now)} IST`}>
       <div className="page-h">
         <h1>Fresh Tokens</h1>
-        <p className="dim">Locks marked pre-graduation at entry. Performance uses the same frozen lock MC, outcome rules and visibility scope as Review.</p>
+        <p className="dim">Retained pre-graduation lock tags. Historical tags may be unverified; use the dedicated <Link href="/fresh/survival">Migration Survival audit</Link> for entry evidence, cooling and recovery.</p>
       </div>
       <section className="stats">
         <Stat label="Fresh eligible locks" value={pre.n} sub={`${cohort.length} logs · ${cohort.length - pre.n} excluded`} />

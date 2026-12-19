@@ -144,7 +144,18 @@ export async function syncConf80(db: AppDb): Promise<{ locked: number; updated: 
           r.ready_at, CASE WHEN r.mint IS NOT NULL THEN now() END,
           CASE WHEN cand.token_fresh THEN 'token' ELSE 'capture_snapshot' END,
           COALESCE(lg.first_locked_at, now()), COALESCE(lg.first_entry_mcap_usd, cand.eff_mcap), lg.mint IS NOT NULL,
-          NOT cand.holders_known, t.graduated IS FALSE
+          NOT cand.holders_known,
+          (t.graduated IS FALSE
+            AND lower(COALESCE(t.dex_id,'')) IN ('pumpfun','pump.fun','meteoradbc','launchlab','raydium_launchlab')
+            AND COALESCE(lower(t.gmgn->>'exchange'),'') IN ('','pump','meteora_virtual_curve','launchlab','raydium_launchlab')
+            AND NOT EXISTS (SELECT 1 FROM token_checks ch WHERE ch.mint=t.mint AND ch.checked_at<=now() AND (ch.payload->'snap'->>'migrated'='true' OR ch.payload->'snap'->>'dexId' IN ('pumpswap','pump_amm','raydium','meteora','orca')))
+            AND COALESCE((
+              SELECT lower(ch.payload->'snap'->>'dexId') IN ('pumpfun','pump.fun','meteoradbc','launchlab','raydium_launchlab')
+                AND COALESCE(ch.payload->'snap'->>'migrated','false') <> 'true'
+              FROM token_checks ch WHERE ch.mint=t.mint AND ch.checked_at BETWEEN now()-interval '15 minutes' AND now()
+                AND ch.payload->'snap'->>'dexId' IS NOT NULL
+              ORDER BY ch.checked_at DESC LIMIT 1
+            ),false))
         FROM cand
         JOIN tokens t ON t.mint = cand.mint
         LEFT JOIN conf80_ready r ON r.mint = cand.mint AND r.locked_at IS NULL
