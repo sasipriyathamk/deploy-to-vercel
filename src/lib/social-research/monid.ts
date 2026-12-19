@@ -31,12 +31,16 @@ export function xSearchCall(query: string): MonidCall {
   return {
     provider: "anyapi",
     endpoint: "/twitter.search",
-    input: { query, queryType: "Latest", max_cost_usd: 0.0005 },
+    input: { query, queryType: "Latest", route: "giraffe", max_cost_usd: 0.0005 },
     maxCost: 0.0005,
     listPrice: MONID_LIST_PRICES.xSearch,
   };
 }
 
+/** Documented alternate X timeline search; cap spend and retry only a rejected 400. */
+export function xSearchFallbackCall(query: string): MonidCall {
+  return { provider: "tikhub", endpoint: "/api/v1/twitter/web/fetch_search_timeline", input: { keyword: query, search_type: "Latest" }, maxCost: 0.001, listPrice: 0.001 };
+}
 export function userAboutCall(username: string): MonidCall {
   return {
     provider: "everyinfra",

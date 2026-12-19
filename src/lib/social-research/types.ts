@@ -1,5 +1,7 @@
 /** Display-only social research. These types never feed confidence, locks, Intel or alerts. */
 
+import type { NarrativeReport } from "./narrative";
+
 export type PostPlatform = "x" | "telegram" | "reddit" | "youtube" | "tiktok";
 export type PostClass = "good" | "shill" | "spam";
 export type LinkMatch = "match" | "mismatch" | "unknown" | "empty" | "none" | "unreadable";
@@ -118,6 +120,7 @@ export type SocialReportView = {
   posts: SocialPostView[];
   profiles: SocialProfileView[];
   authors: AuthorRollup[];
+  narrative?: NarrativeReport | null;
 };
 
 export const DAILY_FETCH_CAP = 100;
@@ -135,7 +138,7 @@ export const MONID_LIST_PRICES = {
 
 /** Upper bound when both X searches and every linked-profile call respond. Reddit, YouTube and TikTok use the free search. */
 export const MONID_FETCH_CEILING_USD =
-  MONID_LIST_PRICES.xSearch * 2 +
+  (MONID_LIST_PRICES.xSearch + 0.001) * 2 +
   MONID_LIST_PRICES.userAbout +
   MONID_LIST_PRICES.xProfile +
   MONID_LIST_PRICES.xTweets +

@@ -14,7 +14,7 @@ const SUBS: { key: keyof SocialSubscores; label: string }[] = [
   { key: "spread", label: "Cross-platform" },
   { key: "fomo", label: "FOMO theses" },
   { key: "spamPenalty", label: "Spam / shill penalty" },
-  { key: "profilePenalty", label: "Linked-profile penalty" },
+  { key: "profilePenalty", label: "Legacy profile observations" },
 ];
 
 function money(value: number | null): string {
@@ -54,6 +54,8 @@ export function SocialResearch({ mint, initial, enabled }: { mint: string; initi
   const [pass, setPass] = useState("");
   const [needPass, setNeedPass] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [includePump, setIncludePump] = useState(false);
+  const [includeTavily, setIncludeTavily] = useState(false);
   const [message, setMessage] = useState("");
 
   async function fetchLatest(event: React.FormEvent) {
@@ -63,7 +65,7 @@ export function SocialResearch({ mint, initial, enabled }: { mint: string; initi
     try {
       const cached = sessionStorage.getItem("keel_write_passcode");
       const code = pass.trim() || cached || "";
-      const response = await fetch(`/api/social-research?mint=${encodeURIComponent(mint)}`, {
+      const response = await fetch(`/api/social-research?mint=${encodeURIComponent(mint)}&pump=${includePump ? "1" : "0"}&tavily=${includeTavily ? "1" : "0"}`, {
         method: "POST",
         headers: { "x-keel-passcode": code },
       });
@@ -117,6 +119,8 @@ export function SocialResearch({ mint, initial, enabled }: { mint: string; initi
       {enabled ? (
         <form className="mention-actions" onSubmit={fetchLatest}>
           {needPass ? <label>Write passcode <input type="password" value={pass} onChange={(event) => setPass(event.target.value)} autoComplete="current-password" required /></label> : null}
+          <label><input type="checkbox" checked={includeTavily} onChange={e=>setIncludeTavily(e.target.checked)} disabled={busy}/> Independent web search (Tavily · 1 basic search)</label>
+          <label><input type="checkbox" checked={includePump} onChange={e=>setIncludePump(e.target.checked)} disabled={busy}/> Include PumpFOMO callouts (est. 4 credits)</label>
           <button className="chip" type="submit" disabled={busy}>{busy ? "Fetching…" : "Fetch latest"}</button>
         </form>
       ) : <p className="dim">Live search is currently unavailable.</p>}
@@ -140,11 +144,31 @@ export function SocialResearch({ mint, initial, enabled }: { mint: string; initi
             })}
           </div>
           <p className="dim">{when(report.timing.lockAt, report.timing.firstRealAt)}</p>
-          <p className="dim">Monid {money(report.monidCostUsd)} · AI {money(report.aiCostUsd)}. {report.counts.verified} verified posts, {report.counts.tickerOnly} ticker-only, {report.counts.good} organic, {report.counts.shill} shill, {report.counts.spam} spam. FOMO {report.counts.fomoCount} theses, {report.counts.fomoAuthors} authors, {report.counts.fomoLikes} likes, {report.counts.fomoBeforeLock} before the lock.</p>
+          <p className="dim">Monid {money(report.monidCostUsd)} · AI {money(report.aiCostUsd)}. {report.counts.verified} token-associated posts, {report.counts.tickerOnly} ticker-only, {report.counts.good} organic, {report.counts.shill} shill, {report.counts.spam} spam. FOMO {report.counts.fomoCount} theses, {report.counts.fomoAuthors} authors, {report.counts.fomoLikes} likes, {report.counts.fomoBeforeLock} before the lock.</p>
 
+          {report.narrative ? <div className="mention-platform">
+            <h3>Narrative intelligence · experimental</h3>
+            <p className="heat-num">{report.narrative.score ?? "—"}<span className="dim"> / 100</span></p>
+            <p className="dim">Observational score only; not a safety or return prediction. Missing profiles and failed sources do not subtract points.</p>
+            <div className="subscore">{Object.entries(report.narrative.parts).map(([name,points])=><div key={name}><span>{({breadth:"Narrative breadth / 30",participation:"Observed authors / 30",early:"Pre-lock authors / 15",presence:"Linked profile presence / 15",evidence:"Exact mint references / 10"} as Record<string,string>)[name]??name}</span><span className="num">{points}</span></div>)}</div>
+            <p className="dim">{report.narrative.coverage.ok} sources returned · {report.narrative.coverage.error} errors · {report.narrative.coverage.skipped} skipped</p>
+            {report.narrative.webSearch ? <div className="mention-platform"><h4>Independent web research · Tavily</h4>
+              <p className="dim">{report.narrative.webSearch.detail}</p>
+              <ul className="mention-list">{report.narrative.webSearch.results.map(item=><li key={item.url}><a href={item.url} target="_blank" rel="noopener noreferrer" style={{overflowWrap:"anywhere"}}>{item.title||item.url}</a><span>{item.snippet}</span><span className="dim">{item.exactMint?"Exact mint mentioned (not claim verification)":"Unverified token association"}{item.publishedAt?" · "+item.publishedAt:""}</span></li>)}</ul></div>:null}
+            <h4>Source feeds</h4>
+            <ul className="mention-list">{report.narrative.feeds.map(f=><li key={f.source}><b>{f.source}</b><span>{f.posts} posts · {f.authors} author IDs · {f.beforeLock} before lock · {f.dated} dated</span><span className="dim">{f.firstAt ? istDateTime(f.firstAt)+" IST" : "Unknown first post time"}</span></li>)}</ul>
+            <h4>Linked profiles (positive only)</h4>
+            <ul className="mention-list">{report.narrative.profiles.map(p=><li key={p.kind}><span>{p.kind} · {p.present ? p.match : "Not linked"}</span><span className="num">+{p.points}</span></li>)}</ul>
+            <h4>Tracked keywords</h4>
+            <ul className="mention-list">{report.narrative.keywords.slice(0,30).map(k=><li key={k.category+":"+k.keyword}><b>{k.keyword}</b><span className="dim">{k.category} · {k.authors} author IDs · {k.posts} posts · {k.beforeLock} before lock</span><span className="dim">{k.firstAt ? istDateTime(k.firstAt)+" IST": "Undated"}</span></li>)}</ul>
+            <details><summary>All keywords ({report.narrative.keywords.length})</summary><ul className="mention-list">{report.narrative.keywords.map(k=><li key={k.category+":"+k.keyword}>{k.keyword} · {k.posts} posts · {k.beforeLock} pre-lock</li>)}</ul></details>
+            <p className="dim">Mentioned accounts: {report.narrative.entities.join(", ")||"None detected"}</p>
+            <details><summary>Evidence links ({report.narrative.links.length}) — verification status</summary><ul className="mention-list">{report.narrative.links.map(l=><li key={l.url}><a href={l.url} target="_blank" rel="noopener noreferrer" style={{overflowWrap:"anywhere"}}>{l.url}</a><span className="dim">{l.kind} · {l.postIds.length} source posts · {l.status}{l.detail?" · "+l.detail:""}</span></li>)}</ul></details>
+            <details><summary>Collected feed ({report.narrative.observations.length})</summary><ul className="mention-list">{report.narrative.observations.map(p=><li key={p.id}><b>{p.source} · {p.author}</b><span>{p.text}</span><span className="dim">{p.at ? istDateTime(p.at)+" IST" : "Undated"}{p.mcap!=null?" · MC $"+p.mcap.toLocaleString():""}</span>{p.claims?<details><summary>Provider claim-check metadata (not independently verified)</summary><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{JSON.stringify(p.claims,null,2)}</pre></details>:null}</li>)}</ul></details>
+          </div>:<p className="dim">Narrative intelligence is not available for legacy reports. Fetch latest to capture it.</p>}
           <div className="social-story">
             <h3>What the crowd is saying</h3>
-            {report.story ? (
+            {report.story && report.narrative ? (
               <>
                 <p>{report.story.crowd}</p>
                 {report.story.narratives.length ? <p><b>Narratives. </b>{report.story.narratives.join(" ")}</p> : null}
@@ -153,11 +177,11 @@ export function SocialResearch({ mint, initial, enabled }: { mint: string; initi
                 <p><b>Backing. </b>{report.story.backing}</p>
                 <p><b>FOMO and posts. </b>{report.story.fomoAgreement}</p>
               </>
-            ) : <p className="dim">{plainAiError(report.aiError)}</p>}
+            ) : <p className="dim">{report.narrative ? plainAiError(report.aiError) : "Legacy AI note hidden until refreshed; it may contain unverified assertions."}</p>}
           </div>
 
           <div className="mention-platform">
-            <h3>Who is backing it</h3>
+            <h3>Authors with organic-looking posts (not endorsements)</h3>
             {backing.length ? <ul className="mention-list">{backing.map((author) => (
               <li key={`good-${author.platform}-${author.author}`}><span className="cls-good">{author.author}</span><span className="dim">{PLATFORM[author.platform]} · {author.followers ?? "—"} followers · weight {author.weight} · {author.posts} post{author.posts === 1 ? "" : "s"}</span></li>
             ))}</ul> : <p className="dim">No organic authors in this fetch.</p>}
@@ -172,7 +196,7 @@ export function SocialResearch({ mint, initial, enabled }: { mint: string; initi
             <h3>Linked profiles</h3>
             <ul className="mention-list">{report.profiles.map((profile) => (
               <li key={profile.kind}>
-                <span>{profile.kind === "x" ? "X" : profile.kind === "telegram" ? "Telegram" : "Website"} · {profile.linkMatch}{profile.verified ? " · verified" : ""}{profile.country ? ` · ${profile.country}` : ""}{profile.usernameChanges != null ? ` · ${profile.usernameChanges} username changes` : ""}{profile.followers != null ? ` · ${profile.followers} followers` : ""}</span>
+                <span>{profile.kind === "x" ? "X" : profile.kind === "telegram" ? "Telegram" : "Website"} · {profile.linkMatch}{profile.verified ? " · platform verification" : ""}{profile.country ? ` · ${profile.country}` : ""}{profile.usernameChanges != null ? ` · ${profile.usernameChanges} username changes` : ""}{profile.followers != null ? ` · ${profile.followers} followers` : ""}</span>
                 {profile.url ? <a href={profile.url} target="_blank" rel="noopener noreferrer">{profile.handle ?? profile.url}</a> : <span className="dim">{profile.handle ?? "Not linked"}</span>}
                 {profile.bio ? <span className="dim">{profile.bio}</span> : null}
                 {profile.redFlags.map((flag) => <span key={flag} className="cls-spam">{flag}</span>)}
@@ -209,10 +233,10 @@ export function SocialResearch({ mint, initial, enabled }: { mint: string; initi
             </div>
           ) : null}
 
-          {report.sources.some((source) => source.state !== "ok") ? (
+          {report.sources.length > 0 ? (
             <div className="mention-platform">
               <h3>Sources</h3>
-              <ul className="mention-list">{report.sources.filter((source) => source.state !== "ok").map((source) => (
+              <ul className="mention-list">{report.sources.map((source) => (
                 <li key={source.source}><span className={source.state === "error" ? "cls-spam" : "dim"}>{source.source}</span><span className="dim">{source.detail}</span></li>
               ))}</ul>
             </div>
