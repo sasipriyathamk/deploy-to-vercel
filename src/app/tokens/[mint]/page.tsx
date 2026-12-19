@@ -1,3 +1,5 @@
+import { DeepnetsApiPanel } from "@/components/ui/deepnets-api-panel";
+import { loadDeepnetsApiReports } from "@/lib/deepnets-api/store";
 import { DeepnetsCaptureButton } from "@/components/ui/deepnets-capture-button";
 import { dnScore } from "@/lib/desk/quality";
 import { parseReport } from "@/lib/ui/deepnets-report";
@@ -55,6 +57,7 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
   const [d, life, snaps, reviews, social, report, proAlert, quality] = await Promise.all([pro.then((alert) => loadTokenDetail(db, mint, Boolean(alert))), loadLifecycle(db, mint), loadSnapshots(db, mint).catch(() => [] as SnapRow[]), loadDeepnetsReviews(db, [mint]), loadSocial(db, mint), loadSocialReport(db, mint).catch(() => null), pro, loadBuyerQuality(db, mint).catch(() => null)]);
   if (!d) notFound();
   const t = d.item;
+  const deepnetsApiReports = await loadDeepnetsApiReports(db, mint).catch(() => []);
   const dn=reviews[mint], parsed=parseReport(dn?.note??"");
   // eslint-disable-next-line react-hooks/purity
   const now = Date.now();
@@ -97,6 +100,7 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
         {parsed && <p>{[["Risks",parsed.risks],["Holders",parsed.holders],["Top holder %",parsed.topHolder],["Top 10 %",parsed.top10],["Network %",parsed.network],["Tagged %",parsed.tagged],["Cluster %",parsed.cluster],["Mentions",parsed.mentions],["Potential /10",parsed.potential]].filter(([,v])=>v!=null).map(([k,v])=>k+" "+v).join(" · ")}</p>}
         {dn.note && <details><summary>Original saved report</summary><pre>{dn.note}</pre></details>}
       </section>}
+      <DeepnetsApiPanel key={mint} mint={mint} initial={deepnetsApiReports} enabled={Boolean(process.env.DEEPNETS_X402_PRIVATE_KEY?.trim() && process.env.KEEL_WRITE_PASSCODE?.trim())} />
       {proAlert ? <ProAlertCard alert={proAlert} /> : null}
 
       <section className="stats s8">
