@@ -11,7 +11,7 @@ import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
 import { asDate, asNumber, asRows } from "@/lib/db/rows";
 import { attachSocials } from "@/lib/socials/store";
-import { eligibleLockEntry, freshestMcap, MC_OK_SQL, outcomeOf, type Outcome } from "@/lib/ui/data";
+import { eligibleLockEntry, freshestMcap, MC_OK_SQL, outcomeOf, loadTrackedWallets, type WalletRowUi, type Outcome } from "@/lib/ui/data";
 import { INTEL_MIN_CONF, isLogOnly } from "@/lib/intel/gate";
 import { createAsyncCache } from "@/lib/logic/async-cache";
 
@@ -153,20 +153,20 @@ async function pulled(db: AppDb, win: ReviewWindow, wallet?: string, includeHidd
   return rows.map(tokenFromRow);
 }
 
-export async function walletReview(db: AppDb, win: ReviewWindow, includeHidden = false): Promise<{ window: ReviewWindow; wallets: WalletSummary[]; mintsByWallet: Map<string, Set<string>>; asOf: number }> {
+export async function walletReview(db: AppDb, win: ReviewWindow, includeHidden = false): Promise<{ window: ReviewWindow; wallets: WalletSummary[]; tracked: WalletRowUi[]; mintsByWallet: Map<string, Set<string>>; asOf: number }> {
   // Token outcomes are cached 60s; the wallet list (label, on/off) is always read fresh.
   const [ws, toks] = await Promise.all([
-    db.execute(sql`SELECT address, label, enabled FROM wallets ORDER BY created_at`),
+    loadTrackedWallets(db),
     cached(db, `all:${win}:${includeHidden}`, () => pulled(db, win, undefined, includeHidden)),
   ]);
-  const list = asRows<Record<string, unknown>>(ws).map((w) => ({ address: String(w.address), label: String(w.label ?? String(w.address).slice(0, 4)), enabled: w.enabled === true }));
+  const list = ws;
   const mintsByWallet = new Map<string, Set<string>>();
   for (const t of toks) {
     const mints = mintsByWallet.get(t.wallet) ?? new Set<string>();
     mints.add(t.mint);
     mintsByWallet.set(t.wallet, mints);
   }
-  return { window: win, wallets: summarize(list, toks), mintsByWallet, asOf: Date.now() };
+  return { window: win, wallets: summarize(list, toks), tracked: ws, mintsByWallet, asOf: Date.now() };
 }
 
 export const TOKEN_SORTS = ["time", "symbol", "route", "conf", "ref", "peak", "now", "rug", "keelo", "notes"] as const;

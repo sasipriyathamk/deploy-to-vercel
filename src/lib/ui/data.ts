@@ -164,10 +164,17 @@ export async function loadCounts(db: AppDb, conf: ConfStep): Promise<Record<Tab,
   const lc = conf === 0 ? "" : `AND c.entry_confidence >= ${conf}`;
   const r = asRows<Record<string, unknown>>(await db.execute(sql.raw(`
     SELECT
-      (SELECT count(*) FROM tokens t LEFT JOIN conf80_locks c ON c.mint = t.mint LEFT JOIN intel_live l ON l.mint = t.mint WHERE t.first_seen_at IS NOT NULL ${tc} AND ${WALLET_ORIGIN_SQL} AND ${MC_OK_SQL}) AS all_n,
-      (SELECT count(*) FROM conf80_locks c JOIN tokens t ON t.mint = c.mint LEFT JOIN intel_live l ON l.mint = t.mint WHERE true ${lc} AND ${WALLET_ORIGIN_SQL} AND ${MC_OK_SQL}) AS locked_n,
-      (SELECT count(DISTINCT e.mint) FROM intel_entries e JOIN tokens t ON t.mint = e.mint LEFT JOIN multi_intel m ON m.mint = e.mint LEFT JOIN conf80_locks c ON c.mint = t.mint LEFT JOIN intel_live l ON l.mint = t.mint
-        WHERE e.excluded_at IS NULL AND (e.snapshot->>'conf')::float8 >= ${INTEL_MIN_CONF} AND (e.entry_source = 'lock' OR m.wallet_count >= 2) ${tc} AND ${WALLET_ORIGIN_SQL} AND ${MC_OK_SQL}) AS intel_n`)))[0] ?? {};
+      count(*) FILTER (WHERE t.first_seen_at IS NOT NULL ${tc}) AS all_n,
+      count(*) FILTER (WHERE c.mint IS NOT NULL ${lc}) AS locked_n,
+      count(*) FILTER (WHERE true ${tc} AND EXISTS (
+        SELECT 1 FROM intel_entries e LEFT JOIN multi_intel m ON m.mint=e.mint
+        WHERE e.mint=t.mint AND e.excluded_at IS NULL
+          AND (e.snapshot->>'conf')::float8 >= ${INTEL_MIN_CONF}
+          AND (e.entry_source='lock' OR m.wallet_count>=2)
+      )) AS intel_n
+    FROM tokens t LEFT JOIN conf80_locks c ON c.mint=t.mint
+    LEFT JOIN intel_live l ON l.mint=t.mint
+    WHERE ${WALLET_ORIGIN_SQL} AND ${MC_OK_SQL}`)))[0] ?? {};
   return { all: Number(r.all_n) || 0, locked: Number(r.locked_n) || 0, intel: Number(r.intel_n) || 0 };
 }
 
@@ -301,4 +308,3 @@ export async function loadTrackedWallets(db: AppDb): Promise<WalletRowUi[]> {
   return asRows<Record<string, unknown>>(await db.execute(sql`SELECT address, label, enabled, created_at, last_polled_at, last_ingest_at FROM wallets ORDER BY created_at`))
     .map((w) => ({ address: String(w.address), label: String(w.label || String(w.address).slice(0, 4)), enabled: bool(w.enabled), createdAt: ms(w.created_at), lastPolledAt: ms(w.last_polled_at), lastIngestAt: ms(w.last_ingest_at) }));
 }
-

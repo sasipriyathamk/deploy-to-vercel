@@ -951,3 +951,30 @@ body > .db-banner.mute {
 }
 .entry-bands { margin-top: 4px; align-self: flex-start; width: fit-content; }
 @media (max-width: 760px) { .entry-bands { width: 100%; } }
+
+/* Persistent shell: keep the key trading sections visible, group research on desktop. */
+.keel-persistent-nav{position:sticky;top:0;z-index:36}
+.keel-persistent-nav .bar{gap:clamp(12px,2vw,28px);min-width:0;min-height:60px}
+.keel-persistent-nav .routes{gap:clamp(10px,1.5vw,22px);min-width:0}
+.nav-more{position:relative;align-self:stretch}
+.nav-more summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:5px;height:100%;white-space:nowrap}
+.nav-more summary::-webkit-details-marker{display:none}
+.nav-more summary[data-active="true"]{color:var(--accent)}
+.routes .nav-more>div{position:absolute;right:0;top:calc(100% + 4px);display:grid;min-width:210px;padding:6px;background:var(--card2);border:1px solid var(--line2);border-radius:12px;box-shadow:0 10px 26px #0006}
+.routes .nav-more>div>a{min-height:40px;padding:8px 10px;border-radius:6px}
+.routes .nav-more>div>a[aria-current]:after{display:none}
+.nav-pending{position:absolute;bottom:2px;left:10%;right:10%;height:2px;border-radius:2px;background:var(--accent);animation:keel-loading 1s infinite alternate}
+.dock>a,.dock details a{position:relative}
+.page-render-time{font-size:11px;color:var(--dim);text-align:right;margin-bottom:-10px}
+.keel-skeleton-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.keel-skeleton{background:var(--card2);border:1px solid var(--line);border-radius:10px;min-height:70px;animation:keel-loading 1s infinite alternate}
+.keel-skeleton-list{display:grid;gap:8px;padding:12px}.keel-skeleton-list .keel-skeleton{min-height:44px}
+@keyframes keel-loading{from{opacity:.45}to{opacity:1}}
+@media(prefers-reduced-motion:reduce){.keel-skeleton,.nav-pending{animation:none}}
+@media(max-width:1050px){.keel-persistent-nav{z-index:30}.keel-persistent-nav .bar{min-height:54px}.keel-skeleton-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.dock .nav-more>div{max-height:65dvh;overflow-y:auto;max-width:calc(100vw - 20px)}}
+@media(max-width:760px){.page-render-time{margin-bottom:-7px}.wrap .stats{gap:8px}.wrap .stat{min-width:0;padding:12px}.wrap .tools{gap:5px}}
+@media(min-width:1051px){
+  .keel-persistent-nav>.bar{display:flex;align-items:center}
+  .keel-persistent-nav>.bar>.routes{display:flex;flex-wrap:nowrap;gap:clamp(10px,1.5vw,22px)}
+  .keel-persistent-nav .nav-more summary{min-height:60px}
+}
