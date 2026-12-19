@@ -13,6 +13,7 @@ import { loadSocial } from "@/lib/socials/store";
 import { twitterHandle } from "@/lib/socials/parse";
 import { buildNarrative, validateRepositories, type NarrativeInput } from "./narrative";
 import { readPump } from "./pump";
+import { searchTavily } from "./tavily";
 import { writeSocialStory } from "./ai";
 import { judgePosts } from "./classify";
 import { crowdHeat, firstRealAt, type FomoScoreInput, type ProfileFlags } from "./heat";
@@ -22,7 +23,7 @@ import { parsePosts, parseRecentTweets, parseUserAbout, parseXProfile, type Rece
 import { loadSocialReport, reserveFetch, saveReport } from "./store";
 import type { LinkMatch, RawPost, SocialProfileView, SocialReportView, SourceNote } from "./types";
 
-type FetchOpts = { fetchImpl?: typeof fetch; now?: number; includePump?: boolean };
+type FetchOpts = { fetchImpl?: typeof fetch; now?: number; includePump?: boolean; includeTavily?: boolean };
 
 function safeError(error: unknown): string {
   const message = error instanceof Error ? error.message : "error";
@@ -218,7 +219,9 @@ export async function fetchSocialResearch(db: AppDb, key: string, mint: string, 
     }
     note(notes,"PumpFOMO callouts","ok",rows.length+" returned; cost "+(result.cost??"unknown")+" credits; latest page only.");
   }).catch(error=>note(notes,"PumpFOMO callouts","error",safeError(error))) : Promise.resolve(note(notes,"PumpFOMO callouts","skipped",options.includePump?"Provider not configured.":"Optional paid callouts not requested."));
-  await Promise.all([xMint, xTicker, ...free, linkedX, linkedTg, tgSearch, site, fomoJob, pumpJob]);
+  const webJob = options.includeTavily ? searchTavily(process.env.TAVILY_API_KEY?.trim(),mint,fetchImpl).then(result=>{ note(notes,"Tavily web search",result.state,result.detail);return result; }) : Promise.resolve(undefined);
+  if(!options.includeTavily) note(notes,"Tavily web search","skipped","Optional web search not requested.");
+  const [webSearch] = await Promise.all([webJob, Promise.all([xMint, xTicker, ...free, linkedX, linkedTg, tgSearch, site, fomoJob, pumpJob])]);
 
   const xText = [got.profile?.bio, got.profile?.website, got.profile?.location, got.profile?.name, ...got.tweets.map((tweet) => tweet.text)].filter(Boolean).join("\n");
   const xMatch: LinkMatch = !handle ? "none" : !xText ? "unknown" : linkReferenced(xText, project) ? "match" : "mismatch";
@@ -258,6 +261,7 @@ export async function fetchSocialResearch(db: AppDb, key: string, mint: string, 
   const scored = crowdHeat({ posts: judged, fomo: got.fomo, flags: { ...flags, linkMismatch: false, emptyTelegram: false }, now: options.now });
   narrativeInputs.push(...judged.filter(post=>!post.tickerOnly && post.cls!=="spam").map(post=>({source:post.platform,id:post.id||post.url||post.text,author:post.author,text:post.text,at:post.publishedAt,url:post.url})));
   const narrative=buildNarrative(narrativeInputs,profiles,notes,lockAt,options.now??Date.now(),mint);
+  if(webSearch) narrative.webSearch=webSearch;
   await validateRepositories(narrative,fetchImpl);
   const timing = { lockAt, firstRealAt: firstRealAt(judged), narrative };
   const allowedUrls = [...posts, ...got.tweets].flatMap((item) => item.url ? [item.url] : []);

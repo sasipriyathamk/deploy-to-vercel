@@ -17,6 +17,6 @@ export async function POST(request: Request) {
     if (!key) throw new HttpError(503, "Social research is not enabled.");
     const mint = new URL(request.url).searchParams.get("mint");
     if (!mint || !isSolanaAddress(mint)) throw new HttpError(400, "Invalid token mint.");
-    return fetchSocialResearch(db, key, mint, { includePump: new URL(request.url).searchParams.get("pump") === "1" });
+    return fetchSocialResearch(db, key, mint, { includePump: new URL(request.url).searchParams.get("pump") === "1", includeTavily: new URL(request.url).searchParams.get("tavily") === "1" });
   });
 }

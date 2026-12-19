@@ -55,6 +55,7 @@ export function SocialResearch({ mint, initial, enabled }: { mint: string; initi
   const [needPass, setNeedPass] = useState(false);
   const [busy, setBusy] = useState(false);
   const [includePump, setIncludePump] = useState(false);
+  const [includeTavily, setIncludeTavily] = useState(false);
   const [message, setMessage] = useState("");
 
   async function fetchLatest(event: React.FormEvent) {
@@ -64,7 +65,7 @@ export function SocialResearch({ mint, initial, enabled }: { mint: string; initi
     try {
       const cached = sessionStorage.getItem("keel_write_passcode");
       const code = pass.trim() || cached || "";
-      const response = await fetch(`/api/social-research?mint=${encodeURIComponent(mint)}&pump=${includePump ? "1" : "0"}`, {
+      const response = await fetch(`/api/social-research?mint=${encodeURIComponent(mint)}&pump=${includePump ? "1" : "0"}&tavily=${includeTavily ? "1" : "0"}`, {
         method: "POST",
         headers: { "x-keel-passcode": code },
       });
@@ -118,6 +119,7 @@ export function SocialResearch({ mint, initial, enabled }: { mint: string; initi
       {enabled ? (
         <form className="mention-actions" onSubmit={fetchLatest}>
           {needPass ? <label>Write passcode <input type="password" value={pass} onChange={(event) => setPass(event.target.value)} autoComplete="current-password" required /></label> : null}
+          <label><input type="checkbox" checked={includeTavily} onChange={e=>setIncludeTavily(e.target.checked)} disabled={busy}/> Independent web search (Tavily · 1 basic search)</label>
           <label><input type="checkbox" checked={includePump} onChange={e=>setIncludePump(e.target.checked)} disabled={busy}/> Include PumpFOMO callouts (est. 4 credits)</label>
           <button className="chip" type="submit" disabled={busy}>{busy ? "Fetching…" : "Fetch latest"}</button>
         </form>
@@ -150,6 +152,9 @@ export function SocialResearch({ mint, initial, enabled }: { mint: string; initi
             <p className="dim">Observational score only; not a safety or return prediction. Missing profiles and failed sources do not subtract points.</p>
             <div className="subscore">{Object.entries(report.narrative.parts).map(([name,points])=><div key={name}><span>{({breadth:"Narrative breadth / 30",participation:"Observed authors / 30",early:"Pre-lock authors / 15",presence:"Linked profile presence / 15",evidence:"Exact mint references / 10"} as Record<string,string>)[name]??name}</span><span className="num">{points}</span></div>)}</div>
             <p className="dim">{report.narrative.coverage.ok} sources returned · {report.narrative.coverage.error} errors · {report.narrative.coverage.skipped} skipped</p>
+            {report.narrative.webSearch ? <div className="mention-platform"><h4>Independent web research · Tavily</h4>
+              <p className="dim">{report.narrative.webSearch.detail}</p>
+              <ul className="mention-list">{report.narrative.webSearch.results.map(item=><li key={item.url}><a href={item.url} target="_blank" rel="noopener noreferrer" style={{overflowWrap:"anywhere"}}>{item.title||item.url}</a><span>{item.snippet}</span><span className="dim">{item.exactMint?"Exact mint mentioned (not claim verification)":"Unverified token association"}{item.publishedAt?" · "+item.publishedAt:""}</span></li>)}</ul></div>:null}
             <h4>Source feeds</h4>
             <ul className="mention-list">{report.narrative.feeds.map(f=><li key={f.source}><b>{f.source}</b><span>{f.posts} posts · {f.authors} author IDs · {f.beforeLock} before lock · {f.dated} dated</span><span className="dim">{f.firstAt ? istDateTime(f.firstAt)+" IST" : "Unknown first post time"}</span></li>)}</ul>
             <h4>Linked profiles (positive only)</h4>

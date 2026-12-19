@@ -1,9 +1,10 @@
 /** Display-only, versioned narrative observations. No trading/lock decisions. */
+import type { TavilyReport } from "./tavily";
 import type { SocialProfileView, SourceNote } from "./types";
 export type NarrativeInput = { source: string; id: string; author: string; text: string; at: number | null; mcap?: number | null; url?: string | null; claims?: unknown };
 export type NarrativeLink = { url: string; kind: string; status: "unverified" | "observed" | "unavailable"; postIds: string[]; detail?: string };
 export type NarrativeReport = {
-  version: 1; observedAt: number; score: number | null;
+  version: 1; observedAt: number; score: number | null; webSearch?: TavilyReport;
   parts: { breadth: number; participation: number; early: number; presence: number; evidence: number };
   keywords: { keyword: string; category: string; posts: number; authors: number; firstAt: number | null; beforeLock: number }[];
   feeds: { source: string; posts: number; authors: number; dated: number; beforeLock: number; firstAt: number | null }[];
