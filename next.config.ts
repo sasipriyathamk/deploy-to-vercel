@@ -20,6 +20,7 @@ const nextConfig: NextConfig = {
   // Old screens were removed; send old links to the closest new screen.
   async redirects() {
     return [
+      { source: "/survival", destination: "/fresh", permanent: false },
       { source: "/locks", destination: "/review", permanent: false },
       { source: "/intel", destination: "/?tab=intel", permanent: false },
       { source: "/intel/:path*", destination: "/?tab=intel", permanent: false },

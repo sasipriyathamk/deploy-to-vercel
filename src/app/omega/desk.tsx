@@ -11,7 +11,7 @@ const order: Record<string, (t: Item) => number> = {
   "Latest buy": (t) => t.lastBuy ?? 0,
   "Market cap": (t) => t.mc ?? 0,
   Wallets: (t) => t.buyers,
-  Coverage: (t) => t.coverage,
+  Coverage: (t) => t.realCoverage,
 };
 export function Desk({ initial }: { initial: Board | null }) {
   const [board, set] = useState(initial),
@@ -71,7 +71,7 @@ export function Desk({ initial }: { initial: Board | null }) {
   const count = (s: string) => (s === "All" ? all.length : all.filter((t) => t.state === s).length);
   const stats: [string, number, string, typeof Radar][] = [
     ["Locked tokens", all.length, "Keel conf80 locks", Radar],
-    ["Scored", all.filter((t) => t.score != null).length, "Every locked token, fallbacks labelled", Sparkles],
+    ["Scored", all.filter((t) => t.score != null).length, "Fresh price and ≥50% direct data", Sparkles],
     ["Multi-wallet", all.filter((t) => t.recent >= 2).length, "2+ buyers in 30m", Users],
     ["Priority", count("Priority"), "Passed all checks", Sparkles],
     ["Risk flags", all.filter((t) => t.risks.length).length, "Includes blocked", ShieldAlert],
@@ -83,7 +83,7 @@ export function Desk({ initial }: { initial: Board | null }) {
           <h1>
             <span>Ω</span> Omega Score
           </h1>
-          <p>Keel-locked tokens only, ranked for review. Every input is real data or a labelled fallback. Open a row to inspect the evidence.</p>
+          <p>Keel-locked tokens only, ranked for review. Expand a row to compare discovery and lock prices, review risks and check missing inputs.</p>
         </div>
         <span className="om-feed">
           <i className={!paused && !failed ? "om-lit" : undefined} />
@@ -139,7 +139,7 @@ export function Desk({ initial }: { initial: Board | null }) {
         </div>
         <div className="om-list">
           <div className={"om-row om-head"}>
-            {["Token", "Omega", "Status", "Market cap", "Since first seen", "Buyers · 24h", "Last buy", ""].map((x, i) => (
+            {["Token", "Omega", "Status", "Market cap", "Since lock", "Buyers · 24h", "Last buy", ""].map((x, i) => (
               <small key={i}>
                 {x}
                 {x === "Omega" && sort === "Omega Score" ? " ↓" : ""}
@@ -161,16 +161,16 @@ export function Desk({ initial }: { initial: Board | null }) {
                   <i>
                     <em style={{ width: (t.score ?? 0) + "%" }} />
                   </i>
-                  <small>{t.realCoverage}% real{t.coverage > t.realCoverage ? " · " + (t.coverage - t.realCoverage) + "% fallback" : ""}</small>
+                  <small>{t.realCoverage}% direct</small>
                 </div>
                 <span data-state={t.state}>{t.state}</span>
                 <div data-label="Market cap">
                   {usd(t.mc)}
-                  <small>{ago(t.priceAt, now)} old</small>
+                  <small>{t.priceAt == null ? "No quote" : (t.priceFresh ? "" : "Stale · ") + ago(t.priceAt, now)}</small>
                 </div>
-                <div data-label="Since first seen" className={t.ratio == null ? undefined : t.ratio >= 1 ? "om-up" : "om-down"}>
-                  {xs(t.ratio)}
-                  <small>From {usd(t.first)}</small>
+                <div data-label="Since lock" className={!t.priceFresh || t.lockRatio == null ? undefined : t.lockRatio >= 1 ? "om-up" : "om-down"}>
+                  {xs(t.lockRatio)}
+                  <small>{usd(t.lockMc)}</small>
                 </div>
                 <div data-label="Buyers · 24h">
                   {t.buyers}
@@ -185,7 +185,7 @@ export function Desk({ initial }: { initial: Board | null }) {
           {!rows.length && (
             <div className="om-empty">
               <Inbox size={22} />
-              <strong>{board ? "No tracked buys match this view" : failed ? "Scores unavailable" : "Loading scores…"}</strong>
+              <strong>{board ? "No locks match this view" : failed ? "Scores unavailable" : "Loading scores…"}</strong>
               <small>{board ? "Try another status or clear the search." : "The board retries every minute."}</small>
               {board && (filter !== "All" || search) ? (
                 <button className="om-outline" onClick={() => { select("All"); query(""); }}>Clear filters</button>
@@ -203,12 +203,12 @@ export function Desk({ initial }: { initial: Board | null }) {
         </div>
       </div>
       <details className="om-guide">
-        <summary>How Omega v1 works</summary>
+        <summary>How Omega v2 works</summary>
         <p>
-          Research ranking out of 100. Wallet demand contributes 20, Keel confidence 15, buyer quality 30, timing and liquidity 20, manual Deepnets reviews 10 and confirmed posts plus FOMO authors 5. Only Keel-locked tokens are scored. When an input has no data it gets a labelled fallback (fallback, est, proxy or curve) with conservative points, never a blank; real and assumed data are always distinguishable, and Priority still needs a real clean review. Price and market evidence expire after 20 minutes. Positive reviews and social evidence expire after 24 hours.
+          Research ranking out of 100. Wallet demand contributes 20, Keel confidence 15, buyer quality 30, timing and liquidity 20, manual Deepnets reviews 10 and confirmed posts plus FOMO authors 5. Only Keel-locked tokens are scored. Missing data earns no points. Direct coverage excludes curve estimates. A score needs 50% direct coverage, a discovery baseline and a quote within 20 minutes. The timing factor uses discovery distance. The table compares the latest quote with the frozen active lock. Positive reviews and social evidence expire after 24 hours.
         </p>
         <p>
-          Priority requires 70+, two recent buyers, a complete fresh buyer reading, known liquidity and a fresh clean review with safe liquidity. Dangerous or unsafe reviews and liquidity below $5K cap the score at 29. Other risk flags cap it at 59. A score is a review priority, never a probability or trade instruction.
+          Priority requires 70+, fresh confidence, two recent buyers, a complete fresh buyer reading, known liquidity and a fresh clean review with safe liquidity. Dangerous or unsafe reviews and liquidity below $5K cap the score at 29. Other risk flags cap it at 59. A score is a review priority, never a probability or trade instruction.
         </p>
       </details>
     </div>

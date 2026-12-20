@@ -25,9 +25,15 @@ export function Evidence({
         )}
       </div>
       <p>
-        {t.earned} points earned · {t.realCoverage}% from real data
-        {t.fallbackPoints > 0 ? " · " + t.fallbackPoints + " points from labelled fallbacks" : ""} ·{" "}
-        {t.score == null ? "Not enough inputs yet." : t.score < t.earned ? "Risk cap applied." : "All inputs filled."}
+        {t.realCoverage}% direct evidence · {100 - t.coverage}% missing
+        {t.curvePoints > 0 && <> · {t.curvePoints} curve points</>}
+        {t.score != null && <> · {t.earned} points before caps</>}
+        {t.cap < 100 && <> · Risk ceiling {t.cap}</>}
+      </p>
+      {!t.priceFresh && <p className="om-warn">No fresh quote. Any displayed change uses the last sample.</p>}
+      {t.score == null && <p>Scoring needs a fresh quote, a discovery baseline and at least 50% direct evidence.</p>}
+      <p>
+        Frozen lock {usd(t.lockMc)} at {istDateTime(t.lockedAt)} IST · {xs(t.lockRatio)} since lock
       </p>
       {t.catalysts.length > 0 && (
         <p className="om-catalysts">

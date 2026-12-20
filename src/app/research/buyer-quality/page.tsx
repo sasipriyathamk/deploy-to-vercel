@@ -1,38 +1,26 @@
 import { Stat } from "@/components/ui/bits";
 import Link from "next/link";
-import { sql } from "drizzle-orm";
+import { studyCoverage } from "@/lib/buyer-quality/coverage";
 import { getDb } from "@/lib/db";
-import { asRows } from "@/lib/db/rows";
+import { qualityMinutes } from "@/lib/buyer-quality/study";
 import { Shell } from "@/components/ui/shell";
 
 export const dynamic = "force-dynamic";
-type Row = {
-  mint: string;
-  symbol: string | null;
-  score: number | null;
-  at: number;
-  mc: number;
-  momentum: number | null;
-};
-export default async function Study() {
-  const db = await getDb();
-  const rows = asRows<Row>(
-    await db.execute(sql`
-    SELECT f.mint,t.symbol,(f.snapshot->>'score')::int score,
-      (f.snapshot->'lock'->>'at')::float8 at,
-      (f.snapshot->'lock'->>'marketCap')::float8 mc,
-      (f.snapshot->>'momentum')::int momentum
-    FROM bq_frozen f LEFT JOIN tokens t ON f.mint=t.mint
-    WHERE revision='bq-v1' ORDER BY at DESC,f.mint LIMIT 200`),
-  );
+export default async function Study({searchParams}: {
+  searchParams: Promise<{cohort?: string}>;
+}) {
+  const original = (await searchParams).cohort === "original";
+  const rows = await studyCoverage(await getDb(),original);
   const scored = rows.filter((r) => r.score != null);
   return (
     <Shell current="quality">
       <section className="study">
         <h1>Buyer Quality</h1>
         <p>
-          Participation and distribution at the first eligible lock · Checked
-          every 10 minutes
+          {original ? "Original 200-lock study · $5K–$600K" : "Latest 200 new first locks · $11K–$600K"} · Checked every 10 minutes
+          {" · "}<Link prefetch={false} href={original ? "/research/buyer-quality" : "/research/buyer-quality?cohort=original"}>
+            {original ? "View rolling coverage" : "View original study"}
+          </Link>
         </p>
         <div className="stats">
           {[
@@ -45,6 +33,14 @@ export default async function Study() {
           ].map(([n, label]) => (
             <Stat key={label} value={n} label={String(label)} />
           ))}
+        </div>
+        <p>Entry scores stay frozen. Follow-ups use a new rank received by each checkpoint and a baseline from 25–35 minutes earlier. Missing readings are left unscored.</p>
+        <div className="stats">
+          {qualityMinutes.map((minutes,i)=>{
+            const due = rows.filter(r=>r.checkpoints[i].status !== "Pending");
+            const complete = due.filter(r=>r.checkpoints[i].score != null);
+            return <Stat key={minutes} label={`+${minutes}m complete / due`} value={`${complete.length} / ${due.length}`} />;
+          })}
         </div>
         {!rows.length && (
           <p>
@@ -79,8 +75,13 @@ export default async function Study() {
                     r.score != null && r.score >= 40 ? "#16b981" : "inherit",
                 }}
               >
-                {r.score == null ? "Incomplete" : r.score + " / 60"}
+                {r.score == null ? r.gap : r.score + " / 60"}
               </strong>
+              <span style={{gridColumn:"1 / -1", display:"flex", gap:"8px 18px", flexWrap:"wrap"}}>
+                {r.checkpoints.map(c=><span key={c.minutes} style={{overflowWrap:"anywhere"}}>
+                  +{c.minutes}m <b>{c.score != null ? c.score + "/60" : c.status}</b>
+                </span>)}
+              </span>
             </Link>
           ))}
         </div>

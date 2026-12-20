@@ -59,3 +59,24 @@ export function previewStudy(cohort: Cohort, locks: readonly Lock[], ranks: read
   }
   return Object.freeze({ ...cohort, excluded:Object.freeze(excluded), locks:Object.freeze([...enrolled.values()]) });
 }
+
+export const qualityMinutes = [5, 15, 30, 60] as const;
+export type QualityLock = Lock;
+export type QualityReceipt = Evidence;
+
+// Entry decisions remain immutable. Each follow-up gets its own observation
+// window and requires a new reading after entry, available by the checkpoint.
+export function followQuality(lock: Lock, ranks: readonly Evidence[], now: number) {
+  return qualityMinutes.map(minutes => {
+    const at = lock.at + minutes * 60_000;
+    if (at > now) return {minutes, status:"Pending", score:null};
+    const frozen = freezeLock({...lock, at}, ranks);
+    const current = frozen.evidence[0];
+    if (!current || current.at <= lock.at)
+      return {minutes, status:"No new rank", score:null};
+    const quality = buyerQuality(frozen.evidence, at, 15);
+    const status = frozen.reason ?? (frozen.score != null ? "Complete"
+      : !quality?.prior ? "No baseline" : quality.factors.filter(f=>f.points==null).map(f=>f.label).join(", "));
+    return {minutes, status, score:frozen.score};
+  });
+}

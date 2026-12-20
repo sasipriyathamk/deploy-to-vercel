@@ -16,6 +16,8 @@ export async function journal(db:AppDb, ids:string[]) {
     ON CONFLICT DO NOTHING`);
 }
 
+export const rollingStudy = "bq-rolling-v2";
+
 export async function enroll(db:AppDb,revision:string) {
   if (!revision.trim()) throw Error("Study revision required");
   return db.transaction(async tx=>{
@@ -24,8 +26,11 @@ export async function enroll(db:AppDb,revision:string) {
       SELECT extract(epoch from started_at)*1000 AS start FROM bq_cohorts
       WHERE revision=${revision} FOR UPDATE SKIP LOCKED`));
     if (!cohort) return 0;
-    const [count]=asRows<{n:number}>(await tx.execute(sql`
-      SELECT count(*)::int n FROM bq_frozen WHERE revision=${revision}`));
+    // Keep the original capped experiment reproducible. New first locks continue
+    // enrolling after the historical 200, under a separate revision.
+    const rolling = revision === rollingStudy;
+    const count = rolling ? {n:0} : asRows<{n:number}>(await tx.execute(sql`
+      SELECT count(*)::int n FROM bq_frozen WHERE revision=${revision}`))[0];
     if(count.n>=200) return 0;
     const rows=asRows<{item:Parameters<typeof previewStudy>[1][number]; ranks:Parameters<typeof previewStudy>[2]}>(await tx.execute(sql`
       SELECT jsonb_build_object('at',extract(epoch from locked_at)*1000,'mint',l.mint,
@@ -34,7 +39,7 @@ export async function enroll(db:AppDb,revision:string) {
         (SELECT jsonb_agg(evidence || jsonb_build_object('receivedAt',extract(epoch from received_at)*1000))
          FROM bq_receipts r WHERE r.mint=l.mint AND received_at BETWEEN locked_at-interval '50 minutes' AND locked_at) ranks
       FROM conf80_locks l WHERE locked_at >= (SELECT started_at FROM bq_cohorts WHERE revision=${revision})
-        AND locked_at <= now() AND relock=false AND entry_mcap_usd BETWEEN 5000 AND 600000
+        AND locked_at <= now() AND relock=false AND entry_mcap_usd BETWEEN ${rolling ? 11000 : 5000} AND 600000
         AND NOT EXISTS(SELECT FROM bq_frozen f WHERE f.revision=${revision} AND f.mint=l.mint)
       ORDER BY locked_at,l.mint LIMIT ${Math.min(50,200-count.n)}`));
     const result=previewStudy({revision,start:Number(cohort.start),source:"live"},

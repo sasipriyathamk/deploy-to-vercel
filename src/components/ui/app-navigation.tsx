@@ -2,7 +2,7 @@
 
 import Link, { useLinkStatus } from "next/link";
 import { usePathname } from "next/navigation";
-import { Compass, Sprout, History, Wallet, ChartNoAxesCombined, Users, FlaskConical, Sailboat, Gauge, LayoutDashboard, ChevronDown } from "lucide-react";
+import { Compass, Gem, Sprout, History, Wallet, ChartNoAxesCombined, Users, FlaskConical, Sailboat, Gauge, LayoutDashboard, ChevronDown } from "lucide-react";
 import { Refresh } from "./refresh";
 
 const nav = [
@@ -11,6 +11,7 @@ const nav = [
   ["/review", "Review", History],
   ["/wallets", "Wallets", Wallet],
   ["/desk", "Trader Desk", LayoutDashboard],
+  ["/diamond", "Diamond Radar", Gem],
   ["/pro-stats", "PRO Stats", ChartNoAxesCombined],
   ["/research/buyer-quality", "Buyer Quality", FlaskConical],
   ["/figures", "Public Figures", Users],
