@@ -1,8 +1,9 @@
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db";
-import { asRows,asNumber,asDate } from "@/lib/db/rows";
+import { asRows,asNumber,asDate,asJson } from "@/lib/db/rows";
 import { CONF80_LOCK_VETO_SQL } from "@/lib/logic/lock-vetoes";
 import { refreshResearchTheses } from "@/lib/fomo/theses";
+import { ResearchAiSchema } from "./ai-types";
 import type { ResearchEvidence } from "./types";
 
 export function summarizeTheses(items:{text:string}[],authors:number):string {
@@ -111,7 +112,7 @@ export async function runResearchCollection(db:AppDb) {
 const iso=(v:unknown)=>asDate(v)?.toISOString()??null;
 export async function readResearchEvidence(db:AppDb,mint?:string):Promise<ResearchEvidence[]> {
   const rows=asRows<Record<string,unknown>>(await db.execute(sql`SELECT r.*,t.symbol,t.image_url,t.last_mcap_usd,t.price_at,
-    l.first_locked_at, d.status deepnets_status,d.updated_at deepnets_at,d.wallet_supply_pct,d.safe_liquidity, j.state capture_state,j.updated_at capture_at,
+    l.first_locked_at, aa.status ai_status,aa.attempted_at ai_attempt_at, ai.completed_at ai_completed,ai.evidence_as_of ai_as_of,ai.model ai_model,ai.result ai_result,ai.cost_usd ai_cost, d.status deepnets_status,d.updated_at deepnets_at,d.wallet_supply_pct,d.safe_liquidity, j.state capture_state,j.updated_at capture_at,
     (SELECT count(DISTINCT endpoint)::int FROM deepnets_api_attempts WHERE mint=r.mint AND state='ok') deepnets_reports,
     (SELECT max(fetched_at) FROM deepnets_api_attempts WHERE mint=r.mint AND state='ok') deepnets_api_at,
     (SELECT max(q.mc) FROM keel_research_quotes q WHERE q.mint=r.mint) peak_mc,
@@ -119,11 +120,13 @@ export async function readResearchEvidence(db:AppDb,mint?:string):Promise<Resear
     (SELECT q.veto_status FROM keel_research_quotes q WHERE q.mint=r.mint ORDER BY q.observed_at DESC LIMIT 1) veto
     FROM keel_research_watch r LEFT JOIN tokens t USING(mint) LEFT JOIN conf80_lock_ledger l USING(mint)
     LEFT JOIN keel_deepnets_reviews d USING(mint) LEFT JOIN deepnets_capture_jobs j USING(mint)
+    LEFT JOIN LATERAL(SELECT status,attempted_at FROM keel_research_ai_runs WHERE mint=r.mint ORDER BY attempted_at DESC,id DESC LIMIT 1) aa ON true
+    LEFT JOIN LATERAL(SELECT completed_at,evidence_as_of,model,result,cost_usd FROM keel_research_ai_runs WHERE mint=r.mint AND status='ok' ORDER BY attempted_at DESC,id DESC LIMIT 1) ai ON true
     WHERE ${mint?sql`r.mint=${mint}`:sql`r.enrolled_at>=now()-interval '10 days'`}
     ORDER BY r.enrolled_at DESC,r.mint LIMIT ${mint?1:600}`));
-  return rows.map(r=>({mint:String(r.mint),symbol:String(r.symbol??String(r.mint).slice(0,6)),image:typeof r.image_url==="string"?r.image_url:null,
+  return rows.map(r=>{const parsed=ResearchAiSchema.safeParse(asJson(r.ai_result));return {ai:{status:typeof r.ai_status==="string"?r.ai_status:"queued",attemptAt:iso(r.ai_attempt_at),generatedAt:iso(r.ai_completed),asOf:iso(r.ai_as_of),model:typeof r.ai_model==="string"?r.ai_model:null,result:parsed.success?parsed.data:null,costUsd:asNumber(r.ai_cost)},mint:String(r.mint),symbol:String(r.symbol??String(r.mint).slice(0,6)),image:typeof r.image_url==="string"?r.image_url:null,
     enrolledAt:iso(r.enrolled_at)!,referenceAt:iso(r.reference_at)!,referenceMc:asNumber(r.reference_mc),referenceConfidence:asNumber(r.reference_confidence),referenceSource:String(r.reference_source),
     locked:!!r.first_locked_at,priceAt:iso(r.price_at),mc:asNumber(r.last_mcap_usd),peak:asNumber(r.peak_mc),low:asNumber(r.low_mc),veto:typeof r.veto==="string"?r.veto:null,
     status:String(r.status),attemptAt:iso(r.last_attempt_at),fomoAt:iso(r.last_success_at),theses:asNumber(r.thesis_count),total:asNumber(r.thesis_total),authors:asNumber(r.thesis_authors),newestThesisAt:iso(r.newest_thesis_at),
-    deepnetsStatus:typeof r.deepnets_status==="string"?r.deepnets_status:null,deepnetsAt:iso(r.deepnets_at),deepnetsReports:asNumber(r.deepnets_reports)??0,deepnetsApiAt:iso(r.deepnets_api_at),deepnetsWalletSupply:asNumber(r.wallet_supply_pct),deepnetsSafeLiquidity:typeof r.safe_liquidity==="boolean"?r.safe_liquidity:null,deepnetsCaptureState:typeof r.capture_state==="string"?r.capture_state:null,deepnetsCaptureAt:iso(r.capture_at),note:typeof r.research_note==="string"?r.research_note:null}));
+    deepnetsStatus:typeof r.deepnets_status==="string"?r.deepnets_status:null,deepnetsAt:iso(r.deepnets_at),deepnetsReports:asNumber(r.deepnets_reports)??0,deepnetsApiAt:iso(r.deepnets_api_at),deepnetsWalletSupply:asNumber(r.wallet_supply_pct),deepnetsSafeLiquidity:typeof r.safe_liquidity==="boolean"?r.safe_liquidity:null,deepnetsCaptureState:typeof r.capture_state==="string"?r.capture_state:null,deepnetsCaptureAt:iso(r.capture_at),note:typeof r.research_note==="string"?r.research_note:null};});
 }

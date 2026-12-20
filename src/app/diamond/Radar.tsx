@@ -248,7 +248,10 @@ export default function Radar({ initial }: { initial: Board }) {
   const watch=(data.research??[]).filter(r=>researchScope==="all"||(researchScope==="locked"?r.locked:!r.locked));
   const [showResearch,setShowResearch]=useState(false);
   const [researchSort,setResearchSort]=useState("newest");
-  const sortedWatch=[...watch].sort((a,b)=>researchSort==="mc"?(b.mc??-1)-(a.mc??-1):researchSort==="theses"?(b.theses??-1)-(a.theses??-1):researchSort==="peak"?((b.peak??0)/(b.referenceMc||1))-((a.peak??0)/(a.referenceMc||1)):b.enrolledAt.localeCompare(a.enrolledAt));
+  const [researchAi,setResearchAi]=useState("all");
+  const reviewed=watch.filter(r=>r.ai?.result);
+  const aiFiltered=watch.filter(r=>researchAi==="all" || (researchAi==="pending"?!r.ai?.result:r.ai?.result?.classification===researchAi));
+  const sortedWatch=[...aiFiltered].sort((a,b)=>researchSort==="mc"?(b.mc??-1)-(a.mc??-1):researchSort==="theses"?(b.theses??-1)-(a.theses??-1):researchSort==="peak"?((b.peak??0)/(b.referenceMc||1))-((a.peak??0)/(a.referenceMc||1)):b.enrolledAt.localeCompare(a.enrolledAt));
   return <section className={s.radar} aria-label="Diamond Radar">
     <header className={s.head}>
       <div className={s.brand}>
@@ -274,9 +277,9 @@ export default function Radar({ initial }: { initial: Board }) {
     <section className="card pad" style={{overflowWrap:"anywhere"}}>
       <div className={s.head}><h2>Research watch · {watch.length} in selected cohort</h2><button onClick={()=>setShowResearch(v=>!v)}>{showResearch?"Hide":"Show"} research watch</button></div>
       <p className={s.hint}>Separate from locked Radar scores and study outcomes. FOMO queue every five minutes; freshness varies by token. {data.researchUnavailable?"Research data unavailable.":""}</p>
-      <p>{(data.research??[]).filter(r=>r.fomoAt).length} / {(data.research??[]).length} enrolled with FOMO receipts · {(data.research??[]).filter(r=>r.deepnetsStatus||r.deepnetsReports).length} with saved Deepnets evidence.</p>
-      {showResearch&&<><select aria-label="Research cohort" value={researchScope} onChange={e=>setResearchScope(e.target.value)}><option value="nonlocked">Non-locked</option><option value="locked">Locked</option><option value="all">All enrolled</option></select><select aria-label="Sort research watch" value={researchSort} onChange={e=>setResearchSort(e.target.value)}><option value="newest">Newest</option><option value="mc">Market cap</option><option value="theses">Theses</option><option value="peak">Sampled peak / reference</option></select>
-      {sortedWatch.slice(0,100).map(r=><details key={r.mint} style={{marginTop:10}}><summary>{r.symbol} · {usd(r.mc)} · conf {r.referenceConfidence??"—"} · theses {r.theses??"—"} · {r.status}</summary><Link href={"/tokens/"+encodeURIComponent(r.mint)}>Token details</Link><ResearchEvidenceCard row={r}/></details>)}
+      <p>{(data.research??[]).filter(r=>r.fomoAt).length} / {(data.research??[]).length} enrolled with FOMO receipts · {(data.research??[]).filter(r=>r.deepnetsStatus||r.deepnetsReports).length} with saved Deepnets evidence. · {reviewed.length} AI-reviewed in selected cohort.</p>
+      {showResearch&&<><select aria-label="Research cohort" value={researchScope} onChange={e=>setResearchScope(e.target.value)}><option value="nonlocked">Non-locked</option><option value="locked">Locked</option><option value="all">All enrolled</option></select><select aria-label="Sort research watch" value={researchSort} onChange={e=>setResearchSort(e.target.value)}><option value="newest">Newest</option><option value="mc">Market cap</option><option value="theses">Theses</option><option value="peak">Sampled peak / reference</option></select><select aria-label="AI research classification" value={researchAi} onChange={e=>setResearchAi(e.target.value)}><option value="all">All AI reviews</option><option value="catalyst_to_verify">Catalyst to verify</option><option value="risk_to_verify">Risk to verify</option><option value="mixed">Mixed</option><option value="insufficient_evidence">Insufficient evidence</option><option value="pending">Not reviewed</option></select>
+      {sortedWatch.slice(0,100).map(r=><details key={r.mint} style={{marginTop:10}}><summary>{r.symbol} · {usd(r.mc)} · conf {r.referenceConfidence??"—"} · theses {r.theses??"—"} · {r.status}{r.ai?.result? " · AI: "+r.ai.result.classification.replaceAll("_"," "):""}</summary><Link href={"/tokens/"+encodeURIComponent(r.mint)}>Token details</Link><ResearchEvidenceCard row={r}/></details>)}
       <p className={s.hint}>Showing {Math.min(sortedWatch.length,100)} of {sortedWatch.length} retained records in selected cohort.</p></>}
     </section>
     <div className={s.tabs} role="group" aria-label="Catalyst filters">
