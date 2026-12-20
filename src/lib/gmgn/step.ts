@@ -239,8 +239,13 @@ export async function runGmgnStep(db: AppDb, deadline: number): Promise<GmgnStep
       if (byMint.size) {
         const mints = JSON.stringify([...byMint.keys()]);
         const known = asRows<{ mint: string; stale: boolean }>(await db.execute(sql`
-          SELECT mint, (gmgn_at IS NULL OR gmgn_at < now() - (${HISTORY_EVERY_MIN} * interval '1 minute')) AS stale
-          FROM tokens WHERE mint IN (SELECT jsonb_array_elements_text(${mints}::jsonb))`));
+          -- gmgn_at refreshes on every list poll, including when no history is written.
+          -- Use the last persisted rank sample so frequent polls cannot starve baselines.
+          SELECT t.mint, NOT EXISTS (
+            SELECT 1 FROM token_score_history h WHERE h.mint=t.mint AND h.source='rank'
+              AND h.observed_at > now() - (${HISTORY_EVERY_MIN} * interval '1 minute')
+          ) AS stale
+          FROM tokens t WHERE t.mint IN (SELECT jsonb_array_elements_text(${mints}::jsonb))`));
         const writes = known.map((k) => ({ mint: k.mint, snap: snapshot(metricsFromRank(byMint.get(k.mint)!)), history: Boolean(k.stale) })).filter((w) => !exceedsMaxMcap(w.snap.mcapUsd));
         result.listed = writes.length;
         result.history += await persist(db, writes);

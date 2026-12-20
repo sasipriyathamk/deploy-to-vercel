@@ -25,15 +25,11 @@ export type Evidence = {
   mentions: MentionSources;
   authors: number | null;
   authorsAt: number | null;
-  /** Distinct tracked (Intel) wallets that bought: max of 24h buyers and the Multi Intel count. */
-  intel: number;
-  /** Buyers that are known public-figure or smart wallets. */
-  smartOverlap: number;
   /** Pump.fun bonding-curve SOL reserves in USD, read on chain when DexScreener has no liquidity. */
   curveLiq: number | null;
   curveLiqAt: number | null;
 };
-export type Tag = "real" | "fallback" | "est" | "proxy" | "curve";
+export type Tag = "real" | "missing" | "curve";
 function social(e: Evidence) {
   const links = new Set<string>();
   let checked = false;
@@ -67,9 +63,10 @@ export function omega(e: Evidence) {
     e.mc != null && e.mc > 0 && e.first != null && e.first > 0
       ? e.mc / e.first
       : null;
-  const price = fresh(e.priceAt) && ratio != null;
+  const quoted = fresh(e.priceAt) && e.mc != null && e.mc > 0;
+  const price = quoted && ratio != null;
   const liq =
-    price && fresh(e.liquidityAt) && e.liquidity != null && e.liquidity >= 0
+    quoted && fresh(e.liquidityAt) && e.liquidity != null && e.liquidity >= 0
       ? e.liquidity
       : null;
   // Confidence is recomputed by Keel's own refresh for a few tokens per run, so it keeps a 2h window.
@@ -119,45 +116,31 @@ export function omega(e: Evidence) {
   add(
     "Keel confidence",
     15,
-    confidence == null ? 7.5 : Math.round(confidence * 0.15),
-    confidence == null ? "Fallback · no fresh reading, neutral 50%" : confidence + " / 100",
-    confidence == null ? "fallback" : "real",
+    confidence == null ? null : Math.round(confidence * 0.15),
+    confidence == null ? "No fresh reading" : confidence + " / 100",
+    confidence == null ? "missing" : "real",
   );
   if (quality && !quality.stale) {
     for (const f of quality.factors) {
       add(
         f.label,
         5,
-        f.points != null ? f.points / 2 : 2.5,
+        f.points != null ? f.points / 2 : null,
         f.points == null || f.value == null
-          ? "Fallback · insufficient data, neutral 50%"
+          ? "Insufficient data"
           : (f.value * 100).toFixed(1) + "%",
-        f.points == null || f.value == null ? "fallback" : "real",
+        f.points == null || f.value == null ? "missing" : "real",
       );
     }
   } else {
-    // No fresh GMGN rank readings: proxy from data Keel already has (max 30).
-    const total = e.buyers + e.sellers;
-    const intelPts = (Math.min(e.intel, 4) / 4) * 12;
-    const flowPts = total > 0 ? (1 - e.sellers / total) * 6 : 3;
-    const knownPts = (Math.min(e.smartOverlap, 3) / 3) * 6;
-    const proxy = Math.round((intelPts + flowPts + knownPts + 3) * 2) / 2;
-    add(
-      "Buyer quality",
-      30,
-      proxy,
-      "Proxy · " +
-        e.intel + " Intel wallets, " +
-        e.smartOverlap + " known figure wallets, " +
-        e.sellers + " sellers; bot and bundler share unknown (neutral)",
-      "proxy",
-    );
+    // Wallet demand already contributes separately. Do not reuse it as buyer quality.
+    add("Buyer quality", 30, null, "No fresh buyer reading", "missing");
   }
   add(
     "Distance from discovery",
     10,
     !price
-      ? 5
+      ? null
       : ratio < 0.5 || ratio >= 3
         ? 0
         : ratio <= 1.5
@@ -165,11 +148,11 @@ export function omega(e: Evidence) {
           : ratio <= 2
             ? 6
             : 2,
-    price ? xs(ratio) + " since first seen" : "Fallback · price or baseline not fresh, neutral 50%",
-    price ? "real" : "fallback",
+    price ? xs(ratio) + " since first seen" : "Price or discovery baseline unavailable",
+    price ? "real" : "missing",
   );
   const curve =
-    liq == null && fresh(e.curveLiqAt, 60 * min) && e.curveLiq != null && e.curveLiq >= 0 && e.mc != null && e.mc > 0
+    quoted && liq == null && fresh(e.curveLiqAt, 60 * min) && e.curveLiq != null && e.curveLiq >= 0 && e.mc != null && e.mc > 0
       ? e.curveLiq
       : null;
   add(
@@ -181,28 +164,26 @@ export function omega(e: Evidence) {
         : Math.min(10, Math.floor((100 * liq) / e.mc!))
       : curve != null
         ? Math.min(10, Math.floor((100 * curve) / e.mc!))
-        : 3,
+        : null,
     liq != null
       ? usd(liq) + " pool liquidity"
       : curve != null
         ? "Curve · " + usd(curve) + " SOL in the bonding curve"
-        : "Est · no pool or curve reading, 30% of the maximum",
-    liq != null ? "real" : curve != null ? "curve" : "est",
+        : "No current pool or curve reading",
+    liq != null ? "real" : curve != null ? "curve" : "missing",
   );
-  // No Deepnets data is available: default from Intel wallet count (3+ = full, 2 = half, fewer = unused).
-  const deepnetsDefault = !reviewed ? (e.intel >= 3 ? 10 : 5) : null;
   add(
     "Deepnets",
     10,
     !reviewed
-      ? deepnetsDefault
+      ? null
       : e.review === "risky" ? Math.round((dnScore({ status: "risky", safeLiquidity:e.safe, walletSupplyPct:e.supply }) ?? 0)/10) : e.review === "clean" && e.safe !== false
         ? e.safe
           ? 10
           : 6
         : 0,
-    !reviewed && deepnetsDefault != null
-      ? "Fallback · " + e.intel + " Intel wallets, no Deepnets review" + (e.intel < 2 ? " (neutral 50%)" : "")
+    !reviewed
+      ? e.review ? "Review expired · " + e.review : "No review"
       : e.review
       ? [
           e.review,
@@ -217,30 +198,18 @@ export function omega(e: Evidence) {
           .filter(Boolean)
           .join(" · ")
       : "Unreviewed",
-    reviewed ? "real" : "fallback",
+    reviewed ? "real" : "missing",
   );
-  // Social research failed or missing: default from Keel confidence (90+ = full, 85-89 = 75%).
-  const socialDefault =
-    mentions == null
-      ? confidence != null && confidence >= 90 ? 3 : confidence != null && confidence >= 85 ? 2.25 : 1.5
-      : null;
+  // Unknown evidence is distinct from a completed check returning zero.
   add(
-    "Public research",
-    3,
-    mentions == null ? socialDefault : Math.min(3, mentions),
-    mentions == null
-      ? "Fallback · " + (confidence != null && confidence >= 90 ? "100" : confidence != null && confidence >= 85 ? "75" : "50") + "% from Keel confidence " + (confidence ?? "n/a") + ", no search"
-      : mentions + " confirmed posts in 24h",
-    mentions == null ? "fallback" : "real",
+    "Public research", 3, mentions == null ? null : Math.min(3, mentions),
+    mentions == null ? "No recent search" : mentions + " confirmed posts in 24h",
+    mentions == null ? "missing" : "real",
   );
   add(
-    "FOMO authors",
-    2,
-    authors == null ? (confidence != null && confidence >= 90 ? 2 : confidence != null && confidence >= 85 ? 1.5 : 1) : Math.min(2, authors),
-    authors == null
-      ? "Fallback · " + (confidence != null && confidence >= 90 ? "100" : confidence != null && confidence >= 85 ? "75" : "50") + "% from Keel confidence " + (confidence ?? "n/a") + ", no FOMO snapshot"
-      : authors + " authors before lock",
-    authors == null ? "fallback" : "real",
+    "FOMO authors", 2, authors == null ? null : Math.min(2, authors),
+    authors == null ? "No recent FOMO snapshot" : authors + " authors before lock",
+    authors == null ? "missing" : "real",
   );
   const coverage = factors.reduce(
     (s, f) => s + (f.points == null ? 0 : f.max),
@@ -250,8 +219,8 @@ export function omega(e: Evidence) {
     (s, f) => s + (f.points != null && f.tag === "real" ? f.max : 0),
     0,
   );
-  const fallbackPoints = factors.reduce(
-    (s, f) => s + (f.points != null && f.tag !== "real" ? f.points : 0),
+  const curvePoints = factors.reduce(
+    (s, f) => s + (f.points != null && f.tag === "curve" ? f.points : 0),
     0,
   );
   const earned = factors.reduce((s, f) => s + (f.points ?? 0), 0);
@@ -267,9 +236,10 @@ export function omega(e: Evidence) {
   ].filter((x): x is string => !!x);
   const blocked =
     e.review === "dangerous" || e.safe === false || (liq != null && liq < 5000);
+  const cap = blocked ? 29 : risks.length ? 59 : 100;
   const score =
-    coverage >= 50
-      ? Math.round(Math.min(earned, blocked ? 29 : risks.length ? 59 : 100))
+    realCoverage >= 50 && price
+      ? Math.round(Math.min(earned, cap))
       : null;
   const state = blocked
     ? "Blocked"
@@ -278,6 +248,7 @@ export function omega(e: Evidence) {
       : score == null
         ? "Pending"
         : score >= 70 &&
+            confidence != null &&
             e.recent >= 2 &&
             liq != null &&
             reviewed &&
@@ -309,7 +280,9 @@ export function omega(e: Evidence) {
     earned,
     coverage,
     realCoverage,
-    fallbackPoints,
+    curvePoints,
+    priceFresh: quoted,
+    cap,
     factors,
     risks,
     ratio,

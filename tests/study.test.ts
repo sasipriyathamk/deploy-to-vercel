@@ -25,3 +25,14 @@ it("takes the first 200 distinct eligible live mints even without evidence",()=>
   expect(study.locks[199].lock.mint).toBe("197");
   expect(study.locks[0].decisions).toEqual({A:true,B:null,C:null,D:null,E:null});
 });
+
+it("holds out late receipts and never counts a pre-lock reading as new evidence", async () => {
+  const { followQuality } = await import("../src/lib/buyer-quality/study");
+  const prior = {...rank, at:0, receivedAt:0, id:"prior"};
+  const late = {...rank, at:lock.at+5*60000, receivedAt:lock.at+5*60000+1,id:"late"};
+  const result = followQuality(lock,[prior,rank,late],lock.at+15*60000);
+  expect(result[0].status).toBe("No new rank");
+  expect(result[1].score).toEqual(expect.any(Number));
+  expect(result[2].status).toBe("Pending");
+  expect(followQuality(lock,[rank,{...late,at:lock.at+15*60000,receivedAt:lock.at+15*60000}],lock.at+15*60000)[1].status).toBe("No baseline");
+});

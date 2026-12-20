@@ -6,7 +6,7 @@ import { applyMigrations } from "@/lib/db/migrate";
 import { countProviderCalls, enqueueJob, insertRawEvent, claimJobs, tryDrainLease, releaseDrainLease, requeueVersionedParseFailures, backfillOrphanMints } from "@/lib/db/repo";
 import { asNumber, asRows } from "@/lib/db/rows";
 import * as schema from "@/lib/db/schema";
-import { exceedsProviderBudget } from "@/lib/budgets";
+import { budgetPerMinute, exceedsProviderBudget } from "@/lib/budgets";
 import { PARSED_TX_CONFIG } from "@/lib/budgets";
 import { getTransaction, resetProviderGatesForTests } from "@/lib/market";
 import { processQueue } from "@/lib/pipeline";
@@ -141,7 +141,7 @@ describe("poll backlog drain", () => {
     const { client, db } = await openDb();
     try {
       await db.execute(sql`INSERT INTO provider_calls (provider, status, created_at)
-        SELECT 'rpc', 200, now() FROM generate_series(1, 120)`);
+        SELECT 'rpc', 200, now() FROM generate_series(1, ${budgetPerMinute('rpc')})`);
       for (let index = 0; index < 5; index += 1) await seedParseJob(db, `blocked-${index}`);
       const started = Date.now();
       const result = await processQueue(db, 16, 10_000);

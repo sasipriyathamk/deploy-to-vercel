@@ -1,3 +1,4 @@
+import { captureDiamond } from "@/lib/diamond/journal";
 import { sql } from "drizzle-orm";
 import { cronAuthorized, runCronMaybeInBackground, unauthorized } from "@/lib/http";
 import { runLiveStep } from "@/lib/live/step";
@@ -35,7 +36,11 @@ export async function GET(request: Request) {
         // before Vercel kills the isolate at 120s.
         const intel = await refreshIntelLive(db, { maxOhlcv: 5, deadline: started + 20_000 }).catch(() => null);
         const live = await runLiveStep(db, { maxOhlcv: 12, deadline: Math.min(started + 90_000, Date.now() + 80_000) });
-        return { ...live, intel };
+        const diamond = Date.now() - started < 85_000 ? await captureDiamond(db).catch(() => {
+          console.warn("[diamond] journal capture failed");
+          return { skipped: "capture failed" };
+        }) : { skipped: "deadline" };
+        return { ...live, intel, diamond };
       });
       if (raced.timedOut) {
         console.warn(`[keel] live hit ${CRON_HARD_DEADLINE_MS}ms hard deadline; marking finish`);

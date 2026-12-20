@@ -7,6 +7,7 @@ import * as schema from "@/lib/db/schema";
 import { asRows } from "@/lib/db/rows";
 import { resetProviderGatesForTests } from "@/lib/market";
 import { candleHigh, ohlcvRequest, parseOhlcv, peakSince } from "@/lib/live/ohlcv";
+import { loadFreshSurvival } from "@/lib/ui/fresh-survival";
 import { orderForOhlcv, runLiveStep, supplyOf } from "@/lib/live/step";
 import { overlayRows, agoShort } from "@/lib/live/overlay";
 import type { TokenRow } from "@/lib/tokens/view";
@@ -115,6 +116,32 @@ describe("live peaks step", () => {
     const base = Math.floor((Date.now() - 2 * 3_600_000) / 60_000) * 60; // seconds, 2h ago
     const mk = (mins: number[], highs: number[]) => candlesOf(mins.map((mm, i) => [base + mm * 60, 0.0001, highs[i]!, 0.00008, 0.00009, 500]));
     ohlcv = { [SP]: mk([0, 1, 2], [0.0002, 0.00027, 0.00015]), [NP]: mk([0], [0.0001]), [RL]: mk([0], [0.0001]) };
+  });
+
+  it("preserves the exact Fresh session key and revisits dormant sub-$5K locks in one batch", async () => {
+    await db.execute(sql`UPDATE conf80_locks SET locked_at=date_trunc('second',now()) - interval '8 days' + interval '123456 microseconds',
+      peak_gain_pct=10 WHERE mint IN (${SP},${NP})`);
+    await db.execute(sql`UPDATE tokens SET status='archived', price_at=now()-interval '3 hours',
+      last_mcap_usd=3000, last_price_usd=0.000003 WHERE mint IN (${SP},${NP})`);
+    await db.execute(sql`INSERT INTO fresh_lifecycle_entries(mint,locked_at,tagged,prior_pool,pre_at,pre_dex)
+      SELECT mint,locked_at,true,false,locked_at,'pumpfun' FROM conf80_locks WHERE mint IN (${SP},${NP})`);
+    await db.execute(sql`INSERT INTO fresh_lifecycle_quotes(mint,locked_at,observed_at,source,dex,mc,pair_created_at)
+      SELECT mint,locked_at,locked_at+v.delay,'dex_check','pumpswap',v.mc,locked_at+interval '1 minute'
+      FROM fresh_lifecycle_entries CROSS JOIN (VALUES (interval '2 minutes',16000),(interval '12 minutes',1600),
+        (interval '30 minutes',3500),(interval '58 minutes',8000),(interval '4 hours',17000)) AS v(delay,mc)`);
+    const [stale]=await loadFreshSurvival(db);
+    expect(stale.state).toBe("stale observation");
+    expect(stale.reclaimAt).not.toBeNull();
+    expect(stale.revivedAt).not.toBeNull();
+    const run=await runLiveStep(db,{mints:[SP,NP],priceOnly:true});
+    expect(run.priced).toBe(2);
+    expect(calls.filter(c=>c.includes("dexscreener.com"))).toHaveLength(1);
+    const current=await loadFreshSurvival(db);
+    expect(current).toHaveLength(2);
+    for (const fresh of current) {
+      expect(fresh.samples[0].source).toBe("live_dex");
+      expect(fresh.state).toBe("recovered");
+    }
   });
 
   const lock = async (m: string) => asRows<Record<string, unknown>>(await db.execute(sql`SELECT * FROM conf80_locks WHERE mint = ${m}`))[0]!;

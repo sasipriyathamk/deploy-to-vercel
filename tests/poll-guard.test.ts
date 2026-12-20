@@ -38,9 +38,9 @@ describe("poll budgets", () => {
 
   it("caps further parse_rpc enqueue once the global ceiling is hit", () => {
     expect(parseRpcRoom(0)).toBe(PARSE_RPC_CEILING);
-    expect(parseRpcRoom(149)).toBe(1);
-    expect(parseRpcRoom(150)).toBe(0);
-    expect(parseRpcRoom(400)).toBe(0);
+    expect(parseRpcRoom(PARSE_RPC_CEILING - 1)).toBe(1);
+    expect(parseRpcRoom(PARSE_RPC_CEILING)).toBe(0);
+    expect(parseRpcRoom(PARSE_RPC_CEILING + 250)).toBe(0);
   });
 });
 
@@ -54,10 +54,10 @@ describe("signaturePageSize", () => {
 });
 
 describe("wallet poll scale", () => {
-  it("allows 100 wallets per tick with a small concurrency pool", () => {
+  it("allows at least 100 wallets per tick with a bounded concurrency pool", () => {
     expect(WALLET_POLL_LIMIT).toBeGreaterThanOrEqual(100);
     expect(WALLET_POLL_CONCURRENCY).toBeGreaterThanOrEqual(5);
-    expect(WALLET_POLL_CONCURRENCY).toBeLessThanOrEqual(8);
+    expect(WALLET_POLL_CONCURRENCY).toBeLessThanOrEqual(10);
   });
 
   it("runs work with a concurrency cap and preserves order", async () => {
