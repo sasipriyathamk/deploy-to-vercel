@@ -1,13 +1,7 @@
+import { TokenResearchWorkspace } from "@/components/ui/token-research-workspace";
+import { buildQualitativeWorkspace,loadThesisReceipts } from "@/lib/research/qualitative";
 import { readResearchEvidence } from "@/lib/research/collection";
-import { ResearchEvidenceCard } from "@/components/ui/research-evidence";
 import { AutoRefresh } from "@/components/ui/auto-refresh";
-import { DeepnetsApiPanel } from "@/components/ui/deepnets-api-panel";
-import { loadDeepnetsApiReports } from "@/lib/deepnets-api/store";
-import { DeepnetsCaptureButton } from "@/components/ui/deepnets-capture-button";
-import { dnScore } from "@/lib/desk/quality";
-import { parseReport } from "@/lib/ui/deepnets-report";
-import { ModelObservations } from "@/components/ui/model-observations";
-import { readObservation } from "@/lib/degen/read";
 import buyerQualityStyles from "@/components/ui/buyer-quality-card.module.css";
 import { BuyerQualityCard } from "@/components/ui/buyer-quality-card";
 import { loadBuyerQuality } from "@/lib/buyer-quality/read";
@@ -25,15 +19,11 @@ import { isSolanaAddress } from "@/lib/logic/address";
 import { ago, gainPct, gmgnWallet, istDateTime, istTime, short, usd, xs } from "@/lib/ui/format";
 import { Shell } from "@/components/ui/shell";
 import { Avatar } from "@/components/ui/avatar";
-import { ConfBadge, ExtLinks, GainPill, Stat, Tag, XBadge } from "@/components/ui/bits";
-import { loadDeepnetsReviews } from "@/lib/ui/deepnets-data";
+import { ConfBadge, GainPill, Stat, Tag, XBadge } from "@/components/ui/bits";
 import { McChart } from "@/components/ui/mc-chart";
 import { SortTable, type SortCol, type SortRow } from "@/components/ui/sort-table";
-import { SocialResearch } from "@/components/ui/social-research";
-import { TokenSocialLinks } from "@/components/ui/token-social-links";
 import { loadSocialReport } from "@/lib/social-research/store";
 import { loadSocial } from "@/lib/socials/store";
-import { ThesisPanel } from "@/components/ui/thesis-panel";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -59,15 +49,13 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
   if (!isSolanaAddress(mint)) notFound();
   const db = await getDb();
   const pro = loadProAlert(db, mint);
-  const [d, life, snaps, reviews, social, report, proAlert, quality] = await Promise.all([pro.then((alert) => loadTokenDetail(db, mint, Boolean(alert))), loadLifecycle(db, mint), loadSnapshots(db, mint).catch(() => [] as SnapRow[]), loadDeepnetsReviews(db, [mint]), loadSocial(db, mint), loadSocialReport(db, mint).catch(() => null), pro, loadBuyerQuality(db, mint).catch(() => null)]);
+  const [d, life, snaps, social, report, proAlert, quality, research, receipts] = await Promise.all([loadTokenDetail(db, mint, true), loadLifecycle(db, mint), loadSnapshots(db, mint).catch(() => [] as SnapRow[]), loadSocial(db, mint), loadSocialReport(db, mint).catch(() => null), pro, loadBuyerQuality(db, mint).catch(() => null), readResearchEvidence(db,mint).catch(()=>[]),loadThesisReceipts(db,mint)]);
   if (!d) notFound();
   const t = d.item;
   const incidents=asRows<{observed_at:string;source:string;reason:string;price_usd:unknown;mcap_usd:unknown;baseline_mcap:unknown}>(await db.execute(sql`SELECT observed_at,source,reason,price_usd,mcap_usd,baseline_mcap FROM market_quote_quarantine WHERE mint=${mint} ORDER BY observed_at DESC LIMIT 5`));
-  const [deepnetsApiReports,research] = await Promise.all([loadDeepnetsApiReports(db, mint).catch(() => []),readResearchEvidence(db,mint).catch(()=>[])]);
-  const dn=reviews[mint], parsed=parseReport(dn?.note??"");
   // eslint-disable-next-line react-hooks/purity
   const now = Date.now();
-  const observation = t.lock ? await readObservation(db, mint, now).catch(() => null) : null;
+  const workspace=buildQualitativeWorkspace(mint,receipts.items,social,report,t.lock?.at??null,now);
   const lockSnap = snaps.find((x) => x.kind === "lock") ?? null;
   const lockMc = t.lock?.entry ?? lockSnap?.mcap ?? null;
   const milestones = (life?.milestones ?? []).slice(-14).reverse().map(m=>({...m,toNowPct:t.mcap!=null&&m.mcapUsd!=null&&m.mcapUsd>0?(t.mcap/m.mcapUsd-1)*100:null}));
@@ -93,24 +81,16 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
         <div className="hero-mc">
           <span className="big-num">{usd(t.mcap)}</span>
           <span className="hero-sub"><GainPill x={t.nowX} big /> <span className="dim">{t.basis === "lock" ? "since lock" : t.basis === "intel" ? "since Intel entry" : t.basis === "seen" ? "since first seen" : ""}</span></span>
-          <ExtLinks mint={t.mint} review={reviews[t.mint]} />
-          {t.lock && !dn && t.status === "watching" && (t.mcap ?? 0) >= 5000 && <DeepnetsCaptureButton mint={t.mint} symbol={t.symbol} confidence={t.confidence} mc={t.mcap} labelled />}
-          <TokenSocialLinks social={social} />
         </div>
       </section>
       {incidents.length>0&&<section className="card pad" role="status" style={{border:"1px solid #eab308",background:"#eab3080c"}}><div className="sec-h"><h2>⚠ Market data integrity</h2><span className="dim">Rejected observations</span></div><p>One or more price readings could not be verified. These observations are retained for audit, not used as valid gains, peaks or milestones. Other readings may still be incomplete.</p><details><summary>View rejected readings ({incidents.length} recent)</summary>{incidents.map(r=><p key={r.observed_at+r.source}><b>{istDateTime(Date.parse(r.observed_at))} IST</b> · {r.source} · {r.reason.replaceAll("_"," ")} · reported MC {usd(asNumber(r.mcap_usd))} · prior MC {usd(asNumber(r.baseline_mcap))}</p>)}</details></section>}
-      {t.lock && <ModelObservations data={observation} report={report} now={now} />}
-
-      {dn && <section className="card pad dn-snapshot">
-        <div className="sec-h"><h2>Deepnets snapshot</h2><span className="dim">{istDateTime(dn.savedAt)} IST · Manual</span></div>
-        <p className={dn.status==="clean" && dn.safeLiquidity ? "up":"down"}>{dn.status.toUpperCase()} · {dnScore(dn) ?? "Unscored"} / 100 · Liquidity {dn.safeLiquidity==null?"unknown":dn.safeLiquidity?"OK":"unsafe"}</p>
-        {parsed && <p>{[["Risks",parsed.risks],["Holders",parsed.holders],["Top holder %",parsed.topHolder],["Top 10 %",parsed.top10],["Network %",parsed.network],["Tagged %",parsed.tagged],["Cluster %",parsed.cluster],["Mentions",parsed.mentions],["Potential /10",parsed.potential]].filter(([,v])=>v!=null).map(([k,v])=>k+" "+v).join(" · ")}</p>}
-        {dn.note && <details><summary>Original saved report</summary><pre>{dn.note}</pre></details>}
-      </section>}
-      <DeepnetsApiPanel key={mint} mint={mint} initial={deepnetsApiReports} enabled={Boolean(process.env.DEEPNETS_X402_PRIVATE_KEY?.trim() && process.env.KEEL_WRITE_PASSCODE?.trim())} />
+      <TokenResearchWorkspace workspace={workspace} research={research[0]??null} cacheAt={receipts.cache?.fetchedAt??null} available={receipts.available} lockAt={t.lock?.at??null}/>
+      <section className="card pad" id="market-history" style={{scrollMarginTop:105}}>
+        <div className="sec-h"><h2>Market and lock history</h2><span className="dim">Separate from qualitative research</span></div>
+        <p className="dim">Existing market metrics, model replay and lock rules are unchanged. They are historical context, not inputs to the qualitative AI review.</p>
+        {t.lock&&<Link href={`/degen?mint=${encodeURIComponent(mint)}`} prefetch={false}>View previous market model replay ↗</Link>}
+      </section>
       {proAlert ? <ProAlertCard alert={proAlert} /> : null}
-      {research[0]&&<ResearchEvidenceCard row={research[0]}/>}
-
       <section className="stats s8">
         <Stat label="Lock MC" value={usd(t.lock?.entry)} sub={t.lock ? `${istDateTime(t.lock.at)} IST` : "not locked"} />
         <Stat label="Peak since entry" value={xs(t.peakX)} sub={t.lock && d.lockPeakAt ? `at ${istTime(d.lockPeakAt)} IST` : usd(t.baseMcap && t.peakX ? t.baseMcap * t.peakX : null)} toneX={t.peakX} />
@@ -188,10 +168,6 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
         ) : <p className="dim">No snapshots stored for this token.</p>}
         <p className="snap-note dim">Values are exactly as stored at each capture. “—” means the field was not captured.</p>
       </section>
-
-      <SocialResearch key={mint} mint={mint} initial={report} enabled={Boolean(process.env.MONID_API_KEY?.trim() && process.env.KEEL_WRITE_PASSCODE?.trim())} />
-
-      <ThesisPanel key={dn?.savedAt} mint={mint} symbol={t.symbol} locked={Boolean(t.lock)} />
 
       <section className="card pad">
         <div className="sec-h"><h2>Tracked wallet buys</h2><span className="dim">{d.walletBuys.length} wallet{d.walletBuys.length === 1 ? "" : "s"}</span></div>
