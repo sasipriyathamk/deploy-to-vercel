@@ -22,10 +22,14 @@ const cached = unstable_cache(async (): Promise<Board> => {
     rows.push(row);
   }
   return { updatedAt: new Date(now).toISOString(), rows };
-}, ["diamond-board-v1"], { revalidate: 45 });
+}, ["diamond-board-v2"], { revalidate: 45 });
 
 export async function readBoard(): Promise<Board> {
-  try { return await cached(); }
+  try {
+    const board=await cached();
+    if(Date.now()-Date.parse(board.updatedAt)>120000) return {...board,warning:"Cached board is delayed; prices show their actual observation time."};
+    return board;
+  }
   catch (error) {
     console.error("[diamond] board unavailable", error instanceof Error ? error.name : "unknown");
     return { updatedAt: new Date().toISOString(), rows: [], warning: "Radar data unavailable. Retry after the next refresh." };

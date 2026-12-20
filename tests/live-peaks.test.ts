@@ -66,7 +66,7 @@ describe("live peaks step", () => {
   const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
   const pair = (mint: string, addr: string, price: string, mcap: number) => ({
     dexId: "pumpswap", pairAddress: addr, baseToken: { address: mint, symbol: "T", name: "T" }, quoteToken: { address: "So111", symbol: "SOL" },
-    priceUsd: price, marketCap: mcap, fdv: mcap, liquidity: { usd: 20_000 }, volume: { m5: 1, h1: 2, h24: 3 }, txns: { m5: { buys: 1, sells: 1 }, h1: { buys: 2, sells: 2 } },
+    info:{imageUrl:"https://example.org/token.png"}, priceUsd: price, marketCap: mcap, fdv: mcap, liquidity: { usd: 20_000 }, volume: { m5: 1, h1: 2, h24: 3 }, txns: { m5: { buys: 1, sells: 1 }, h1: { buys: 2, sells: 2 } },
   });
   async function fakeFetch(input: string | URL | Request): Promise<Response> {
     const url = String(input instanceof Request ? input.url : input);
@@ -161,6 +161,11 @@ describe("live peaks step", () => {
     expect(Number(t.ath_gain_pct)).toBeCloseTo(575, 1);
     expect(t.price_at).not.toBeNull();
     expect(Number(t.last_price_usd)).toBe(0.0001); // live price from Dex
+    expect(t.name).toBe("T");
+    expect(t.image_url).toBe("https://example.org/token.png");
+    const [quote]=asRows<Record<string,unknown>>(await db.execute(sql`SELECT * FROM diamond_latest_quotes WHERE mint=${SP}`));
+    expect(quote).toMatchObject({mc:100000,price:0.0001,vol5:1,vol60:2,buys:1,sells:1});
+    expect(quote.observed_at).toEqual(t.price_at);
     expect(Number(l.cur_price_usd)).toBe(0.0001);
     expect(Number(l.gain_pct)).toBeCloseTo(150, 3);
     const tr = (await tracker(SP))!;

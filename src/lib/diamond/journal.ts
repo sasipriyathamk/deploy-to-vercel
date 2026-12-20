@@ -59,7 +59,23 @@ export async function recordSeries(db: AppDb, series: Series[], now: number) {
   return result;
 }
 
+export function errorCode(error:unknown):string {
+  const cause=(error as {cause?:{code?:unknown}}|null)?.cause;
+  const code=cause?.code ?? (error as {code?:unknown}|null)?.code;
+  return typeof code==='string' && /^[A-Z0-9_]+$/i.test(code) ? code.slice(0,40) : error instanceof Error ? error.name : 'unknown';
+}
 export async function captureDiamond(db:AppDb) {
-  const samples = await loadSamples({db,since:new Date(Date.now()-30*60_000)});
-  return recordSeries(db,samples,Date.now());
+  await db.execute(sql`INSERT INTO diamond_capture_status(id,attempted_at) VALUES(true,now())
+    ON CONFLICT(id) DO UPDATE SET attempted_at=excluded.attempted_at,completed_at=NULL,saved=NULL,followed=NULL,error_code=NULL`);
+  try {
+    const samples = await loadSamples({db,since:new Date(Date.now()-30*60_000)});
+    const result=await recordSeries(db,samples,Date.now());
+    await db.execute(sql`UPDATE diamond_capture_status SET completed_at=now(),saved=${result?.saved??0},followed=${result?.followed??0} WHERE id`);
+    return result;
+  } catch (error) {
+    const code=errorCode(error);
+    await db.execute(sql`UPDATE diamond_capture_status SET completed_at=now(),error_code=${code} WHERE id`).catch(()=>{});
+    console.warn('[diamond] capture failed',code);
+    throw error;
+  }
 }
