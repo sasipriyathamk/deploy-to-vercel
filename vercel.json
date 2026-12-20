@@ -34,6 +34,10 @@
     {
       "path": "/api/cron/omega",
       "schedule": "*/10 * * * *"
+    },
+    {
+      "path": "/api/cron/validator",
+      "schedule": "*/30 * * * *"
     }
   ]
 }
