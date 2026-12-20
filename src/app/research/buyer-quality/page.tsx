@@ -22,6 +22,7 @@ export default async function Study({searchParams}: {
           {" · "}<Link prefetch={false} href={original ? "/research/buyer-quality" : "/research/buyer-quality?cohort=original"}>
             {original ? "View rolling coverage" : "View original study"}
           </Link>
+          {" · "}<Link href="/research/buyer-quality/collection">Research collection</Link>
         </p>
         <div className="stats">
           {[

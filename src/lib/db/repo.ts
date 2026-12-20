@@ -437,6 +437,7 @@ export async function insertRawEvent(db: AppDb, event: NormalizedEvent): Promise
       solDelta: event.solDelta,
       tokenDelta: event.tokenDelta,
       rawJson: event.raw,
+      researchParsedAt: event.side === "buy" || event.side === "sell" ? sql`clock_timestamp()` : null,
     })
     .onConflictDoNothing({ target: rawEvents.signature })
     .returning();
@@ -465,6 +466,7 @@ export async function updateRawFromRpc(db: AppDb, event: NormalizedEvent): Promi
       solDelta: event.solDelta,
       tokenDelta: event.tokenDelta,
       rawJson: event.raw,
+      researchParsedAt: event.side === "buy" || event.side === "sell" ? sql`clock_timestamp()` : null,
     })
     .where(eq(rawEvents.signature, event.signature)).returning();
   if (alertsEnabled() && updated[0]?.mint && (event.side === "buy" || event.side === "sell")) {
