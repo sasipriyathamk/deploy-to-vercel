@@ -1,3 +1,4 @@
+import { AutoRefresh } from "@/components/ui/auto-refresh";
 import { DeepnetsApiPanel } from "@/components/ui/deepnets-api-panel";
 import { loadDeepnetsApiReports } from "@/lib/deepnets-api/store";
 import { DeepnetsCaptureButton } from "@/components/ui/deepnets-capture-button";
@@ -69,7 +70,7 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
   const lockMc = t.lock?.entry ?? lockSnap?.mcap ?? null;
   const milestones = (life?.milestones ?? []).slice(-14).reverse();
   return (
-    <Shell current={null} updatedAt={`${istTime(now)} IST`}>
+    <Shell current={null} updatedAt={`${istTime(now)} IST`}><AutoRefresh seconds={60}/>
       <Link href="/" className="back">← Tokens</Link>
       <Link href={`/research/history?mint=${encodeURIComponent(t.mint)}`} className="back">Historical evidence ↗</Link>
       <section className="card hero">

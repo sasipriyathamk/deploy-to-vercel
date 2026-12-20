@@ -368,8 +368,16 @@ export async function getDexSnapshots(db: AppDb, mints: string[], options?: {fre
   const unique = [...new Set(mints)].slice(0, 30);
   const out = new Map<string, MarketSnapshot>();
   const missing: string[] = [];
+  // A batch needs one database cache read, not up to 30 serial network round trips.
+  const keys = unique.map(m => 'dex:' + m);
+  const cached = asRows<{cache_key:string;payload:MarketSnapshot}>(await db.execute(sql`
+    SELECT cache_key,payload FROM market_cache WHERE cache_key IN
+    (SELECT jsonb_array_elements_text(${JSON.stringify(keys)}::jsonb))
+    AND fetched_at >= now()-interval '90 seconds'`));
+  const byKey = new Map(cached.map(r => [r.cache_key,r.payload]));
   for (const mint of unique) {
-    const hit = await cacheGet<MarketSnapshot>(db, `dex:${mint}`, 90_000);
+    const key = 'dex:' + mint;
+    const hit = byKey.get(key);
     if (hit?.observedAt && (!options?.freshAfter || new Date(hit.observedAt)>=options.freshAfter)) out.set(mint, hit);
     else missing.push(mint);
   }
@@ -402,8 +410,13 @@ export async function getDexSnapshots(db: AppDb, mints: string[], options?: {fre
     if (dexError != null && snap.source === "dexscreener") continue; // nothing replaced the failed Dex read
     out.set(mint, snap);
     usable += 1;
-    await cachePut(db, `dex:${mint}`, snap);
+    remember(`dex:${mint}`, snap);
   }
+  const cacheRows = missing.flatMap(mint => out.has(mint) ? [{key:'dex:'+mint,payload:out.get(mint)}] : []);
+  if (cacheRows.length) await db.execute(sql`INSERT INTO market_cache(cache_key,payload,fetched_at)
+    SELECT key,payload,now() FROM jsonb_to_recordset(${JSON.stringify(cacheRows)}::jsonb) AS q(key text,payload jsonb)
+    ON CONFLICT(cache_key) DO UPDATE SET payload=EXCLUDED.payload,fetched_at=EXCLUDED.fetched_at
+    WHERE COALESCE(market_cache.payload->>'observedAt','') <= COALESCE(EXCLUDED.payload->>'observedAt','')`);
   if (dexError != null && usable === 0) throw dexError;
   return out;
 }

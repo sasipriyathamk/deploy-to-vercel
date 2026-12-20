@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { getDb, type AppDb } from "@/lib/db";
 import { asRows, asJson, asNumber as num, asDate } from "@/lib/db/rows";
 import { entryEvidence } from "@/lib/ui/fresh-survival-logic";
+import { httpsUrl } from "@/lib/logic/metadata";
 import type { Sample, Series } from "./types";
 
 type Raw = Record<string, unknown>;
@@ -19,16 +20,20 @@ export async function loadSamples(options: { db?: AppDb; since?: Date } = {}): P
     WITH retained AS (
       SELECT mint,symbol,locked_at FROM conf80_locks
       UNION ALL SELECT mint,symbol,locked_at FROM fresh_lifecycle_entries
-      UNION ALL SELECT mint,symbol,observed_at FROM diamond_events WHERE snapshot->>'lock'='true'
+      UNION ALL SELECT mint,symbol,observed_at FROM diamond_events WHERE kind='Lock'
+      UNION ALL SELECT mint,NULL::text,first_locked_at FROM conf80_lock_ledger
     ), recent AS (
       SELECT DISTINCT ON (mint) mint,symbol,locked_at FROM retained
       WHERE locked_at<=now() ORDER BY mint,locked_at DESC,symbol
     ), scope AS MATERIALIZED (
       SELECT r.*, t.price_at,t.last_mcap_usd,t.last_price_usd,t.last_liq_usd,t.last_vol_m5,t.last_vol_h1,
         t.last_buys_m5,t.last_sells_m5,t.symbol ticker,t.last_checked_at,t.confidence,
+        t.name,t.image_url,t.socials token_socials,t.gmgn,t.gmgn_at,t.total_holders,t.rug_full_at,t.top10_pct,t.insider_supply_pct,t.dex_id,
+        q.observed_at quote_at,q.mc quote_mc,q.price quote_price,q.liq quote_liq,q.vol5 quote_vol5,q.vol60 quote_vol60,
+        q.buys quote_buys,q.sells quote_sells,q.source quote_source,q.dex quote_dex,q.socials quote_socials,
         l.price_at intel_at,l.mcap_usd intel_mc,l.price_usd intel_price,l.liq_usd intel_liq,
         activity.last_at
-      FROM recent r LEFT JOIN tokens t USING(mint) LEFT JOIN intel_live l USING(mint)
+      FROM recent r LEFT JOIN tokens t USING(mint) LEFT JOIN intel_live l USING(mint) LEFT JOIN diamond_latest_quotes q USING(mint)
       LEFT JOIN LATERAL (
         SELECT max(a) last_at FROM (
           SELECT max(observed_at) a FROM fresh_lifecycle_quotes WHERE mint=r.mint AND observed_at<=now()
@@ -37,8 +42,8 @@ export async function loadSamples(options: { db?: AppDb; since?: Date } = {}): P
           UNION ALL SELECT max(observed_at) FROM diamond_market_samples WHERE mint=r.mint AND observed_at<=now()
         ) ticks
       ) activity ON true
-      WHERE greatest(r.locked_at,t.price_at,l.price_at,activity.last_at)>=coalesce(${since}::timestamptz,'-infinity')
-      ORDER BY greatest(r.locked_at,t.price_at,l.price_at,activity.last_at) DESC,r.mint LIMIT 600
+      WHERE greatest(r.locked_at,t.price_at,l.price_at,q.observed_at,activity.last_at)>=coalesce(${since}::timestamptz,'-infinity')
+      ORDER BY greatest(r.locked_at,t.price_at,l.price_at,q.observed_at,activity.last_at) DESC,r.mint LIMIT 600
     ), locks AS (
       SELECT p.mint,p.locked_at at,p.entry_mcap_usd mc,p.entry_price_usd price,p.entry_liq_usd liq,
         p.entry_confidence conf,CASE WHEN p.origin='current' THEN 'Lock' ELSE 'Archive' END src
@@ -51,16 +56,16 @@ export async function loadSamples(options: { db?: AppDb; since?: Date } = {}): P
       SELECT mint,json_agg(x ORDER BY x.at,x.src) entries FROM locks x
       WHERE at<=now() AND mc>0 GROUP BY mint
     )
-    SELECT s.*,now() as cutoff,h.entries,
+    SELECT s.*,now() as cutoff,h.entries,ts.website,ts.telegram,ts.twitter_url,
       (SELECT json_agg(snapshot) FROM diamond_events WHERE mint=s.mint AND observed_at<=now() AND kind='Lock') saved,
       (SELECT json_agg(q) FROM (SELECT kind,observed_at at,entry_mc mc,reason,prospective FROM diamond_events
         WHERE mint=s.mint AND kind<>'Lock' AND observed_at<=now()
         ORDER BY observed_at DESC,kind LIMIT 24) q) recorded,
-      (SELECT json_agg(observed_at) FROM market_quote_quarantine WHERE mint=s.mint) rejected,
+      (SELECT json_agg(observed_at) FROM market_quote_quarantine WHERE mint=s.mint AND observed_at>=now()-interval '90 days') rejected,
       (SELECT json_agg(q) FROM (
         SELECT observed_at at,mc,price,liq,vol5,vol60,buys,sells,'Radar market' src
         FROM diamond_market_samples WHERE mint=s.mint AND observed_at<=now()
-        ORDER BY observed_at DESC LIMIT 192
+        ORDER BY observed_at DESC LIMIT 600
       ) q) market,
       (SELECT json_agg(q) FROM (
         SELECT observed_at at,mc,price_usd price,liq,vol5,vol60,buys,sells,'Degen' src
@@ -80,7 +85,7 @@ export async function loadSamples(options: { db?: AppDb; since?: Date } = {}): P
       (SELECT json_agg(q) FROM (
         SELECT f.observed_at at,f.mc,f.price,f.liq,f.vol5,f.vol60,f.buys,f.sells,'Fresh' src
         FROM fresh_lifecycle_quotes f WHERE f.mint=s.mint AND f.observed_at<=now() AND f.mc>0
-        ORDER BY locked_at DESC,observed_at DESC,source LIMIT 48
+        ORDER BY observed_at DESC,locked_at DESC,source LIMIT 96
       ) q) fresh,
       (SELECT json_agg(q) FROM (
         SELECT e.locked_at,e.pre_at,e.pre_dex,e.pre_migrated,e.prior_pool,e.pre_gmgn_at,e.pre_gmgn_exchange,
@@ -109,7 +114,7 @@ export async function loadSamples(options: { db?: AppDb; since?: Date } = {}): P
           FROM token_socials WHERE mint=s.mint AND updated_at<=now()
         ORDER BY 1 DESC LIMIT 24
       ) q) socials
-    FROM scope s LEFT JOIN history h USING(mint)
+    FROM scope s LEFT JOIN history h USING(mint) LEFT JOIN token_socials ts USING(mint)
   `);
   return asRows<Raw>(result).flatMap(assemble);
 }
@@ -157,13 +162,42 @@ function assemble(row: Raw): Series[] {
     liq:row.last_liq_usd,conf:row.confidence,vol5:row.last_vol_m5,vol60:row.last_vol_h1,
     buys:row.last_buys_m5,sells:row.last_sells_m5,
   } : {};
+  // Each latest-market record is from one provider response, not a mix of quote timestamps.
+  add({at:row.quote_at,mc:row.quote_mc,price:row.quote_price,liq:row.quote_liq,vol5:row.quote_vol5,vol60:row.quote_vol60,
+    buys:row.quote_buys,sells:row.quote_sells,src:row.quote_source??'Live market'});
   add({at:row.price_at,mc:row.last_mcap_usd,price:row.last_price_usd,...context,src:'Token'});
   add({at:row.intel_at,mc:row.intel_mc,price:row.intel_price,liq:row.intel_liq,src:'Intel'});
+  const gmgn = asJson<Raw>(row.gmgn) ?? {};
+  const gmgnAt=stamp(row.gmgn_at), rugAt=stamp(row.rug_full_at);
+  const ageValid=(at:number|null)=>at!=null&&at<=cutoff;
+  const pct=(value:unknown)=>{const v=num(value);return v!=null&&v>=0&&v<=100?v/100:null;};
+  const holderAt=ageValid(gmgnAt)?gmgnAt:ageValid(rugAt)?rugAt:null;
+  const storedSocial=asJson<Raw>(row.token_socials)??{};
+  const quoteSocial=asJson<Raw>(row.quote_socials)??{};
+  const meta = {
+    website:httpsUrl(row.website)??httpsUrl(quoteSocial.website)??httpsUrl(storedSocial.website),telegram:httpsUrl(row.telegram)??httpsUrl(quoteSocial.telegram)??httpsUrl(storedSocial.telegram),twitter:httpsUrl(row.twitter_url)??httpsUrl(quoteSocial.twitter)??httpsUrl(storedSocial.twitter),
+    name:typeof row.name==='string'?row.name:null,image:httpsUrl(row.image_url),confidence:num(row.confidence),
+    confidenceAt:stamp(row.last_checked_at)?new Date(stamp(row.last_checked_at)!).toISOString():null,
+    holders:ageValid(gmgnAt)?num(gmgn.holderCount):ageValid(rugAt)?num(row.total_holders):null,
+    smart:ageValid(gmgnAt)?num(gmgn.smartDegen):null,bundler:ageValid(gmgnAt)?num(gmgn.bundlerRate):null,
+    insider:ageValid(gmgnAt)?num(gmgn.insiderRate):ageValid(rugAt)?pct(row.insider_supply_pct):null,
+    dev:ageValid(gmgnAt)?num(gmgn.devHoldRate):null,top10:ageValid(gmgnAt)?num(gmgn.top10Rate):ageValid(rugAt)?pct(row.top10_pct):null,
+    safety:ageValid(gmgnAt)?num(gmgn.safety):null,holderAt:holderAt?new Date(holderAt).toISOString():null,
+    dex:typeof row.quote_dex==='string'?row.quote_dex:typeof row.dex_id==='string'?row.dex_id:null,
+  };
   const demand = list(row.demand).map(r=>({at:stamp(r.at)!,block:stamp(r.block_time)!,id:r.wid}));
   const socials = list(row.socials).map(r=>({at:stamp(r.at)!,label:String(r.label),posts:num(r.posts)}));
+  const quoteLinks=[httpsUrl(quoteSocial.twitter)?'X':null,httpsUrl(quoteSocial.telegram)?'Telegram':null,httpsUrl(quoteSocial.website)?'Website':null].filter(Boolean);
+  if(quoteLinks.length&&stamp(row.quote_at))socials.push({at:stamp(row.quote_at)!,label:quoteLinks.join(' · '),posts:null});
+  socials.sort((a,b)=>b.at-a.at);
+  // A known recent holder reading may enrich a later market tick for evaluation,
+  // but never a prior tick or a frozen confidence lock.
   const samples = [...byTime.entries()].filter(([at])=>at>=first).sort(([a],[b])=>a-b).map(([at,s])=>{
+    if (!s.lock && holderAt!=null && holderAt<=at && at-holderAt<=15*60_000) {
+      for (const k of ['holders','smart','bundler','insider','dev','top10','safety'] as const) s[k] ??= meta[k];
+    }
     const buyers = demand.filter(x=>x.at<=at && x.block>=at-hour/2);
-    if (buyers.length) {
+    if (buyers.length || (demand.length<128 && at >= cutoff-7*24*hour+hour/2)) {
       s.wallets = new Set(buyers.map(x=>x.id)).size;
       s.returning = new Set(buyers.filter(b=>demand.some(d=>d.id===b.id&&d.at<=at&&d.block<at-hour/2)).map(b=>b.id)).size;
     }
@@ -174,5 +208,6 @@ function assemble(row: Raw): Series[] {
     }
     return s;
   });
-  return [{mint:String(row.mint),symbol:String(row.symbol||row.ticker||String(row.mint).slice(0,6)),samples,recorded:list(row.recorded).map(r=>({kind:r.kind as NonNullable<Series['recorded']>[number]['kind'],at:new Date(stamp(r.at)!).toISOString(),mc:Number(r.mc),reason:String(r.reason),prospective:r.prospective===true}))}];
+  return [{mint:String(row.mint),symbol:String(row.ticker||row.symbol||String(row.mint).slice(0,6)),
+    metadata:{...meta,social:socials[0]?.label||null,socialAt:socials[0]?.at?new Date(socials[0].at).toISOString():null},samples,recorded:list(row.recorded).map(r=>({kind:r.kind as NonNullable<Series['recorded']>[number]['kind'],at:new Date(stamp(r.at)!).toISOString(),mc:Number(r.mc),reason:String(r.reason),prospective:r.prospective===true}))}];
 }

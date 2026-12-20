@@ -35,11 +35,14 @@ export async function GET(request: Request) {
         // Cap intel + live under the 100s hard deadline so finally can mark the run finished
         // before Vercel kills the isolate at 120s.
         const intel = await refreshIntelLive(db, { maxOhlcv: 5, deadline: started + 20_000 }).catch(() => null);
-        const live = await runLiveStep(db, { maxOhlcv: 12, deadline: Math.min(started + 90_000, Date.now() + 80_000) });
-        const diamond = Date.now() - started < 85_000 ? await captureDiamond(db).catch(() => {
-          console.warn("[diamond] journal capture failed");
-          return { skipped: "capture failed" };
-        }) : { skipped: "deadline" };
+        let diamond: unknown = { skipped: "deadline" };
+        const live = await runLiveStep(db, {
+          maxOhlcv: 12, deadline: Math.min(started + 90_000, Date.now() + 80_000),
+          priceDeadline: started+65_000,
+          afterPrices: async () => {
+            if (Date.now()-started<78_000) diamond=await captureDiamond(db).catch(()=>({skipped:"capture failed"}));
+          },
+        });
         return { ...live, intel, diamond };
       });
       if (raced.timedOut) {

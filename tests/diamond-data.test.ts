@@ -12,7 +12,7 @@ afterAll(() => client.close());
 it("connects locks across archives and attaches only information known by each quote", async () => {
   await applyMigrations(db);
   await client.exec(`
-    INSERT INTO tokens(mint,symbol) VALUES ('a','OLD'),('b','OLD');
+    INSERT INTO tokens(mint,symbol,name,image_url) VALUES ('a','OLD','Old token','https://example.org/token.png'),('b','OLD',null,null);
     INSERT INTO keel_archive.evidence(origin,kind,mint,body)
       VALUES ('test','conf80_locks','a',jsonb_build_object('locked_at',now()-interval '4 days','entry_confidence',85,'entry_mcap_usd',12000));
     INSERT INTO conf80_locks(mint,symbol,locked_at,entry_confidence,entry_mcap_usd)
@@ -27,11 +27,15 @@ it("connects locks across archives and attaches only information known by each q
       VALUES ('a',1,now()-interval '1 minute',19000,1000,3000,13,7),
       ('a',2,now()-interval '30 seconds',1000000,1000,3000,13,7),
       ('a',3,now()+interval '1 minute',21000,1000,3000,13,7);
+    INSERT INTO diamond_latest_quotes(mint,observed_at,mc,price,liq,vol5,vol60,buys,sells,source,dex)
+      VALUES('a',now()-interval '10 seconds',20000,0.00002,12000,1000,2000,8,2,'dexscreener','pumpswap');
     INSERT INTO market_quote_quarantine(mint,observed_at,source,reason,payload)
       SELECT mint,observed_at,'test','test','{}' FROM degen_samples WHERE bucket=2;
   `);
   const rows=await loadSamples({db,since:new Date(Date.now()-10*60_000)});
   expect(rows).toHaveLength(1);
+  expect(rows[0].metadata).toMatchObject({name:'Old token',image:'https://example.org/token.png',dex:'pumpswap'});
+  expect(rows[0].samples.at(-1)).toMatchObject({mc:20000,liq:12000,volume5m:1000,trades5m:10,buyShare:80});
   const samples = rows[0].samples.filter(q=>q.lock || q.source==='Degen');
   expect(samples.map(q=>q.mc)).toEqual([12000,18000,19000]);
   expect(samples[1].wallets).toBe(1);

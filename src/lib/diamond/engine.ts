@@ -408,6 +408,7 @@ export function analyze(series: Series, now: number): Candidate {
   return {
     mint: series.mint,
     symbol: series.symbol,
+    metadata: series.metadata,
     first,
     latest,
     peakMc: high,

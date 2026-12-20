@@ -187,3 +187,16 @@
 @media(max-width: 359px) {
   .line > span:nth-child(n+4):nth-child(-n+7) { grid-column: span 6; }
 }
+.identity small {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+@media(max-width:690px) {
+ .line .identity {grid-column:1/7;align-items:center}
+ .line .rating {grid-column:7/10}
+ .line .status {grid-column:10/-1;padding-right:12px}
+ .line .identity > span:first-child {display:inline-grid;flex:none}
+ .line > span:nth-child(n+4):nth-child(-n+7) {grid-column:span 6;padding:4px 6px;background:#151c24;border-radius:6px}
+ .line > span:nth-child(n+4):nth-child(-n+7) b {font-size:15px}
+ .line .trigger {padding-block:7px}
+ .tools select {min-height:46px}
+ .detail {padding:11px}
+}
+.radar .labels button {padding:0;border:0;background:none;text-align:left;min-height:28px;font-size:12px;color:var(--dim)}

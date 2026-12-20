@@ -1,3 +1,4 @@
+import { AutoRefresh } from "@/components/ui/auto-refresh";
 import { Stat } from "@/components/ui/bits";
 import Link from "next/link";
 import { studyCoverage } from "@/lib/buyer-quality/coverage";
@@ -13,7 +14,7 @@ export default async function Study({searchParams}: {
   const rows = await studyCoverage(await getDb(),original);
   const scored = rows.filter((r) => r.score != null);
   return (
-    <Shell current="quality">
+    <Shell current="quality"><AutoRefresh seconds={60}/>
       <section className="study">
         <h1>Buyer Quality</h1>
         <p>

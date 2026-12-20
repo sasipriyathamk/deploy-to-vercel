@@ -61,3 +61,9 @@ export async function walletPairs(db:AppDb, rows:Awaited<ReturnType<typeof study
   }
   return [...groups.values()].filter(g=>g.matches>=2).sort((a,b)=>b.matches-a.matches||a.label.localeCompare(b.label)).slice(0,30);
 }
+
+
+export async function captureStatus(db:AppDb) {
+  return asRows<{attempted_at:string;completed_at:string|null;saved:number|null;followed:number|null;error_code:string|null}>(
+    await db.execute(sql`SELECT attempted_at,completed_at,saved,followed,error_code FROM diamond_capture_status WHERE id`))[0]??null;
+}
