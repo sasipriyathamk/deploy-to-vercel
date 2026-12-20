@@ -2,8 +2,9 @@ import { unstable_cache } from "next/cache";
 import { loadSamples } from "./data";
 import { evaluate, forwardOutcomes, verifiedSamples } from "./engine";
 import type { Board, Candidate } from "./types";
+import { encodeBoard, decodeBoard } from "./cache-codec";
 
-const cached = unstable_cache(async (): Promise<Board> => {
+async function buildBoard(): Promise<Board> {
   const series = await loadSamples();
   const now = Date.now();
   const rows: Candidate[] = [];
@@ -22,11 +23,18 @@ const cached = unstable_cache(async (): Promise<Board> => {
     rows.push(row);
   }
   return { updatedAt: new Date(now).toISOString(), rows };
-}, ["diamond-board-v2"], { revalidate: 45 });
+}
+
+// Cache only the compressed representation. All routes decode the identical
+// snapshot, so summary, full details and timestamp keep the same semantics.
+const cached = unstable_cache(async (): Promise<string> => {
+  const board = await buildBoard();
+  return encodeBoard(board);
+}, ["diamond-board-v3-gzip"], { revalidate: 45 });
 
 export async function readBoard(): Promise<Board> {
   try {
-    const board=await cached();
+    const board=decodeBoard(await cached());
     if(Date.now()-Date.parse(board.updatedAt)>120000) return {...board,warning:"Cached board is delayed; prices show their actual observation time."};
     return board;
   }
