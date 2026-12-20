@@ -12,7 +12,8 @@ export async function GET(request:Request) {
   if(request.headers.get("if-none-match")===headers.ETag) return new Response(null,{status:304,headers});
   if(mint) {
     const row=board.rows.find(r=>r.mint===mint);
-    return row?Response.json({updatedAt:board.updatedAt,row},{headers}):Response.json({error:"Not in retained radar scope"},{status:404,headers});
+    const research=board.research?.find(r=>r.mint===mint)??null;
+    return row||research?Response.json({updatedAt:board.updatedAt,row:row??null,research},{headers}):Response.json({error:"Not in retained radar scope"},{status:404,headers});
   }
   return Response.json(full?board:compactBoard(board),{headers});
 }

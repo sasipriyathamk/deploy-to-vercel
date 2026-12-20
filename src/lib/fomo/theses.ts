@@ -63,7 +63,7 @@ export function parseTheses(payload: unknown): { items: Thesis[]; hasNext: boole
 
 const cacheKey = (mint: string) => `thesis2:${mint}`;
 
-async function readCache(db: Db, mint: string): Promise<ThesisLog | null> {
+export async function readCache(db: Db, mint: string): Promise<ThesisLog | null> {
   const row = asRows<Record<string, unknown>>(await db.execute(sql`SELECT body, fetched_at FROM fomo_cache WHERE mint = ${cacheKey(mint)}`))[0];
   const body = asJson<ThesisLog>(row?.body);
   const at = asDate(row?.fetched_at)?.getTime();
@@ -121,4 +121,22 @@ export function loadThesisLog(db: Db, mint: string, lockAt: number | null, force
   })().finally(() => inflight.delete(mint));
   inflight.set(mint, p);
   return p;
+}
+
+/** One newest-page read for the automatic research queue. No sorted windows, paid calls or AI.
+ * Preserve the manual cache's prior items and pre-lock window metadata.
+ */
+export async function refreshResearchTheses(db: Db, mint: string): Promise<ThesisResult> {
+  const previous = await readCache(db,mint);
+  if(previous && Date.now()-previous.fetchedAt<5*MIN) return {ok:true,log:previous,stale:false,cached:true};
+  const result=await fomoGet("/feed/token/thesis",{tokenAddress:mint,networkId:SOLANA_NETWORK_ID,limit:40,threshold:0},Date.now()+15_000);
+  if(!result.ok)return result;
+  const root=rec(result.json), box=rec(root.responseObject??root.data??root);
+  if(!Array.isArray(box.items))return {ok:false,reason:"bad_json"};
+  const parsed=parseTheses(result.json);
+  const items=[...new Map([...(previous?.items??[]),...parsed.items].map(t=>[t.id,t])).values()]
+    .filter(t=>t.at<=Date.now()).sort((a,b)=>b.at-a.at).slice(0,KEEP);
+  const log:ThesisLog={v:2,fetchedAt:Date.now(),total:parsed.count,items,preLock:previous?.preLock??null};
+  await writeCache(db,mint,log);
+  return {ok:true,log,stale:false,cached:false};
 }

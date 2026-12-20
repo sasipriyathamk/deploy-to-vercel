@@ -1,0 +1,48 @@
+import { PGlite } from "@electric-sql/pglite";
+import { drizzle } from "drizzle-orm/pglite";
+import { expect,it,vi } from "vitest";
+import * as schema from "@/lib/db/schema";
+import { applyMigrations } from "@/lib/db/migrate";
+import { enrollResearchWatch,readResearchEvidence } from "@/lib/research/collection";
+import { requestResearchAi,runResearchAi,providerMetrics,AI_HOURLY_BATCH } from "@/lib/research/ai-worker";
+const result={classification:"mixed" as const,summary:"Stored evidence is mixed.",observations:[{text:"Market quote exists.",sources:["market"]}],milestones:"No verified milestone in this sample.",gaps:["No FOMO receipt"],nextCheck:"Compare next actual market quote."};
+it("keeps observation queue bounded and preserves immutable inputs, risk cohort and lock decisions",async()=>{
+  const client=new PGlite(); const db=drizzle(client,{schema});
+  vi.stubEnv("VERCEL_OIDC_TOKEN","test-only");
+  try{
+    await applyMigrations(db);
+    await client.exec(`INSERT INTO tokens(mint,confidence,first_seen_at,last_checked_at,price_at,last_mcap_usd,insider_supply_pct)
+      SELECT 'm'||i,90,now()-interval '2 hours',now(),now(),10000*i,35 FROM generate_series(1,8) i;
+      INSERT INTO conf80_lock_ledger(mint,first_locked_at,first_entry_mcap_usd) VALUES('m8',now(),40000);
+      INSERT INTO token_lifecycle(mint,memory) VALUES('m1',jsonb_build_object('milestones',jsonb_build_array(jsonb_build_object('kind','dip','at',now()-interval '1 hour','mcapUsd',3000))));`);
+    await enrollResearchWatch(db);
+    const call=vi.fn(async()=>({status:"ok",result,promptTokens:100,completionTokens:100,costUsd:.00005}));
+    expect(await runResearchAi(db,call)).toMatchObject({attempted:AI_HOURLY_BATCH,stored:AI_HOURLY_BATCH});
+    expect(call).toHaveBeenCalledTimes(4);
+    expect(await runResearchAi(db,call)).toEqual({skipped:"lease"});
+    expect((await client.query("SELECT count(*)::int n FROM keel_research_ai_runs WHERE status='ok' AND jsonb_array_length(evidence)>0")).rows).toEqual([{n:4}]);
+    const reviewed=(await readResearchEvidence(db)).filter(x=>x.ai?.result);
+    expect(reviewed).toHaveLength(4);
+    expect(reviewed[0].ai?.result?.classification).toBe("mixed");
+    expect((await client.query("SELECT count(*)::int n FROM conf80_lock_ledger")).rows).toEqual([{n:1}]);
+    expect((await client.query("SELECT min(confidence)::int n FROM tokens")).rows).toEqual([{n:90}]);
+    await client.exec("UPDATE pipeline_runs SET started_at=now()-interval '2 hours' WHERE route='research-ai'; UPDATE keel_research_ai_runs SET retry_after=now()+interval '1 hour' WHERE id=(SELECT min(id) FROM keel_research_ai_runs)");
+    expect(await runResearchAi(db,call)).toEqual({skipped:"gateway cooldown"});
+    expect(call).toHaveBeenCalledTimes(4);
+  }finally{vi.unstubAllEnvs();await client.close();}
+},45000);
+it("uses one bounded gateway request and rejects fabricated source references",async()=>{
+  vi.stubEnv("VERCEL_OIDC_TOKEN","test-only");
+  try{
+    const fetcher=vi.fn(async()=>Response.json({id:"generation-1",choices:[{message:{content:JSON.stringify(result)}}],usage:{prompt_tokens:100,completion_tokens:100,cost:.00005}}));
+    expect(await requestResearchAi([{id:"market",data:{mc:20000}}],fetcher)).toMatchObject({status:"ok",result,generationId:"generation-1",costUsd:.00005});
+    expect(await requestResearchAi([{id:"reference",data:{}}],fetcher)).toMatchObject({status:"invalid_output"});
+    const rate=vi.fn(async()=>new Response("",{status:429,headers:{"retry-after":"7200"}}));
+    const response=await requestResearchAi([{id:"market",data:null}],rate);
+    expect(response.status).toBe("rate_limited");expect(Date.parse(response.retryAfter!)).toBeGreaterThan(Date.now()+7100000);
+    expect(rate).toHaveBeenCalledTimes(1);
+  }finally{vi.unstubAllEnvs();}
+});
+it("extracts only numeric/boolean aggregate provider metrics",()=>{
+  expect(providerMetrics({wallet:"private",nested:{holderCount:100,safeLiquidity:true,insiderSupply:37,description:"text"},holders:[{address:"private"}]})).toEqual({"nested.holderCount":100,"nested.safeLiquidity":true,"nested.insiderSupply":37});
+});

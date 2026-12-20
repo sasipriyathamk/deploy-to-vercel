@@ -3,9 +3,12 @@ import { loadSamples } from "./data";
 import { evaluate, forwardOutcomes, verifiedSamples } from "./engine";
 import type { Board, Candidate } from "./types";
 import { encodeBoard, decodeBoard } from "./cache-codec";
+import { getDb } from "@/lib/db";
+import { readResearchEvidence } from "@/lib/research/collection";
 
 async function buildBoard(): Promise<Board> {
-  const series = await loadSamples();
+  const db=await getDb();
+  const [series,research]=await Promise.all([loadSamples({db}),readResearchEvidence(db).catch(()=>null)]);
   const now = Date.now();
   const rows: Candidate[] = [];
   for (const s of series) {
@@ -22,7 +25,7 @@ async function buildBoard(): Promise<Board> {
       .map(({kind,at,mc,reason,peak,low,latest,recorded,prospective})=>({kind,at,mc,reason,peak,low,latest,recorded,prospective}));
     rows.push(row);
   }
-  return { updatedAt: new Date(now).toISOString(), rows };
+  return { updatedAt: new Date(now).toISOString(), rows, research:research??[],researchUnavailable:research===null };
 }
 
 // Cache only the compressed representation. All routes decode the identical
@@ -30,7 +33,7 @@ async function buildBoard(): Promise<Board> {
 const cached = unstable_cache(async (): Promise<string> => {
   const board = await buildBoard();
   return encodeBoard(board);
-}, ["diamond-board-v3-gzip"], { revalidate: 45 });
+}, ["diamond-board-v5-research-ai-gzip"], { revalidate: 45 });
 
 export async function readBoard(): Promise<Board> {
   try {
