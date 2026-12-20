@@ -14,6 +14,20 @@ export async function journal(db:AppDb, ids:string[]) {
     FROM token_score_history WHERE source='rank' AND id IN
       (SELECT value::bigint FROM jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb))
     ON CONFLICT DO NOTHING`);
+  await db.execute(sql`INSERT INTO bq_research_receipts(event_id,mint,source,observed_at,evidence)
+    SELECT id,mint,source,observed_at,jsonb_build_object('momentum',momentum,'holders',holder_count,
+      'smart',smart_degen_count,'buy',buy_pressure,'swaps',metrics->'swaps1h','bots',metrics->'botDegenRate',
+      'bundlers',bundler_rate,'top10',top10_rate,'providerMetrics',metrics)
+    FROM token_score_history WHERE source IN ('rank','info','watch')
+      AND observed_at<=clock_timestamp()
+      AND id IN (SELECT value::bigint FROM jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb))
+      AND EXISTS (SELECT 1 FROM bq_cohorts c LEFT JOIN conf80_lock_ledger l ON l.mint=token_score_history.mint
+        WHERE c.revision='bq-research-v3' AND clock_timestamp() BETWEEN c.started_at AND c.started_at+interval '17 days'
+        AND ((l.mint IS NULL AND clock_timestamp()<c.started_at+interval '10 days')
+          OR (l.first_locked_at>=c.started_at AND l.first_locked_at<c.started_at+interval '10 days'
+            AND l.first_entry_mcap_usd BETWEEN 11000 AND 600000
+            AND clock_timestamp()<l.first_locked_at+interval '2 hours')))
+    ON CONFLICT DO NOTHING`);
 }
 
 export const rollingStudy = "bq-rolling-v2";

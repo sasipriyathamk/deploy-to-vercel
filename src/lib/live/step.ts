@@ -202,6 +202,7 @@ async function pricePhase(
     const freshReadings: Record<string,unknown>[] = [];
     const diamondReadings: Record<string,unknown>[] = [];
     const updates: Record<string, unknown>[] = [];
+    const researchReadings: Record<string,unknown>[] = [];
     const latestReadings: Record<string,unknown>[] = [];
     const identities: Record<string,unknown>[] = [];
     for (const t of batch) {
@@ -217,6 +218,9 @@ async function pricePhase(
       const mcap = positive(snap.mcapUsd);
       const observed = snap.observedAt ? new Date(snap.observedAt) : now;
       if (!Number.isFinite(observed.getTime()) || observed.getTime()>Date.now() || (t.lastPricedAt && observed<t.lastPricedAt)) continue;
+      researchReadings.push({mint:t.mint,observed_at:observed.toISOString(),source:snap.source,
+        price,mc:mcap,liq:snap.liqUsd,vol5:snap.volM5,vol60:snap.volH1,buys:snap.buysM5,sells:snap.sellsM5,
+        dex:snap.dexId,pool:snap.poolAddress,pair_created_at:snap.pairCreatedAt??null});
       const gain = resolveGain({ lastPrice: price, entryPrice: t.anchorPrice, lastMcap: mcap, entryMcap: t.anchorMcap });
       const gainPct = gain.gainPct ?? t.gainPct;
       const gainBasis = gain.gainPct != null ? gain.basis : t.gainBasis;
@@ -277,6 +281,21 @@ async function pricePhase(
         AS u(mint text,price float8,mc float8,liq float8,symbol text,name text,image text,observed timestamptz,gain float8,basis text,
              high float8,high_mc float8,high_at timestamptz,high_gain float8)
       WHERE t.mint=u.mint AND (t.price_at IS NULL OR t.price_at<=u.observed)`);
+    if(researchReadings.length && process.env.VERCEL_ENV==="production") {
+      try {
+        await db.execute(sql`INSERT INTO bq_research_quotes(mint,observed_at,source,evidence)
+          SELECT q->>'mint',(q->>'observed_at')::timestamptz,coalesce(q->>'source','unknown'),q
+          FROM jsonb_array_elements(${JSON.stringify(researchReadings)}::jsonb) q
+          JOIN tokens t ON t.mint=q->>'mint'
+          CROSS JOIN bq_cohorts c LEFT JOIN conf80_lock_ledger l ON l.mint=t.mint
+          WHERE c.revision='bq-research-v3' AND clock_timestamp() BETWEEN c.started_at AND c.started_at+interval '17 days'
+          AND ((l.mint IS NULL AND t.status='watching' AND clock_timestamp()<c.started_at+interval '10 days')
+            OR (l.first_locked_at>=c.started_at AND l.first_locked_at<c.started_at+interval '10 days'
+              AND l.first_entry_mcap_usd BETWEEN 11000 AND 600000
+              AND (q->>'observed_at')::timestamptz<=l.first_locked_at+interval '7 days 2 hours'))
+          ON CONFLICT DO NOTHING`);
+      } catch(error) { console.error("Buyer Quality research quote capture failed",error); }
+    }
     if(latestReadings.length) await db.execute(sql`
       INSERT INTO diamond_latest_quotes(mint,observed_at,mc,price,liq,vol5,vol60,buys,sells,source,dex,socials)
       SELECT q.* FROM jsonb_to_recordset(${JSON.stringify(latestReadings)}::jsonb)

@@ -41,6 +41,7 @@ export const rawEvents = pgTable(
     solDelta: doublePrecision("sol_delta"),
     tokenDelta: doublePrecision("token_delta"),
     rawJson: jsonb("raw_json"),
+    researchParsedAt: timestamp("research_parsed_at", { withTimezone: true, mode: "date" }),
     ingestedAt: timestamp("ingested_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
   },
   (table) => [
