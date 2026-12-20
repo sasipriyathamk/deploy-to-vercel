@@ -4,6 +4,7 @@ import { asRows,asNumber,asDate,asJson } from "@/lib/db/rows";
 import { CONF80_LOCK_VETO_SQL } from "@/lib/logic/lock-vetoes";
 import { refreshResearchTheses } from "@/lib/fomo/theses";
 import { ResearchAiSchema } from "./ai-types";
+import { QUALITATIVE_REVISION } from "./qualitative";
 import type { ResearchEvidence } from "./types";
 
 export function summarizeTheses(items:{text:string}[],authors:number):string {
@@ -120,8 +121,8 @@ export async function readResearchEvidence(db:AppDb,mint?:string):Promise<Resear
     (SELECT q.veto_status FROM keel_research_quotes q WHERE q.mint=r.mint ORDER BY q.observed_at DESC LIMIT 1) veto
     FROM keel_research_watch r LEFT JOIN tokens t USING(mint) LEFT JOIN conf80_lock_ledger l USING(mint)
     LEFT JOIN keel_deepnets_reviews d USING(mint) LEFT JOIN deepnets_capture_jobs j USING(mint)
-    LEFT JOIN LATERAL(SELECT status,attempted_at FROM keel_research_ai_runs WHERE mint=r.mint ORDER BY attempted_at DESC,id DESC LIMIT 1) aa ON true
-    LEFT JOIN LATERAL(SELECT completed_at,evidence_as_of,model,result,cost_usd FROM keel_research_ai_runs WHERE mint=r.mint AND status='ok' ORDER BY attempted_at DESC,id DESC LIMIT 1) ai ON true
+    LEFT JOIN LATERAL(SELECT status,attempted_at FROM keel_research_ai_runs WHERE mint=r.mint AND revision=${QUALITATIVE_REVISION} ORDER BY attempted_at DESC,id DESC LIMIT 1) aa ON true
+    LEFT JOIN LATERAL(SELECT completed_at,evidence_as_of,model,result,cost_usd FROM keel_research_ai_runs WHERE mint=r.mint AND revision=${QUALITATIVE_REVISION} AND status='ok' ORDER BY attempted_at DESC,id DESC LIMIT 1) ai ON true
     WHERE ${mint?sql`r.mint=${mint}`:sql`r.enrolled_at>=now()-interval '10 days'`}
     ORDER BY r.enrolled_at DESC,r.mint LIMIT ${mint?1:600}`));
   return rows.map(r=>{const parsed=ResearchAiSchema.safeParse(asJson(r.ai_result));return {ai:{status:typeof r.ai_status==="string"?r.ai_status:"queued",attemptAt:iso(r.ai_attempt_at),generatedAt:iso(r.ai_completed),asOf:iso(r.ai_as_of),model:typeof r.ai_model==="string"?r.ai_model:null,result:parsed.success?parsed.data:null,costUsd:asNumber(r.ai_cost)},mint:String(r.mint),symbol:String(r.symbol??String(r.mint).slice(0,6)),image:typeof r.image_url==="string"?r.image_url:null,

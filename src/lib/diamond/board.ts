@@ -33,7 +33,7 @@ async function buildBoard(): Promise<Board> {
 const cached = unstable_cache(async (): Promise<string> => {
   const board = await buildBoard();
   return encodeBoard(board);
-}, ["diamond-board-v5-research-ai-gzip"], { revalidate: 45 });
+}, ["diamond-board-v6-qualitative-gzip"], { revalidate: 45 });
 
 export async function readBoard(): Promise<Board> {
   try {
