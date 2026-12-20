@@ -1,3 +1,4 @@
+import { captureResearchQuotes } from "@/lib/research/collection";
 import { recordSamples, type Observation } from "../degen/record";
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
@@ -65,6 +66,7 @@ type Target = {
   lockHighAt: Date | null;
   checkedAt: Date | null;
   nextTryAt: Date | null;
+  researchOnly?:boolean;
   lastPrice: number | null;
   lastMcap: number | null;
   lastPricedAt: Date | null;
@@ -89,14 +91,21 @@ export async function loadLiveTargets(db: AppDb, mints?: string[]): Promise<Targ
         SELECT mint,locked_at FROM conf80_locks
         UNION ALL SELECT mint,locked_at FROM fresh_lifecycle_entries
         UNION ALL SELECT mint,coalesce(last_locked_at,first_locked_at) FROM conf80_lock_ledger
-      ) x GROUP BY mint ORDER BY max(locked_at) DESC LIMIT 600
+       ) x GROUP BY mint ORDER BY max(locked_at) DESC LIMIT 600
+    ), research_due AS (
+      SELECT w.mint,w.reference_at FROM keel_research_watch w JOIN tokens z USING(mint)
+      WHERE w.enrolled_at>=now()-interval '10 days' AND w.first_lock_present=false
+        AND (z.price_at IS NULL OR z.price_at<now()-interval '15 minutes')
+        AND NOT EXISTS(SELECT 1 FROM conf80_lock_ledger l WHERE l.mint=w.mint)
+      ORDER BY z.price_at ASC NULLS FIRST,w.enrolled_at LIMIT 30
     )
-    SELECT t.mint, r.radar_at, t.entry_at, t.first_alert_at, t.entry_price_usd, t.entry_mcap_usd, t.first_alert_price_usd, t.first_alert_mcap_usd,
+    SELECT t.mint, r.radar_at, rd.reference_at research_at, t.entry_at, t.first_alert_at, t.entry_price_usd, t.entry_mcap_usd, t.first_alert_price_usd, t.first_alert_mcap_usd,
       t.gain_pct, t.gain_basis, t.ath_price_usd, t.ath_mcap_usd, t.ath_at, t.last_price_usd, t.last_mcap_usd,t.price_at,
       c.locked_at, f.locked_at::text AS fresh_key,
       p.pool_address, p.status, p.last_candle_at, p.high_usd, p.high_at, p.lock_high_usd, p.lock_high_at, p.ohlcv_checked_at, p.next_try_at
     FROM tokens t
     LEFT JOIN radar r ON r.mint=t.mint
+    LEFT JOIN research_due rd ON rd.mint=t.mint
     LEFT JOIN conf80_locks c ON c.mint = t.mint
     LEFT JOIN fresh_lifecycle_entries f ON f.mint=c.mint AND f.locked_at=c.locked_at
     LEFT JOIN price_tracker p ON p.mint = t.mint
@@ -107,7 +116,7 @@ export async function loadLiveTargets(db: AppDb, mints?: string[]): Promise<Targ
             (t.price_at IS NULL OR t.price_at < now()-CASE WHEN c.locked_at > now()-interval '30 days' THEN interval '4 hours' ELSE interval '12 hours' END))
         OR (c.locked_at > now()-interval '30 days' AND f.mint IS NOT NULL AND
             (t.price_at IS NULL OR t.price_at < now()-interval '1 hour'))
-        OR (t.status = 'watching' AND COALESCE(t.entry_at, t.first_alert_at) > now() - make_interval(hours => ${LIVE_WATCH_WINDOW_H})))
+        OR (t.status = 'watching' AND COALESCE(t.entry_at, t.first_alert_at) > now() - make_interval(hours => ${LIVE_WATCH_WINDOW_H})) OR rd.mint IS NOT NULL)
       ${filter}`));
   const out: Target[] = [];
   for (const r of rows) {
@@ -116,12 +125,14 @@ export async function loadLiveTargets(db: AppDb, mints?: string[]): Promise<Targ
     const entryAnchorAt = entryAt ?? alertAt;
     const lockedAt = asDate(r.locked_at);
     const radarAt = asDate(r.radar_at);
-    const anchorAt = lockedAt && entryAnchorAt ? (lockedAt < entryAnchorAt ? lockedAt : entryAnchorAt) : (lockedAt ?? entryAnchorAt ?? radarAt);
+    const researchAt=asDate(r.research_at);
+    const anchorAt = lockedAt && entryAnchorAt ? (lockedAt < entryAnchorAt ? lockedAt : entryAnchorAt) : (lockedAt ?? entryAnchorAt ?? radarAt ?? researchAt);
     if (!anchorAt) continue;
     out.push({
       mint: String(r.mint),
       anchorAt,
-      entryAnchorAt: entryAnchorAt ?? lockedAt ?? radarAt!,
+      entryAnchorAt: entryAnchorAt ?? lockedAt ?? radarAt ?? researchAt!,
+      researchOnly:!!researchAt&&!lockedAt&&!radarAt&&(!entryAnchorAt||Date.now()-entryAnchorAt.getTime()>LIVE_WATCH_WINDOW_H*3600000),
       lockedAt, radarAt,
       // Preserve PostgreSQL microseconds. Date.toISOString() truncates this composite key.
       freshKey: typeof r.fresh_key === 'string' ? r.fresh_key : null,
@@ -400,12 +411,15 @@ export async function runLiveStep(db: AppDb, opts: LiveOptions = {}): Promise<Li
   const price = await pricePhase(db, targets, pools, Math.min(deadline,opts.priceDeadline??deadline), now);
   run.priced = price.priced;
   run.rateLimited = price.rateLimited;
+  if(process.env.VERCEL_ENV==="production"&&process.env.RESEARCH_DISABLED!=="1"&&price.priced) {
+    await captureResearchQuotes(db).catch(()=>console.warn("[research] quote capture deferred to queue"));
+  }
   await opts.afterPrices?.();
   if (price.lockMints.length) await refreshLockStats(db, price.lockMints);
   if (opts.priceOnly) return run;
   const maxCalls = opts.maxOhlcv ?? 5;
   const poolChanged = new Set(targets.filter((t) => t.pool && pools.get(t.mint) && pools.get(t.mint) !== t.pool).map((t) => t.mint));
-  const order = orderForOhlcv(targets, now.getTime(), opts.force, poolChanged);
+  const order = orderForOhlcv(targets.filter(t=>!t.researchOnly), now.getTime(), opts.force, poolChanged);
   const touchedLocks: string[] = [];
   let consecutiveErrors = 0;
   for (const t of order) {

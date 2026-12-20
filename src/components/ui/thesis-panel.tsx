@@ -5,7 +5,7 @@ import { ago, istDateTime, usd } from "@/lib/ui/format";
 
 type Thesis = { id: string; handle: string; text: string; mcap: number | null; likes: number; at: number };
 type FomoRes =
-  | { ok: true; stale: boolean; total: number | null; items: Thesis[]; lockAt: number | null; preLock: { fetched: number; more: boolean } | null }
+  | { ok: true; stale: boolean; fetchedAt: number; total: number | null; items: Thesis[]; lockAt: number | null; preLock: { fetched: number; more: boolean } | null }
   | { ok: false; reason: string };
 type Verdict = { stance: string; confidence: number | null; model: string; createdAt: number; mcapAtVerdict: number | null; stale: boolean; generated?: boolean; body: { bullPoints: string[]; risks: string[]; invalidation: string; rationale: string } };
 type AiRes =
@@ -15,20 +15,22 @@ type AiRes =
 const GATEWAY_MSG = "AI is not active yet: Vercel AI Gateway needs a card on file to release its free credit.";
 const REASON: Record<string, string> = {
   missing_env: "FOMO is not configured.", auth: "FOMO sign-in failed.", unauthorized: "FOMO rejected the session.", rate_limited: "FOMO is rate limiting, try again soon.",
-  blocked: "FOMO blocked the request.", http_error: "FOMO returned an error.", timeout: "FOMO timed out.", bad_json: "FOMO returned an unreadable reply.", not_found: "Token not found.",
+  blocked: "FOMO blocked the request.", http_error: "FOMO returned an error.", timeout: "FOMO timed out.", bad_json: "FOMO returned an unreadable reply.", not_found: "Token not found.", queued: "No saved FOMO receipt yet. Eligible tokens are processed by the research queue.",
 };
 
-function useJson<T>(url: string): { data: T | null; failed: boolean; loading: boolean } {
+function useJson<T>(url: string, interval = 0): { data: T | null; failed: boolean; loading: boolean } {
   const [state, setState] = useState<{ data: T | null; failed: boolean; loading: boolean }>({ data: null, failed: false, loading: true });
   useEffect(() => {
     if (!url) return;
     const ac = new AbortController();
-    fetch(url, { signal: ac.signal, cache: "no-store" })
+    let busy=false;
+    const fetchOnce=()=>{if(busy)return;busy=true;void fetch(url, { signal: ac.signal, cache: "no-store" })
       .then((r) => r.json() as Promise<T>)
       .then((data) => setState({ data, failed: false, loading: false }))
-      .catch((e) => { if (!ac.signal.aborted) setState({ data: null, failed: true, loading: false }); void e; });
-    return () => ac.abort();
-  }, [url]);
+      .catch((e) => { if (!ac.signal.aborted) setState({ data: null, failed: true, loading: false }); void e; }).finally(()=>{busy=false;});};
+    fetchOnce();const timer=interval?setInterval(fetchOnce,interval):undefined;
+    return () => {ac.abort();clearInterval(timer);};
+  }, [url,interval]);
   return state;
 }
 
@@ -48,16 +50,18 @@ export function verdictText(symbol: string, v: Verdict): string {
 }
 
 export function ThesisPanel({ mint, symbol, locked }: { mint: string; symbol: string; locked: boolean }) {
-  const fomo = useJson<FomoRes>(`/api/token-fomo/${mint}`);
+  const fomo = useJson<FomoRes>(`/api/token-fomo/${mint}`,60_000);
   // The AI call starts only after the thesis log has settled, so the log never waits on a model.
-  const ai = useJson<AiRes>(fomo.loading ? "" : `/api/token-ai/${mint}`);
+  const [requestedAi,setRequestedAi]=useState(false);
+  const ai = useJson<AiRes>(requestedAi && !fomo.loading ? `/api/token-ai/${mint}` : "");
   const [now] = useState(() => Date.now());
   const f = fomo.data && fomo.data.ok ? fomo.data : null;
   const lockAt = f?.lockAt ?? null;
   const aiOk = ai.data && ai.data.ok ? ai.data : null;
   const story = aiOk && "text" in aiOk.story ? aiOk.story : null;
   const verdict = aiOk && "stance" in aiOk.verdict ? aiOk.verdict : null;
-  const aiLoading = fomo.loading || ai.loading;
+  const aiLoading = requestedAi && (fomo.loading || ai.loading);
+  const aiButton=<button className="btn-s" type="button" onClick={()=>setRequestedAi(true)}>Generate AI analysis (may use credits)</button>;
 
   return (
     <>
@@ -79,25 +83,26 @@ export function ThesisPanel({ mint, symbol, locked }: { mint: string; symbol: st
               <p className="vline"><b>Invalidation:</b> {verdict.body.invalidation}</p>
               <p className="vline dim">{verdict.body.rationale}</p>
             </div>
-          ) : aiLoading ? <p className="dim">Reading snapshots and theses…</p> : <p className="dim">{aiOk && "reason" in aiOk.verdict && aiOk.verdict.reason === "gateway_credit" ? GATEWAY_MSG : "Verdict unavailable right now."}</p>}
+          ) : !requestedAi ? aiButton : aiLoading ? <p className="dim">Reading snapshots and theses…</p> : <p className="dim">{aiOk && "reason" in aiOk.verdict && aiOk.verdict.reason === "gateway_credit" ? GATEWAY_MSG : "Verdict unavailable right now."}</p>}
         </section>
       ) : null}
 
       <section className="card pad">
         <div className="sec-h">
           <h2>Thesis log <span className="dim fomo-src">FOMO</span></h2>
-          <span className="dim">{f ? `${f.total ?? f.items.length} total · showing ${f.items.length}${f.stale ? " · cached, FOMO unreachable" : ""}` : ""}</span>
+          <span className="dim">{f ? `${f.total ?? f.items.length} total · showing ${f.items.length}${f.stale ? " · older receipt" : ""}` : ""}</span>
         </div>
+        {f&&<p className="dim">Received {istDateTime(f.fetchedAt)} IST · published times below are not receipt times.</p>}
         <div className="story">
           <div className="story-h"><b>Story</b>{story ? <CopyButton text={story.text} label="Copy story" /> : null}</div>
           {story ? (
             <p className="story-t">{story.text}</p>
-          ) : aiLoading ? <p className="dim">Writing the story…</p>
+          ) : !requestedAi ? aiButton : aiLoading ? <p className="dim">Writing the story…</p>
             : aiOk && "reason" in aiOk.story && aiOk.story.reason === "no_theses" ? <p className="dim">No theses yet, nothing to summarise.</p>
             : <p className="dim">{aiOk && "reason" in aiOk.story && aiOk.story.reason === "gateway_credit" ? GATEWAY_MSG : "Story unavailable."}</p>}
           {story ? <small className="dim">AI summary of {story.thesisCount} theses · {istDateTime(story.at)} IST</small> : null}
         </div>
-        {fomo.loading ? <p className="dim">Loading theses from FOMO…</p>
+        {fomo.loading ? <p className="dim">Loading saved FOMO theses…</p>
           : f ? (f.items.length ? (
             <ul className="theses">
               {f.items.map((t) => {
@@ -106,7 +111,7 @@ export function ThesisPanel({ mint, symbol, locked }: { mint: string; symbol: st
                   <li key={t.id}>
                     <div className="th-h">
                       <b>@{t.handle}</b>
-                      {after == null ? null : <span className={`tag ${after ? "t-open" : "t-lock"}`}>{after ? "after lock" : "before lock"}</span>}
+                      {after == null ? null : <span className={`tag ${after ? "t-open" : "t-lock"}`}>{after ? "published after lock" : "published before lock"}</span>}
                       <span className="dim">{istDateTime(t.at)} IST · {ago(t.at, now)} ago</span>
                       <span className="dim th-r">{t.mcap != null ? `${usd(t.mcap)} MC` : ""}{t.likes ? ` · ♥ ${t.likes}` : ""}</span>
                     </div>

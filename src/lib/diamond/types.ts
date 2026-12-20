@@ -29,4 +29,4 @@ export type Series = {mint:string; symbol:string; metadata?:Metadata; samples: S
 export type Kind = 'Momentum'|'Migration'|'Survival'|'Revival'|'Second wave'|'Wallets'|'Social'|'Distribution'
 export type Signal = {kind:Kind; at:string; mc:number; reason:string; peak:number|null; low:number|null; latest:number|null; recorded?:boolean; prospective?:boolean} // multiples from signal
 export type Candidate = {mint:string; symbol:string; metadata?:Metadata; first:Sample; latest:Sample; peakMc:number; score:number; coverage:number; risks:string[]; evidence:string[]; signals:Signal[]; locks:Sample[]; stale:boolean}
-export type Board = {updatedAt:string; rows:Candidate[]; warning?:string; scopeLimit?:number}
+export type Board = {updatedAt:string; rows:Candidate[]; warning?:string; scopeLimit?:number; research?:import("@/lib/research/types").ResearchEvidence[]; researchUnavailable?:boolean}

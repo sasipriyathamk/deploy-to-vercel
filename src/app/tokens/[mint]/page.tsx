@@ -1,3 +1,5 @@
+import { readResearchEvidence } from "@/lib/research/collection";
+import { ResearchEvidenceCard } from "@/components/ui/research-evidence";
 import { AutoRefresh } from "@/components/ui/auto-refresh";
 import { DeepnetsApiPanel } from "@/components/ui/deepnets-api-panel";
 import { loadDeepnetsApiReports } from "@/lib/deepnets-api/store";
@@ -61,14 +63,14 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
   if (!d) notFound();
   const t = d.item;
   const incidents=asRows<{observed_at:string;source:string;reason:string;price_usd:unknown;mcap_usd:unknown;baseline_mcap:unknown}>(await db.execute(sql`SELECT observed_at,source,reason,price_usd,mcap_usd,baseline_mcap FROM market_quote_quarantine WHERE mint=${mint} ORDER BY observed_at DESC LIMIT 5`));
-  const deepnetsApiReports = await loadDeepnetsApiReports(db, mint).catch(() => []);
+  const [deepnetsApiReports,research] = await Promise.all([loadDeepnetsApiReports(db, mint).catch(() => []),readResearchEvidence(db,mint).catch(()=>[])]);
   const dn=reviews[mint], parsed=parseReport(dn?.note??"");
   // eslint-disable-next-line react-hooks/purity
   const now = Date.now();
   const observation = t.lock ? await readObservation(db, mint, now).catch(() => null) : null;
   const lockSnap = snaps.find((x) => x.kind === "lock") ?? null;
   const lockMc = t.lock?.entry ?? lockSnap?.mcap ?? null;
-  const milestones = (life?.milestones ?? []).slice(-14).reverse();
+  const milestones = (life?.milestones ?? []).slice(-14).reverse().map(m=>({...m,toNowPct:t.mcap!=null&&m.mcapUsd!=null&&m.mcapUsd>0?(t.mcap/m.mcapUsd-1)*100:null}));
   return (
     <Shell current={null} updatedAt={`${istTime(now)} IST`}><AutoRefresh seconds={60}/>
       <Link href="/" className="back">← Tokens</Link>
@@ -107,14 +109,15 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
       </section>}
       <DeepnetsApiPanel key={mint} mint={mint} initial={deepnetsApiReports} enabled={Boolean(process.env.DEEPNETS_X402_PRIVATE_KEY?.trim() && process.env.KEEL_WRITE_PASSCODE?.trim())} />
       {proAlert ? <ProAlertCard alert={proAlert} /> : null}
+      {research[0]&&<ResearchEvidenceCard row={research[0]}/>}
 
       <section className="stats s8">
         <Stat label="Lock MC" value={usd(t.lock?.entry)} sub={t.lock ? `${istDateTime(t.lock.at)} IST` : "not locked"} />
         <Stat label="Peak since entry" value={xs(t.peakX)} sub={t.lock && d.lockPeakAt ? `at ${istTime(d.lockPeakAt)} IST` : usd(t.baseMcap && t.peakX ? t.baseMcap * t.peakX : null)} toneX={t.peakX} />
         <Stat label="Now vs entry" value={xs(t.nowX)} sub={gainPct(t.nowX)} toneX={t.nowX} />
         <Stat label="Liquidity" value={usd(d.liq)} />
-        <Stat label="Vol 1h" value={usd(d.volH1)} sub={d.buysH1 != null ? `${d.buysH1} buys · ${d.sellsH1 ?? 0} sells` : undefined} />
-        <Stat label="Holders" value={d.holders ?? "—"} sub={d.top10 != null ? `top 10 hold ${d.top10.toFixed(1)}%` : undefined} />
+        <Stat label="Vol 1h" value={usd(d.volH1)} sub={d.buysH1 != null ? `${d.buysH1} buys · ${d.sellsH1 ?? "—"} sells` : undefined} />
+        <Stat label="Holders (last reported)" value={d.holders ?? "—"} sub={d.holderSource ? `${d.holderSource}${d.holderAt ? " · last check "+istDateTime(d.holderAt)+" IST" : " · time unavailable"}${d.top10!=null? " · RugCheck top 10 "+d.top10.toFixed(1)+"%":""}` : undefined} />
         <Stat label="First seen" value={usd(d.firstSeenMcap)} sub={`${ago(t.seenAt, now)} ago`} />
         <Stat label="ATH MC" value={usd(d.athMcap)} sub={d.athAt ? `${istDateTime(d.athAt)} IST` : undefined} />
       </section>

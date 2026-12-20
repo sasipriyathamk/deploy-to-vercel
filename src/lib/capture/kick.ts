@@ -77,3 +77,13 @@ export function kickWalletFollow(request: Request): void {
     }
   });
 }
+
+/** Research queue runs on the existing five-minute poll; no new cron schedule. */
+export function kickResearch(request:Request):void {
+  if(process.env.VERCEL_ENV!=="production" || process.env.RESEARCH_DISABLED==="1")return;
+  const secret=process.env.CRON_SECRET?.trim(),origin=cronOrigin(request);
+  if(!secret)return;
+  after(async()=>{try{await fetch(origin+"/api/cron/unified-research?background=1",{
+    headers:cronAuthHeaders(secret),cache:"no-store",signal:AbortSignal.timeout(8000)});
+  }catch{/* next poll retries */}});
+}
