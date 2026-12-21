@@ -1,3 +1,4 @@
+import type { ResearchAiView } from "@/lib/research/ai-types";
 import type { QualitativeWorkspace,VerifyLink } from "@/lib/research/qualitative";
 import type { ResearchEvidence } from "@/lib/research/types";
 import { istDateTime } from "@/lib/ui/format";
@@ -14,8 +15,8 @@ function LinkItem({item}:{item:VerifyLink}){return <a className={s.linkItem} hre
   <small className={s.linkUrl}>{item.url}</small><span className={s.linkMeta}><span className={linkTone(item.status)}>{item.status}</span>{item.receivedAt!=null&&<small>{stamp(item.receivedAt)}</small>}</span>
   <small>{item.detail}</small>
 </a>;}
-export function TokenResearchWorkspace({workspace:w,research,cacheAt,available,lockAt}:{workspace:QualitativeWorkspace;research:ResearchEvidence|null;cacheAt:number|null;available:boolean;lockAt:number|null}){
-  const ai=research?.ai, result=ai?.result, mainLinks=w.links.filter(l=>l.kind==="project"||l.kind==="profile"), lookups=w.links.filter(l=>l.kind==="explorer"), references=w.links.filter(l=>!["project","profile","explorer"].includes(l.kind));
+export function TokenResearchWorkspace({workspace:w,research,cacheAt,available,lockAt,aiOverride}:{workspace:QualitativeWorkspace;research:ResearchEvidence|null;cacheAt:number|null;available:boolean;lockAt:number|null;aiOverride?:ResearchAiView|null}){
+  const ai=aiOverride??research?.ai, result=ai?.result, mainLinks=w.links.filter(l=>l.kind==="project"||l.kind==="profile"), lookups=w.links.filter(l=>l.kind==="explorer"), references=w.links.filter(l=>!["project","profile","explorer"].includes(l.kind));
   const authors=new Set(w.theses.filter(t=>t.handle.toLowerCase()!=="unknown").map(t=>t.handle.toLowerCase())).size;
   const publishedBefore=lockAt==null?null:w.theses.filter(t=>t.publishedAt!=null&&t.publishedAt<=lockAt).length;
   const receivedBefore=lockAt==null?null:w.theses.filter(t=>t.receivedAt!=null&&t.receivedAt<=lockAt).length;
@@ -24,7 +25,7 @@ export function TokenResearchWorkspace({workspace:w,research,cacheAt,available,l
       <a href="#observations"><Sparkles size={16}/>Observations</a><a href="#keywords"><Tags size={16}/>Keywords</a><a href="#verification"><FileCheck2 size={16}/>Verification</a><a href="#theses"><BookOpen size={16}/>Theses</a><a href="#pump-theses"><BookOpen size={16}/>PumpFOMO</a><a href="#social-evidence"><MessageSquareText size={16}/>Social evidence</a><a href="#market-history"><Clock3 size={16}/>Market history</a>
     </nav>
     <section id="observations" className={s.observations}>
-      <header className={s.sectionHead}><div><span className={s.eyebrow}><Sparkles size={15}/> QUALITATIVE RESEARCH</span><h2>Model observations</h2></div><span className={s.status}>{result?labels[result.classification]:research?"Awaiting review":"Not in research queue"}</span></header>
+      <header className={s.sectionHead}><div><span className={s.eyebrow}><Sparkles size={15}/> QUALITATIVE RESEARCH</span><h2>Model observations</h2></div><span className={s.status}>{result?labels[result.classification]:(research||ai)?"Awaiting review":"Not in research queue"}</span></header>
       <p className={s.description}>Narrative, identity, community claims and source evidence only. Market cap, volume and trading scores are excluded from this judgment.</p>
       {result?<><div className={s.summary}><h3>Research interpretation</h3><p>{result.summary}</p></div>
       <div className={s.observationGrid}>
@@ -33,7 +34,7 @@ export function TokenResearchWorkspace({workspace:w,research,cacheAt,available,l
       </div>
       <div className={s.timeline}><Clock3 size={16}/><div><b>Narrative chronology</b><p>{result.milestones}</p></div></div>
       <footer className={s.footer}>Evidence collected {date(ai?.asOf)} · Generated {date(ai?.generatedAt)} · {ai?.model??"Gateway"} · Latest attempt: {ai?.status??"unknown"}</footer>
-      </>:<div className={s.pending}><Clock3 size={22}/><div><b>{research?"Waiting for a qualitative review":"No automated review enrolled"}</b><p>{research?"The hourly queue will process this token when due. Evidence below is available now; no model conclusion has been inferred.":"Stored evidence below remains available. Automatic reviews are limited to the existing research cohort."}</p>{ai?.attemptAt&&<small>Latest attempt {date(ai.attemptAt)} · {ai.status}</small>}</div></div>}
+      </>:<div className={s.pending}><Clock3 size={22}/><div><b>{(research||ai)?"Waiting for a qualitative review":"No automated review enrolled"}</b><p>{(research||ai)?"The hourly queue will process this token when due. Evidence below is available now; no model conclusion has been inferred.":"Stored evidence below remains available. Automatic reviews are limited to the existing research cohort."}</p>{ai?.attemptAt&&<small>Latest attempt {date(ai.attemptAt)} · {ai.status}</small>}</div></div>}
       <div className={s.coverage}>
         <div><small>Retained FOMO theses</small><strong>{available||w.theses.length?w.theses.length:"—"}</strong></div>
         <div><small>Known FOMO authors</small><strong>{available||w.theses.length?authors:"—"}</strong></div>

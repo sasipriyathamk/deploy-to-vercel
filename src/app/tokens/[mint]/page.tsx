@@ -1,5 +1,6 @@
 import { TokenResearchBrief } from "@/components/ui/token-research-brief";
 import { PumpThesisCard } from "@/components/ui/pump-thesis-card";
+import { readSupplementalAi } from "@/lib/research/ai-worker";
 import { loadPumpTheses } from "@/lib/research/pump-theses";
 import { TokenResearchWorkspace } from "@/components/ui/token-research-workspace";
 import { buildQualitativeWorkspace,loadThesisReceipts } from "@/lib/research/qualitative";
@@ -58,6 +59,7 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
   const incidents=asRows<{observed_at:string;source:string;reason:string;price_usd:unknown;mcap_usd:unknown;baseline_mcap:unknown}>(await db.execute(sql`SELECT observed_at,source,reason,price_usd,mcap_usd,baseline_mcap FROM market_quote_quarantine WHERE mint=${mint} ORDER BY observed_at DESC LIMIT 5`));
   // eslint-disable-next-line react-hooks/purity
   const now = Date.now();
+  const supplementalAi=research[0]?.ai??(pump.savedAt?await readSupplementalAi(db,mint).catch(()=>null):null);
   const workspace=buildQualitativeWorkspace(mint,receipts.items,social,report,t.lock?.at??null,now);
   const lockSnap = snaps.find((x) => x.kind === "lock") ?? null;
   const lockMc = t.lock?.entry ?? lockSnap?.mcap ?? null;
@@ -88,9 +90,9 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
         </div>
       </section>
       {incidents.length>0&&<section className="card pad" role="status" style={{border:"1px solid #eab308",background:"#eab3080c"}}><div className="sec-h"><h2>⚠ Market data integrity</h2><span className="dim">Rejected observations</span></div><p>One or more price readings could not be verified. These observations are retained for audit, not used as valid gains, peaks or milestones. Other readings may still be incomplete.</p><details><summary>View rejected readings ({incidents.length} recent)</summary>{incidents.map(r=><p key={r.observed_at+r.source}><b>{istDateTime(Date.parse(r.observed_at))} IST</b> · {r.source} · {r.reason.replaceAll("_"," ")} · reported MC {usd(asNumber(r.mcap_usd))} · prior MC {usd(asNumber(r.baseline_mcap))}</p>)}</details></section>}
-      <TokenResearchBrief detail={d} workspace={workspace} research={research[0]??null} quality={quality} available={receipts.available} cacheAt={receipts.cache?.fetchedAt??null} life={life} now={now}/>
+      <TokenResearchBrief detail={d} workspace={workspace} research={research[0]??null} quality={quality} available={receipts.available} cacheAt={receipts.cache?.fetchedAt??null} life={life} now={now} aiOverride={supplementalAi} pumpSavedAt={pump.savedAt}/>
       <PumpThesisCard key={mint+":"+pump.attemptedAt+":"+pump.status} mint={mint} initial={pump} configured={Boolean(process.env.PUMPFOMO_API_KEY?.trim())}/>
-      <TokenResearchWorkspace workspace={workspace} research={research[0]??null} cacheAt={receipts.cache?.fetchedAt??null} available={receipts.available} lockAt={t.lock?.at??null}/>
+      <TokenResearchWorkspace workspace={workspace} research={research[0]??null} cacheAt={receipts.cache?.fetchedAt??null} available={receipts.available} lockAt={t.lock?.at??null} aiOverride={supplementalAi}/>
       <section className="card pad" id="market-history" style={{scrollMarginTop:105}}>
         <div className="sec-h"><h2>Market and lock history</h2><span className="dim">Separate from qualitative research</span></div>
         <p className="dim">Existing market metrics, model replay and lock rules are unchanged. They are historical context, not inputs to the qualitative AI review.</p>
