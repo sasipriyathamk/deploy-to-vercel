@@ -58,6 +58,7 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
   const workspace=buildQualitativeWorkspace(mint,receipts.items,social,report,t.lock?.at??null,now);
   const lockSnap = snaps.find((x) => x.kind === "lock") ?? null;
   const lockMc = t.lock?.entry ?? lockSnap?.mcap ?? null;
+  const lockMcDiff = t.lock?.entry != null && t.lock.entry > 0 && lockSnap?.mcap != null && Math.abs(lockSnap.mcap / t.lock.entry - 1) > 0.01;
   const milestones = (life?.milestones ?? []).slice(-14).reverse().map(m=>({...m,toNowPct:t.mcap!=null&&m.mcapUsd!=null&&m.mcapUsd>0?(t.mcap/m.mcapUsd-1)*100:null}));
   return (
     <Shell current={null} updatedAt={`${istTime(now)} IST`}><AutoRefresh seconds={60}/>
@@ -117,7 +118,7 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
             <dl className="kv">
               <dt>Locked</dt><dd>{istDateTime(t.lock.at)} IST</dd>
               <dt>Confidence at lock</dt><dd><ConfBadge conf={t.lock.conf} /></dd>
-              <dt>Entry MC</dt><dd>{usd(t.lock.entry)}</dd>
+              <dt>Frozen entry MC</dt><dd>{usd(t.lock.entry)}</dd>
               <dt>Peak MC</dt><dd>{usd(t.lock.peak)} <XBadge x={t.peakX} /></dd>
               <dt>Hit 2x</dt><dd>{d.lockHit2xAt ? `${istDateTime(d.lockHit2xAt)} IST` : t.lock.hit2x ? "yes" : "not yet"}</dd>
               <dt>Now</dt><dd>{usd(t.mcap)} <GainPill x={t.nowX} /></dd>
@@ -166,7 +167,8 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
             }))} />
           </div>
         ) : <p className="dim">No snapshots stored for this token.</p>}
-        <p className="snap-note dim">Values are exactly as stored at each capture. “—” means the field was not captured.</p>
+        <p className="snap-note dim">Values are exactly as stored at each capture. “—” means the field was not captured. Snapshot multiples use the frozen entry MC when available.</p>
+        {lockMcDiff && <p className="snap-note dim" role="status">The stored lock snapshot MC ({usd(lockSnap?.mcap)}) differs from the frozen entry MC ({usd(t.lock?.entry)}). Both original observations are retained; this is not a new price or a revised lock.</p>}
       </section>
 
       <section className="card pad">

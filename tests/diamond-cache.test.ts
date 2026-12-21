@@ -36,3 +36,12 @@ it("preserves empty boards and their actual observation timestamp",()=>{
   const board:Board={updatedAt:"2026-12-20T12:00:00.000Z",rows:[]};
   expect(decodeBoard(encodeBoard(board))).toEqual(board);
 });
+
+it("round-trips a large forward-study payload without truncating historical observations",async()=>{
+  const {encodeSnapshot,decodeSnapshot}=await import("@/lib/diamond/cache-codec");
+  const study={builtAt:1700000000000,rows:Array.from({length:500},(_,i)=>({mint:"mint"+i,metadata:"evidence".repeat(600),quotes:Array.from({length:150},(_,j)=>({at:1700000000000+j*60000,mc:3000+j*100+i}))})),pairs:[]};
+  expect(JSON.stringify(study).length).toBeGreaterThan(2_000_000);
+  const encoded=encodeSnapshot(study);
+  expect(encoded.length).toBeLessThan(2_000_000);
+  expect(decodeSnapshot(encoded)).toEqual(study);
+});

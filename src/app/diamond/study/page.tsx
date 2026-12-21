@@ -7,24 +7,30 @@ import { targets } from "@/lib/diamond/engine";
 import { istDateTime, usd } from "@/lib/ui/format";
 import s from "./study.module.css";
 import StudyRefresh from "./StudyRefresh";
+import { encodeSnapshot, decodeSnapshot } from "@/lib/diamond/cache-codec";
 import { errorCode } from "@/lib/diamond/journal";
 
 export const dynamic="force-dynamic";
 export const metadata={title:"Keel · Forward study"};
-const read = unstable_cache(async()=>{const db=await getDb();const rows=await study(db);return {rows,pairs:await walletPairs(db,rows),status:await captureStatus(db)};},["diamond-study-v2"],{revalidate:60});
+type StudyData={rows:Awaited<ReturnType<typeof study>>;pairs:Awaited<ReturnType<typeof walletPairs>>;builtAt:number};
+const cached = unstable_cache(async()=>{const db=await getDb();const rows=await study(db);return encodeSnapshot({rows,pairs:await walletPairs(db,rows),builtAt:Date.now()} satisfies StudyData);},["diamond-study-v3-gzip"],{revalidate:60});
+const readStatus=async()=>captureStatus(await getDb());
 const x = (n:number|null) => n==null?"—":n.toFixed(2)+"×";
 export default async function StudyPage(){
-  let result:Awaited<ReturnType<typeof read>>;
-  try { result=await read(); } catch (error) {
+  let result:StudyData;
+  try { result=decodeSnapshot<StudyData>(await cached()); } catch (error) {
     console.error("[diamond] study read failed",errorCode(error));
     return <Shell current="/diamond"><section className={s.study}><Link href="/diamond">← Diamond Radar</Link><h1>Forward study</h1><div role="alert" className={s.box}>Study data unavailable. Database read will retry automatically. No outcome counts are inferred.</div><StudyRefresh/></section></Shell>;
   }
-  const {rows,pairs,status}=result;
+  const {rows,pairs,builtAt}=result;
+  const status=await readStatus().catch(()=>undefined);
+  const stale=Date.now()-builtAt>120_000;
+  const journalDelayed=status && Date.now()-new Date(status.attempted_at).getTime()>10*60_000;
   const kinds=[...new Set(rows.map(r=>r.kind))].sort();
   return <Shell current="/diamond"><section className={s.study}>
     <Link href="/diamond">← Diamond Radar</Link>
     <h1>Forward study</h1><StudyRefresh/>
-    <div className={s.box} role="status">{status ? <>Journal: {status.error_code ? "Capture failed · "+status.error_code : status.completed_at ? "Last capture "+istDateTime(new Date(status.completed_at).getTime()) : "Capture in progress"} · {status.saved??0} new events · {status.followed??0} follow-up quotes</> : "No worker capture recorded yet."}</div>
+    <div className={s.box} role="status">Study snapshot: {istDateTime(builtAt)}{stale?" · Cached study delayed; outcome counts may be stale.":""}<br/>{status === undefined ? "Journal status unavailable; cannot verify capture." : status ? <>Journal: {status.error_code ? "Capture failed · "+status.error_code : status.completed_at ? "Last capture "+istDateTime(new Date(status.completed_at).getTime()) : "Capture in progress"} · {status.saved??0} new events · {status.followed??0} follow-up quotes{journalDelayed?" · Capture delayed (over 10 minutes since last attempt).":""}</> : "No worker capture recorded yet."}</div>
     <p>First live signal per mint and catalyst · newest 500 · original lock $11K–$600K · IST</p>
     <p>Each signal freezes its own market cap from a quote up to five minutes old. Only readings after capture count. Replays stay out. Targets show observed peaks within 24 hours, including open cases. Missing quotes remain unknown.</p>
     {!rows.length ? <div className={s.box}>Waiting for the first eligible live signal. The existing live worker records new events automatically.</div> :
