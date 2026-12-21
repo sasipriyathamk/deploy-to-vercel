@@ -1,3 +1,4 @@
+import { TokenResearchBrief } from "@/components/ui/token-research-brief";
 import { TokenResearchWorkspace } from "@/components/ui/token-research-workspace";
 import { buildQualitativeWorkspace,loadThesisReceipts } from "@/lib/research/qualitative";
 import { readResearchEvidence } from "@/lib/research/collection";
@@ -85,6 +86,7 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
         </div>
       </section>
       {incidents.length>0&&<section className="card pad" role="status" style={{border:"1px solid #eab308",background:"#eab3080c"}}><div className="sec-h"><h2>⚠ Market data integrity</h2><span className="dim">Rejected observations</span></div><p>One or more price readings could not be verified. These observations are retained for audit, not used as valid gains, peaks or milestones. Other readings may still be incomplete.</p><details><summary>View rejected readings ({incidents.length} recent)</summary>{incidents.map(r=><p key={r.observed_at+r.source}><b>{istDateTime(Date.parse(r.observed_at))} IST</b> · {r.source} · {r.reason.replaceAll("_"," ")} · reported MC {usd(asNumber(r.mcap_usd))} · prior MC {usd(asNumber(r.baseline_mcap))}</p>)}</details></section>}
+      <TokenResearchBrief detail={d} workspace={workspace} research={research[0]??null} quality={quality} available={receipts.available} cacheAt={receipts.cache?.fetchedAt??null}/>
       <TokenResearchWorkspace workspace={workspace} research={research[0]??null} cacheAt={receipts.cache?.fetchedAt??null} available={receipts.available} lockAt={t.lock?.at??null}/>
       <section className="card pad" id="market-history" style={{scrollMarginTop:105}}>
         <div className="sec-h"><h2>Market and lock history</h2><span className="dim">Separate from qualitative research</span></div>
