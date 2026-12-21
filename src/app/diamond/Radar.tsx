@@ -10,7 +10,7 @@ import { ResearchEvidenceCard } from "@/components/ui/research-evidence";
 import { Avatar } from "@/components/ui/avatar";
 import type { ResearchEvidence } from "@/lib/research/types";
 import type { Board, Candidate, Kind, Signal } from "@/lib/diamond/types";
-import { ago, deepnetsToken, gmgnToken, short, usd } from "@/lib/ui/format";
+import { ago, gmgnToken, short, usd } from "@/lib/ui/format";
 import s from "./Radar.module.css";
 
 const groups = [
@@ -108,7 +108,6 @@ function Evidence({ row }: { row: Candidate }) {
       <div className={s.links}>
         <Link prefetch={false} href={`/tokens/${encodeURIComponent(row.mint)}`}>Token details <ArrowUpRight size={15}/></Link>
         <a href={gmgnToken(row.mint)} target="_blank" rel="noreferrer">GMGN ↗</a>
-        <a href={deepnetsToken(row.mint)} target="_blank" rel="noreferrer">Deepnets ↗</a>
         {md?.website&&<a href={md.website} target="_blank" rel="noreferrer">Website ↗</a>}
         {md?.twitter&&<a href={md.twitter} target="_blank" rel="noreferrer">X ↗</a>}
         {md?.telegram&&<a href={md.telegram} target="_blank" rel="noreferrer">Telegram ↗</a>}
@@ -277,7 +276,7 @@ export default function Radar({ initial }: { initial: Board }) {
     <section className="card pad" style={{overflowWrap:"anywhere"}}>
       <div className={s.head}><h2>Research watch · {watch.length} in selected cohort</h2><button onClick={()=>setShowResearch(v=>!v)}>{showResearch?"Hide":"Show"} research watch</button></div>
       <p className={s.hint}>Separate from locked Radar scores and study outcomes. FOMO queue every five minutes; freshness varies by token. {data.researchUnavailable?"Research data unavailable.":""}</p>
-      <p>{(data.research??[]).filter(r=>r.fomoAt).length} / {(data.research??[]).length} enrolled with FOMO receipts · {(data.research??[]).filter(r=>r.deepnetsStatus||r.deepnetsReports).length} with saved Deepnets evidence. · {reviewed.length} AI-reviewed in selected cohort.</p>
+      <p>{(data.research??[]).filter(r=>r.fomoAt).length} / {(data.research??[]).length} enrolled with FOMO receipts · {reviewed.length} AI-reviewed in selected cohort.</p>
       {showResearch&&<><select aria-label="Research cohort" value={researchScope} onChange={e=>setResearchScope(e.target.value)}><option value="nonlocked">Non-locked</option><option value="locked">Locked</option><option value="all">All enrolled</option></select><select aria-label="Sort research watch" value={researchSort} onChange={e=>setResearchSort(e.target.value)}><option value="newest">Newest</option><option value="mc">Market cap</option><option value="theses">Theses</option><option value="peak">Sampled peak / reference</option></select><select aria-label="AI research classification" value={researchAi} onChange={e=>setResearchAi(e.target.value)}><option value="all">All AI reviews</option><option value="catalyst_to_verify">Catalyst to verify</option><option value="risk_to_verify">Risk to verify</option><option value="mixed">Mixed</option><option value="insufficient_evidence">Insufficient evidence</option><option value="pending">Not reviewed</option></select>
       {sortedWatch.slice(0,100).map(r=><details key={r.mint} style={{marginTop:10}}><summary>{r.symbol} · {usd(r.mc)} · conf {r.referenceConfidence??"—"} · theses {r.theses??"—"} · {r.status}{r.ai?.result? " · AI: "+r.ai.result.classification.replaceAll("_"," "):""}</summary><Link href={"/tokens/"+encodeURIComponent(r.mint)}>Token details</Link><ResearchEvidenceCard row={r}/></details>)}
       <p className={s.hint}>Showing {Math.min(sortedWatch.length,100)} of {sortedWatch.length} retained records in selected cohort.</p></>}
