@@ -36,7 +36,7 @@ export async function enrollResearchWatch(db:AppDb) {
       AND coalesce(p.entry_at,t.last_checked_at,t.price_at,t.first_seen_at)<=now()
       AND coalesce(nullif(l.first_entry_mcap_usd,0),nullif(p.entry_mcap,0),t.last_mcap_usd)>0
       AND NOT EXISTS(SELECT 1 FROM keel_research_watch r WHERE r.mint=t.mint)
-    ORDER BY greatest(p.entry_at,t.last_checked_at,t.price_at) DESC NULLS LAST LIMIT 200
+    ORDER BY coalesce(l.first_locked_at>now()-interval '1 day',false) DESC, greatest(p.entry_at,t.last_checked_at,t.price_at,l.first_locked_at) DESC NULLS LAST LIMIT 200
     ON CONFLICT DO NOTHING`);
   await captureResearchQuotes(db);
 }
@@ -58,6 +58,33 @@ export async function captureResearchQuotes(db:AppDb) {
     ON CONFLICT DO NOTHING`);
 }
 
+// Reserve at most one existing slot for a new first lock without a post-lock receipt.
+// A failed priority request must cool off; older research remains in normal rotation.
+export async function selectResearchCandidates(db:AppDb,slots:number) {
+  const limit=Math.max(0,Math.min(RESEARCH_BATCH,Math.floor(slots)));
+  return asRows<{mint:string}>(await db.execute(sql`WITH due AS MATERIALIZED (
+    SELECT r.mint,r.last_attempt_at,r.enrolled_at,r.last_success_at,l.first_locked_at
+    FROM keel_research_watch r JOIN tokens t USING(mint)
+    LEFT JOIN conf80_lock_ledger l USING(mint)
+    WHERE r.enrolled_at>=now()-interval '10 days'
+      AND (r.last_attempt_at IS NULL OR r.last_attempt_at<=now()-interval '5 minutes')
+  ), priority AS (
+    SELECT mint FROM due WHERE first_locked_at BETWEEN now()-interval '1 day' AND now()
+      AND (last_success_at IS NULL OR last_success_at<first_locked_at)
+      AND (last_attempt_at IS NULL OR last_attempt_at<first_locked_at OR last_attempt_at<=now()-interval '30 minutes')
+    ORDER BY first_locked_at,mint LIMIT ${limit>=2?1:0}
+  ), rotation AS (
+    SELECT mint,last_attempt_at,enrolled_at FROM due
+    WHERE mint NOT IN (SELECT mint FROM priority)
+    ORDER BY last_attempt_at ASC NULLS FIRST,enrolled_at ASC,mint
+    LIMIT greatest(0,${limit}-(SELECT count(*)::int FROM priority))
+  )
+  SELECT mint FROM (
+    SELECT mint,0 lane,NULL::timestamptz last_attempt_at,NULL::timestamptz enrolled_at FROM priority
+    UNION ALL SELECT mint,1 lane,last_attempt_at,enrolled_at FROM rotation
+  ) picked ORDER BY lane,last_attempt_at ASC NULLS FIRST,enrolled_at ASC,mint`));
+}
+
 export async function runResearchCollection(db:AppDb) {
   const lease=asRows(await db.execute(sql`INSERT INTO pipeline_runs(route,started_at,finished_at)
     VALUES('unified-research',now(),NULL) ON CONFLICT(route) DO UPDATE SET started_at=now(),finished_at=NULL
@@ -76,10 +103,7 @@ export async function runResearchCollection(db:AppDb) {
     if(budget?.paused)return {skipped:"provider cooldown"};
     const slots=Math.min(RESEARCH_BATCH,Math.max(0,RESEARCH_DAILY_LIMIT-Number(budget?.n??0)));
     if(!slots)return {skipped:"daily budget"};
-    const rows=asRows<{mint:string}>(await db.execute(sql`SELECT r.mint FROM keel_research_watch r JOIN tokens t USING(mint)
-      WHERE r.enrolled_at>=now()-interval '10 days' AND
-      (r.last_attempt_at IS NULL OR r.last_attempt_at<=now()-interval '5 minutes')
-      ORDER BY r.last_attempt_at ASC NULLS FIRST,r.enrolled_at ASC,r.mint LIMIT ${slots}`));
+    const rows=await selectResearchCandidates(db,slots);
     for(const {mint} of rows){
       // Reserve before contacting upstream, so failed attempts also count.
       const [reservation]=asRows<{attempted_at:string}>(await db.execute(sql`INSERT INTO keel_research_fomo_runs(mint,status)
@@ -131,3 +155,4 @@ export async function readResearchEvidence(db:AppDb,mint?:string):Promise<Resear
     status:String(r.status),attemptAt:iso(r.last_attempt_at),fomoAt:iso(r.last_success_at),theses:asNumber(r.thesis_count),total:asNumber(r.thesis_total),authors:asNumber(r.thesis_authors),newestThesisAt:iso(r.newest_thesis_at),
     deepnetsStatus:typeof r.deepnets_status==="string"?r.deepnets_status:null,deepnetsAt:iso(r.deepnets_at),deepnetsReports:asNumber(r.deepnets_reports)??0,deepnetsApiAt:iso(r.deepnets_api_at),deepnetsWalletSupply:asNumber(r.wallet_supply_pct),deepnetsSafeLiquidity:typeof r.safe_liquidity==="boolean"?r.safe_liquidity:null,deepnetsCaptureState:typeof r.capture_state==="string"?r.capture_state:null,deepnetsCaptureAt:iso(r.capture_at),note:typeof r.research_note==="string"?r.research_note:null};});
 }
+
