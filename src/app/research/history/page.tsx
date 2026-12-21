@@ -183,7 +183,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Par
           <h1>Lock performance</h1>
           <p>Stored lock timestamps, recorded confidence and measured follow-up quotes from the available Keel archives and current locks.</p>
         </div>
-        <div className={s.heroActions}><Link prefetch={false} href="/desk" className={s.secondary}>Trader Desk <ArrowUpRight size={15} /></Link><a href="/research/history/export" className={s.primary}><ArrowDownToLine size={16} /> First-lock CSV</a><a href="/research/history/events" className={s.secondary}><ArrowDownToLine size={16} /> All lock events CSV</a></div>
+        <div className={s.heroActions}><Link prefetch={false} href="/research/recoveries" className={s.secondary}>Recovery study <Waves size={15} /></Link><Link prefetch={false} href="/desk" className={s.secondary}>Trader Desk <ArrowUpRight size={15} /></Link><a href="/research/history/export" className={s.primary}><ArrowDownToLine size={16} /> First-lock CSV</a><a href="/research/history/events" className={s.secondary}><ArrowDownToLine size={16} /> All lock events CSV</a></div>
       </header>
       <div className={s.timestamp}><Database size={15} aria-hidden /><span>Stored evidence · Generated {stamp(data.generatedAt)} IST · No live provider requests</span></div>
       <div className={s.stats}>
@@ -233,3 +233,4 @@ export default async function Page({ searchParams }: { searchParams: Promise<Par
     </div>
   </Shell>;
 }
+
