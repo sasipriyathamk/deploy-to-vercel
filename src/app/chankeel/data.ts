@@ -7,7 +7,7 @@ export const PAGE_SIZE = 40;
 export const COLUMNS = {
   name: "Token", status: "Status", confidence: "Confidence", lock_conf: "Lock confidence",
   price: "Price USD", market_cap: "Market cap", entry_mc: "Entry MC", gain: "Gain %", peak: "Peak gain %",
-  drawdown: "Drawdown %", liquidity: "Liquidity", volume: "24h volume", holders: "Holders", latest_at: "Updated",
+  drawdown: "Drawdown %", liquidity: "Liquidity", volume: "24h volume", holders: "Holders", latest_at: "Quote time",
 } as const;
 
 export type Column = keyof typeof COLUMNS;
@@ -57,10 +57,10 @@ export type TokenRow = {
 
 const tokenRows = sql`
   SELECT t.mint, t.symbol, t.name, t.image_url, t.status, t.confidence, c.entry_confidence AS lock_conf,
-    m.mc AS market_cap, t.last_price_usd AS price,
+    m.mc AS market_cap, m.price AS price,
     b.entry_mc, COALESCE(l.liq_usd, t.last_liq_usd) AS liquidity,
     t.last_vol_h24 AS volume, t.total_holders AS holders,
-    GREATEST(t.last_checked_at, t.price_at, l.price_at, c.last_updated_at, t.first_seen_at) AS latest_at,
+    m.at AS latest_at,
     (m.mc / b.entry_mc - 1) * 100 AS gain,
     (p.peak_mc / b.entry_mc - 1) * 100 AS peak,
     CASE WHEN p.peak_mc > 0 THEN (m.mc / p.peak_mc - 1) * 100 END AS drawdown
@@ -69,8 +69,8 @@ const tokenRows = sql`
   LEFT JOIN intel_entries e ON e.mint = t.mint
   LEFT JOIN intel_live l ON l.mint = t.mint
   LEFT JOIN LATERAL (
-    SELECT mc FROM (VALUES (t.last_mcap_usd, COALESCE(t.price_at, t.last_checked_at), 1),
-      (c.cur_mcap_usd, c.last_updated_at, 2), (l.mcap_usd, l.price_at, 3)) as v(mc, at, priority)
+    SELECT mc, price, at FROM (VALUES (t.last_mcap_usd, t.last_price_usd, t.price_at, 1),
+      (l.mcap_usd, l.price_usd, l.price_at, 2), (c.cur_mcap_usd, c.cur_price_usd, NULL::timestamptz, 3)) as v(mc, price, at, priority)
     WHERE mc > 0 ORDER BY at DESC NULLS LAST, priority LIMIT 1
   ) m ON true
   CROSS JOIN LATERAL (SELECT COALESCE(NULLIF(GREATEST(c.entry_mcap_usd, 0), 0),

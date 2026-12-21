@@ -167,7 +167,7 @@ export function staleWhy(why: string[] | undefined, lastMc: number | null, at: n
 /** Multi Intel tokens (2+ real buys) still waiting on conf >= 80 and a fresh MC >= $11K. Small and muted on the page. */
 export async function loadIntelPending(db: AppDb): Promise<IntelPending[]> {
   const rows = asRows<Record<string, unknown>>(await db.execute(sql`
-    SELECT m.mint, m.wallet_count, t.symbol, t.image_url, t.last_mcap_usd, t.last_checked_at, GREATEST(t.last_checked_at, t.price_at) AS mc_at
+    SELECT m.mint, m.wallet_count, t.symbol, t.image_url, t.last_mcap_usd, t.last_checked_at, t.price_at AS mc_at
     FROM multi_intel m JOIN tokens t ON t.mint = m.mint
     WHERE m.wallet_count >= 2 AND NOT EXISTS (SELECT 1 FROM intel_entries e WHERE e.mint = m.mint)
     ORDER BY m.updated_at DESC LIMIT 60`));

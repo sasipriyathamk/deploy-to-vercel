@@ -53,7 +53,7 @@ export type TokenItem = {
 };
 
 /** Hide any token whose current MC is under $5K (aliases t tokens, c conf80_locks, l intel_live). Unpriced tokens stay. */
-export const MC_OK_SQL = `COALESCE((SELECT v.mc FROM (VALUES (t.last_mcap_usd, GREATEST(t.price_at, t.last_checked_at), 1), (c.cur_mcap_usd, c.last_updated_at, 2), (l.mcap_usd, l.price_at, 3)) v(mc, at, src) WHERE v.mc > 0 ORDER BY v.at DESC NULLS LAST, v.src LIMIT 1), ${DEAD_MC_USD}) >= ${DEAD_MC_USD}`;
+export const MC_OK_SQL = `COALESCE((SELECT v.mc FROM (VALUES (t.last_mcap_usd, t.price_at, 1), (c.cur_mcap_usd, NULL::timestamptz, 3), (l.mcap_usd, l.price_at, 2)) v(mc, at, src) WHERE v.mc > 0 ORDER BY v.at DESC NULLS LAST, v.src LIMIT 1), ${DEAD_MC_USD}) >= ${DEAD_MC_USD}`;
 
 const ms = (v: unknown): number | null => asDate(v)?.getTime() ?? null;
 const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
@@ -63,9 +63,9 @@ const bool = (v: unknown): boolean => v === true || v === "t" || v === "true";
 const ITEM_SELECT = `
   t.mint, t.symbol, t.name, t.image_url, t.first_seen_at, t.first_seen_mcap_usd, t.confidence, t.status, t.graduated,
   t.ath_mcap_usd, t.pair_created_at, t.gmgn->>'createdAt' AS gmgn_created,
-  t.last_mcap_usd AS tok_mcap, GREATEST(t.price_at, t.last_checked_at) AS tok_at,
+  t.last_mcap_usd AS tok_mcap, t.price_at AS tok_at,
   c.locked_at, c.entry_confidence, c.entry_mcap_usd AS lock_entry, c.peak_mcap_usd AS lock_peak, c.cur_mcap_usd AS lock_cur,
-  c.last_updated_at AS lock_at_upd, c.hit_2x_at AS lock_hit2x, c.relock AS lock_relock,
+   c.hit_2x_at AS lock_hit2x, c.relock AS lock_relock,
   ie.entry_at AS intel_at, ie.entry_mcap_usd AS intel_entry, ie.entry_source AS intel_source,
   l.mcap_usd AS live_mcap, l.price_at AS live_at, l.peak_mcap_usd AS intel_peak`;
 
@@ -84,7 +84,7 @@ const ITEM_JOINS = `
 export function freshestMcap(cands: { mc: number | null; at: number | null }[]): { mc: number | null; at: number | null } {
   let best: { mc: number | null; at: number | null } = { mc: null, at: null };
   for (const c of cands) {
-    if (c.mc == null || !(c.mc > 0)) continue;
+    if (c.mc == null || !Number.isFinite(c.mc) || !(c.mc > 0)) continue;
     if (best.mc == null || (c.at ?? 0) > (best.at ?? 0)) best = c;
   }
   return best;
@@ -93,8 +93,9 @@ export function freshestMcap(cands: { mc: number | null; at: number | null }[]):
 export function itemFromRow(r: Record<string, unknown>): TokenItem {
   const now = freshestMcap([
     { mc: asNumber(r.tok_mcap), at: ms(r.tok_at) },
-    { mc: asNumber(r.lock_cur), at: ms(r.lock_at_upd) },
     { mc: asNumber(r.live_mcap), at: ms(r.live_at) },
+    // Lock synchronization can update without a market observation. Retain undated fallback only.
+    { mc: asNumber(r.lock_cur), at: null },
   ]);
   const lockAt = ms(r.locked_at);
   const lock = lockAt != null ? {

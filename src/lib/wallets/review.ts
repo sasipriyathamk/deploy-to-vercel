@@ -54,13 +54,13 @@ export function tokenFromRow(r: Record<string, unknown>): PulledToken {
   const ref = locked ? lockMc : intel && intelMc ? intelMc : firstMc ?? buyMc;
   const refKind = locked ? "lock" : intel && intelMc ? "intel" : firstMc != null ? "first_seen" : buyMc != null ? "buy" : null;
   const liveAt = asDate(r.live_at)?.getTime() ?? 0;
-  const tokAt = Math.max(asDate(r.price_at)?.getTime() ?? 0, asDate(r.last_checked_at)?.getTime() ?? 0);
+  const tokAt = asDate(r.price_at)?.getTime() ?? 0;
   const liveMc = asNumber(r.live_mcap);
   const tokMc = asNumber(r.last_mcap_usd);
   const { mc: nowMc } = freshestMcap([
     { mc: tokMc, at: tokAt },
-    { mc: asNumber(r.lock_cur), at: asDate(r.lock_updated)?.getTime() ?? 0 },
     { mc: liveMc, at: liveAt },
+    { mc: asNumber(r.lock_cur), at: null },
   ]);
   const liq = liveMc != null && liveAt >= tokAt ? asNumber(r.live_liq) ?? asNumber(r.last_liq_usd) : asNumber(r.last_liq_usd);
   const peakMc = locked ? asNumber(r.lock_peak) : intel ? asNumber(r.intel_peak) : asNumber(r.ath_mcap_usd);

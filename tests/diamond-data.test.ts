@@ -27,6 +27,8 @@ it("connects locks across archives and attaches only information known by each q
       VALUES ('a',1,now()-interval '1 minute',19000,1000,3000,13,7),
       ('a',2,now()-interval '30 seconds',1000000,1000,3000,13,7),
       ('a',3,now()+interval '1 minute',21000,1000,3000,13,7);
+    INSERT INTO diamond_market_samples(mint,bucket,observed_at,mc,price,liq,vol5,vol60,buys,sells)
+      VALUES('a',1,now()-interval '40 seconds',19500,0.0000195,11000,900,1800,6,3);
     INSERT INTO diamond_latest_quotes(mint,observed_at,mc,price,liq,vol5,vol60,buys,sells,source,dex)
       VALUES('a',now()-interval '10 seconds',20000,0.00002,12000,1000,2000,8,2,'dexscreener','pumpswap');
     INSERT INTO market_quote_quarantine(mint,observed_at,source,reason,payload)
@@ -36,6 +38,7 @@ it("connects locks across archives and attaches only information known by each q
   expect(rows).toHaveLength(1);
   expect(rows[0].metadata).toMatchObject({name:'Old token',image:'https://example.org/token.png',dex:'pumpswap'});
   expect(rows[0].samples.at(-1)).toMatchObject({mc:20000,liq:12000,volume5m:1000,trades5m:10,buyShare:80});
+  expect(rows[0].samples.find(q=>q.source==="Radar market")).toMatchObject({mc:19500,price:0.0000195,liq:11000,volume5m:900,trades5m:9,buyShare:100*6/9});
   const samples = rows[0].samples.filter(q=>q.lock || q.source==='Degen');
   expect(samples.map(q=>q.mc)).toEqual([12000,18000,19000]);
   expect(samples[1].wallets).toBe(1);

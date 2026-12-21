@@ -73,8 +73,8 @@ it("uses actual lock membership, returns all captures, keeps edits private and r
     const mint = "A".repeat(36),
       other = "C".repeat(36);
     await client.exec(`
- insert into tokens(mint,symbol,confidence,last_mcap_usd) values ('${mint}','L',60,40000),('${other}','U',99,70000);
- insert into conf80_locks(mint,locked_at,entry_confidence,entry_mcap_usd,cur_mcap_usd,first_entry_mcap_usd) values ('${mint}',now()-interval '1 day',85,30000,40000,20000);
+ insert into tokens(mint,symbol,confidence,last_mcap_usd,price_at) values ('${mint}','L',60,40000,now()-interval '2 minutes'),('${other}','U',99,70000,now());
+ insert into conf80_locks(mint,locked_at,entry_confidence,entry_mcap_usd,cur_mcap_usd,first_entry_mcap_usd) values ('${mint}',now()-interval '1 day',85,30000,80000,20000);
  insert into capture_snapshots(mint,kind,completed_at,fields) select '${mint}','trigger',now()-i*interval '1 minute','{"mcap_usd":{"v":24000}}' from generate_series(1,45) i;
  insert into wallets(address) values ('test');
  insert into raw_events(signature,wallet,mint,side,block_time,err,sol_delta) values ('s','test','${mint}','buy',now(),false,-1.25);

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { unstable_cache } from "next/cache";
 import { getDb } from "@/lib/db/index";
+import { classifySurvival } from "@/lib/ui/fresh-survival-logic";
 import { loadFreshSurvival } from "@/lib/ui/fresh-survival";
 import { Shell } from "@/components/ui/shell";
 import { Avatar } from "@/components/ui/avatar";
@@ -15,7 +16,7 @@ export const metadata={title:"Keel · Fresh"};
 const read=unstable_cache(async()=>{
  const db=await getDb(),now=Date.now();
  return {now,all:await loadFreshSurvival(db,now)};
-},["fresh-lifecycle-v4"],{revalidate:15});
+},["fresh-lifecycle-v5-observation-time"],{revalidate:15});
 type Row=Awaited<ReturnType<typeof loadFreshSurvival>>[number];
 const states=["on curve","cooling","recovered","expansion","holding","weak","below $5K","stale observation","insufficient data","migration unknown","entry conflict","entry unverified"];
 const stamp=(v:number|null)=>v==null?"—":istDateTime(v);
@@ -40,7 +41,10 @@ function research(rows:Row[]){
  return defs.map(d=>({label:d.label,rows:rows.filter(d.match)}));
 }
 export default async function FreshPage({searchParams}:{searchParams:Promise<Record<string,string|string[]|undefined>>}){
- const [params,{now,all}]=await Promise.all([searchParams,read()]);
+ const [params,cache]=await Promise.all([searchParams,read()]);
+ // Cached data may be returned after a failed revalidation. Never use its build time as the current clock.
+ const now=Date.now(), all=cache.all.map(r=>({...r,state:classifySurvival({...r,now})}));
+ const delayed=now-cache.now>120_000;
  const p=Object.fromEntries(Object.entries(params).map(([key,v])=>[key,Array.isArray(v)?v[0]:v]));
  const migration=(r:Row)=>r.entry==="verified curve"&&r.poolAt!=null&&r.poolAt>=r.lockAt;
  const verified=all.filter(r=>r.entry==="verified curve");
@@ -61,7 +65,8 @@ export default async function FreshPage({searchParams}:{searchParams:Promise<Rec
  const shown=rows.slice((current-1)*40,current*40);
  const href=(over:Record<string,string>)=>"/fresh?"+new URLSearchParams(Object.entries({...p,...over}).filter((e):e is [string,string]=>typeof e[1]==="string")).toString();
  return <Shell current="fresh"><AutoRefresh seconds={15}/>
- <div className="page-h"><h1>Fresh Tokens</h1><p className="dim">From first curve lock to migration, cooling, recovery and long-running peaks.</p><span className={styles.live}>● Auto-refresh 15s · price timestamps shown per token</span></div>
+ <div className="page-h"><h1>Fresh Tokens</h1><p className="dim">From first curve lock to migration, cooling, recovery and long-running peaks.</p><span className={styles.live}>Auto-refresh 15s · snapshot {stamp(cache.now)} IST</span></div>
+ {delayed&&<p className="note" role="status">Cached lifecycle snapshot delayed ({age(now,cache.now)} old). Quote ages use current time; stale observations are not fresh market evidence.</p>}
  <section className="stats"><Stat label="Lock sessions" value={all.length} sub="Permanent Fresh ledger"/><Stat label="Verified curve" value={verified.length} sub={all.length-verified.length+" conflicts / unknown"}/><Stat label="Post-lock migrated" value={verified.filter(migration).length} sub="Observed PumpSwap pool"/><Stat label="Recovered / expanding now" value={verified.filter(r=>["recovered","expansion"].includes(r.state)).length} sub="Pool quote within 2h"/><Stat label="Ever reclaimed pool MC" value={verified.filter(r=>migration(r)&&r.reclaimAt!=null).length} sub="After a first-hour dip"/>
  <Stat label="Ever regained $5K" value={all.filter(r=>r.revivedAt!=null).length} sub="After a lower sample"/>
  <Stat label="Stale pool quotes" value={verified.filter(r=>r.state==="stale observation").length} sub="Over 2h old"/>
@@ -84,11 +89,11 @@ export default async function FreshPage({searchParams}:{searchParams:Promise<Rec
  <p className="note">Showing {shown.length} of {rows.length} matching sessions · expand a token to inspect the full lifecycle and recent source logs.</p>
  <div className={styles.list}>{shown.map(r=><article className={styles.token} key={r.mint+":"+r.lockAt}>
  <div className={styles.top}><Link prefetch={false} className={styles.identity} href={"/tokens/"+r.mint}><Avatar src={r.imageUrl} label={r.symbol} size={36}/><span><strong>{r.symbol}</strong><small>{r.mint.slice(0,8)}… · {r.confidence??"—"} conf</small></span></Link><span className={tone(r.state)}>{r.state}</span><span className={styles.peak}>{x(r.peakX)}<small>lock peak</small></span></div>
- <div className={styles.metrics}><Metric label="Lock MC" value={usd(r.entryMc)} extra={stamp(r.lockAt)}/><Metric label="Latest MC" value={usd(r.currentMc)} extra={r.currentAt==null?"No quote":age(now,r.currentAt)+" ago"}/><Metric label="Latest price" value={livePrice(r.currentPrice)} extra={x(r.currentPrice!=null&&r.entryPrice?ratio(r.currentPrice,r.entryPrice):ratio(r.currentMc,r.entryMc))+" from lock"}/><Metric label="Migration MC" value={usd(r.base)} extra={age(r.poolAt,r.lockAt)+" from lock"}/><Metric label="Cooling drawdown" value={pct(r.dd60)} extra={usd(r.low60)+" low"}/><Metric label="Post-migration peak" value={x(ratio(r.postPeak,r.base))} extra={usd(r.postPeak)}/></div>
+ <div className={styles.metrics}><Metric label="Lock MC" value={usd(r.entryMc)} extra={stamp(r.lockAt)}/><Metric label="Latest MC" value={usd(r.currentMc)} extra={r.currentAt==null?"No quote":stamp(r.currentAt)+" · "+age(now,r.currentAt)+" ago"}/><Metric label="Latest price" value={livePrice(r.currentPrice)} extra={x(r.currentPrice!=null&&r.entryPrice?ratio(r.currentPrice,r.entryPrice):ratio(r.currentMc,r.entryMc))+" from lock"}/><Metric label="Migration MC" value={usd(r.base)} extra={age(r.poolAt,r.lockAt)+" from lock"}/><Metric label="Cooling drawdown" value={pct(r.dd60)} extra={usd(r.low60)+" low"}/><Metric label="Post-migration peak" value={x(ratio(r.postPeak,r.base))} extra={usd(r.postPeak)}/></div>
  {(r.revivedAt!=null||migration(r))&&<div className={styles.history}>
  {r.revivedAt!=null&&<span>Regained $5K · {stamp(r.revivedAt)}</span>}
  {migration(r)&&r.reclaimAt!=null&&<span>Reclaimed pool MC · {stamp(r.reclaimAt)}</span>}
- {migration(r)&&<span className={r.state==="stale observation"?styles.amber:styles.blue}>Pool quote · {r.latestAt==null?"missing":age(now,r.latestAt)+" ago"}</span>}
+ {migration(r)&&<span className={r.state==="stale observation"?styles.amber:styles.blue}>Pool quote · {r.latestAt==null?"missing":stamp(r.latestAt)+" · "+age(now,r.latestAt)+" ago"}</span>}
  </div>}
  <details className={styles.details}><summary>Lifecycle & observation logs <span>{r.entry}</span></summary>
  <div className={styles.metrics}><Metric label="Entry evidence" value={r.entry}/><Metric label="Entry liquidity" value={usd(r.entryLiq)}/><Metric label="Pool created" value={stamp(r.poolAt)}/><Metric label="First pool quote" value={stamp(r.baseAt)} extra={r.source??"—"}/><Metric label="30m / 60m lows" value={usd(r.low30)+" / "+usd(r.low60)}/><Metric label="60m peak drawdown" value={pct(r.peakDD60)}/><Metric label="Coverage" value={r.n60+" quotes"} extra={age(r.coverageAt,r.baseAt)}/><Metric label="Reclaimed baseline" value={stamp(r.reclaimAt)} extra={age(r.reclaimAt,r.baseAt)}/><Metric label="Lock peak MC" value={usd(r.peakMc)} extra={stamp(r.peakAt)}/><Metric label="Latest quote" value={stamp(r.currentAt)}/></div>

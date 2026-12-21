@@ -6,6 +6,11 @@ describe("ui data", () => {
     expect(freshestMcap([{ mc: 10, at: 1 }, { mc: 20, at: 3 }, { mc: 30, at: 2 }]).mc).toBe(20);
     expect(freshestMcap([{ mc: null, at: 9 }, { mc: 0, at: 8 }, { mc: 5, at: 1 }]).mc).toBe(5);
   });
+  it("ignores lock sync and evaluation time when selecting the newest market cap", () => {
+    const row = {mint:"M",tok_mcap:10000,tok_at:"2026-12-05T09:00:00Z",last_checked_at:"2026-12-05T12:00:00Z",lock_cur:30000,lock_at_upd:"2026-12-05T12:00:00Z",live_mcap:20000,live_at:"2026-12-05T10:00:00Z"};
+    expect(itemFromRow(row)).toMatchObject({mcap:20000,priceAt:Date.parse(row.live_at)});
+    expect(itemFromRow({mint:"M",lock_cur:30000,lock_at_upd:row.lock_at_upd})).toMatchObject({mcap:30000,priceAt:null});
+  });
   it("gain basis: lock, then Intel, then first seen; sticky 2x floors peak", () => {
     const base = { mint: "M", symbol: "S", tok_mcap: 30_000, tok_at: "2026-12-05T10:00:00Z", first_seen_mcap_usd: 5_000 };
     const locked = itemFromRow({ ...base, locked_at: "2026-12-05T09:00:00Z", entry_confidence: 85, lock_entry: 20_000, lock_peak: 35_000, lock_hit2x: null });

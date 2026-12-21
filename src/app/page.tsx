@@ -15,6 +15,7 @@ import { getDb } from "@/lib/db/index";
 import {
   CONF_STEPS,
   LIST_LIMIT,
+  LIVE_FRESH_MS,
   confOf,
   loadCounts,
   loadList,
@@ -50,26 +51,30 @@ const overviewData = unstable_cache(async () => {
   const [counts, performers, bars] = await Promise.all([
     loadCounts(db, 0), loadPerformers(db), loadActivity(db).catch(() => null),
   ]);
-  return { counts, performers, bars };
-}, ["keel-discovery-overview-v2"], { revalidate: 20 });
+  return { counts, performers, bars, overviewAt:Date.now() };
+}, ["keel-discovery-overview-v3-quote-time"], { revalidate: 20 });
 // One cached bundle per filter combination: the page opens without running seven Neon queries, and every
 // visitor within the window shares it. Live prices come from the browser, so this can stay a little stale.
 const pageData = (tab: Tab, conf: ConfStep, q: string, dn: DnFilter, page: number, mc: EntryBand) =>
   unstable_cache(
     async () => {
       const db = await getDb();
-      const [{ items: shown, total }, { counts, performers, bars }] = await Promise.all([
+      const [{ items: shown, total }, { counts, performers, bars, overviewAt }] = await Promise.all([
         loadList(db, tab, conf, q, dn, page, mc), overviewData(),
       ]);
       const mints = [...new Set([...shown, ...performers].map((item) => item.mint))];
-      const [reviews, socials, mentions] = await Promise.all([
+      // Optional enrichment must not prevent a fresh market/list snapshot from being returned.
+      const [rv,so,me] = await Promise.allSettled([
         loadDeepnetsReviews(db, shown.map((t) => t.mint)),
         loadSocials(db, mints),
         loadMentionSummaries(db, mints),
       ]);
-      return { shown, total, counts, performers, bars, reviews, socials: [...socials.entries()], mentions };
+      const metadataDelayed=[rv,so,me].some(v=>v.status==="rejected");
+      if(metadataDelayed)console.warn("[keel-home] optional enrichment unavailable");
+      return { shown, total, counts, performers, bars, overviewAt, builtAt:Date.now(),metadataDelayed,
+        reviews:rv.status==="fulfilled"?rv.value:{},socials:so.status==="fulfilled"?[...so.value.entries()]:[],mentions:me.status==="fulfilled"?me.value:{} };
     },
-    ["keel-home-v2", tab, String(conf), q, dn, String(page), mc],
+    ["keel-home-v3-quote-time", tab, String(conf), q, dn, String(page), mc],
     { revalidate: 20 },
   )().then((d) => ({ ...d, socials: new Map(d.socials) }));
 
@@ -86,7 +91,9 @@ export default async function Home({
   const page = Math.max(1, Math.min(100000, Math.floor(Number(sp.page) || 1)));
   const dn = dnFilterOf(sp.dn);
   const mc = entryBandOf(sp.mc);
-  const { shown, total, counts, performers, bars, reviews, socials, mentions } = await pageData(tab, conf, q, dn, page, mc);
+  const { shown, total, counts, performers:cachedPerformers, bars, reviews, socials, mentions,overviewAt,builtAt,metadataDelayed } = await pageData(tab, conf, q, dn, page, mc);
+  const now = Date.now();
+  const performers=cachedPerformers.filter(t=>t.priceAt!=null&&t.priceAt<=now&&now-t.priceAt<=LIVE_FRESH_MS);
   const href = (patch: Record<string, string | number>) =>
     "/?" +
     new URLSearchParams({
@@ -104,8 +111,6 @@ export default async function Home({
   const liveMints = [...shown, ...performers]
     .filter((t) => t.lock && t.basis === "lock")
     .map((t) => t.mint);
-  // eslint-disable-next-line react-hooks/purity
-  const now = Date.now();
   return (
     <Shell current="tokens" updatedAt={`${istTime(now)} IST`}>
       <AutoRefresh seconds={120} />
@@ -115,6 +120,7 @@ export default async function Home({
         <h1>Token discovery</h1>
         <p>Tokens bought by the Solana wallets you track. Discovery hides tokens below $5K; Review retains their historical outcomes.</p>
       </div>
+      {(now-Math.min(overviewAt,builtAt)>120_000||metadataDelayed)&&<p className="note" role="status">Stored dashboard snapshot {istTime(Math.min(overviewAt,builtAt))} IST. {now-Math.min(overviewAt,builtAt)>120_000?"Cached data delayed. ":""}{metadataDelayed?"Some optional metadata reads failed; missing fields are unknown.":""}</p>}
       <section className="overview" aria-label="Discovery overview">
         {(
           [

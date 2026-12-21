@@ -10,6 +10,10 @@ describe("wallet review outcomes", () => {
     const k = tokenFromRow(row({ ath_mcap_usd: 40_000, last_mcap_usd: 8_000 }));
     expect([k.refKind, k.peakX, k.nowX, k.rug, k.path, k.first]).toEqual(["first_seen", 2, 0.4, true, "keel", true]);
   });
+  it("does not prefer lock maintenance or evaluation timestamps to confirmed quotes",()=>{
+    const t=tokenFromRow(row({locked_at:new Date(1000),lock_entry:20000,lock_cur:50000,lock_updated:new Date(9000),last_checked_at:new Date(9000),last_mcap_usd:10000,price_at:new Date(2000),live_mcap:30000,live_at:new Date(3000)}));
+    expect(t.nowMcap).toBe(30000);
+  });
   it("drained pool is a rug; summary counts 2x/5x/rug and medians", () => {
     const a = tokenFromRow(row({ mint: "A", ath_mcap_usd: 120_000, last_mcap_usd: 30_000, last_liq_usd: 100 }));
     const b = tokenFromRow(row({ mint: "B", ath_mcap_usd: 50_000, last_mcap_usd: 45_000, sniper_wallet: "X" }));
