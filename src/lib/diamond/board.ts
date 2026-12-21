@@ -4,6 +4,7 @@ import { evaluate, forwardOutcomes, verifiedSamples } from "./engine";
 import type { Board, Candidate } from "./types";
 import { encodeBoard, decodeBoard } from "./cache-codec";
 import { getDb } from "@/lib/db";
+import { errorCode } from "./journal";
 import { readResearchEvidence } from "@/lib/research/collection";
 
 async function buildBoard(): Promise<Board> {
@@ -31,8 +32,10 @@ async function buildBoard(): Promise<Board> {
 // Cache only the compressed representation. All routes decode the identical
 // snapshot, so summary, full details and timestamp keep the same semantics.
 const cached = unstable_cache(async (): Promise<string> => {
-  const board = await buildBoard();
-  return encodeBoard(board);
+  try { return encodeBoard(await buildBoard()); } catch(error) {
+    console.warn("[diamond] board rebuild failed",errorCode(error));
+    throw error; // do not replace the retained snapshot with empty results
+  }
 }, ["diamond-board-v6-qualitative-gzip"], { revalidate: 45 });
 
 export async function readBoard(): Promise<Board> {

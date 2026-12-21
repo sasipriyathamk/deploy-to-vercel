@@ -62,8 +62,8 @@ export async function loadSamples(options: { db?: AppDb; since?: Date } = {}): P
         WHERE mint=s.mint AND kind<>'Lock' AND observed_at<=now()
         ORDER BY observed_at DESC,kind LIMIT 24) q) recorded,
       (SELECT json_agg(observed_at) FROM market_quote_quarantine WHERE mint=s.mint AND observed_at>=now()-interval '90 days') rejected,
-      (SELECT json_agg(q) FROM (
-        SELECT observed_at at,mc,price,liq,vol5,vol60,buys,sells,'Radar market' src
+      (SELECT json_agg(json_build_array(q.at,q.mc,q.price,q.liq,q.vol5,q.vol60,q.buys,q.sells) ORDER BY q.at DESC) FROM (
+        SELECT observed_at at,mc,price,liq,vol5,vol60,buys,sells
         FROM diamond_market_samples WHERE mint=s.mint AND observed_at<=now()
         ORDER BY observed_at DESC LIMIT 600
       ) q) market,
@@ -154,7 +154,11 @@ function assemble(row: Raw): Series[] {
       preGmgnExchange:q.pre_gmgn_exchange as string|null,poolAt:stamp(q.pair_created_at)});
     if (verified === 'verified curve') add(q,false,true);
   }
-  for (const key of ['market','degen','fresh','desk','ranks']) for (const q of list(row[key])) add(q);
+  // The largest history array uses compact positional rows: same observations,
+  // limits and fields, less JSON transfer. Preserve source priority and tie order.
+  for(const [at,mc,price,liq,vol5,vol60,buys,sells] of asJson<unknown[][]>(row.market)??[])
+    add({at,mc,price,liq,vol5,vol60,buys,sells,src:"Radar market"});
+  for (const key of ['degen','fresh','desk','ranks']) for (const q of list(row[key])) add(q);
   // last_updated_at also changes on book synchronization without a fresh quote.
   // Use price_at only and avoid carrying provider metrics onto a later price tick.
   const elapsed = (stamp(row.price_at) ?? 0) - (stamp(row.last_checked_at) ?? 0);

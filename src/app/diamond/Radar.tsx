@@ -184,7 +184,7 @@ function Entry({ row, trigger, now, version, research }: { row: Candidate; trigg
 export default function Radar({ initial }: { initial: Board }) {
   const { data, live, setLive, error, refresh } = useBoard(initial);
   const [clock,setClock]=useState(Date.parse(initial.updatedAt));
-  useEffect(()=>{const t=setInterval(()=>setClock(Date.now()),15000);return()=>clearInterval(t);},[]);
+  useEffect(()=>{setClock(Date.now());const t=setInterval(()=>setClock(Date.now()),15000);return()=>clearInterval(t);},[]);
   const now = Math.max(clock,Date.parse(data.updatedAt));
   const [query, setQuery] = useState("");
   const [group, setGroup] = useState<Group>("All");
@@ -249,6 +249,11 @@ export default function Radar({ initial }: { initial: Board }) {
   const [researchSort,setResearchSort]=useState("newest");
   const [researchAi,setResearchAi]=useState("all");
   const reviewed=watch.filter(r=>r.ai?.result);
+  const enrolled=data.research??[];
+  const received=enrolled.filter(r=>r.fomoAt);
+  const older6h=received.filter(r=>now-Date.parse(r.fomoAt!)>6*3600000).length;
+  const errors=enrolled.filter(r=>r.ai?.status==="invalid_output").length;
+  const boardDelayed=now-Date.parse(data.updatedAt)>120_000;
   const aiFiltered=watch.filter(r=>researchAi==="all" || (researchAi==="pending"?!r.ai?.result:r.ai?.result?.classification===researchAi));
   const sortedWatch=[...aiFiltered].sort((a,b)=>researchSort==="mc"?(b.mc??-1)-(a.mc??-1):researchSort==="theses"?(b.theses??-1)-(a.theses??-1):researchSort==="peak"?((b.peak??0)/(b.referenceMc||1))-((a.peak??0)/(a.referenceMc||1)):b.enrolledAt.localeCompare(a.enrolledAt));
   return <section className={s.radar} aria-label="Diamond Radar">
@@ -269,14 +274,15 @@ export default function Radar({ initial }: { initial: Board }) {
       </div>
     </header>
 
-    {(error || data.warning) && <p className={s.warning} role="status">
-      {error ? "Refresh failed. Showing the last saved board." : data.warning}
+    {(error || data.warning || boardDelayed) && <p className={s.warning} role="status">
+      {error ? "Refresh failed. Showing the last saved board." : data.warning ?? "Cached board is delayed; quotes retain their own timestamps."}
     </p>}
 
     <section className="card pad" style={{overflowWrap:"anywhere"}}>
       <div className={s.head}><h2>Research watch · {watch.length} in selected cohort</h2><button onClick={()=>setShowResearch(v=>!v)}>{showResearch?"Hide":"Show"} research watch</button></div>
       <p className={s.hint}>Separate from locked Radar scores and study outcomes. FOMO queue every five minutes; freshness varies by token. {data.researchUnavailable?"Research data unavailable.":""}</p>
-      <p>{(data.research??[]).filter(r=>r.fomoAt).length} / {(data.research??[]).length} enrolled with FOMO receipts · {reviewed.length} AI-reviewed in selected cohort.</p>
+      <p>{received.length} / {enrolled.length} retained enrollments with FOMO receipts · {older6h} receipts older than 6h · {enrolled.filter(r=>r.ai?.result).length} / {enrolled.length} AI-reviewed overall · {errors} latest AI attempts invalid.</p>
+      <p>{reviewed.length} / {watch.length} AI-reviewed in selected cohort. Counts are from the board snapshot, not provider totals.</p>
       {showResearch&&<><select aria-label="Research cohort" value={researchScope} onChange={e=>setResearchScope(e.target.value)}><option value="nonlocked">Non-locked</option><option value="locked">Locked</option><option value="all">All enrolled</option></select><select aria-label="Sort research watch" value={researchSort} onChange={e=>setResearchSort(e.target.value)}><option value="newest">Newest</option><option value="mc">Market cap</option><option value="theses">Theses</option><option value="peak">Sampled peak / reference</option></select><select aria-label="AI research classification" value={researchAi} onChange={e=>setResearchAi(e.target.value)}><option value="all">All AI reviews</option><option value="catalyst_to_verify">Catalyst to verify</option><option value="risk_to_verify">Risk to verify</option><option value="mixed">Mixed</option><option value="insufficient_evidence">Insufficient evidence</option><option value="pending">Not reviewed</option></select>
       {sortedWatch.slice(0,100).map(r=><details key={r.mint} style={{marginTop:10}}><summary>{r.symbol} · {usd(r.mc)} · conf {r.referenceConfidence??"—"} · theses {r.theses??"—"} · {r.status}{r.ai?.result? " · AI: "+r.ai.result.classification.replaceAll("_"," "):""}</summary><Link href={"/tokens/"+encodeURIComponent(r.mint)}>Token details</Link><ResearchEvidenceCard row={r}/></details>)}
       <p className={s.hint}>Showing {Math.min(sortedWatch.length,100)} of {sortedWatch.length} retained records in selected cohort.</p></>}

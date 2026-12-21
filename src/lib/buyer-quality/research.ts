@@ -31,7 +31,8 @@ export function sourceCoverage(receipts:Receipt[],at:number) {
     const current=rows[0], fresh=!!current&&at-current.at<=15*60000;
     const windows=baselines.map(m=>fresh&&rows.some(r=>r.at<current.at&&Math.abs(current.at-r.at-m*60000)<=(m===5?2:m===10?3:5)*60000));
     const quality=fresh?buyerQuality(rows,at,15):null;
-    return {source,fresh,windows,fields:quality?.coverage??0,score:quality?.score??null};
+    return {source,fresh,windows,fields:quality?.coverage??0,score:quality?.score??null,
+      reason: !current?"No timely receipt":!fresh?"Stale receipt":!quality?.prior?"No same-source 30m baseline":quality.coverage<6?"Incomplete or invalid factor inputs":"Complete"};
   });
 }
 export function outcome(quotes:Quote[],locked:number,minutes:number,now:number,entry:number|null){
@@ -59,8 +60,9 @@ export async function researchCoverage(db:AppDb,now=Date.now()){
         CROSS JOIN LATERAL (SELECT * FROM bq_research_quotes q WHERE q.mint=l.mint
           AND q.observed_at BETWEEN l.locked_at+make_interval(mins=>h.minutes)
             AND l.locked_at+make_interval(mins=>h.minutes+CASE WHEN h.minutes<=60 THEN 5 WHEN h.minutes<=1440 THEN 30 ELSE 120 END)
-          AND q.observed_at<=q.received_at AND q.received_at<=clock_timestamp()
-          ORDER BY q.observed_at LIMIT 1) q), '[]'::jsonb) quotes,
+          AND q.observed_at<=q.received_at AND q.received_at<=${new Date(now).toISOString()}::timestamptz
+          AND jsonb_typeof(q.evidence->'price')='number' AND (q.evidence->>'price')::float8>0
+          ORDER BY q.observed_at,q.received_at,q.source LIMIT 1) q), '[]'::jsonb) quotes,
       p.quote_count,p.peak,p.low,
       l.wallet_buys,l.wallet_sells,l.unique_buyers,l.sol_buy,l.sol_sell
     FROM bq_research_locks l LEFT JOIN tokens t USING(mint)

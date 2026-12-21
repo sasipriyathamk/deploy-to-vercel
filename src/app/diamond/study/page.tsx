@@ -13,7 +13,7 @@ import { errorCode } from "@/lib/diamond/journal";
 export const dynamic="force-dynamic";
 export const metadata={title:"Keel · Forward study"};
 type StudyData={rows:Awaited<ReturnType<typeof study>>;pairs:Awaited<ReturnType<typeof walletPairs>>;builtAt:number};
-const cached = unstable_cache(async()=>{const db=await getDb();const rows=await study(db);return encodeSnapshot({rows,pairs:await walletPairs(db,rows),builtAt:Date.now()} satisfies StudyData);},["diamond-study-v3-gzip"],{revalidate:60});
+const cached = unstable_cache(async()=>{try{const db=await getDb();const rows=await study(db);return encodeSnapshot({rows,pairs:await walletPairs(db,rows),builtAt:Date.now()} satisfies StudyData);}catch(error){console.warn("[diamond] study rebuild failed",errorCode(error));throw error;}},["diamond-study-v3-gzip"],{revalidate:60});
 const readStatus=async()=>captureStatus(await getDb());
 const x = (n:number|null) => n==null?"—":n.toFixed(2)+"×";
 export default async function StudyPage(){

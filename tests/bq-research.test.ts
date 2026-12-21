@@ -25,13 +25,13 @@ it("enrolls only prospective first locks and reads bounded evidence",async()=>{
     expect(await enrollResearch(db)).toBe(0);
     await c.exec(`UPDATE bq_cohorts SET started_at=now()-interval '1 hour';
       INSERT INTO conf80_lock_ledger VALUES ('new',now()-interval '20 minutes',20000,1,5000,90,now()-interval '30 minutes'),('old',now()-interval '2 hours',20000,1,5000,90,now()-interval '3 hours');
-      INSERT INTO bq_research_quotes(mint,observed_at,received_at,source,evidence) VALUES ('new',now()-interval '14 minutes',now()-interval '14 minutes','dex','{"price":2,"mc":40000}');
+      INSERT INTO bq_research_quotes(mint,observed_at,received_at,source,evidence) VALUES ('new',now()-interval '15 minutes',now()-interval '15 minutes','dex','{"price":null,"mc":30000}'),('new',now()-interval '14 minutes',now()-interval '14 minutes','dex','{"price":2,"mc":40000}');
       INSERT INTO raw_events VALUES ('new','buy','private',false,now()-interval '25 minutes',2,now()-interval '24 minutes'),('new','buy','late',false,now()-interval '25 minutes',2,now());`);
     expect(await enrollResearch(db)).toBe(1);
     expect(await enrollResearch(db)).toBe(0);
     const result=await researchCoverage(db);
     expect(result.rows).toHaveLength(1);
-    expect(result.rows[0]).toMatchObject({mint:"new",walletBuys:1,uniqueBuyers:1,quoteCount:1,peak:2});
+    expect(result.rows[0]).toMatchObject({mint:"new",walletBuys:1,uniqueBuyers:1,quoteCount:2,peak:2});
     expect(result.rows[0].outcomes[0].multiple).toBe(2);
   } finally {await c.close()}
 },60000);
