@@ -1,3 +1,4 @@
+import type { ResearchAiView } from "@/lib/research/ai-types";
 import type { QualitativeWorkspace } from "@/lib/research/qualitative";
 import type { ResearchEvidence } from "@/lib/research/types";
 import type { TokenDetail } from "@/lib/ui/data";
@@ -9,9 +10,9 @@ import s from "./token-research-brief.module.css";
 
 const stamp=(at:number|null|undefined)=>at?istDateTime(at)+" IST":"Not recorded";
 const pct=(v:number|null|undefined)=>v==null?"—":(v*100).toFixed(1)+"%";
-type Props={ detail:TokenDetail; workspace:QualitativeWorkspace; research:ResearchEvidence|null; quality:Awaited<ReturnType<typeof loadBuyerQuality>>|null; available:boolean; cacheAt:number|null; life:LifePublic|null; now:number };
-export function TokenResearchBrief({detail:d,workspace:w,research,quality,available,cacheAt,life,now}:Props){
-  const t=d.item, q=quality?.latest, lock=t.lock, ai=research?.ai;
+type Props={ detail:TokenDetail; workspace:QualitativeWorkspace; research:ResearchEvidence|null; quality:Awaited<ReturnType<typeof loadBuyerQuality>>|null; available:boolean; cacheAt:number|null; life:LifePublic|null; now:number;aiOverride?:ResearchAiView|null;pumpSavedAt?:number|null };
+export function TokenResearchBrief({detail:d,workspace:w,research,quality,available,cacheAt,life,now,aiOverride,pumpSavedAt}:Props){
+  const t=d.item, q=quality?.latest, lock=t.lock, ai=aiOverride??research?.ai;
   const authors=new Set(w.theses.filter(x=>x.handle.toLowerCase()!=="unknown").map(x=>x.handle.toLowerCase())).size;
   const links=w.links.filter(l=>l.kind!=="explorer");
   const keywords=[...w.keywords].sort((a,b)=>b.authors-a.authors||b.posts-a.posts||a.keyword.localeCompare(b.keyword)).slice(0,6);
@@ -19,10 +20,10 @@ export function TokenResearchBrief({detail:d,workspace:w,research,quality,availa
   const rows=buildBriefTimeline({wallets:d.walletBuys,lockAt:lock?.at??null,lockMc:lock?.entry??null,hit2xAt:d.lockHit2xAt,peakAt:d.lockPeakAt,peakMc:lock?.peak??null,theses:w.theses});
   const verified=links.filter(l=>l.status==="profile match"||l.status==="reference exists").length;
   const fomoKnown=available||w.theses.length>0;
-  const review=reviewFreshness(ai?.asOf??null,ai?.result!=null,[w.metadataAt,w.reportAt,cacheAt,...w.theses.map(t=>t.receivedAt),...links.map(l=>l.receivedAt)]);
+  const review=reviewFreshness(ai?.asOf??null,ai?.result!=null,[w.metadataAt,w.reportAt,cacheAt,pumpSavedAt??null,...w.theses.map(t=>t.receivedAt),...links.map(l=>l.receivedAt)]);
   const direction=lifecycleEvidence(w.theses,now,life?.milestones??[]);
   const classifications={catalyst_to_verify:"Catalyst to verify",risk_to_verify:"Risk to verify",mixed:"Mixed evidence",insufficient_evidence:"Insufficient evidence"} as const;
-  const sourceLabels:Record<string,string>={identity:"Project identity",fomo:"FOMO",social_posts:"Social posts",project_links:"Links",keywords:"Keywords",profiles:"Profiles",web_results:"Web results",evidence_limits:"Evidence limits"};
+  const sourceLabels:Record<string,string>={identity:"Project identity",fomo:"FOMO",pump_fomo:"PumpFOMO claims",social_posts:"Social posts",project_links:"Links",keywords:"Keywords",profiles:"Profiles",web_results:"Web results",evidence_limits:"Evidence limits"};
   return <section id="research-brief" className={s.brief} aria-labelledby="brief-title">
     <header className={s.header}><div><h2 id="brief-title">Research brief</h2><p>Stored evidence at a glance, with source timing and missing data.</p></div><a href="#observations">Full research ↓</a></header>
     <div className={s.metrics} aria-label="Market context, separate from qualitative judgment">
@@ -60,7 +61,7 @@ export function TokenResearchBrief({detail:d,workspace:w,research,quality,availa
       <p className={s.note}>Compare fresh evidence against cooling, recovery and new peaks, but do not infer causality or validate narrative claims from price movement.</p>
     </div>
     <div className={s.ai}>
-      <div className={s.header}><h3>AI research observations</h3><span className={s.aiStatus}>{ai?.result?classifications[ai.result.classification]:research?"Awaiting review":"Not enrolled"}</span></div>
+      <div className={s.header}><h3>AI research observations</h3><span className={s.aiStatus}>{ai?.result?classifications[ai.result.classification]:(research||ai)?"Awaiting review":"Not enrolled"}</span></div>
       {ai?.result?<><p className={s.aiSummary}>{ai.result.summary}</p>
         {ai.result.observations.length>0&&<ul className={s.aiList}>{ai.result.observations.map((o,i)=><li key={i}>{o.text}<small>{o.sources.map(x=>sourceLabels[x]??x).join(" · ")}</small></li>)}</ul>}
         <div className={s.aiFoot}><div><b>Uncertainty</b>{ai.result.gaps.length?<ul>{ai.result.gaps.map((g,i)=><li key={i}>{g}</li>)}</ul>:<p>No gaps listed by model; not proof of completeness.</p>}</div><div><b>Next verification</b><p>{ai.result.nextCheck}</p></div></div>
@@ -78,7 +79,7 @@ export function TokenResearchBrief({detail:d,workspace:w,research,quality,availa
           <dt>Non-explorer links</dt><dd>{links.length||"—"}</dd>
           <dt>Reference or profile checks</dt><dd>{verified?verified+" saved checks":"None saved"}</dd>
           <dt>Separate social research</dt><dd>{w.reportAt?stamp(w.reportAt):"Not collected"}</dd>
-          <dt>AI review</dt><dd>{ai?.result?"Available":research?(ai?.status==="invalid_output"?"Invalid output · awaiting review":"Awaiting review"):"Not enrolled"}</dd>
+          <dt>AI review</dt><dd>{ai?.result?"Available":(research||ai)?(ai?.status==="invalid_output"?"Invalid output · awaiting review":"Awaiting review"):"Not enrolled"}</dd>
         </dl>
         <p className={s.note}>Last FOMO cache receipt: {stamp(cacheAt)}. Profile matches and existing references do not establish claim truth.</p>
       </div>
