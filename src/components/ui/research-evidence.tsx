@@ -10,7 +10,6 @@ export function ResearchEvidenceCard({row}:{row:ResearchEvidence}){
     <p>Lock gate at last collection: {row.veto??"Not observed"}. This is not a historical decision reconstruction.</p>
     <p>FOMO: {row.theses??"—"} retained theses · {row.authors??"—"} known authors · provider total {row.total??"—"} · received {stamp(row.fomoAt)} · {row.status}. Last attempt {stamp(row.attemptAt)}.</p>
     <p>Latest thesis publication: {stamp(row.newestThesisAt)}. {row.note??"Waiting for collection."}</p>
-    <p>Deepnets: {row.deepnetsStatus??"No saved review"} · review {stamp(row.deepnetsAt)} · {row.deepnetsReports} saved API reports · latest {stamp(row.deepnetsApiAt)}. Wallet supply {row.deepnetsWalletSupply??"—"}% · safe liquidity {row.deepnetsSafeLiquidity==null?"unreviewed":row.deepnetsSafeLiquidity?"yes":"no"}. Saved capture {row.deepnetsCaptureState??"not requested"} · {stamp(row.deepnetsCaptureAt)}. No new paid request.</p>
     <div style={{marginTop:14,borderTop:"1px solid var(--border, #64748b55)",paddingTop:10}}>
       <div className="sec-h"><h3>AI qualitative notes</h3><span className="dim">Observation only · {ai?.status??"queued"}</span></div>
       {result?<><p><b>{result.classification.replaceAll("_"," ")}</b> · {result.summary}</p>
