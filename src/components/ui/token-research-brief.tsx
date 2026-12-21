@@ -2,14 +2,15 @@ import type { QualitativeWorkspace } from "@/lib/research/qualitative";
 import type { ResearchEvidence } from "@/lib/research/types";
 import type { TokenDetail } from "@/lib/ui/data";
 import type { loadBuyerQuality } from "@/lib/buyer-quality/read";
+import type { LifePublic } from "@/lib/logic/lifecycle";
 import { usd, xs, istDateTime } from "@/lib/ui/format";
-import { buildBriefTimeline, receiptTiming, reviewFreshness } from "@/lib/ui/research-brief";
+import { buildBriefTimeline, receiptTiming, reviewFreshness, lifecycleEvidence } from "@/lib/ui/research-brief";
 import s from "./token-research-brief.module.css";
 
 const stamp=(at:number|null|undefined)=>at?istDateTime(at)+" IST":"Not recorded";
 const pct=(v:number|null|undefined)=>v==null?"—":(v*100).toFixed(1)+"%";
-type Props={ detail:TokenDetail; workspace:QualitativeWorkspace; research:ResearchEvidence|null; quality:Awaited<ReturnType<typeof loadBuyerQuality>>|null; available:boolean; cacheAt:number|null };
-export function TokenResearchBrief({detail:d,workspace:w,research,quality,available,cacheAt}:Props){
+type Props={ detail:TokenDetail; workspace:QualitativeWorkspace; research:ResearchEvidence|null; quality:Awaited<ReturnType<typeof loadBuyerQuality>>|null; available:boolean; cacheAt:number|null; life:LifePublic|null; now:number };
+export function TokenResearchBrief({detail:d,workspace:w,research,quality,available,cacheAt,life,now}:Props){
   const t=d.item, q=quality?.latest, lock=t.lock, ai=research?.ai;
   const authors=new Set(w.theses.filter(x=>x.handle.toLowerCase()!=="unknown").map(x=>x.handle.toLowerCase())).size;
   const links=w.links.filter(l=>l.kind!=="explorer");
@@ -19,6 +20,7 @@ export function TokenResearchBrief({detail:d,workspace:w,research,quality,availa
   const verified=links.filter(l=>l.status==="profile match"||l.status==="reference exists").length;
   const fomoKnown=available||w.theses.length>0;
   const review=reviewFreshness(ai?.asOf??null,ai?.result!=null,[w.metadataAt,w.reportAt,cacheAt,...w.theses.map(t=>t.receivedAt),...links.map(l=>l.receivedAt)]);
+  const direction=lifecycleEvidence(w.theses,now,life?.milestones??[]);
   const classifications={catalyst_to_verify:"Catalyst to verify",risk_to_verify:"Risk to verify",mixed:"Mixed evidence",insufficient_evidence:"Insufficient evidence"} as const;
   const sourceLabels:Record<string,string>={identity:"Project identity",fomo:"FOMO",social_posts:"Social posts",project_links:"Links",keywords:"Keywords",profiles:"Profiles",web_results:"Web results",evidence_limits:"Evidence limits"};
   return <section id="research-brief" className={s.brief} aria-labelledby="brief-title">
@@ -29,13 +31,41 @@ export function TokenResearchBrief({detail:d,workspace:w,research,quality,availa
       <div><small>Observed lock peak</small><strong>{lock?xs(t.peakX):"—"}</strong><small>{lock?usd(lock.peak):"No active lock"}</small></div>
       <div><small>Buyer quality</small><strong>{q?.score!=null?q.score+"/60":"—"}</strong><small>{q? q.coverage+"/6 inputs · "+(q.stale?"Stale · ":"")+stamp(q.at):"Not collected"}</small></div>
     </div>
+    <div className={s.panel}>
+      <div className={s.header}><h3>Lifecycle &amp; evolving narrative</h3><span className={s.aiStatus}>{life?.stageLabel??"Stage unavailable"}</span></div>
+      <div className={s.columns}>
+        <div>
+          <b>Recorded market lifecycle</b>
+          <dl className={s.facts}>
+            <dt>Age at lifecycle observation</dt><dd>{life?.ageHours!=null?life.ageHours.toFixed(1)+"h":"Unknown"}</dd>
+            <dt>Waves / recoveries</dt><dd>{life?life.waveCount+" / "+life.dipRecoveries:"—"}</dd>
+            <dt>Latest recorded transition</dt><dd>{direction.last?direction.last.kind.replaceAll("_"," "):"None retained"}</dd>
+            <dt>Transition time</dt><dd>{stamp(direction.last?.time)}</dd>
+          </dl>
+          <p className={s.note}>Saved lifecycle stage, not a forecast. Latest stored quote: {stamp(t.priceAt)}. Stage computation time is not exposed here.</p>
+        </div>
+        <div>
+          <b>FOMO discussion · retained sample</b>
+          <dl className={s.facts}>
+            <dt>Last 6h publications / authors</dt><dd>{fomoKnown?direction.recent.posts+" / "+direction.recent.authors:"Unavailable"}</dd>
+            <dt>Prior 6h publications / authors</dt><dd>{fomoKnown?direction.previous.posts+" / "+direction.previous.authors:"Unavailable"}</dd>
+            <dt>Last 24h publications / authors</dt><dd>{fomoKnown?direction.day.posts+" / "+direction.day.authors:"Unavailable"}</dd>
+            <dt>Last 6h archived receipts</dt><dd>{fomoKnown?direction.recentReceipts:"Unavailable"}</dd>
+            <dt>Archived receipts after transition</dt><dd>{fomoKnown?direction.afterEvent??"—":"Unavailable"}</dd>
+          </dl>
+          <p className={s.note}>Up to 90 retained FOMO records; coverage may differ between windows. Zero records does not establish zero social activity. Separate social report: {stamp(w.reportAt)}.</p>
+        </div>
+      </div>
+      {direction.latest.length>0&&<div className={s.callouts}><b>Latest retained thesis publications</b>{direction.latest.map((item,i)=><div key={item.id+":"+i}><small>@{item.handle} · Published {stamp(item.publishedAt)} · {item.receiptKind} receipt {stamp(item.receivedAt)}</small><p>{item.text}</p></div>)}</div>}
+      <p className={s.note}>Compare fresh evidence against cooling, recovery and new peaks, but do not infer causality or validate narrative claims from price movement.</p>
+    </div>
     <div className={s.ai}>
       <div className={s.header}><h3>AI research observations</h3><span className={s.aiStatus}>{ai?.result?classifications[ai.result.classification]:research?"Awaiting review":"Not enrolled"}</span></div>
       {ai?.result?<><p className={s.aiSummary}>{ai.result.summary}</p>
         {ai.result.observations.length>0&&<ul className={s.aiList}>{ai.result.observations.map((o,i)=><li key={i}>{o.text}<small>{o.sources.map(x=>sourceLabels[x]??x).join(" · ")}</small></li>)}</ul>}
         <div className={s.aiFoot}><div><b>Uncertainty</b>{ai.result.gaps.length?<ul>{ai.result.gaps.map((g,i)=><li key={i}>{g}</li>)}</ul>:<p>No gaps listed by model; not proof of completeness.</p>}</div><div><b>Next verification</b><p>{ai.result.nextCheck}</p></div></div>
         <p className={s.note}>Evidence as of {stamp(review.asOf)} · Generated {stamp(ai.generatedAt?Date.parse(ai.generatedAt):null)} · {ai.model??"Model not recorded"}</p>
-      </>:<p className={s.note}>No saved AI conclusion yet. The current retained evidence and timeline below remain available without waiting for a model.</p>}
+      </>:<p className={s.note}>No saved AI conclusion yet. The hourly review queue is capped; an unsuccessful attempt does not mean there is no evidence. The retained evidence below remains available.</p>}
       <p className={s.aiFreshness}>{review.message}{ai?.attemptAt?" · Latest attempt: "+stamp(Date.parse(ai.attemptAt))+" ("+ai.status.replaceAll("_"," ")+")":""}</p>
     </div>
     <div className={s.columns}>
