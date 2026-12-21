@@ -83,13 +83,14 @@ const CURVE_REAL_SOL_OFFSET = 32; // pump.fun BondingCurve: 8-byte discriminator
  * Liquidity fallback for pump.fun tokens DexScreener gives no liquidity for: SOL actually held by the bonding curve,
  * read with one getAccountInfo each (Helius, inside the shared gate), converted at the live SOL price.
  */
+export async function dueCurveMints(db:AppDb,mints:string[]):Promise<Set<string>> {
+  if(!mints.length)return new Set();
+  const rows=asRows<{mint:string}>(await db.execute(sql`select t.mint from tokens t left join omega_curve_liq c on c.mint = t.mint
+    where t.mint IN (SELECT jsonb_array_elements_text(${JSON.stringify(mints)}::jsonb)) and (c.at is null or c.at < now() - interval '25 minutes')`));
+  return new Set(rows.map(r=>r.mint));
+}
 async function curveLiquidity(db: AppDb, candidates: { mint: string; pool: string }[], deadline: number) {
-  const due = new Set(
-    asRows<{ mint: string }>(
-      await db.execute(sql`select t.mint from tokens t left join omega_curve_liq c on c.mint = t.mint
-        where t.mint = any(${candidates.map((c) => c.mint)}::text[]) and (c.at is null or c.at < now() - interval '25 minutes')`),
-    ).map((r) => r.mint),
-  );
+  const due = await dueCurveMints(db,candidates.map(c=>c.mint));
   const todo = candidates.filter((c) => due.has(c.mint)).slice(0, CURVE_PER_RUN);
   if (!todo.length) return 0;
   let solUsd = 0;
