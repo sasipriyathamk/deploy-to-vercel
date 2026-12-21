@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "zod/v4";
 export const ResearchAiSchema=z.object({
   classification:z.enum(["catalyst_to_verify","risk_to_verify","mixed","insufficient_evidence"]),
   summary:z.string().trim().min(1).max(380),
