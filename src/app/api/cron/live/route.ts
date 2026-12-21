@@ -1,6 +1,5 @@
-import { captureDiamond } from "@/lib/diamond/journal";
 import { sql } from "drizzle-orm";
-import { cronAuthorized, runCronMaybeInBackground, unauthorized } from "@/lib/http";
+import { cronAuthorized, cronAuthHeaders, cronOrigin, runCronMaybeInBackground, unauthorized } from "@/lib/http";
 import { runLiveStep } from "@/lib/live/step";
 import { refreshIntelLive } from "@/lib/intel/capture";
 import { CRON_HARD_DEADLINE_MS, withCronDeadline } from "@/lib/logic/cron-deadline";
@@ -30,20 +29,30 @@ export async function GET(request: Request) {
   return runCronMaybeInBackground(request, async (db) => {
     if (!(await tryLiveLease(db))) return { skipped: "another live run is active" };
     const started = Date.now();
+    let kicked=false;
+    async function kickDiamond(){
+      if(kicked||process.env.VERCEL_ENV!=="production")return;
+      const secret=process.env.CRON_SECRET?.trim();
+      if(!secret)return;
+      try{
+        const response=await fetch(cronOrigin(request)+"/api/cron/diamond-capture?background=1", {
+          headers:cronAuthHeaders(secret),cache:"no-store",signal:AbortSignal.timeout(4_000)
+        });
+        kicked=response.ok;
+        if(!kicked)console.warn("[diamond] kick rejected",response.status);
+      }catch{console.warn("[diamond] kick unavailable");}
+    }
     try {
       const raced = await withCronDeadline(async () => {
         // Cap intel + live under the 100s hard deadline so finally can mark the run finished
         // before Vercel kills the isolate at 120s.
         const intel = await refreshIntelLive(db, { maxOhlcv: 5, deadline: started + 20_000 }).catch(() => null);
-        let diamond: unknown = { skipped: "deadline" };
         const live = await runLiveStep(db, {
           maxOhlcv: 12, deadline: Math.min(started + 90_000, Date.now() + 80_000),
           priceDeadline: started+65_000,
-          afterPrices: async () => {
-            if (Date.now()-started<78_000) diamond=await captureDiamond(db).catch(()=>({skipped:"capture failed"}));
-          },
+          afterPrices: kickDiamond,
         });
-        return { ...live, intel, diamond };
+        return { ...live, intel, diamond: kicked ? "accepted" : "not accepted" };
       });
       if (raced.timedOut) {
         console.warn(`[keel] live hit ${CRON_HARD_DEADLINE_MS}ms hard deadline; marking finish`);
@@ -51,6 +60,8 @@ export async function GET(request: Request) {
       }
       return raced.value;
     } finally {
+      // Attempt the capture even if price refresh failed before its callback.
+      await kickDiamond();
       await db.execute(sql`UPDATE pipeline_runs SET finished_at = now() WHERE route = 'live'`);
     }
   });
