@@ -7,7 +7,7 @@ import s from "./token-research-workspace.module.css";
 const stamp=(at:number|null|undefined)=>at!=null&&Number.isFinite(at)?istDateTime(at)+" IST":"Not recorded";
 const date=(at:string|null|undefined)=>at?stamp(Date.parse(at)):"Not recorded";
 const labels={catalyst_to_verify:"Catalyst to verify",risk_to_verify:"Risk to verify",mixed:"Mixed evidence",insufficient_evidence:"Insufficient evidence"} as const;
-const sources:Record<string,{label:string;href:string}>={identity:{label:"Project identity",href:"#verification"},fomo:{label:"FOMO theses",href:"#theses"},social_posts:{label:"Social posts",href:"#social-evidence"},project_links:{label:"Verification links",href:"#verification"},keywords:{label:"Keywords",href:"#keywords"},profiles:{label:"Profile checks",href:"#verification"},web_results:{label:"Web results",href:"#verification"},evidence_limits:{label:"Evidence limits",href:"#observations"}};
+const sources:Record<string,{label:string;href:string}>={identity:{label:"Project identity",href:"#verification"},fomo:{label:"FOMO theses",href:"#theses"},pump_fomo:{label:"PumpFOMO claims",href:"#pump-theses"},social_posts:{label:"Social posts",href:"#social-evidence"},project_links:{label:"Verification links",href:"#verification"},keywords:{label:"Keywords",href:"#keywords"},profiles:{label:"Profile checks",href:"#verification"},web_results:{label:"Web results",href:"#verification"},evidence_limits:{label:"Evidence limits",href:"#observations"}};
 const linkTone=(status:VerifyLink["status"])=>status==="profile match"||status==="reference exists"?s.good:status==="unavailable"?s.warn:status==="unverified"?s.muted:s.blue;
 function LinkItem({item}:{item:VerifyLink}){return <a className={s.linkItem} href={item.url} target="_blank" rel="noopener noreferrer">
   <span className={s.linkTitle}><Link2 size={16} aria-hidden/><b>{item.label}</b><ArrowUpRight size={15} aria-hidden/></span>
@@ -21,7 +21,7 @@ export function TokenResearchWorkspace({workspace:w,research,cacheAt,available,l
   const receivedBefore=lockAt==null?null:w.theses.filter(t=>t.receivedAt!=null&&t.receivedAt<=lockAt).length;
   return <div className={s.workspace}>
     <nav className={s.nav} aria-label="Token sections">
-      <a href="#observations"><Sparkles size={16}/>Observations</a><a href="#keywords"><Tags size={16}/>Keywords</a><a href="#verification"><FileCheck2 size={16}/>Verification</a><a href="#theses"><BookOpen size={16}/>Theses</a><a href="#social-evidence"><MessageSquareText size={16}/>Social evidence</a><a href="#market-history"><Clock3 size={16}/>Market history</a>
+      <a href="#observations"><Sparkles size={16}/>Observations</a><a href="#keywords"><Tags size={16}/>Keywords</a><a href="#verification"><FileCheck2 size={16}/>Verification</a><a href="#theses"><BookOpen size={16}/>Theses</a><a href="#pump-theses"><BookOpen size={16}/>PumpFOMO</a><a href="#social-evidence"><MessageSquareText size={16}/>Social evidence</a><a href="#market-history"><Clock3 size={16}/>Market history</a>
     </nav>
     <section id="observations" className={s.observations}>
       <header className={s.sectionHead}><div><span className={s.eyebrow}><Sparkles size={15}/> QUALITATIVE RESEARCH</span><h2>Model observations</h2></div><span className={s.status}>{result?labels[result.classification]:research?"Awaiting review":"Not in research queue"}</span></header>
@@ -69,3 +69,4 @@ export function TokenResearchWorkspace({workspace:w,research,cacheAt,available,l
   </div>;
 }
 function Thesis({t}:{t:QualitativeWorkspace["theses"][number]}){return <article className={s.claim}><div className={s.claimHead}><b>@{t.handle}</b>{t.likes!=null&&<small>{t.likes} likes</small>}</div><p>{t.text}</p><small>Published {stamp(t.publishedAt)} · {t.receiptKind==="archive"?"First retained":t.receiptKind==="cache"?"Cache receipt":"Report receipt"} {stamp(t.receivedAt)}</small></article>;}
+

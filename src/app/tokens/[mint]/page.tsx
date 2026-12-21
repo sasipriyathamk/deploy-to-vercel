@@ -1,4 +1,6 @@
 import { TokenResearchBrief } from "@/components/ui/token-research-brief";
+import { PumpThesisCard } from "@/components/ui/pump-thesis-card";
+import { loadPumpTheses } from "@/lib/research/pump-theses";
 import { TokenResearchWorkspace } from "@/components/ui/token-research-workspace";
 import { buildQualitativeWorkspace,loadThesisReceipts } from "@/lib/research/qualitative";
 import { readResearchEvidence } from "@/lib/research/collection";
@@ -50,7 +52,7 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
   if (!isSolanaAddress(mint)) notFound();
   const db = await getDb();
   const pro = loadProAlert(db, mint);
-  const [d, life, snaps, social, report, proAlert, quality, research, receipts] = await Promise.all([loadTokenDetail(db, mint, true), loadLifecycle(db, mint), loadSnapshots(db, mint).catch(() => [] as SnapRow[]), loadSocial(db, mint), loadSocialReport(db, mint).catch(() => null), pro, loadBuyerQuality(db, mint).catch(() => null), readResearchEvidence(db,mint).catch(()=>[]),loadThesisReceipts(db,mint)]);
+  const [d, life, snaps, social, report, proAlert, quality, research, receipts, pump] = await Promise.all([loadTokenDetail(db, mint, true), loadLifecycle(db, mint), loadSnapshots(db, mint).catch(() => [] as SnapRow[]), loadSocial(db, mint), loadSocialReport(db, mint).catch(() => null), pro, loadBuyerQuality(db, mint).catch(() => null), readResearchEvidence(db,mint).catch(()=>[]),loadThesisReceipts(db,mint),loadPumpTheses(db,mint).catch(()=>({status:"unavailable",attemptedAt:null,savedAt:null,cost:null,items:[]}))]);
   if (!d) notFound();
   const t = d.item;
   const incidents=asRows<{observed_at:string;source:string;reason:string;price_usd:unknown;mcap_usd:unknown;baseline_mcap:unknown}>(await db.execute(sql`SELECT observed_at,source,reason,price_usd,mcap_usd,baseline_mcap FROM market_quote_quarantine WHERE mint=${mint} ORDER BY observed_at DESC LIMIT 5`));
@@ -87,6 +89,7 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
       </section>
       {incidents.length>0&&<section className="card pad" role="status" style={{border:"1px solid #eab308",background:"#eab3080c"}}><div className="sec-h"><h2>⚠ Market data integrity</h2><span className="dim">Rejected observations</span></div><p>One or more price readings could not be verified. These observations are retained for audit, not used as valid gains, peaks or milestones. Other readings may still be incomplete.</p><details><summary>View rejected readings ({incidents.length} recent)</summary>{incidents.map(r=><p key={r.observed_at+r.source}><b>{istDateTime(Date.parse(r.observed_at))} IST</b> · {r.source} · {r.reason.replaceAll("_"," ")} · reported MC {usd(asNumber(r.mcap_usd))} · prior MC {usd(asNumber(r.baseline_mcap))}</p>)}</details></section>}
       <TokenResearchBrief detail={d} workspace={workspace} research={research[0]??null} quality={quality} available={receipts.available} cacheAt={receipts.cache?.fetchedAt??null} life={life} now={now}/>
+      <PumpThesisCard key={mint+":"+pump.attemptedAt+":"+pump.status} mint={mint} initial={pump} configured={Boolean(process.env.PUMPFOMO_API_KEY?.trim())}/>
       <TokenResearchWorkspace workspace={workspace} research={research[0]??null} cacheAt={receipts.cache?.fetchedAt??null} available={receipts.available} lockAt={t.lock?.at??null}/>
       <section className="card pad" id="market-history" style={{scrollMarginTop:105}}>
         <div className="sec-h"><h2>Market and lock history</h2><span className="dim">Separate from qualitative research</span></div>
@@ -195,3 +198,4 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
     </Shell>
   );
 }
+
