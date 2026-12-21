@@ -31,13 +31,13 @@ export function AppNavigation() {
   if (/^\/(chankeel|degen|keel)(\/|$)/.test(path)) return null;
   const active = (href: string) => href === "/" ? path === "/" || path.startsWith("/tokens/") : path === href || path.startsWith(href + "/");
   const item = ([href, label, Icon]: typeof nav[number], mobile = false) =>
-    <Link key={href} href={href} aria-current={active(href) ? "page" : undefined}>
+    <Link key={href} prefetch={false} href={href} aria-current={active(href) ? "page" : undefined}>
       <Icon size={mobile ? 20 : 17} aria-hidden />{mobile && href === "/fresh" ? "Fresh" : label}<Pending />
     </Link>;
   return <>
     <header className="mast keel-persistent-nav">
       <div className="bar">
-        <Link href="/" className="brand" aria-label="Keel home"><Sailboat aria-hidden size={30}/>Keel</Link>
+        <Link href="/" prefetch={false} className="brand" aria-label="Keel home"><Sailboat aria-hidden size={30}/>Keel</Link>
         <nav className="routes" aria-label="Main">
           {nav.slice(0, 5).map(n => item(n))}
           <details key={path} className="nav-more">

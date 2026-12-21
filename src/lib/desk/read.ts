@@ -40,7 +40,7 @@ export async function index(db: AppDb) {
  left join conf80_lock_ledger g using(mint) left join token_socials s using(mint)
  left join keel_deepnets_reviews dn using(mint)
  left join desk_manual_inputs d using(mint)
- left join lateral (select * from (values (c.cur_mcap_usd,c.cur_price_usd,c.last_updated_at),(t.last_mcap_usd,t.last_price_usd,coalesce(t.price_at,t.last_checked_at))) v(mc,price,stamp) where mc>=0 order by stamp desc nulls last limit 1) q on true
+ left join lateral (select * from (values (t.last_mcap_usd,t.last_price_usd,t.price_at,1),(c.cur_mcap_usd,c.cur_price_usd,NULL::timestamptz,2)) v(mc,price,stamp,priority) where mc>0 order by stamp desc nulls last,priority limit 1) q on true
  order by locked desc,c.mint`),
   );
   return rows.map((r): Token => ({
@@ -50,7 +50,7 @@ export async function index(db: AppDb) {
     image: link(r.image_url),
     at: ms(r.locked)!,
     lock: n(r.base),
-    priceAt: ms(r.price_at),
+    priceAt: ms(r.stamp),
     dn: isDnStatus(r.dn_status)
       ? {
           status: r.dn_status,
