@@ -35,3 +35,20 @@ export function reviewFreshness(asOf:string|null,hasResult:boolean,receipts:read
   const latest=receipts.filter(valid).reduce<number|null>((a,b)=>a==null||b>a?b:a,null);
   return {asOf:valid(at)?at:null,latest,message:!hasResult?"No AI interpretation has been saved.":!valid(at)?"AI evidence cutoff unavailable.":latest!=null&&latest>at?"Newer evidence receipt exists; saved AI review may not reflect it.":"No newer retained receipt observed; review uses its stated evidence cutoff."};
 }
+
+/** Bounded retained evidence, not an estimate of the whole social feed.
+ * Publication windows and actual archived receipts are intentionally separate. */
+export function lifecycleEvidence(theses:readonly ThesisReceipt[],now:number,milestones:readonly {kind:string;at:string}[]){
+  const hour=3600000, validTime=(x:number|null):x is number=>valid(x)&&x<=now;
+  const window=(from:number,to:number)=>{
+    const rows=theses.filter(t=>validTime(t.publishedAt)&&t.publishedAt>from&&t.publishedAt<=to);
+    return {posts:rows.length,authors:new Set(rows.map(t=>t.handle.trim().toLowerCase()).filter(x=>x&&x!=="unknown")).size};
+  };
+  const events=milestones.filter(m=>["new_peak","gain_2x","gain_3x","gain_5x","dip","giveback","recovery","dead"].includes(m.kind)).map(m=>({...m,time:Date.parse(m.at)})).filter(m=>validTime(m.time)).sort((a,b)=>b.time-a.time);
+  const last=events[0]??null;
+  const archives=theses.filter(t=>t.receiptKind==="archive"&&validTime(t.receivedAt));
+  return {recent:window(now-6*hour,now),previous:window(now-12*hour,now-6*hour),day:window(now-24*hour,now),
+    recentReceipts:archives.filter(t=>t.receivedAt!>now-6*hour).length,
+    last,afterEvent:last?archives.filter(t=>t.receivedAt!>last.time).length:null,
+    latest:theses.filter(t=>validTime(t.publishedAt)).sort((a,b)=>b.publishedAt!-a.publishedAt!).slice(0,3)};
+}
