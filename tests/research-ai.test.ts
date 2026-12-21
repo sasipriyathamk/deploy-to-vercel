@@ -14,7 +14,7 @@ it("keeps observation queue bounded and preserves immutable inputs, risk cohort 
     await client.exec(`INSERT INTO tokens(mint,confidence,first_seen_at,last_checked_at,price_at,last_mcap_usd,insider_supply_pct)
       SELECT 'm'||i,90,now()-interval '2 hours',now(),now(),10000*i,35 FROM generate_series(1,8) i;
       INSERT INTO conf80_lock_ledger(mint,first_locked_at,first_entry_mcap_usd) VALUES('m8',now(),40000);
-      INSERT INTO keel_research_theses(mint,thesis_id,published_at,evidence) SELECT 'm'||i,'1',now()-interval '1 hour','{"handle":"tester","text":"AI community project claims open source"}'::jsonb FROM generate_series(1,8) i;
+      INSERT INTO keel_research_theses(mint,thesis_id,published_at,evidence) SELECT 'm'||i,'1',now()-interval '1 hour','{"handle":"tester","text":"AI community project claims open source"}'::jsonb FROM generate_series(3,8) i;
       INSERT INTO token_lifecycle(mint,memory) VALUES('m1',jsonb_build_object('milestones',jsonb_build_array(jsonb_build_object('kind','dip','at',now()-interval '1 hour','mcapUsd',3000))));`);
     await enrollResearchWatch(db);
     const call=vi.fn(async(_evidence:unknown)=>({status:"ok",result,promptTokens:100,completionTokens:100,costUsd:.00005}));
@@ -54,5 +54,14 @@ it("requests a structured schema and accepts fenced JSON without weakening evide
     const body=JSON.parse(String(fetcher.mock.calls[0][1]?.body));
     expect(body.response_format).toMatchObject({type:"json_schema",json_schema:{name:"keel_qualitative_review",schema:{type:"object"}}});
     expect(await requestResearchAi([{id:"identity",data:{name:"Sample"}}],fetcher)).toMatchObject({status:"invalid_output"});
+  }finally{vi.unstubAllEnvs();}
+});
+
+it("rejects truncated gateway responses without extra calls",async()=>{
+  vi.stubEnv("VERCEL_OIDC_TOKEN","test-only");
+  try{
+    const fetcher=vi.fn(async()=>Response.json({choices:[{finish_reason:"length",message:{content:JSON.stringify(result)}}]}));
+    expect(await requestResearchAi([{id:"fomo",data:[{claim:"Community claim"}]}],fetcher)).toMatchObject({status:"invalid_output"});
+    expect(fetcher).toHaveBeenCalledTimes(1);
   }finally{vi.unstubAllEnvs();}
 });
