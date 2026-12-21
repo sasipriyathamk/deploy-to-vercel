@@ -45,3 +45,14 @@ it("uses one bounded gateway request and rejects fabricated source references",a
     expect(rate).toHaveBeenCalledTimes(1);
   }finally{vi.unstubAllEnvs();}
 });
+
+it("requests a structured schema and accepts fenced JSON without weakening evidence validation",async()=>{
+  vi.stubEnv("VERCEL_OIDC_TOKEN","test-only");
+  try{
+    const fetcher=vi.fn(async(_url:unknown,_init?:RequestInit)=>Response.json({choices:[{message:{content:"```json\n"+JSON.stringify(result)+"\n```"}}]}));
+    expect(await requestResearchAi([{id:"fomo",data:[{claim:"Community claim"}]}],fetcher)).toMatchObject({status:"ok",result});
+    const body=JSON.parse(String(fetcher.mock.calls[0][1]?.body));
+    expect(body.response_format).toMatchObject({type:"json_schema",json_schema:{name:"keel_qualitative_review",schema:{type:"object"}}});
+    expect(await requestResearchAi([{id:"identity",data:{name:"Sample"}}],fetcher)).toMatchObject({status:"invalid_output"});
+  }finally{vi.unstubAllEnvs();}
+});
