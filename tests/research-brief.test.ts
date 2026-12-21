@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {buildBriefTimeline,receiptTiming,reviewFreshness} from "../src/lib/ui/research-brief";
+import {buildBriefTimeline,receiptTiming,reviewFreshness,lifecycleEvidence} from "../src/lib/ui/research-brief";
 import type {ThesisReceipt} from "../src/lib/research/qualitative";
 const thesis=(publishedAt:number,receivedAt:number,receiptKind:ThesisReceipt["receiptKind"]):ThesisReceipt=>({id:String(receivedAt),handle:"sample",text:"project claim",publishedAt,receivedAt,receiptKind,likes:null});
 describe("research brief timestamps",()=>{
@@ -17,4 +17,11 @@ describe("research brief timestamps",()=>{
     expect(reviewFreshness(new Date(2000).toISOString(),true,[1000]).message).toContain("No newer");
     expect(reviewFreshness(null,false,[]).message).toContain("No AI interpretation");
   });
+});
+
+it("separates recent publication from post-transition archived receipts and ignores future timestamps",()=>{
+  const h=3600000, now=30*h;
+  const d=lifecycleEvidence([thesis(now-h,now-h/2,"archive"),thesis(now-7*h,now-h,"archive"),thesis(now-2*h,now-h,"cache"),thesis(now+h,now+h,"archive")],now,[{kind:"recovery",at:new Date(now-2*h).toISOString()},{kind:"dead",at:new Date(now+h).toISOString()}]);
+  expect(d.recent).toEqual({posts:2,authors:1});
+  expect(d.previous.posts).toBe(1);expect(d.recentReceipts).toBe(2);expect(d.afterEvent).toBe(2);expect(d.last?.kind).toBe("recovery");
 });
