@@ -166,3 +166,14 @@ it("uses bonding-curve SOL when there is no pool liquidity, and never blocks on 
   expect(r.factors.find((f) => f.name === "Liquidity")).toMatchObject({ tag: "curve", points: 10 });
   expect(r.state).not.toBe("Blocked");
 });
+
+it("binds multiple due curve mints as one JSON parameter and excludes fresh rows",async()=>{
+  const {dueCurveMints}=await import("@/lib/omega/refresh");
+  const client=new PGlite();
+  try{
+    await client.exec("CREATE TABLE tokens(mint text PRIMARY KEY); CREATE TABLE omega_curve_liq(mint text PRIMARY KEY, at timestamptz); INSERT INTO tokens VALUES ('a'),('b'),('c'); INSERT INTO omega_curve_liq VALUES ('b',now()),('c',now()-interval '30 minutes');");
+    const db=drizzle(client,{schema});
+    expect([...await dueCurveMints(db,["a","b","c","missing"])].sort()).toEqual(["a","c"]);
+    expect(await dueCurveMints(db,[])).toEqual(new Set());
+  }finally{await client.close();}
+},30000);
