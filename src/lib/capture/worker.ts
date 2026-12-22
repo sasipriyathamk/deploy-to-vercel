@@ -323,7 +323,9 @@ export type CaptureRun = {
 };
 
 /** Process claimed snapshots. Batches DexScreener (≤30) and Jupiter (≤100); everything else per mint. */
-export async function processSnapshots(db: AppDb, snaps: Claimed[], deadline: number): Promise<{ finished: number; released: number }> {
+type CapturePassMemo={results:Map<string,SourceResult>;paused:Map<SourceId,string>};
+function newPassMemo():CapturePassMemo{return {results:new Map(),paused:new Map()};}
+export async function processSnapshots(db: AppDb, snaps: Claimed[], deadline: number, memo=newPassMemo()): Promise<{ finished: number; released: number }> {
   if (!snaps.length) return { finished: 0, released: 0 };
   const stored = await loadSources(db, snaps.map((s) => s.id));
   const sourcesOf = (id: number) => {
@@ -344,12 +346,22 @@ export async function processSnapshots(db: AppDb, snaps: Claimed[], deadline: nu
     for (const m of dexMints) dex.set(m, { source: "dex", status: "error", reason: `DexScreener ${error.reason} limit (deferred)` });
   }
   try {
-    if (jupMints.length) jup = await fetchJupBatch(db, jupMints);
+    if(jupMints.length){
+      const paused=memo.paused.get("jup");
+      if(paused)for(const m of jupMints)jup.set(m,{source:"jup",status:"error",reason:"Deferred in this run after "+paused});
+      else jup=await fetchJupBatch(db,jupMints);
+    }
   } catch (error) {
     if (!(error instanceof RateLimitError)) throw error;
     for (const m of jupMints) jup.set(m, { source: "jup", status: "error", reason: `Jupiter ${error.reason} limit (deferred)` });
   }
 
+  // Within this lease, avoid repeating the same source/mint request for overlapping snapshots.
+  // Stop calling a source for the rest of the run once its provider returns an explicit throttle.
+  const runResults=memo.results;
+  const pausedSources=memo.paused;
+  const jupThrottle=[...jup.values()].find(r=>r.status==="error"&&(r.http===429||/429|rate limited|budget limit/i.test(r.reason??"")));
+  if(jupThrottle){pausedSources.set("jup",jupThrottle.reason??"HTTP 429");pausedSources.set("jup_quote",jupThrottle.reason??"HTTP 429");}
   let finished = 0;
   let geckoLeft = GECKO_PER_RUN;
   const leftover: number[] = [];
@@ -365,12 +377,22 @@ export async function processSnapshots(db: AppDb, snaps: Claimed[], deadline: nu
     };
     const guarded = async (id: SourceId, run: () => Promise<SourceResult>) => {
       if (!need(src.get(id)) || deadline - Date.now() < 5_000) return;
-      try {
-        await put(await run());
-      } catch (error) {
+      const key=id+":"+snap.mint;
+      const cached=runResults.get(key);
+      if(cached){await put(cached);return;}
+      const paused=pausedSources.get(id);
+      if(paused){await put({source:id,status:"error",reason:"Deferred in this run after "+paused});return;}
+      let res:SourceResult;
+      try {res=await run();}
+      catch (error) {
         const reason = error instanceof RateLimitError ? `${error.provider} ${error.reason} limit (deferred)` : redactSecrets(error instanceof Error ? error.message : "failed");
-        await put({ source: id, status: "error", reason: reason.slice(0, 200) });
+        res={source:id,status:"error",reason:reason.slice(0,200)};
       }
+      res={...res,fetchedAt:res.fetchedAt??new Date().toISOString()};
+      // Jupiter quote size depends on the snapshot-specific reference price: never share its result.
+      if(id!=="jup_quote"&&res.status==="ok")runResults.set(key,res);
+      if(res.status==="error"&&(res.http===429||/429|rate limited|budget limit|hourly cap/i.test(res.reason??"")))pausedSources.set(id,res.reason??"HTTP 429");
+      await put(res);
     };
     try {
       if (dex.has(snap.mint)) await put(dex.get(snap.mint)!);
@@ -389,6 +411,7 @@ export async function processSnapshots(db: AppDb, snaps: Claimed[], deadline: nu
       if (full) {
         await guarded("gmgn_info", () => fetchGmgnInfo(db, snap.mint));
         await guarded("gmgn_holders", () => fetchGmgnHolders(db, snap.mint));
+        if(src.get("gmgn_info")?.status!=="ok"||src.get("gmgn_holders")?.status!=="ok")await guarded("gmgn_cache",()=>readGmgnCache(db,snap.mint));
         await guarded("dex_orders", () => fetchDexOrders(db, snap.mint));
       } else {
         await guarded("gmgn_cache", () => readGmgnCache(db, snap.mint));
@@ -465,11 +488,12 @@ export async function runCaptureStep(db: AppDb, deadline: number): Promise<Captu
       out.scheduled = await ensureSnapshots(db);
       await stampLockDecisions(db);
       out.expired = await expireStaleFollowUps(db);
+      const memo=newPassMemo();
       while (deadline - Date.now() > 20_000) {
         const batch = await claim(db, 10);
         if (!batch.length) break;
         out.claimed += batch.length;
-        const r = await processSnapshots(db, batch, deadline - 10_000);
+        const r = await processSnapshots(db, batch, deadline - 10_000,memo);
         out.finished += r.finished;
         out.released += r.released;
         if (r.finished === 0) break;
