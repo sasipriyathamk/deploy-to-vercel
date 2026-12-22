@@ -183,6 +183,16 @@ export async function syncConf80(db: AppDb): Promise<{ locked: number; updated: 
     `)),
   );
   const lockedMints = inserted.map((r) => r.mint);
+  // BQ observation is optional and runs only AFTER the immutable lock is written.
+  if (lockedMints.length && process.env.VERCEL_ENV === "production") {
+    try {
+      const { captureAtLock } = await import("../buyer-quality/prospective-worker");
+      await captureAtLock(db, lockedMints);
+    } catch (error) {
+      console.warn("[bq-v4] at-lock cache capture failed", { mints:lockedMints, reason: error instanceof Error && /timeout|canceling statement/i.test(error.message) ? "timeout" : "capture_failed" });
+    }
+  }
+
   if (lockedMints.length) {
     await db.execute(sql`UPDATE conf80_ready SET locked_at = now(), passing = false, last_eval_at = now()
       WHERE locked_at IS NULL AND mint IN (SELECT jsonb_array_elements_text(${JSON.stringify(lockedMints)}::jsonb))`);
@@ -513,3 +523,4 @@ function launchpadFromMint(mint: string): string | null {
   if (mint.endsWith("moon")) return "Moonshot";
   return null;
 }
+

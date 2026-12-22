@@ -2,6 +2,7 @@ import { AutoRefresh } from "@/components/ui/auto-refresh";
 import { Stat } from "@/components/ui/bits";
 import Link from "next/link";
 import { studyCoverage } from "@/lib/buyer-quality/coverage";
+import { readProspective } from "@/lib/buyer-quality/prospective-worker";
 import { getDb } from "@/lib/db";
 import { qualityMinutes } from "@/lib/buyer-quality/study";
 import { Shell } from "@/components/ui/shell";
@@ -11,7 +12,9 @@ export default async function Study({searchParams}: {
   searchParams: Promise<{cohort?: string}>;
 }) {
   const original = (await searchParams).cohort === "original";
-  const rows = await studyCoverage(await getDb(),original);
+  const db=await getDb();
+  const rows = await studyCoverage(db,original);
+  const prospective=original?null:await readProspective(db).catch(()=>null);
   const scored = rows.filter((r) => r.score != null);
   return (
     <Shell current="quality"><AutoRefresh seconds={60}/>
@@ -24,6 +27,28 @@ export default async function Study({searchParams}: {
           </Link>
           {" · "}<Link href="/research/buyer-quality/collection">Research collection</Link>
         </p>
+        {!original && <div className="card" style={{padding:16,margin:"12px 0"}}>
+          <h2>Prospective Buyer Quality · v4</h2>
+          {prospective?.stats ? <>
+            <p>First locks since {new Date(prospective.stats.start).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})} IST. Historical studies below are unchanged.</p>
+            <div className="stats">
+              <Stat label="Frozen / eligible" value={`${prospective.stats.enrolled} / ${prospective.stats.eligible}`}/>
+              <Stat label="Strict pre-lock numeric" value={`${prospective.stats.strict_numeric} / ${prospective.stats.eligible}`}/>
+              <Stat label="First 24h numeric / eligible" value={`${prospective.stats.numeric_24h} / ${prospective.stats.eligible_24h}`}/>
+              <Stat label="Complete / 60" value={prospective.stats.complete}/>
+              <Stat label="Partial (known factors)" value={prospective.stats.partial}/>
+              <Stat label="At-lock only (not pre-lock)" value={prospective.stats.at_lock}/>
+              <Stat label="Missing" value={prospective.stats.missing}/>
+            </div>
+            <p>Target: &gt;85% strict pre-lock numeric coverage. Partial points use the observed-factor denominator, not 60. At-lock observations never count toward pre-lock coverage.</p>
+            {prospective.rows.map(({mint,symbol,snapshot:s})=><Link prefetch={false} key={mint} href={"/tokens/"+encodeURIComponent(mint)} className="study-row">
+              <b>{symbol||mint.slice(0,8)}</b>
+              <span>{s.score!=null?`${s.score}/60`:s.partialScore!=null?`${s.partialScore}/${s.partialMax} partial`:s.atLock?.partialScore!=null?`${s.atLock.partialScore}/${s.atLock.partialMax} at-lock only`:"Missing"}</span>
+              <span>{s.bqTiming} · {s.bqSourcesCount}/3 receipt streams</span>
+              <span>{s.bqMissReason??s.bqCompleteness}</span>
+            </Link>)}
+          </>:<p>Prospective cohort not yet available. No historical scores are being imputed.</p>}
+        </div>}
         <div className="stats">
           {[
             [rows.length + " / 200", "Enrolled"],
@@ -95,3 +120,4 @@ export default async function Study({searchParams}: {
     </Shell>
   );
 }
+
