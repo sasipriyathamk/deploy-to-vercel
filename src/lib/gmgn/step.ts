@@ -3,6 +3,7 @@ import type { AppDb } from "@/lib/db/index";
 import { asRows } from "@/lib/db/rows";
 import { countProviderCalls, recordProviderCall } from "@/lib/db/repo";
 import { metricsFromInfo, metricsFromRank, snapshot, type GmgnSnapshot } from "@/lib/gmgn/scores";
+import { prospectiveRevision, preLockConfidence } from "@/lib/buyer-quality/prospective";
 import { MAX_MCAP_USD, exceedsMaxMcap } from "@/lib/market-bands";
 
 /**
@@ -252,27 +253,35 @@ export async function runGmgnStep(db: AppDb, deadline: number): Promise<GmgnStep
       }
     }
 
-    // 1b) Watch refresh for locked / Intel tokens (own headroom on top of HOURLY_CAP).
+    // Preserve the existing locked-token watch refresh priority.
     if (timeLeft() > 12_000) {
       const w = await watchPass(db, key, deadline, Math.min(WATCH_PER_RUN, budget + WATCH_EXTRA_CAP), result.calls > 0);
       result.calls += w.calls; result.history += w.history; result.watched = w.watched; budget -= w.calls;
     }
-
     // 2) Per-token enrich, only near the lock or on a volume spike. Locked / Intel tokens with gmgn_at older than 12h
-    //    go first (oldest first) so a stale safety score cannot starve behind higher-conf refreshes. Then never-fetched,
+    //    are serviced after first-lock candidates needing source-specific evidence. Then never-fetched,
     //    then the rest (ready-to-lock, new lock missing safety, highest conf, oldest gmgn_at).
     const slots = Math.min(ENRICH_PER_RUN, budget);
     if (slots > 0 && timeLeft() > 12_000) {
-      const due = asRows<{ mint: string; mint_revoked: boolean | null; freeze_revoked: boolean | null }>(await db.execute(sql`
-        SELECT t.mint, t.mint_revoked, t.freeze_revoked
+      const due = asRows<{ mint: string; mint_revoked: boolean | null; freeze_revoked: boolean | null; prelock:boolean }>(await db.execute(sql`
+        SELECT t.mint, t.mint_revoked, t.freeze_revoked, (c.mint IS NULL AND t.confidence>=${preLockConfidence} AND ${process.env.VERCEL_ENV === 'production'} AND EXISTS (SELECT 1 FROM bq_cohorts bqc WHERE bqc.revision=${prospectiveRevision}) AND NOT EXISTS(SELECT 1 FROM conf80_lock_ledger lg WHERE lg.mint=t.mint)) AS prelock
         FROM tokens t
         LEFT JOIN conf80_locks c ON c.mint = t.mint
         WHERE t.status IN ('watching', 'candidate')
           AND (t.last_mcap_usd IS NULL OR t.last_mcap_usd <= ${MAX_MCAP_USD})
-          AND (t.gmgn_at IS NULL OR t.gmgn_at < now() - (${ENRICH_TTL_MIN} * interval '1 minute'))
+          AND ((t.gmgn_at IS NULL OR t.gmgn_at < now() - (${ENRICH_TTL_MIN} * interval '1 minute'))
+            OR (c.mint IS NULL AND t.confidence>=${preLockConfidence} AND ${process.env.VERCEL_ENV === 'production'} AND EXISTS (SELECT 1 FROM bq_cohorts bqc WHERE bqc.revision=${prospectiveRevision})
+              AND NOT EXISTS (SELECT 1 FROM conf80_lock_ledger lg WHERE lg.mint=t.mint)
+              AND NOT EXISTS (SELECT 1 FROM token_score_history h WHERE h.mint=t.mint AND h.source='info'
+                AND h.observed_at>now()-interval '10 minutes')
+              AND NOT EXISTS (SELECT 1 FROM gmgn_state gs WHERE gs.k='bq-prelock-attempt:'||t.mint
+                AND gs.updated_at>now()-interval '10 minutes')))
           AND (t.confidence >= 70
                OR (COALESCE(t.last_vol_m5, 0) >= 3000 AND COALESCE(t.last_vol_m5, 0) * 12 >= 3 * GREATEST(COALESCE(t.last_vol_h1, 0), 1)))
-        ORDER BY ((c.mint IS NOT NULL OR EXISTS (SELECT 1 FROM intel_entries i WHERE i.mint = t.mint AND i.excluded_at IS NULL))
+        ORDER BY (c.mint IS NULL AND t.confidence>=${preLockConfidence} AND ${process.env.VERCEL_ENV === 'production'} AND EXISTS (SELECT 1 FROM bq_cohorts bqc WHERE bqc.revision=${prospectiveRevision}) AND NOT EXISTS (SELECT 1 FROM conf80_lock_ledger lg WHERE lg.mint=t.mint)
+            AND NOT EXISTS (SELECT 1 FROM token_score_history h WHERE h.mint=t.mint AND h.source='info'
+              AND h.observed_at>now()-interval '10 minutes')) DESC,
+          ((c.mint IS NOT NULL OR EXISTS (SELECT 1 FROM intel_entries i WHERE i.mint = t.mint AND i.excluded_at IS NULL))
             AND t.gmgn_at IS NOT NULL AND t.gmgn_at < now() - interval '12 hours') DESC,
           CASE WHEN ((c.mint IS NOT NULL OR EXISTS (SELECT 1 FROM intel_entries i WHERE i.mint = t.mint AND i.excluded_at IS NULL))
             AND t.gmgn_at IS NOT NULL AND t.gmgn_at < now() - interval '12 hours') THEN t.gmgn_at END ASC NULLS LAST,
@@ -285,10 +294,16 @@ export async function runGmgnStep(db: AppDb, deadline: number): Promise<GmgnStep
         if (timeLeft() < 10_000) break;
         if (result.calls > 0) await sleep(GAP_MS);
         result.calls += 1;
+        if(row.prelock) await setState(db,"bq-prelock-attempt:"+row.mint,"attempt_started").catch(()=>undefined);
         let info: Record<string, unknown>;
         try {
           info = await gmgnGet(db, key, "/v1/token/info", { chain: "sol", address: row.mint });
         } catch (error) {
+          if(row.prelock) {
+            const reason=error instanceof Error && /timeout|abort/i.test(error.message)?"timeout":error instanceof GmgnError?"provider_error":"parse_failed";
+            await setState(db,"bq-prelock-attempt:"+row.mint,reason).catch(()=>undefined);
+            console.warn("[bq-v4] pre-lock info failed",{mint:row.mint,reason});
+          }
           if (error instanceof GmgnError && error.status === 429) throw error;
           // Unknown to GMGN or a bad response: back off this token for one TTL instead of retrying every run.
           await db.execute(sql`UPDATE tokens SET gmgn_at = now() WHERE mint = ${row.mint}`);
@@ -297,6 +312,7 @@ export async function runGmgnStep(db: AppDb, deadline: number): Promise<GmgnStep
         const snap = snapshot(metricsFromInfo(info, { mintRevoked: row.mint_revoked, freezeRevoked: row.freeze_revoked }));
         result.history += await persist(db, [{ mint: row.mint, snap, history: true }]);
         result.enriched += 1;
+        if(row.prelock) await setState(db,"bq-prelock-attempt:"+row.mint,Object.keys(info).length?"captured":"source_empty").catch(()=>undefined);
       }
     }
     return result;
@@ -309,3 +325,4 @@ export async function runGmgnStep(db: AppDb, deadline: number): Promise<GmgnStep
     return { ...result, note: "gmgn failed" };
   }
 }
+
