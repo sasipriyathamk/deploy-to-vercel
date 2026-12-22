@@ -5,7 +5,7 @@
  */
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
-import { asRows } from "@/lib/db/rows";
+import { asRows, asJson } from "@/lib/db/rows";
 import { countProviderCalls } from "@/lib/db/repo";
 import { HOURLY_CAP, gmgnGet, GmgnError, getState, setState } from "@/lib/gmgn/step";
 import { providerFetch, RateLimitError, redactSecrets } from "@/lib/market";
@@ -247,6 +247,12 @@ export async function fetchGmgnHolders(db: AppDb, mint: string): Promise<SourceR
 export async function readGmgnCache(db: AppDb, mint: string): Promise<SourceResult> {
   const rows = asRows<{ gmgn: unknown; gmgn_at: unknown }>(await db.execute(sql`SELECT gmgn, gmgn_at FROM tokens WHERE mint = ${mint}`));
   const row = rows[0];
-  const at = row?.gmgn_at ? new Date(String(row.gmgn_at)).toISOString() : undefined;
-  return { ...result("gmgn_cache", { status: "ok", parsed: parseGmgnCache(row?.gmgn ?? null), raw: null, reason: at ? `cached ${at}` : "no cache" }), fetchedAt: at ?? new Date().toISOString() };
+  // gmgn_at is also advanced after unsuccessful fetches to throttle retries.
+  // Only the timestamp embedded in the successfully retained payload can date the evidence.
+  const payload=asJson<Record<string,unknown>>(row?.gmgn);
+  const at=typeof payload?.at==="number"&&Number.isFinite(payload.at)?payload.at:null;
+  if(at==null||at<=0||at>Date.now())return result("gmgn_cache",{status:"ok",parsed:{},reason:"no timestamped GMGN cache"});
+  const stamp=new Date(at).toISOString();
+  if(Date.now()-at>30*60_000)return {...result("gmgn_cache",{status:"ok",parsed:{},reason:`stale GMGN cache ${stamp}; not used as current evidence`}),fetchedAt:stamp};
+  return {...result("gmgn_cache",{status:"ok",parsed:parseGmgnCache(payload),raw:null,reason:`cached ${stamp}`}),fetchedAt:stamp};
 }

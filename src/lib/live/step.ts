@@ -1,3 +1,4 @@
+import { orderPriceTargets } from "./price-order";
 import { captureResearchQuotes } from "@/lib/research/collection";
 import { recordSamples, type Observation } from "../degen/record";
 import { sql } from "drizzle-orm";
@@ -393,16 +394,8 @@ export async function runLiveStep(db: AppDb, opts: LiveOptions = {}): Promise<Li
   const now = opts.now ?? new Date();
   const deadline = opts.deadline ?? Date.now() + 20_000;
   const run: LiveRun = { targets: 0, priced: 0, ohlcvCalls: 0, peaksRaised: 0, noPool: 0, rateLimited: false, errors: 0 };
-  const universe = (await loadLiveTargets(db, opts.mints)).sort((a, b) => (b.lockedAt?.getTime() ?? 0) - (a.lockedAt?.getTime() ?? 0));
-  const extended=universe.filter(t=>t.radarAt&&now.getTime()-t.radarAt.getTime()>LIVE_LOCK_WINDOW_H*3600000).sort((a,b)=>(a.lastPricedAt?.getTime()??0)-(b.lastPricedAt?.getTime()??0));
-  // Reserve at most one batch for older sessions. Rotate a few slots so that
-  // unavailable pairs cannot starve every other mint when the deadline is short.
-  const older = new Set(extended);
-  const recent = universe.filter(t=>!older.has(t)).sort((a,b)=>(a.lastPricedAt?.getTime()??0)-(b.lastPricedAt?.getTime()??0));
-  const offset = extended.length ? Math.floor(now.getTime() / 60_000) % extended.length : 0;
-  const series = [...extended.slice(offset), ...extended.slice(0,offset)];
-  const leads = new Set([...extended.slice(0, 12), ...series.slice(0, 12)]);
-  const targets = [...leads, ...recent, ...extended.filter(t=>!leads.has(t)).slice(0,30-leads.size)];
+  const universe=await loadLiveTargets(db,opts.mints);
+  const targets=orderPriceTargets(universe,now.getTime(),LIVE_LOCK_WINDOW_H);
   run.targets = targets.length;
   if (!targets.length) { await opts.afterPrices?.(); return run; }
 

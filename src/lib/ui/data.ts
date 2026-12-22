@@ -150,6 +150,23 @@ export async function loadList(db:AppDb,tab:Tab,conf:ConfStep,query:string,dn:Dn
   const search = query ? sql`AND (strpos(lower(t.symbol),lower(${query}))>0 OR strpos(lower(t.name),lower(${query}))>0 OR strpos(t.mint,${query})>0)` : sql``;
   const review = dn==="any" ? sql`` : dn==="unreviewed" ? sql`AND d.mint IS NULL` : sql`AND d.status=${dn}`;
   const entry = "CASE WHEN c.locked_at IS NOT NULL THEN c.entry_mcap_usd WHEN ie.entry_at IS NOT NULL AND ie.entry_mcap_usd > 0 THEN ie.entry_mcap_usd ELSE t.first_seen_mcap_usd END";
+  // Broad discovery and lock tabs do not need Intel entry lookup to decide visibility.
+  // Page narrow keys first, then resolve expensive per-token Intel metadata only for the visible page.
+  if(tab!=="intel"&&mc==="any"){
+    const rows=asRows<Record<string,unknown>>(await db.execute(sql`
+      WITH page_keys AS MATERIALIZED (
+        SELECT t.mint, count(*) over()::int AS matches
+        FROM tokens t LEFT JOIN conf80_locks c ON c.mint=t.mint
+        LEFT JOIN intel_live l ON l.mint=t.mint
+        LEFT JOIN keel_deepnets_reviews d ON d.mint=t.mint
+        WHERE ${sql.raw(where+" "+confSql)} AND ${sql.raw(WALLET_ORIGIN_SQL)} AND ${sql.raw(MC_OK_SQL)}
+        ${search} ${review}
+        ORDER BY ${sql.raw(order)} NULLS LAST,t.mint LIMIT ${LIST_LIMIT} OFFSET ${(page-1)*LIST_LIMIT}
+      )
+      SELECT ${sql.raw(ITEM_SELECT)}, k.matches ${sql.raw(ITEM_JOINS.replace("FROM tokens t","FROM page_keys k JOIN tokens t ON t.mint=k.mint"))}
+      ORDER BY ${sql.raw(order)} NULLS LAST,t.mint`));
+    return {items:rows.map(itemFromRow),total:Number(rows[0]?.matches??0)};
+  }
   const rows = asRows<Record<string,unknown>>(await db.execute(sql`
     SELECT ${sql.raw(ITEM_SELECT)}, count(*) over()::int AS matches ${sql.raw(ITEM_JOINS)}
     LEFT JOIN keel_deepnets_reviews d ON d.mint=t.mint
@@ -186,7 +203,15 @@ export async function loadCounts(db: AppDb, conf: ConfStep): Promise<Record<Tab,
 export async function loadPerformers(db: AppDb, limit = 8): Promise<TokenItem[]> {
   const rows = asRows<Record<string, unknown>>(await db.execute(sql.raw(`
     SELECT ${ITEM_SELECT} ${ITEM_JOINS}
-    WHERE c.mint IS NOT NULL AND c.entry_mcap_usd >= ${INTEL_MIN_MCAP_USD} AND c.entry_mcap_usd <= ${INTEL_MAX_MCAP_USD} AND NOT COALESCE(c.relock, false) AND ${WALLET_ORIGIN_SQL} AND ${MC_OK_SQL}`)));
+    CROSS JOIN LATERAL (SELECT v.mc,v.at FROM
+      (VALUES (t.last_mcap_usd,t.price_at,1),(l.mcap_usd,l.price_at,2),(c.cur_mcap_usd,NULL::timestamptz,3)) v(mc,at,src)
+      WHERE v.mc>0 ORDER BY v.at DESC NULLS LAST,v.src LIMIT 1) q
+    WHERE c.mint IS NOT NULL AND c.entry_mcap_usd >= ${INTEL_MIN_MCAP_USD} AND c.entry_mcap_usd <= ${INTEL_MAX_MCAP_USD}
+      AND NOT COALESCE(c.relock, false) AND ${WALLET_ORIGIN_SQL}
+      AND q.mc>=${DEAD_MC_USD} AND q.mc>c.entry_mcap_usd
+      AND q.at>=now()-make_interval(secs=>${LIVE_FRESH_MS/1000}) AND q.at<=now()
+    ORDER BY q.mc/c.entry_mcap_usd DESC,t.mint
+    LIMIT ${Math.max(0,Math.min(100,Math.floor(limit)||0))}`)));
   const cutoff = Date.now() - LIVE_FRESH_MS;
   return rows.map(itemFromRow)
     .filter((t) => t.nowX != null && t.nowX > 1 && t.mcap != null && t.mcap >= DEAD_MC_USD && (t.priceAt ?? 0) >= cutoff)
