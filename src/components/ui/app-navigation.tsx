@@ -2,11 +2,12 @@
 
 import Link, { useLinkStatus } from "next/link";
 import { usePathname } from "next/navigation";
-import { Compass, Gem, Sprout, History, Wallet, ChartNoAxesCombined, Users, FlaskConical, Sailboat, Gauge, LayoutDashboard, ChevronDown } from "lucide-react";
+import { Compass, Gem, Sprout, History, Wallet, ChartNoAxesCombined, Users, FlaskConical, Sailboat, Gauge, LayoutDashboard, ChevronDown, Sparkles } from "lucide-react";
 import { Refresh } from "./refresh";
 
 const nav = [
   ["/", "Tokens", Compass],
+  ["/v01", "Pipzo V0.1", Sparkles],
   ["/fresh", "Fresh Tokens", Sprout],
   ["/review", "Review", History],
   ["/wallets", "Wallets", Wallet],
@@ -28,7 +29,7 @@ function Pending() {
 export function AppNavigation() {
   const path = usePathname();
   // Legacy independent boards retain their own existing layouts.
-  if (/^\/(chankeel|degen|keel)(\/|$)/.test(path)) return null;
+  if (/^\/(chankeel|degen|keel|v01)(\/|$)/.test(path)) return null;
   const active = (href: string) => href === "/" ? path === "/" || path.startsWith("/tokens/") : path === href || path.startsWith(href + "/");
   const item = ([href, label, Icon]: typeof nav[number], mobile = false) =>
     <Link key={href} prefetch={false} href={href} aria-current={active(href) ? "page" : undefined}>
