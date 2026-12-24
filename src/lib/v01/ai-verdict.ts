@@ -58,6 +58,23 @@ const VerdictSchema = z.object({
   risk_flags: z.array(z.string().max(220)).max(5),
   next_watch: z.string().min(5).max(350),
 });
+function clampVerdict(o: unknown): unknown {
+  if (!o || typeof o !== "object") return o;
+  const r = { ...(o as Record<string, unknown>) };
+  const cut = (v: unknown, n: number) => (typeof v === "string" && v.length > n ? v.slice(0, n - 1) + "…" : v);
+  r.summary = cut(r.summary, 600);
+  r.story_arc = cut(r.story_arc, 900);
+  r.next_watch = cut(r.next_watch, 350);
+  for (const k of ["bull_points", "risk_flags"]) {
+    const a = r[k];
+    if (Array.isArray(a)) r[k] = a.slice(0, 5).map((x) => cut(typeof x === "string" ? x : JSON.stringify(x), 220));
+  }
+  if (typeof r.verdict === "string") r.verdict = r.verdict.trim().toUpperCase();
+  if (typeof r.conviction === "string" && Number.isFinite(Number(r.conviction))) r.conviction = Math.round(Number(r.conviction));
+  else if (typeof r.conviction === "number") r.conviction = Math.round(r.conviction);
+  return r;
+}
+
 
 const SYSTEM_PROMPT = [
   "You are Pipzo V0.1 snapshot-level token reasoning analyst.",
@@ -204,7 +221,7 @@ export async function generateV01AiVerdict(
       });
       const raw = result.text.trim().replace(/^```json\s*/i, "").replace(/```\s*$/i, "").trim();
       const obj = JSON.parse(raw);
-      parsed = VerdictSchema.parse(obj);
+      parsed = VerdictSchema.parse(clampVerdict(obj));
       usedModel = modelId;
       promptTokens = result.usage?.inputTokens ?? null;
       completionTokens = result.usage?.outputTokens ?? null;
