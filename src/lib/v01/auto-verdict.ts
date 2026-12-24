@@ -31,28 +31,16 @@ export type AutoCandidate = {
 };
 
 const CANDIDATE_SQL = sql`
-WITH sel AS (SELECT address FROM pipzo.selected_wallets WHERE enabled = true),
-matched AS (
-  SELECT t.mint FROM public.tokens t WHERE t.sniper_wallet IN (SELECT address FROM sel)
-  UNION
-  SELECT r.mint FROM public.raw_events r
-  WHERE r.side = 'buy' AND COALESCE(r.err, false) = false AND r.mint IS NOT NULL AND r.wallet IN (SELECT address FROM sel)
-)
-SELECT m.mint, t.symbol, q.mc AS cur_mc, q.at AS cur_at,
+SELECT p.mint, COALESCE(p.symbol, t.symbol) AS symbol, p.last_mcap_usd AS cur_mc, p.price_at AS cur_at,
   lv.created_at AS last_verdict_at, lv.mcap_at_verdict AS last_verdict_mc,
-  c.locked_at, c.entry_mcap_usd AS lock_mc, t.first_seen_mcap_usd
-FROM matched m
-JOIN public.tokens t ON t.mint = m.mint
-LEFT JOIN public.conf80_locks c ON c.mint = m.mint
-LEFT JOIN public.intel_live l ON l.mint = m.mint
-CROSS JOIN LATERAL (
-  SELECT v.mc, v.at FROM (VALUES (t.last_mcap_usd, t.price_at, 1), (l.mcap_usd, l.price_at, 2)) v(mc, at, src)
-  WHERE v.mc > 0 ORDER BY v.at DESC NULLS LAST, v.src LIMIT 1
-) q
+  p.locked_at, p.entry_mcap_usd AS lock_mc, p.first_buy_mcap_usd AS first_seen_mcap_usd
+FROM pipzo.tokens p
+LEFT JOIN public.tokens t ON t.mint = p.mint
 LEFT JOIN LATERAL (
   SELECT av.created_at, av.mcap_at_verdict FROM pipzo.ai_verdicts av
-  WHERE av.mint = m.mint ORDER BY av.created_at DESC LIMIT 1
+  WHERE av.mint = p.mint ORDER BY av.created_at DESC LIMIT 1
 ) lv ON true
+WHERE p.last_mcap_usd > 0
 `;
 
 export async function listAutoCandidates(db: AppDb): Promise<{ qualifying: AutoCandidate[]; coolingDown: number; scanned: number }> {

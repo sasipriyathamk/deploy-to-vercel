@@ -42,6 +42,10 @@
     {
       "path": "/api/cron/pipzo-v01-verdict",
       "schedule": "*/10 * * * *"
+    },
+    {
+      "path": "/api/cron/pipzo-v01",
+      "schedule": "* * * * *"
     }
   ]
 }

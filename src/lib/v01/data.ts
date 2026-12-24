@@ -250,14 +250,6 @@ export async function loadV01Feed(db: AppDb, opts: V01FeedOptions = {}): Promise
     ),
     matched_buys AS (
       SELECT
-        t.mint,
-        t.sniper_wallet AS wallet,
-        t.sniper_buy_at AS buy_at,
-        t.sniper_buy_sol AS sol
-      FROM public.tokens t
-      WHERE t.sniper_wallet IN (SELECT address FROM sel)
-      UNION ALL
-      SELECT
         r.mint,
         r.wallet,
         COALESCE(r.block_time, r.ingested_at) AS buy_at,
@@ -267,6 +259,7 @@ export async function loadV01Feed(db: AppDb, opts: V01FeedOptions = {}): Promise
         AND COALESCE(r.err, false) = false
         AND r.mint IS NOT NULL
         AND r.wallet IN (SELECT address FROM sel)
+        AND r.mint IN (SELECT mint FROM pipzo.tokens)
     ),
     buyers_agg AS (
       SELECT
@@ -277,14 +270,9 @@ export async function loadV01Feed(db: AppDb, opts: V01FeedOptions = {}): Promise
             'at', extract(epoch from first_at) * 1000,
             'sol', total_sol
           ) ORDER BY first_at ASC NULLS LAST
-        ) AS selected_buyers,
-        max(first_at) AS last_selected_buy_at
+        ) AS selected_buyers
       FROM (
-        SELECT
-          mint,
-          wallet,
-          min(buy_at) AS first_at,
-          NULLIF(sum(COALESCE(sol, 0)), 0) AS total_sol
+        SELECT mint, wallet, min(buy_at) AS first_at, NULLIF(sum(COALESCE(sol, 0)), 0) AS total_sol
         FROM matched_buys
         GROUP BY mint, wallet
       ) b
@@ -293,21 +281,22 @@ export async function loadV01Feed(db: AppDb, opts: V01FeedOptions = {}): Promise
     SELECT
       t.mint, t.symbol, t.name, t.image_url, t.first_seen_at, t.first_seen_mcap_usd,
       t.confidence, t.status, t.graduated, t.ath_mcap_usd, t.pair_created_at,
-      t.last_mcap_usd AS tok_mcap, t.price_at AS tok_at, t.last_liq_usd, t.last_vol_h1,
+      p.last_mcap_usd AS tok_mcap, p.price_at AS tok_at, p.last_liq_usd, t.last_vol_h1,
       t.total_holders, t.gmgn,
-      c.locked_at, c.entry_confidence, c.entry_mcap_usd AS lock_entry,
-      c.peak_mcap_usd AS lock_peak, c.cur_mcap_usd AS lock_cur,
-      c.hit_2x_at AS lock_hit2x, c.relock AS lock_relock, c.pre_graduation,
-      c.entry_momentum, c.entry_safety, c.entry_flow,
-      (cr.mint IS NOT NULL AND cr.ready_at <= c.locked_at) AS waited_lock,
+      p.locked_at, p.entry_confidence, p.entry_mcap_usd AS lock_entry,
+      p.peak_mcap_usd AS lock_peak, p.last_mcap_usd AS lock_cur,
+      p.hit_2x_at AS lock_hit2x, false AS lock_relock, c.pre_graduation,
+      p.entry_momentum, c.entry_safety, c.entry_flow,
+      p.waited_lock,
+      p.first_buy_at, p.first_buy_mcap_usd, p.ready_at, p.ready_reason,
       ie.entry_at AS intel_at, ie.entry_mcap_usd AS intel_entry, ie.entry_source AS intel_source,
       COALESCE(mi.wallet_count, 0)::int AS intel_wallet_count,
-      l.mcap_usd AS live_mcap, l.price_at AS live_at, l.liq_usd AS live_liq, l.peak_mcap_usd AS intel_peak,
-      ba.selected_buyers, ba.last_selected_buy_at
-    FROM buyers_agg ba
-    JOIN public.tokens t ON t.mint = ba.mint
+      NULL::float8 AS live_mcap, NULL::timestamptz AS live_at, NULL::float8 AS live_liq, NULL::float8 AS intel_peak,
+      ba.selected_buyers, p.first_buy_at AS last_selected_buy_at
+    FROM pipzo.tokens p
+    JOIN public.tokens t ON t.mint = p.mint
+    LEFT JOIN buyers_agg ba ON ba.mint = p.mint
     LEFT JOIN public.conf80_locks c ON c.mint = t.mint
-    LEFT JOIN public.conf80_ready cr ON cr.mint = t.mint
     LEFT JOIN public.multi_intel mi ON mi.mint = t.mint
     LEFT JOIN LATERAL (
       SELECT e.entry_at, e.entry_mcap_usd, e.entry_source
@@ -320,8 +309,7 @@ export async function loadV01Feed(db: AppDb, opts: V01FeedOptions = {}): Promise
       ORDER BY e.entry_at DESC
       LIMIT 1
     ) ie ON true
-    LEFT JOIN public.intel_live l ON l.mint = t.mint
-    ORDER BY COALESCE(c.locked_at, ba.last_selected_buy_at, t.first_seen_at) DESC NULLS LAST
+    ORDER BY COALESCE(p.locked_at, p.first_buy_at) DESC NULLS LAST
     LIMIT 1200
   `));
 
@@ -331,12 +319,9 @@ export async function loadV01Feed(db: AppDb, opts: V01FeedOptions = {}): Promise
   const cards: V01TokenCard[] = rows.map((r) => {
     const mint = String(r.mint);
     const gmgn = asJson<Record<string, unknown>>(r.gmgn);
-    const nowQuote = freshestMcap([
-      { mc: asNumber(r.tok_mcap), at: ms(r.tok_at) },
-      { mc: asNumber(r.live_mcap), at: ms(r.live_at) },
-      { mc: asNumber(r.lock_cur), at: null },
-    ]);
-    const liqUsd = asNumber(r.live_liq) ?? asNumber(r.last_liq_usd) ?? asNumber(gmgn?.liqUsd);
+    // Pipzo uses ONLY its own dedicated poll for current MC (never Keel's quote).
+    const nowQuote = { mc: asNumber(r.tok_mcap), at: ms(r.tok_at) };
+    const liqUsd = asNumber(r.last_liq_usd) ?? asNumber(gmgn?.liqUsd);
     const conf = asNumber(r.confidence);
 
     const lockAt = ms(r.locked_at);
@@ -368,7 +353,7 @@ export async function loadV01Feed(db: AppDb, opts: V01FeedOptions = {}): Promise
           }
         : null;
 
-    const seenMc = asNumber(r.first_seen_mcap_usd);
+    const seenMc = asNumber(r.first_buy_mcap_usd);
     let basis: V01TokenCard["basis"] = null;
     let baseMcap: number | null = null;
     let peakMc: number | null = null;
@@ -376,14 +361,10 @@ export async function loadV01Feed(db: AppDb, opts: V01FeedOptions = {}): Promise
       basis = "lock";
       baseMcap = lock.entry != null && lock.entry > 0 ? lock.entry : null;
       peakMc = lock.peak;
-    } else if (intel?.entry && intel.entry > 0) {
-      basis = "intel";
-      baseMcap = intel.entry;
-      peakMc = asNumber(r.intel_peak);
     } else if (seenMc && seenMc > 0) {
       basis = "seen";
       baseMcap = seenMc;
-      peakMc = asNumber(r.ath_mcap_usd);
+      peakMc = null;
     }
 
     const nowX = baseMcap && nowQuote.mc != null ? nowQuote.mc / baseMcap : null;
@@ -660,14 +641,18 @@ export async function loadV01TokenDetail(db: AppDb, mint: string) {
       SELECT
         t.pair_created_at,
         t.gmgn,
-        c.entry_momentum,
+        COALESCE(p.entry_momentum, c.entry_momentum) AS entry_momentum,
         c.entry_safety,
         c.entry_flow,
-        (cr.mint IS NOT NULL AND cr.ready_at <= c.locked_at) AS waited_lock,
+        COALESCE(p.waited_lock, false) AS waited_lock,
+        p.mint AS pipzo_mint, p.first_buy_at, p.first_buy_mcap_usd, p.locked_at AS p_locked_at,
+        p.entry_mcap_usd AS p_entry_mc, p.entry_confidence AS p_entry_conf, p.peak_mcap_usd AS p_peak_mc,
+        p.hit_2x_at AS p_hit2x, p.last_mcap_usd AS p_mcap, p.price_at AS p_price_at, p.last_liq_usd AS p_liq,
+        p.ready_reason,
         COALESCE(mi.wallet_count, 0)::int AS intel_wallet_count
       FROM public.tokens t
+      LEFT JOIN pipzo.tokens p ON p.mint = t.mint
       LEFT JOIN public.conf80_locks c ON c.mint = t.mint
-      LEFT JOIN public.conf80_ready cr ON cr.mint = t.mint
       LEFT JOIN public.multi_intel mi ON mi.mint = t.mint
       WHERE t.mint = ${mint}
       LIMIT 1
@@ -693,9 +678,31 @@ export async function loadV01TokenDetail(db: AppDb, mint: string) {
   if (!detail) return null;
 
   const t = detail.item;
+  const own = asRows<Record<string, unknown>>(extraRes)[0] ?? {};
+  const inPipzo = own.pipzo_mint != null;
+  // Overlay Pipzo's OWN entry/lock/quote so the V0.1 page never shows Keel's entry as ours.
+  const pLockAt = ms(own.p_locked_at);
+  t.lock = pLockAt != null ? {
+    at: pLockAt,
+    conf: asNumber(own.p_entry_conf) ?? 0,
+    entry: asNumber(own.p_entry_mc),
+    peak: asNumber(own.p_peak_mc),
+    hit2x: own.p_hit2x != null,
+    relock: false,
+  } : null;
+  t.mcap = asNumber(own.p_mcap);
+  t.priceAt = ms(own.p_price_at);
+  const ownBase = t.lock?.entry && t.lock.entry > 0 ? t.lock.entry : asNumber(own.first_buy_mcap_usd);
+  t.basis = t.lock ? "lock" : ownBase ? "seen" : null;
+  t.baseMcap = ownBase ?? null;
+  t.nowX = ownBase && t.mcap != null ? t.mcap / ownBase : null;
+  const pPeak = asNumber(own.p_peak_mc);
+  const pk = t.lock && ownBase && pPeak != null ? pPeak / ownBase : null;
+  t.peakX = pk != null && t.nowX != null ? Math.max(pk, t.nowX) : pk ?? t.nowX;
+  if (asNumber(own.p_liq) != null) detail.liq = asNumber(own.p_liq);
   const forecast = await loadTokenForecast(db, mint, t.lock?.at ?? null, detail.chart).catch(() => null);
 
-  const extra = asRows<Record<string, unknown>>(extraRes)[0] ?? {};
+  const extra = own;
   const gmgn = asJson<Record<string, unknown>>(extra.gmgn);
   const pairCreatedRaw = ms(extra.pair_created_at);
   const gmgnCreatedSec = asNumber(gmgn?.createdAt);
@@ -771,5 +778,9 @@ export async function loadV01TokenDetail(db: AppDb, mint: string) {
     waitedLock,
     deepnetsVerdict: dnReview?.status ?? null,
     below5k: t.mcap != null && t.mcap > 0 && t.mcap < DEAD_MC_USD,
+    inPipzo,
+    pipzoFirstBuyAt: ms(own.first_buy_at),
+    pipzoFirstBuyMc: asNumber(own.first_buy_mcap_usd),
+    pipzoReadyReason: str(own.ready_reason),
   };
 }
