@@ -71,7 +71,7 @@ const SYSTEM_PROMPT = [
 export async function generateV01AiVerdict(
   db: AppDb,
   mint: string,
-  trigger: "initial" | "refresh" = "refresh",
+  trigger: "initial" | "refresh" | "auto" = "refresh",
 ): Promise<{ ok: true; verdict: V01AiVerdict } | { ok: false; status: number; error: string; estimate: V01AiCostEstimate }> {
   const estimate = await getV01AiCostEstimate(db);
 
@@ -93,6 +93,7 @@ export async function generateV01AiVerdict(
     };
   }
 
+  // Daily cap counts every gateway attempt today (auto + manual, successes and failures).
   if (estimate.todayCalls >= estimate.dailyCap) {
     return {
       ok: false,

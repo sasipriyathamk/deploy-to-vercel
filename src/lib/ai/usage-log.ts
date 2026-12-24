@@ -57,7 +57,7 @@ export async function countTodayFeatureCalls(db: Db, feature: string): Promise<n
     SELECT count(*)::int AS n
     FROM ai_usage_log
     WHERE feature = ${feature}
-      AND ok = true
+      AND (ok = true OR feature = 'pipzo_v01_verdict')
       AND created_at >= date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'
   `));
   return asNumber(row?.n) ?? 0;
