@@ -30,10 +30,11 @@ async function openDatabase(): Promise<DatabaseHandle> {
   if (databaseUrl) {
     const pool = new Pool({
       connectionString: requireNeonUrl(databaseUrl),
-      max: Number(process.env.PG_POOL_MAX || 2),
+      // Home refreshes run several queries in parallel; with max 2 the extras queued and hit the connect timeout.
+      max: Number(process.env.PG_POOL_MAX || 6),
       idleTimeoutMillis: 10_000,
       allowExitOnIdle: true,
-      connectionTimeoutMillis: 10_000,
+      connectionTimeoutMillis: 20_000,
     });
     pool.on("error", (error: Error) => console.error("[keel] idle Neon connection", error.message));
     const db = drizzleNeon(pool, { schema });

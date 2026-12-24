@@ -11,6 +11,8 @@ import { BuyerQualityCard } from "@/components/ui/buyer-quality-card";
 import { loadBuyerQuality } from "@/lib/buyer-quality/read";
 import { loadProAlert } from "@/lib/pro-alerts/store";
 import { ProAlertCard } from "@/components/ui/pro-alert-card";
+import { ForecastCard } from "@/components/ui/forecast-card";
+import { loadTokenForecast } from "@/lib/forecast/compute-v3";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { sql } from "drizzle-orm";
@@ -56,7 +58,11 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
   const [d, life, snaps, social, report, proAlert, quality, research, receipts, pump] = await Promise.all([loadTokenDetail(db, mint, true), loadLifecycle(db, mint), loadSnapshots(db, mint).catch(() => [] as SnapRow[]), loadSocial(db, mint), loadSocialReport(db, mint).catch(() => null), pro, loadBuyerQuality(db, mint).catch(() => null), readResearchEvidence(db,mint).catch(()=>[]),loadThesisReceipts(db,mint),loadPumpTheses(db,mint).catch(()=>({status:"unavailable",attemptedAt:null,savedAt:null,cost:null,items:[]}))]);
   if (!d) notFound();
   const t = d.item;
-  const incidents=asRows<{observed_at:string;source:string;reason:string;price_usd:unknown;mcap_usd:unknown;baseline_mcap:unknown}>(await db.execute(sql`SELECT observed_at,source,reason,price_usd,mcap_usd,baseline_mcap FROM market_quote_quarantine WHERE mint=${mint} ORDER BY observed_at DESC LIMIT 5`));
+  const [incidentsRes, forecast] = await Promise.all([
+    db.execute(sql`SELECT observed_at,source,reason,price_usd,mcap_usd,baseline_mcap FROM market_quote_quarantine WHERE mint=${mint} ORDER BY observed_at DESC LIMIT 5`),
+    loadTokenForecast(db, mint, t.lock?.at ?? null, d.chart).catch(() => null),
+  ]);
+  const incidents=asRows<{observed_at:string;source:string;reason:string;price_usd:unknown;mcap_usd:unknown;baseline_mcap:unknown}>(incidentsRes);
   // eslint-disable-next-line react-hooks/purity
   const now = Date.now();
   const supplementalAi=research[0]?.ai??(pump.savedAt?await readSupplementalAi(db,mint).catch(()=>null):null);
@@ -98,6 +104,7 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
         <p className="dim">Existing market metrics, model replay and lock rules are unchanged. They are historical context, not inputs to the qualitative AI review.</p>
         {t.lock&&<Link href={`/degen?mint=${encodeURIComponent(mint)}`} prefetch={false}>View previous market model replay ↗</Link>}
       </section>
+      {forecast ? <ForecastCard forecast={forecast} /> : null}
       {proAlert ? <ProAlertCard alert={proAlert} /> : null}
       <section className="stats s8">
         <Stat label="Lock MC" value={usd(t.lock?.entry)} sub={t.lock ? `${istDateTime(t.lock.at)} IST` : "not locked"} />

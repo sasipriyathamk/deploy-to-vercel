@@ -17,6 +17,12 @@ const nextConfig: NextConfig = {
       },
     },
   },
+  // Keep crawlers from indexing Keel pages.
+  async headers() {
+    return [
+      { source: "/:path*", headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }] },
+    ];
+  },
   // Old screens were removed; send old links to the closest new screen.
   async redirects() {
     return [

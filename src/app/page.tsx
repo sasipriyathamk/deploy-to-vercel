@@ -46,37 +46,81 @@ const TAB_LABEL: Record<Tab, string> = {
   intel: "Keel Intel",
 };
 // Share global overview across filter combinations.
-const overviewData = unstable_cache(async () => {
+async function buildOverview() {
   const db = await getDb();
   const [counts, performers, bars] = await Promise.all([
     loadCounts(db, 0), loadPerformers(db), loadActivity(db).catch(() => null),
   ]);
   return { counts, performers, bars, overviewAt:Date.now() };
-}, ["keel-discovery-overview-v3-quote-time"], { revalidate: 20 });
+}
+const overviewData = unstable_cache(buildOverview, ["keel-discovery-overview-v3-quote-time"], { revalidate: 20 });
 // One cached bundle per filter combination: the page opens without running seven Neon queries, and every
 // visitor within the window shares it. Live prices come from the browser, so this can stay a little stale.
-const pageData = (tab: Tab, conf: ConfStep, q: string, dn: DnFilter, page: number, mc: EntryBand) =>
+type PageArgs = [Tab, ConfStep, string, DnFilter, number, EntryBand];
+async function buildPage([tab, conf, q, dn, page, mc]: PageArgs, freshOverview = false) {
+  const db = await getDb();
+  const [{ items: shown, total }, { counts, performers, bars, overviewAt }] = await Promise.all([
+    loadList(db, tab, conf, q, dn, page, mc), freshOverview ? buildOverview() : overviewData(),
+  ]);
+  const mints = [...new Set([...shown, ...performers].map((item) => item.mint))];
+  // Optional enrichment must not prevent a fresh market/list snapshot from being returned.
+  const [rv,so,me] = await Promise.allSettled([
+    loadDeepnetsReviews(db, shown.map((t) => t.mint)),
+    loadSocials(db, mints),
+    loadMentionSummaries(db, mints),
+  ]);
+  const metadataDelayed=[rv,so,me].some(v=>v.status==="rejected");
+  if(metadataDelayed)console.warn("[keel-home] optional enrichment unavailable");
+  return { shown, total, counts, performers, bars, overviewAt, builtAt:Date.now(),metadataDelayed,
+    reviews:rv.status==="fulfilled"?rv.value:{},socials:so.status==="fulfilled"?[...so.value.entries()]:[],mentions:me.status==="fulfilled"?me.value:{} };
+}
+const pageData = (...args: PageArgs) =>
   unstable_cache(
-    async () => {
-      const db = await getDb();
-      const [{ items: shown, total }, { counts, performers, bars, overviewAt }] = await Promise.all([
-        loadList(db, tab, conf, q, dn, page, mc), overviewData(),
-      ]);
-      const mints = [...new Set([...shown, ...performers].map((item) => item.mint))];
-      // Optional enrichment must not prevent a fresh market/list snapshot from being returned.
-      const [rv,so,me] = await Promise.allSettled([
-        loadDeepnetsReviews(db, shown.map((t) => t.mint)),
-        loadSocials(db, mints),
-        loadMentionSummaries(db, mints),
-      ]);
-      const metadataDelayed=[rv,so,me].some(v=>v.status==="rejected");
-      if(metadataDelayed)console.warn("[keel-home] optional enrichment unavailable");
-      return { shown, total, counts, performers, bars, overviewAt, builtAt:Date.now(),metadataDelayed,
-        reviews:rv.status==="fulfilled"?rv.value:{},socials:so.status==="fulfilled"?[...so.value.entries()]:[],mentions:me.status==="fulfilled"?me.value:{} };
-    },
-    ["keel-home-v3-quote-time", tab, String(conf), q, dn, String(page), mc],
+    () => withDbRetry(() => buildPage(args)),
+    ["keel-home-v3-quote-time", args[0], String(args[1]), args[2], args[3], String(args[4]), args[5]],
     { revalidate: 20 },
-  )().then((d) => ({ ...d, socials: new Map(d.socials) }));
+  )();
+
+/** Neon connect/pool timeouts are brief; one retry usually succeeds. Other errors are not retried. */
+function isDbConnectError(e: unknown): boolean {
+  for (let cur = e, depth = 0; cur && depth < 4; depth++) {
+    const msg = cur instanceof Error ? cur.message : String(cur);
+    if (/timeout exceeded when trying to connect|connection timeout|Connection terminated|ECONNRESET|ETIMEDOUT/i.test(msg)) return true;
+    cur = cur instanceof Error ? (cur.cause as unknown) : undefined;
+  }
+  return false;
+}
+async function withDbRetry<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    if (!isDbConnectError(e)) throw e;
+    await new Promise((r) => setTimeout(r, 400));
+    return fn();
+  }
+}
+// A stored copy older than this is rebuilt during the request instead of being shown.
+const MAX_SNAPSHOT_AGE_MS = 15 * 60_000;
+async function loadPage(args: PageArgs) {
+  let cached: Awaited<ReturnType<typeof buildPage>> | null = null;
+  try {
+    cached = await pageData(...args);
+  } catch (e) {
+    // No stored copy yet (or it could not be read): build directly below.
+    console.warn("[keel-home] cached snapshot unavailable", e instanceof Error ? e.message : e);
+  }
+  if (cached && Date.now() - Math.min(cached.overviewAt, cached.builtAt) <= MAX_SNAPSHOT_AGE_MS)
+    return { ...cached, socials: new Map(cached.socials) };
+  try {
+    // Bypass both caches so a stuck overview copy is rebuilt too.
+    const fresh = await withDbRetry(() => buildPage(args, true));
+    return { ...fresh, socials: new Map(fresh.socials) };
+  } catch (e) {
+    if (!cached) throw e;
+    console.warn("[keel-home] rebuild of old snapshot failed", e instanceof Error ? e.message : e);
+    return { ...cached, socials: new Map(cached.socials) };
+  }
+}
 
 export default async function Home({
   searchParams,
@@ -91,7 +135,7 @@ export default async function Home({
   const page = Math.max(1, Math.min(100000, Math.floor(Number(sp.page) || 1)));
   const dn = dnFilterOf(sp.dn);
   const mc = entryBandOf(sp.mc);
-  const { shown, total, counts, performers:cachedPerformers, bars, reviews, socials, mentions,overviewAt,builtAt,metadataDelayed } = await pageData(tab, conf, q, dn, page, mc);
+  const { shown, total, counts, performers:cachedPerformers, bars, reviews, socials, mentions,overviewAt,builtAt,metadataDelayed } = await loadPage([tab, conf, q, dn, page, mc]);
   const now = Date.now();
   const performers=cachedPerformers.filter(t=>t.priceAt!=null&&t.priceAt<=now&&now-t.priceAt<=LIVE_FRESH_MS);
   const href = (patch: Record<string, string | number>) =>
