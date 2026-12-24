@@ -19,13 +19,13 @@ import type { V01AiCostEstimate, V01AiVerdict } from "./types";
 
 export const PIPZO_V01_AI_ENV_FLAG = "PIPZO_V01_AI_VERDICT_ENABLED";
 export const PIPZO_V01_AI_FEATURE = "pipzo_v01_verdict";
-export const PIPZO_V01_PRIMARY_MODEL = process.env.PIPZO_V01_AI_MODEL?.trim() || "google/gemini-2.5-pro";
-export const PIPZO_V01_FALLBACK_MODEL = "openai/o4-mini";
+export const PIPZO_V01_PRIMARY_MODEL = process.env.PIPZO_V01_AI_MODEL?.trim() || "google/gemini-2.5-flash";
+export const PIPZO_V01_FALLBACK_MODEL = "openai/gpt-4.1-mini";
 export const PIPZO_V01_DEFAULT_DAILY_CAP = Number(process.env.PIPZO_V01_AI_DAILY_CAP || 40);
 
 export const EST_PROMPT_TOKENS = 2200;
 export const EST_COMPLETION_TOKENS = 550;
-export const EST_COST_PER_CALL_USD = 0.0083;
+export const EST_COST_PER_CALL_USD = 0.0021;
 
 export function isV01AiVerdictEnabled(env: Record<string, string | undefined> = process.env): boolean {
   return env[PIPZO_V01_AI_ENV_FLAG]?.trim().toLowerCase() === "true";
@@ -210,7 +210,7 @@ export async function generateV01AiVerdict(
       completionTokens = result.usage?.outputTokens ?? null;
       costUsd =
         promptTokens != null && completionTokens != null
-          ? (promptTokens * 1.25 + completionTokens * 10) / 1_000_000
+          ? (promptTokens * 0.3 + completionTokens * 2.5) / 1_000_000
           : EST_COST_PER_CALL_USD;
       await logAiUsage(db, {
         feature: PIPZO_V01_AI_FEATURE,
