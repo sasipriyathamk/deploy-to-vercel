@@ -223,7 +223,7 @@ export async function generateV01AiVerdict(
       });
       break;
     } catch (err) {
-      lastErr = err instanceof Error ? err.message.slice(0, 160) : "error";
+      lastErr = modelId + ": " + (err instanceof Error ? err.message.slice(0, 200) : "error") + (lastErr && lastErr !== "AI Gateway call failed" ? " | " + lastErr : "");
       await logAiUsage(db, { feature: PIPZO_V01_AI_FEATURE, mint, model: modelId, ok: false });
     }
   }
