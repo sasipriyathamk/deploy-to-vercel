@@ -63,8 +63,9 @@ export function loadVerdictConfig(env: Record<string, string | undefined> = proc
     if (Number.isInteger(parsed) && parsed >= 0 && parsed <= 10_000) dailyCap = parsed;
   }
   const apiKey = env.VERCEL_OIDC_TOKEN?.trim() || env.KEEL_AI_API_KEY?.trim() || null;
+  const hasVercelOidc = env.VERCEL === "1" || Boolean(env.VERCEL_ENV);
   return {
-    gatewayUrl: apiKey ? "vercel-ai-gateway" : null,
+    gatewayUrl: apiKey || hasVercelOidc ? "vercel-ai-gateway" : null,
     apiKey,
     model: env.AI_VERDICT_MODEL?.trim() || DEFAULT_VERDICT_MODEL,
     dailyCap,
@@ -72,7 +73,7 @@ export function loadVerdictConfig(env: Record<string, string | undefined> = proc
 }
 
 export function gatewayConfigured(config: VerdictConfig): boolean {
-  return Boolean(config.gatewayUrl && config.apiKey);
+  return Boolean(config.gatewayUrl && (config.apiKey || config.gatewayUrl === "vercel-ai-gateway"));
 }
 
 export function modelChain(primary: string): string[] {
