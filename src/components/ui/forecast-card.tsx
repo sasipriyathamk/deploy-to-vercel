@@ -1,5 +1,6 @@
 import type { ConfidenceLevel, TokenForecastV3 } from "@/lib/forecast/compute-v3";
 import { istDateTime, usd } from "@/lib/ui/format";
+import type { ReactNode } from "react";
 import "./forecast-card.css";
 
 const pct = (p: number) => `${(p * 100).toFixed(1)}%`;
@@ -13,12 +14,13 @@ function ConfPill({ level, n }: { level: ConfidenceLevel; n: number }) {
   );
 }
 
-export function ForecastCard({ forecast }: { forecast: TokenForecastV3 }) {
+export function ForecastCard({ forecast, verdict }: { forecast: TokenForecastV3; verdict?: ReactNode }) {
   const [winStart, winEnd] = forecast.trainingWindow;
 
   if (forecast.status === "insufficient_data" || !forecast.risk6h || !forecast.risk1h || !forecast.risk24h || !forecast.drawdown || !forecast.waves) {
     return (
       <section className="keel-fc" aria-labelledby="keel-fc-title">
+        {verdict}
         <header className="keel-fc-head">
           <div>
             <h2 id="keel-fc-title">Risk Forecast (v3)</h2>
@@ -47,6 +49,7 @@ export function ForecastCard({ forecast }: { forecast: TokenForecastV3 }) {
 
   return (
     <section className="keel-fc" aria-labelledby="keel-fc-title">
+      {verdict}
       <header className="keel-fc-head">
         <div>
           <h2 id="keel-fc-title">Risk-First Forecast</h2>
@@ -106,11 +109,11 @@ export function ForecastCard({ forecast }: { forecast: TokenForecastV3 }) {
                   {pct(dip.pReturnPriorHigh)}
                 </span>{" "}
                 <span style={{ fontSize: "0.82rem", fontWeight: 500, color: "#9eb0c6" }}>
-                  return to prior high
+                  of past dips this deep (−{dip.depthBucket}) returned to their prior high
                 </span>
               </div>
               <p className="keel-fc-meta">
-                {dip.recoveredAlready ? "Already reclaimed prior high · " : "Active dip · "}
+                {dip.recoveredAlready ? "This token already reclaimed its prior high after this dip · " : "Active dip, prior high not reclaimed yet · "}
                 Depth <b>−{dip.depthPct.toFixed(0)}%</b> ({dip.depthBucket}) · trough {usd(dip.troughMc)} vs high {usd(dip.priorHighMc)}<br />
                 Depth-table base: <b>{pct(dip.tableReturnRate)}</b> return · median <b>{dip.medianRecoveryMin}m</b> · new high {pct(dip.tableNewHighRate)}
               </p>

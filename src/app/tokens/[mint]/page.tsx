@@ -12,6 +12,7 @@ import { loadBuyerQuality } from "@/lib/buyer-quality/read";
 import { loadProAlert } from "@/lib/pro-alerts/store";
 import { ProAlertCard } from "@/components/ui/pro-alert-card";
 import { ForecastCard } from "@/components/ui/forecast-card";
+import { ForecastVerdictBanner } from "@/components/ui/forecast-verdict";
 import { loadTokenForecast } from "@/lib/forecast/compute-v3";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -104,7 +105,7 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
         <p className="dim">Existing market metrics, model replay and lock rules are unchanged. They are historical context, not inputs to the qualitative AI review.</p>
         {t.lock&&<Link href={`/degen?mint=${encodeURIComponent(mint)}`} prefetch={false}>View previous market model replay ↗</Link>}
       </section>
-      {forecast ? <ForecastCard forecast={forecast} /> : null}
+      {forecast ? <ForecastCard forecast={forecast} verdict={<ForecastVerdictBanner forecast={forecast} />} /> : null}
       {proAlert ? <ProAlertCard alert={proAlert} /> : null}
       <section className="stats s8">
         <Stat label="Lock MC" value={usd(t.lock?.entry)} sub={t.lock ? `${istDateTime(t.lock.at)} IST` : "not locked"} />
