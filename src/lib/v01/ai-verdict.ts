@@ -12,7 +12,7 @@ import { z } from "zod";
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
 import { asDate, asNumber, asRows } from "@/lib/db/rows";
-import { aiGatewayAuthToken, aiGatewayClient, countTodayFeatureCalls, logAiUsage } from "@/lib/ai/usage-log";
+import { aiGatewayClient, countTodayFeatureCalls, logAiUsage } from "@/lib/ai/usage-log";
 import { istDateTime, usd, xs } from "@/lib/ui/format";
 import { loadV01TokenDetail, loadV01Verdicts } from "./data";
 import type { V01AiCostEstimate, V01AiVerdict } from "./types";
@@ -84,14 +84,8 @@ export async function generateV01AiVerdict(
     };
   }
 
-  if (!aiGatewayAuthToken()) {
-    return {
-      ok: false,
-      status: 503,
-      error: "Vercel AI Gateway auth token is not configured on this deployment.",
-      estimate,
-    };
-  }
+  // No explicit-token precheck: aiGatewayClient() falls back to the AI SDK's default auth,
+  // the same path Keel's existing token-ai verdicts use successfully in production.
 
   // Daily cap counts every gateway attempt today (auto + manual, successes and failures).
   if (estimate.todayCalls >= estimate.dailyCap) {
