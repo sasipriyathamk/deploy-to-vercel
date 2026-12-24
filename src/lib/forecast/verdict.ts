@@ -15,8 +15,15 @@ export type VerdictLevel = "ALERT" | "CAUTIOUS" | "CHILL" | "CONFIDENT";
  *    so a predicted 1h crash >= 15% already means roughly a 1-in-4 chance of a -70% move within the hour.
  *  - Only intel >= 3 wallets at lock is a validated upside signal (23.9% vs 16.6% 2x rate, 1.44x lift, n=402).
  *
+ *  - Confirmed-dip depth table (return to prior high): 25-35% -> 54.3% (n=414), 35-50% -> 39.0% (n=420),
+ *    50-70% -> 20.0% (n=404), 70%+ -> 4.9% (n=510). Dips of 50%+ recover only ~1 time in 5 or less, so a token
+ *    still sitting in such a dip is treated as high risk even when its lock-time crash estimate is low.
+ *
  * Rules, evaluated in order:
- *  1. ALERT    : 6h crash >= 60%, or 1h crash >= 15%.
+ *  1. ALERT    : 6h crash >= 60%, or 1h crash >= 15%,
+ *                or an ACTIVE (not yet reclaimed) confirmed dip of >= 50% depth,
+ *                or an ACTIVE confirmed dip of >= 35% depth whose historical return-to-prior-high rate is <= 25%.
+ *                (Reclaimed dips never trigger this: the dip is over.)
  *  2. CAUTIOUS : 6h crash >= 25%, or the 6h crash estimate is low confidence.
  *  3. CONFIDENT: otherwise (6h crash < 25%) and intel >= 3 wallets at lock is active.
  *  4. CHILL    : otherwise (6h crash < 25%, no validated upside signal).
@@ -26,7 +33,27 @@ export const VERDICT_THRESHOLDS = {
   alertCrash6h: 0.6,
   alertCrash1h: 0.15,
   cautiousCrash6h: 0.25,
+  /** Active dip at least this deep -> ALERT (depth-table recovery 20.0% for 50-70%, 4.9% for 70%+). */
+  alertActiveDipDepthPct: 50,
+  /** Active dip at least this deep AND recovery rate <= alertActiveDipRecoveryMax -> ALERT. */
+  alertActiveDipPoorRecoveryDepthPct: 35,
+  alertActiveDipRecoveryMax: 0.25,
 } as const;
+
+/** Returns the dip-based ALERT reason, or null when the dip rule does not fire. */
+export function activeDipAlertReason(f: TokenForecastV3): string | null {
+  const dip = f.dipRecovery;
+  if (!dip || dip.recoveredAlready || !dip.active) return null;
+  const t = VERDICT_THRESHOLDS;
+  const depth = Math.round(dip.depthPct);
+  if (dip.depthPct >= t.alertActiveDipDepthPct) {
+    return `active ${depth}% dip not yet reclaimed (dips this deep historically returned to the prior high only ${pc(dip.pReturnPriorHigh)} of the time)`;
+  }
+  if (dip.depthPct >= t.alertActiveDipPoorRecoveryDepthPct && dip.pReturnPriorHigh <= t.alertActiveDipRecoveryMax) {
+    return `active ${depth}% dip not yet reclaimed, with only ${pc(dip.pReturnPriorHigh)} historical return to the prior high`;
+  }
+  return null;
+}
 
 export interface Verdict {
   level: VerdictLevel;
@@ -50,11 +77,15 @@ export function computeVerdict(f: TokenForecastV3): Verdict | null {
   const t = VERDICT_THRESHOLDS;
   let level: VerdictLevel;
   let reason: string;
-  if (c6 >= t.alertCrash6h || c1 >= t.alertCrash1h) {
+  const dipReason = activeDipAlertReason(f);
+  if (c6 >= t.alertCrash6h || c1 >= t.alertCrash1h || dipReason) {
     level = "ALERT";
-    reason = c6 >= t.alertCrash6h
+    const crashReason = c6 >= t.alertCrash6h
       ? `6h crash risk ${pc(c6)} is at or above ${pc(t.alertCrash6h)}`
-      : `1h crash risk ${pc(c1)} is at or above ${pc(t.alertCrash1h)}`;
+      : c1 >= t.alertCrash1h
+        ? `1h crash risk ${pc(c1)} is at or above ${pc(t.alertCrash1h)}`
+        : null;
+    reason = [crashReason, dipReason].filter(Boolean).join("; ");
   } else if (c6 >= t.cautiousCrash6h || f.risk6h.confidence === "low") {
     level = "CAUTIOUS";
     reason = c6 >= t.cautiousCrash6h
@@ -159,8 +190,13 @@ export function templateCommentary(f: TokenForecastV3, v: Verdict): string {
     ? ` Dips of about ${r0(dip.depthPct)}% historically returned to the prior high ${pc(dip.pReturnPriorHigh)} of the time${dip.confidence === "low" ? " (low confidence)" : ""}.`
     : "";
   switch (v.level) {
-    case "ALERT":
-      return `High crash risk: ${c6} chance of a −70% crash within 6h${low} (${c1} within 1h).${dipTxt} Treat this as high risk: small size, and take profits quickly if it runs.`;
+    case "ALERT": {
+      const dipAlert = activeDipAlertReason(f);
+      if (dipAlert && dip && f.risk6h!.pDrop70 < VERDICT_THRESHOLDS.alertCrash6h && f.risk1h!.pDrop70 < VERDICT_THRESHOLDS.alertCrash1h) {
+        return `Alert: this token is in an active ${r0(dip.depthPct)}% dip that hasn't reclaimed its prior high, and dips of about ${r0(dip.depthPct)}% historically returned to the prior high only ${pc(dip.pReturnPriorHigh)} of the time${dip.confidence === "low" ? " (low confidence)" : ""}. Its 6h crash estimate is ${c6}${low}. Treat this as high risk: small size, and don't count on a recovery.`;
+      }
+      return `High crash risk: ${c6} chance of a −70% crash within 6h${low} (${c1} within 1h).${dipTxt}${dipAlert ? " It is also in a deep active dip that hasn't reclaimed its prior high." : ""} Treat this as high risk: small size, and take profits quickly if it runs.`;
+    }
     case "CAUTIOUS":
       return `Moderate or uncertain risk: ${c6} chance of a −70% crash within 6h${low}.${dipTxt} Keep size modest and don't assume a dip will recover.`;
     case "CHILL":

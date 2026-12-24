@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { commentaryCacheKey, commentaryInput, computeVerdict, validateCommentary, type VerdictLevel } from "@/lib/forecast/verdict";
+import { activeDipAlertReason, commentaryCacheKey, commentaryInput, computeVerdict, templateCommentary, validateCommentary, type VerdictLevel } from "@/lib/forecast/verdict";
 import type { TokenForecastV3 } from "@/lib/forecast/compute-v3";
 
 function fc(c6: number, c1: number, intel: number, conf: "high" | "medium" | "low" = "high"): TokenForecastV3 {
@@ -15,7 +15,36 @@ function fc(c6: number, c1: number, intel: number, conf: "high" | "medium" | "lo
 }
 const lvl = (f: TokenForecastV3): VerdictLevel | undefined => computeVerdict(f)?.level;
 
+function withDip(f: TokenForecastV3, depthPct: number, pRet: number, recovered = false): TokenForecastV3 {
+  return { ...f, dipRecovery: {
+    active: !recovered, recoveredAlready: recovered, depthPct, depthBucket: depthPct >= 70 ? "70%+" : depthPct >= 50 ? "50-70%" : depthPct >= 35 ? "35-50%" : "25-35%",
+    troughMc: 1000, priorHighMc: 5000, confirmedAt: 0, pReturnPriorHigh: pRet, tableReturnRate: pRet, tableNewHighRate: pRet,
+    medianRecoveryMin: 70, n: 510, confidence: "high",
+  } };
+}
+
 describe("forecast verdict", () => {
+  it("forces ALERT on a deep active dip or a poor-recovery active dip", () => {
+    // 5xYEL-like: chill-level crash risk, active -80% dip, 9% recovery
+    expect(lvl(withDip(fc(0.259, 0.042, 0), 80, 0.09))).toBe("ALERT");
+    expect(activeDipAlertReason(withDip(fc(0.259, 0.042, 0), 80, 0.09))).toMatch(/active 80% dip/);
+    // >=50% active dip alerts even if its recovery estimate is above 25%
+    expect(lvl(withDip(fc(0.1, 0.02, 0), 52, 0.3))).toBe("ALERT");
+    // 35-50% active dip alerts only when recovery <= 25%
+    expect(lvl(withDip(fc(0.1, 0.02, 3), 40, 0.2))).toBe("ALERT");
+    expect(lvl(withDip(fc(0.1, 0.02, 3), 40, 0.39))).toBe("CONFIDENT");
+    // reclaimed dips never trigger the dip rule
+    expect(lvl(withDip(fc(0.1, 0.02, 0), 80, 0.09, true))).toBe("CHILL");
+    // shallow active dip does not trigger
+    expect(lvl(withDip(fc(0.1, 0.02, 0), 30, 0.2))).toBe("CHILL");
+    // template explains the dip when the alert is dip-driven
+    const f = withDip(fc(0.259, 0.042, 0), 80, 0.09);
+    expect(templateCommentary(f, computeVerdict(f)!)).toMatch(/active 80% dip/);
+    // dip numbers and reason are quotable by the commentary validator
+    const input = commentaryInput(f, computeVerdict(f)!);
+    expect(validateCommentary("Alert: it is in an active 80% dip and only 9% of dips this deep recovered to the prior high. Don't count on a recovery; keep size very small.", input)).toBeNull();
+  });
+
   it("maps risk to the four levels", () => {
     expect(lvl(fc(0.73, 0.27, 0))).toBe("ALERT");
     expect(lvl(fc(0.3, 0.16, 0))).toBe("ALERT");
