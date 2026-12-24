@@ -561,6 +561,10 @@ export async function claimJobs(db: AppDb, limit: number): Promise<ClaimedJob[]>
     WHERE status = 'pending' AND run_after <= now()
     ORDER BY (EXISTS (SELECT 1 FROM multi_intel mi WHERE mi.mint = pipeline_jobs.payload->>'mint' AND mi.wallet_count >= 2)) DESC,
       ${sql.raw(JOB_PRIORITY_SQL)},
+      -- parse_rpc is newest first, but jobs waiting 15+ min go first so a busy spell can't
+      -- starve the oldest batch of each poll past the 20 min overdue line (health 'degraded').
+      CASE WHEN type = 'parse_rpc' AND run_after <= now() - interval '15 minutes' THEN 0 ELSE 1 END,
+      CASE WHEN type = 'parse_rpc' AND run_after <= now() - interval '15 minutes' THEN extract(epoch from created_at) ELSE 0 END,
       CASE WHEN type = 'parse_rpc' THEN -extract(epoch from created_at) ELSE 0 END,
       run_after, id
     LIMIT ${limit}
