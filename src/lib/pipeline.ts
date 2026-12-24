@@ -980,7 +980,10 @@ export type QueueRun = {
 
 export const QUEUE_RUN_BUDGET_MS = 80_000;
 const CLAIM_HEADROOM_MS = 2_000;
-const PARSE_CONCURRENCY = 4;
+// 25 Dec 2026: wallet signature volume roughly doubled from ~02:30 IST and the parse_rpc backlog
+// sat at 1,500-2,000 with jobs aging to 15-17 min. 4 workers finished ~135-145 jobs/min against
+// ~130-155 arriving, so the backlog never cleared. 8 workers give the drain headroom to catch up.
+const PARSE_CONCURRENCY = 8;
 
 export function queueBudgetMs(elapsedMs: number, cap = QUEUE_RUN_BUDGET_MS): number {
   return Math.max(0, cap - Math.max(0, elapsedMs));
