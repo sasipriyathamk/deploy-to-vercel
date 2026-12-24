@@ -56,7 +56,10 @@ export function minGapMs(provider: ProviderName): number {
       return 300;
     case "helius":
     case "rpc":
-      return process.env.HELIUS_API_KEY ? 300 : 400;
+      // 25 Dec 2026: 300 ms paced RPC at exactly 200 calls/min, and parse_rpc arrivals (~130-155/min)
+      // plus wallet polling used nearly all of it, so the backlog never drained. 250 ms allows 240/min,
+      // the existing per-minute RPC budget, which is unchanged.
+      return process.env.HELIUS_API_KEY ? 250 : 400;
     default:
       return 0;
   }
