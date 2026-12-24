@@ -34,7 +34,9 @@ export function budgetPerMinute(provider: ProviderName): number {
       return 50;
     case "helius":
     case "rpc":
-      return process.env.HELIUS_API_KEY ? 240 : 20;
+      // 25 Dec 2026: with RPC paced at 250 ms (~240/min) the old 240/min budget tripped mid-run and
+      // parse runs stopped after ~1 min. 320/min leaves room for the faster pace; Helius 429s are watched.
+      return process.env.HELIUS_API_KEY ? 320 : 20;
     default:
       return 10;
   }
