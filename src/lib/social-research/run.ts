@@ -14,6 +14,7 @@ import { twitterHandle } from "@/lib/socials/parse";
 import { buildNarrative, validateRepositories, type NarrativeInput } from "./narrative";
 import { readPump } from "./pump";
 import { searchTavily } from "./tavily";
+import { logAiUsage } from "@/lib/ai/usage-log";
 import { writeSocialStory } from "./ai";
 import { judgePosts } from "./classify";
 import { crowdHeat, firstRealAt, type FomoScoreInput, type ProfileFlags } from "./heat";
@@ -105,9 +106,13 @@ export async function fetchSocialResearch(db: AppDb, key: string, mint: string, 
     if (cost > 0) monidCost += cost;
   };
 
-  const findX = async (query:string, source:string) => {
-    try { return await runMonid(key,xSearchCall(query),fetchImpl); }
-    catch(error){ if(!/HTTP 400$/.test(safeError(error))) throw error; note(notes,source+" primary","error","HTTP 400; trying bounded alternate provider"); return runMonid(key,xSearchFallbackCall(query),fetchImpl); }
+  const findX = async (query: string, source: string) => {
+    try {
+      return await runMonid(key, xSearchCall(query), fetchImpl);
+    } catch (error) {
+      note(notes, source + " primary", "error", `${safeError(error)}; trying alternate provider`);
+      return runMonid(key, xSearchFallbackCall(query), fetchImpl);
+    }
   };
   const xMint = findX(mint, "X search (mint)").then((result) => {
     addCost(result.costUsd);
@@ -271,6 +276,15 @@ export async function fetchSocialResearch(db: AppDb, key: string, mint: string, 
     fomoLines: got.fomoLines, allowedUrls,
   });
 
+  await logAiUsage(db, {
+    feature: "social-story",
+    mint,
+    model: story.model,
+    promptTokens: story.promptTokens,
+    completionTokens: story.completionTokens,
+    costUsd: story.costUsd,
+    ok: story.story != null,
+  });
   await saveReport(db, {
     mint, heat: scored.heat, subscores: scored.subscores, counts: scored.counts,
     story: story.story, aiError: story.error, monidCostUsd: Math.round(monidCost * 1e6) / 1e6, aiCostUsd: story.costUsd,

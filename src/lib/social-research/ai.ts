@@ -3,6 +3,7 @@
  * Same default model as token-page AI: google/gemini-2.5-flash-lite via AI_GATEWAY_API_KEY.
  */
 import { generateObject, generateText, NoObjectGeneratedError } from "ai";
+import { aiGatewayClient } from "@/lib/ai/usage-log";
 import { z } from "zod";
 import { stripUnknownLinks } from "./classify";
 import type { JudgedPost, SocialStory, SocialSubscores } from "./types";
@@ -79,7 +80,8 @@ function clean(text: string, allowed: ReadonlySet<string>): string {
   return stripUnknownLinks(text, allowed);
 }
 
-export async function writeSocialStory(evidence: StoryEvidence): Promise<{ story: SocialStory | null; error: string | null; costUsd: number | null }> {
+export async function writeSocialStory(evidence: StoryEvidence): Promise<{ story: SocialStory | null; error: string | null; costUsd: number | null; model: string; promptTokens: number | null; completionTokens: number | null }> {
+  const gw = aiGatewayClient();
   const allowed = new Set(evidence.allowedUrls);
   const posts = evidence.posts.filter((post) => !post.tickerOnly && post.cls !== "spam").slice(0, 24);
   const lines = posts.map((post, index) => {
@@ -105,7 +107,7 @@ export async function writeSocialStory(evidence: StoryEvidence): Promise<{ story
     "Posts:",
     lines.join("\n") || "(none)",
   ].join("\n");
-  const finish = (object: StoryObject, costUsd: number | null) => {
+  const finish = (object: StoryObject, costUsd: number | null, usage?: { inputTokens?: number; outputTokens?: number }) => {
     const story: SocialStory = {
       crowd: clean(object.crowd, allowed),
       narratives: object.narratives.map((line) => clean(line, allowed)).filter(Boolean),
@@ -114,17 +116,17 @@ export async function writeSocialStory(evidence: StoryEvidence): Promise<{ story
       backing: "No independent endorsement validation performed. User claims are not evidence of affiliation.",
       fomoAgreement: clean(object.fomoAgreement, allowed),
     };
-    if (!story.crowd) return { story: null, error: "The AI note came back empty.", costUsd };
+    if (!story.crowd) return { story: null, error: "The AI note came back empty.", costUsd, model: SOCIAL_AI_MODEL, promptTokens: usage?.inputTokens ?? null, completionTokens: usage?.outputTokens ?? null };
     // Sections the model left blank say so, instead of dropping the whole note.
     story.shilling ||= "Not stated in the AI note.";
     story.backing ||= "Not stated in the AI note.";
     story.fomoAgreement ||= "Not stated in the AI note.";
-    return { story, error: null, costUsd };
+    return { story, error: null, costUsd, model: SOCIAL_AI_MODEL, promptTokens: usage?.inputTokens ?? null, completionTokens: usage?.outputTokens ?? null };
   };
   let firstError = "";
   try {
     const result = await generateObject({
-      model: SOCIAL_AI_MODEL,
+      model: gw(SOCIAL_AI_MODEL),
       schema: StorySchema,
       temperature: 0.2,
       maxOutputTokens: 1400,
@@ -133,7 +135,7 @@ export async function writeSocialStory(evidence: StoryEvidence): Promise<{ story
       system,
       prompt,
     });
-    return finish(result.object, usageCost(result.providerMetadata));
+    return finish(result.object, usageCost(result.providerMetadata), result.usage);
   } catch (error) {
     // The raw text is often usable JSON wrapped in fences or cut short; salvage it before paying for a retry.
     if (NoObjectGeneratedError.isInstance(error)) {
@@ -144,7 +146,7 @@ export async function writeSocialStory(evidence: StoryEvidence): Promise<{ story
   }
   try {
     const retry = await generateText({
-      model: SOCIAL_AI_MODEL,
+      model: gw(SOCIAL_AI_MODEL),
       temperature: 0,
       maxOutputTokens: 1400,
       maxRetries: 0,
@@ -153,10 +155,10 @@ export async function writeSocialStory(evidence: StoryEvidence): Promise<{ story
       prompt,
     });
     const parsed = parseLoose(retry.text);
-    if (parsed) return finish(parsed, usageCost(retry.providerMetadata));
-    return { story: null, error: `AI note unavailable: ${firstError} The retry was unreadable too. Posts and scores below are saved.`, costUsd: usageCost(retry.providerMetadata) };
+    if (parsed) return finish(parsed, usageCost(retry.providerMetadata), retry.usage);
+    return { story: null, error: `AI note unavailable: ${firstError} The retry was unreadable too. Posts and scores below are saved.`, costUsd: usageCost(retry.providerMetadata), model: SOCIAL_AI_MODEL, promptTokens: retry.usage?.inputTokens ?? null, completionTokens: retry.usage?.outputTokens ?? null };
   } catch (error) {
-    return { story: null, error: `AI note unavailable: ${firstError} Retry failed: ${reason(error)} Posts and scores below are saved.`, costUsd: null };
+    return { story: null, error: `AI note unavailable: ${firstError} Retry failed: ${reason(error)} Posts and scores below are saved.`, costUsd: null, model: SOCIAL_AI_MODEL, promptTokens: null, completionTokens: null };
   }
 }
 

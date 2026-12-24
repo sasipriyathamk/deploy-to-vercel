@@ -1,4 +1,5 @@
 import type { ConfidenceLevel, TokenForecastV3 } from "@/lib/forecast/compute-v3";
+import type { SocialReportView } from "@/lib/social-research/types";
 import { istDateTime, usd } from "@/lib/ui/format";
 import type { ReactNode } from "react";
 import "./forecast-card.css";
@@ -14,7 +15,7 @@ function ConfPill({ level, n }: { level: ConfidenceLevel; n: number }) {
   );
 }
 
-export function ForecastCard({ forecast, verdict }: { forecast: TokenForecastV3; verdict?: ReactNode }) {
+export function ForecastCard({ forecast, verdict, social }: { forecast: TokenForecastV3; verdict?: ReactNode; social?: SocialReportView | null }) {
   const [winStart, winEnd] = forecast.trainingWindow;
 
   if (forecast.status === "insufficient_data" || !forecast.risk6h || !forecast.risk1h || !forecast.risk24h || !forecast.drawdown || !forecast.waves) {
@@ -174,6 +175,14 @@ export function ForecastCard({ forecast, verdict }: { forecast: TokenForecastV3;
           </p>
         </div>
       </div>
+
+      {social ? (
+        <p className="keel-fc-meta" style={{ marginTop: "0.5rem" }}>
+          Social (display only): heat <b>{social.heat}/100</b> · {social.counts.posts} posts ({social.counts.verified} verified)
+          {social.counts.fomoCount > 0 ? ` · ${social.counts.fomoCount} FOMO theses` : ""}
+          {" · "}fetched {istDateTime(social.fetchedAt)} IST
+        </p>
+      ) : null}
 
       <footer className="keel-fc-foot">
         <span>

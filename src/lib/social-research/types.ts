@@ -128,7 +128,7 @@ export const COOLDOWN_MINUTES = 10;
 
 /** List prices from the Monid catalog (Dec 2026). A failed crawl4ai call is free; X search is billed per completed page. */
 export const MONID_LIST_PRICES = {
-  xSearch: 0.00039,
+  xSearch: 0.003,
   userAbout: 0.000806,
   xProfile: 0.00014,
   xTweets: 0.00013,

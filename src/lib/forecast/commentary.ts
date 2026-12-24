@@ -3,6 +3,8 @@
  *  Never writes to the database. The gateway credential stays server-side.
  */
 import { createGateway, generateText } from "ai";
+import { getDatabase } from "@/lib/db/index";
+import { aiGatewayAuthToken, logAiUsage } from "@/lib/ai/usage-log";
 import { unstable_cache } from "next/cache";
 import type { TokenForecastV3 } from "./compute-v3";
 import {
@@ -80,11 +82,11 @@ const MEM_MAX = 2000;
 const failUntil = new Map<string, number>();
 
 function gatewayAuthToken(): string | null {
-  // Prefer Vercel OIDC (auto-injected on deployments); the project's AI_GATEWAY_API_KEY env may be stale.
-  return process.env.VERCEL_OIDC_TOKEN?.trim() || process.env.AI_GATEWAY_API_KEY?.trim() || null;
+  // Prefer Vercel OIDC (auto-injected on deployments), then KEEL_AI_API_KEY (AI_GATEWAY_API_KEY returns 401).
+  return aiGatewayAuthToken();
 }
 
-async function callOne(gw: ReturnType<typeof createGateway>, model: string, input: CommentaryInput, budgetMs: number): Promise<CacheEntry | null> {
+async function callOne(gw: ReturnType<typeof createGateway>, model: string, input: CommentaryInput, budgetMs: number, mint: string): Promise<CacheEntry | null> {
   const started = Date.now();
   try {
     const res = await generateText({
@@ -106,10 +108,22 @@ async function callOne(gw: ReturnType<typeof createGateway>, model: string, inpu
     const bad = validateCommentary(text, input);
     const u = res.usage;
     const cost = (res.providerMetadata?.gateway as { cost?: unknown } | undefined)?.cost;
+    const parsedCost = typeof cost === "number" || typeof cost === "string" ? Number(cost) : Number.NaN;
     console.log("[forecast-commentary]", JSON.stringify({
       model, ms: Date.now() - started, inTok: u?.inputTokens ?? null, outTok: u?.outputTokens ?? null,
       reasoningTok: u?.outputTokenDetails?.reasoningTokens ?? null, cost: cost ?? null, rejected: bad,
     }));
+    void getDatabase()
+      .then((h) => logAiUsage(h.db, {
+        feature: "forecast-commentary",
+        mint,
+        model,
+        promptTokens: u?.inputTokens ?? null,
+        completionTokens: u?.outputTokens ?? null,
+        costUsd: Number.isFinite(parsedCost) ? parsedCost : null,
+        ok: !bad,
+      }))
+      .catch(() => {});
     if (bad) return null;
     return { text, model, at: Date.now() };
   } catch (e) {
@@ -119,14 +133,14 @@ async function callOne(gw: ReturnType<typeof createGateway>, model: string, inpu
   }
 }
 
-async function callModel(input: CommentaryInput): Promise<CacheEntry | null> {
+async function callModel(input: CommentaryInput, mint: string): Promise<CacheEntry | null> {
   const token = gatewayAuthToken();
   const gw = createGateway(token ? { apiKey: token } : {});
   const deadline = Date.now() + COMMENTARY_TIMEOUT_MS;
   for (const model of [COMMENTARY_MODEL, ...COMMENTARY_FALLBACK_MODELS]) {
     const left = deadline - Date.now();
     if (left < 800) break;
-    const e = await callOne(gw, model, input, left);
+    const e = await callOne(gw, model, input, left, mint);
     if (e) return e;
   }
   return null;
@@ -159,7 +173,7 @@ export async function loadCommentary(f: TokenForecastV3): Promise<{ verdict: Ver
     // Shared Next.js data cache across serverless instances (no DB table needed).
     // Failures throw inside the cached function so a failed call is never stored for the TTL.
     const cached = unstable_cache(async () => {
-      const e = await callModel(input);
+      const e = await callModel(input, f.mint);
       if (!e) throw new CommentaryUnavailable();
       return e;
     }, ["forecast-commentary-v1", key], { revalidate: COMMENTARY_TTL_S });

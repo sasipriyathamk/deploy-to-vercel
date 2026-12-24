@@ -5,7 +5,7 @@ import { compactUsd, fmtAge, fmtTime, signedPct } from "@/lib/format";
 import { gainPct, positive, resolveGain } from "@/lib/logic/gains";
 
 export const DEFAULT_VERDICT_MODEL = "google/gemini-2.5-flash";
-export const VERDICT_MODEL_FALLBACKS = ["google/gemini-3.6-flash"] as const;
+export const VERDICT_MODEL_FALLBACKS = ["openai/gpt-4.1-mini", "openai/gpt-4o-mini"] as const;
 export const DEFAULT_DAILY_CAP = 60;
 export const VERDICT_GAP_MS = 30 * 60_000;
 export const VERDICT_PRICE_MOVE_PCT = 30;
@@ -62,9 +62,10 @@ export function loadVerdictConfig(env: Record<string, string | undefined> = proc
     const parsed = Number(capRaw);
     if (Number.isInteger(parsed) && parsed >= 0 && parsed <= 10_000) dailyCap = parsed;
   }
+  const apiKey = env.VERCEL_OIDC_TOKEN?.trim() || env.KEEL_AI_API_KEY?.trim() || null;
   return {
-    gatewayUrl: env.OMO_AI_GATEWAY_URL?.trim() || null,
-    apiKey: env.OMO_MODEL_API_KEY?.trim() || null,
+    gatewayUrl: apiKey ? "vercel-ai-gateway" : null,
+    apiKey,
     model: env.AI_VERDICT_MODEL?.trim() || DEFAULT_VERDICT_MODEL,
     dailyCap,
   };

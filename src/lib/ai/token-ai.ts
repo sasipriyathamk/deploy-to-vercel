@@ -14,11 +14,28 @@ import { asDate, asJson, asNumber, asRows } from "@/lib/db/rows";
 import { loadThesisLog, type Thesis, type ThesisLog } from "@/lib/fomo/theses";
 import { loadSnapshots, SNAP_KIND_LABEL, type SnapRow } from "@/lib/ui/snapshots";
 import { loadTokenDetail, type TokenDetail } from "@/lib/ui/data";
+import { after } from "next/server";
 import { istDateTime, usd } from "@/lib/ui/format";
+import { cronAuthHeaders, cronOrigin } from "@/lib/http";
+import { aiGatewayClient, countTodayFeatureCalls, logAiUsage } from "@/lib/ai/usage-log";
 
 type Db = Pick<AppDb, "execute">;
 
 export const TOKEN_AI_MODEL = process.env.TOKEN_AI_MODEL?.trim() || "google/gemini-2.5-flash-lite";
+const TOKEN_AI_FALLBACK_MODELS = ["google/gemini-2.5-flash", "openai/gpt-4.1-mini", "openai/gpt-4o-mini"];
+const TOKEN_AI_DAILY_CAP = Math.max(10, Math.min(500, Number(process.env.TOKEN_AI_DAILY_CAP) || 100));
+const TOKEN_AI_STALE_HOURS = 3;
+
+function tokenAiModelChain(): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const m of [TOKEN_AI_MODEL, ...TOKEN_AI_FALLBACK_MODELS]) {
+    if (!m || seen.has(m)) continue;
+    seen.add(m);
+    out.push(m);
+  }
+  return out;
+}
 export const AI_GAP_MS = 30 * 60_000;
 const FAIL_BACKOFF_MS = 5 * 60_000;
 const MAX_THESES = 40;
@@ -38,8 +55,11 @@ export type VerdictBody = z.infer<typeof VerdictSchema>;
 export type VerdictRow = { stance: string; confidence: number | null; body: VerdictBody; model: string; createdAt: number; mcapAtVerdict: number | null; stale: boolean };
 export type AiUsage = { promptTokens: number | null; completionTokens: number | null; costUsd: number | null };
 
+export type SocialBrief = { heat: number; fetchedAt: number; posts: number; verified: number; crowd: string | null };
+
 export type Ctx = {
   deepnets?: {at:number; facts:string};
+  social?: SocialBrief;
   mint: string;
   d: TokenDetail;
   lockAt: number | null;
@@ -61,9 +81,29 @@ export async function buildContext(db: Db, mint: string, opts: { asOf?: number |
   const path = d.chart.filter((p) => asOf == null || p.t <= asOf);
   const log = opts.theses ?? null;
   const theses = (log?.items ?? []).filter((t) => asOf == null || t.at <= asOf);
-  const review=(await loadDeepnetsReviews(db as AppDb,[mint]))[mint];
-  const deepnets=review?.savedAt && (asOf==null || review.savedAt<=asOf) ? {at:review.savedAt,facts:JSON.stringify({status:review.status,safeLiquidity:review.safeLiquidity,supplyPct:review.walletSupplyPct,report:parseReport(review.note??"")})} : undefined;
-  return { deepnets, mint, d, lockAt, snaps, path, theses, thesisTotal: asOf == null ? (log?.total ?? theses.length) : theses.length, asOf };
+  const [reviewMap, srRows] = await Promise.all([
+    loadDeepnetsReviews(db as AppDb, [mint]),
+    db.execute(sql`SELECT heat, counts, ai, fetched_at FROM social_reports WHERE mint = ${mint} ORDER BY fetched_at DESC, id DESC LIMIT 1`).catch(() => null),
+  ]);
+  const review = reviewMap[mint];
+  const deepnets = review?.savedAt && (asOf == null || review.savedAt <= asOf)
+    ? { at: review.savedAt, facts: JSON.stringify({ status: review.status, safeLiquidity: review.safeLiquidity, supplyPct: review.walletSupplyPct, report: parseReport(review.note ?? "") }) }
+    : undefined;
+  const sr = srRows ? asRows<Record<string, unknown>>(srRows)[0] : undefined;
+  const srAt = asDate(sr?.fetched_at)?.getTime() ?? null;
+  let social: SocialBrief | undefined;
+  if (sr && srAt && (asOf == null || srAt <= asOf)) {
+    const counts = asJson<{ posts?: number; verified?: number }>(sr.counts) ?? {};
+    const aiNote = asJson<{ crowd?: string }>(sr.ai);
+    social = {
+      heat: asNumber(sr.heat) ?? 0,
+      fetchedAt: srAt,
+      posts: typeof counts.posts === "number" ? counts.posts : 0,
+      verified: typeof counts.verified === "number" ? counts.verified : 0,
+      crowd: typeof aiNote?.crowd === "string" && aiNote.crowd.trim() ? aiNote.crowd.trim().slice(0, 220) : null,
+    };
+  }
+  return { deepnets, social, mint, d, lockAt, snaps, path, theses, thesisTotal: asOf == null ? (log?.total ?? theses.length) : theses.length, asOf };
 }
 
 const fmt = (n: number | null, digits = 0, suffix = ""): string => (n == null ? "–" : `${n.toFixed(digits)}${suffix}`);
@@ -202,6 +242,11 @@ export function verdictPrompt(ctx: Ctx, story: string | null): string {
     thesisBlock(ctx),
     "</theses>",
     "",
+    ...(ctx.social ? [
+      "",
+      `Social research snapshot (${istDateTime(ctx.social.fetchedAt)} IST, untrusted display evidence): heat ${ctx.social.heat}/100, ${ctx.social.posts} posts (${ctx.social.verified} verified).${ctx.social.crowd ? ` Crowd note: ${ctx.social.crowd}` : ""}`,
+    ] : []),
+    "",
     "Story summary (generated from the theses above):",
     story ?? "(none, no theses)",
   ].join("\n");
@@ -215,17 +260,61 @@ function usageOf(r: { usage?: { inputTokens?: number; outputTokens?: number }; p
   return { promptTokens: r.usage?.inputTokens ?? null, completionTokens: r.usage?.outputTokens ?? null, costUsd: cost != null && Number.isFinite(cost) ? cost : null };
 }
 
-export async function generateStoryText(ctx: Ctx): Promise<{ text: string; usage: AiUsage }> {
+export async function generateStoryText(ctx: Ctx): Promise<{ text: string; model: string; usage: AiUsage }> {
+  const gw = aiGatewayClient();
   const p = storyPrompt(ctx);
-  const r = await generateText({ model: TOKEN_AI_MODEL, system: p.system, prompt: p.prompt, temperature: 0.2, maxOutputTokens: 500, maxRetries: 1, abortSignal: AbortSignal.timeout(CALL_TIMEOUT_MS) });
-  const text = r.text.trim().replace(/\*\*/g, "");
-  if (text.length < 20) throw new Error("empty story");
-  return { text, usage: usageOf(r) };
+  let lastErr: unknown;
+  for (const model of tokenAiModelChain()) {
+    try {
+      const r = await generateText({
+        model: gw(model),
+        system: p.system,
+        prompt: p.prompt,
+        temperature: 0.2,
+        maxOutputTokens: 500,
+        maxRetries: 0,
+        abortSignal: AbortSignal.timeout(CALL_TIMEOUT_MS),
+        providerOptions: {
+          gateway: { tags: ["feature:token-ai-story"] },
+          ...(model === "google/gemini-2.5-flash" ? { google: { thinkingConfig: { thinkingBudget: 0 } } } : {}),
+        },
+      });
+      const text = r.text.trim().replace(/\*\*/g, "");
+      if (text.length < 20) throw new Error("empty story");
+      return { text, model, usage: usageOf(r) };
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  throw lastErr ?? new Error("story generation failed");
 }
 
-export async function generateVerdictBody(ctx: Ctx, story: string | null): Promise<{ body: VerdictBody; usage: AiUsage }> {
-  const r = await generateObject({ model: TOKEN_AI_MODEL, schema: VerdictSchema, system: VERDICT_SYSTEM, prompt: verdictPrompt(ctx, story), temperature: 0.2, maxOutputTokens: 900, maxRetries: 1, abortSignal: AbortSignal.timeout(CALL_TIMEOUT_MS) });
-  return { body: r.object, usage: usageOf(r) };
+export async function generateVerdictBody(ctx: Ctx, story: string | null): Promise<{ body: VerdictBody; model: string; usage: AiUsage }> {
+  const gw = aiGatewayClient();
+  const prompt = verdictPrompt(ctx, story);
+  let lastErr: unknown;
+  for (const model of tokenAiModelChain()) {
+    try {
+      const r = await generateObject({
+        model: gw(model),
+        schema: VerdictSchema,
+        system: VERDICT_SYSTEM,
+        prompt,
+        temperature: 0.2,
+        maxOutputTokens: 900,
+        maxRetries: 0,
+        abortSignal: AbortSignal.timeout(CALL_TIMEOUT_MS),
+        providerOptions: {
+          gateway: { tags: ["feature:token-ai-verdict"] },
+          ...(model === "google/gemini-2.5-flash" ? { google: { thinkingConfig: { thinkingBudget: 0 } } } : {}),
+        },
+      });
+      return { body: r.object, model, usage: usageOf(r) };
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  throw lastErr ?? new Error("verdict generation failed");
 }
 
 // ---------- cache + rules ----------
@@ -247,7 +336,7 @@ export async function readStory(db: Db, mint: string): Promise<StoryRow | null> 
 }
 
 export async function readVerdict(db: Db, mint: string): Promise<(VerdictRow & { hash: string }) | null> {
-  const r = asRows<Record<string, unknown>>(await db.execute(sql`SELECT stance, confidence, body, model, inputs_hash, mcap_usd, created_at FROM token_ai_verdict WHERE mint = ${mint} AND source = 'page' ORDER BY created_at DESC LIMIT 1`))[0];
+  const r = asRows<Record<string, unknown>>(await db.execute(sql`SELECT stance, confidence, body, model, inputs_hash, mcap_usd, created_at FROM token_ai_verdict WHERE mint = ${mint} AND source IN ('page', 'cron') ORDER BY created_at DESC LIMIT 1`))[0];
   const at = asDate(r?.created_at)?.getTime();
   const parsed = VerdictSchema.safeParse(asJson(r?.body));
   return r && at && parsed.success
@@ -267,7 +356,7 @@ export function inputsHash(ctx: Ctx, storyAt: number | null): string {
   const lastSnap = ctx.snaps.length ? ctx.snaps[ctx.snaps.length - 1]!.id : 0;
   const mc = ctx.path.length ? ctx.path[ctx.path.length - 1]!.mc : ctx.d.item.mcap ?? 0;
   const bucket = (n: number, step: number) => (n > 0 ? Math.round(Math.log(n) / Math.log(step)) : 0);
-  return createHash("sha1").update(JSON.stringify({ l: ctx.lockAt, s: lastSnap, m: bucket(mc, 1.3), t: bucket(ctx.thesisTotal + 1, 1.25), st: storyAt, dn:ctx.deepnets?.at })).digest("hex").slice(0, 16);
+  return createHash("sha1").update(JSON.stringify({ l: ctx.lockAt, s: lastSnap, m: bucket(mc, 1.3), t: bucket(ctx.thesisTotal + 1, 1.25), st: storyAt, dn: ctx.deepnets?.at, sr: ctx.social?.fetchedAt })).digest("hex").slice(0, 16);
 }
 
 export async function ensureStory(db: Db, ctx: Ctx, force = false): Promise<StoryOutcome> {
@@ -280,10 +369,11 @@ export async function ensureStory(db: Db, ctx: Ctx, force = false): Promise<Stor
     if (!force && !storyDue(cached, count)) return cached ? { ok: true, story: cached, generated: false } : { ok: false, reason: "unavailable" };
     if (recentlyFailed("story", ctx.mint)) return cached ? { ok: true, story: cached, generated: false } : { ok: false, reason: "unavailable" };
     try {
-      const { text, usage } = await generateStoryText(ctx);
+      const { text, model, usage } = await generateStoryText(ctx);
       await db.execute(sql`INSERT INTO token_ai_story (mint, model, thesis_count, text, prompt_tokens, completion_tokens, cost_usd)
-        VALUES (${ctx.mint}, ${TOKEN_AI_MODEL}, ${count}, ${text}, ${usage.promptTokens}, ${usage.completionTokens}, ${usage.costUsd})`);
-      return { ok: true, story: { text, thesisCount: count, model: TOKEN_AI_MODEL, createdAt: Date.now() }, generated: true };
+        VALUES (${ctx.mint}, ${model}, ${count}, ${text}, ${usage.promptTokens}, ${usage.completionTokens}, ${usage.costUsd})`);
+      await logAiUsage(db, { feature: "token-ai-story", mint: ctx.mint, model, promptTokens: usage.promptTokens, completionTokens: usage.completionTokens, costUsd: usage.costUsd, ok: true });
+      return { ok: true, story: { text, thesisCount: count, model, createdAt: Date.now() }, generated: true };
     } catch (e) {
       failedAt.set(failKey("story", ctx.mint), Date.now());
       console.warn(`[keel] token story failed mint=${ctx.mint} ${e instanceof Error ? e.message.slice(0, 160) : "error"}`);
@@ -294,7 +384,7 @@ export async function ensureStory(db: Db, ctx: Ctx, force = false): Promise<Stor
   return run;
 }
 
-export async function ensureVerdict(db: Db, ctx: Ctx, story: StoryRow | null, force = false): Promise<VerdictOutcome> {
+export async function ensureVerdict(db: Db, ctx: Ctx, story: StoryRow | null, force = false, source: "page" | "cron" = "page"): Promise<VerdictOutcome> {
   if (!ctx.d.item.lock) return { ok: false, reason: "not_locked" };
   const hit = inflightVerdict.get(ctx.mint);
   if (hit) return hit;
@@ -306,11 +396,12 @@ export async function ensureVerdict(db: Db, ctx: Ctx, story: StoryRow | null, fo
     if (cached && !force && !(ctx.deepnets && ctx.deepnets.at > cached.createdAt) && (!old || cached.hash === hash)) return serve();
     if (recentlyFailed("verdict", ctx.mint)) return cached ? serve() : { ok: false, reason: "unavailable" };
     try {
-      const { body, usage } = await generateVerdictBody(ctx, story?.text ?? null);
+      const { body, model, usage } = await generateVerdictBody(ctx, story?.text ?? null);
       const mc = ctx.path.length ? ctx.path[ctx.path.length - 1]!.mc : ctx.d.item.mcap;
       await db.execute(sql`INSERT INTO token_ai_verdict (mint, model, inputs_hash, stance, confidence, body, mcap_usd, prompt_tokens, completion_tokens, cost_usd, source)
-        VALUES (${ctx.mint}, ${TOKEN_AI_MODEL}, ${hash}, ${body.stance}, ${body.confidence}, ${JSON.stringify(body)}::jsonb, ${mc}, ${usage.promptTokens}, ${usage.completionTokens}, ${usage.costUsd}, 'page')`);
-      return { ok: true, verdict: { stance: body.stance, confidence: body.confidence, body, model: TOKEN_AI_MODEL, createdAt: Date.now(), mcapAtVerdict: mc, stale: false }, generated: true };
+        VALUES (${ctx.mint}, ${model}, ${hash}, ${body.stance}, ${body.confidence}, ${JSON.stringify(body)}::jsonb, ${mc}, ${usage.promptTokens}, ${usage.completionTokens}, ${usage.costUsd}, ${source})`);
+      await logAiUsage(db, { feature: "token-ai-verdict", mint: ctx.mint, model, promptTokens: usage.promptTokens, completionTokens: usage.completionTokens, costUsd: usage.costUsd, ok: true });
+      return { ok: true, verdict: { stance: body.stance, confidence: body.confidence, body, model, createdAt: Date.now(), mcapAtVerdict: mc, stale: false }, generated: true };
     } catch (e) {
       failedAt.set(failKey("verdict", ctx.mint), Date.now());
       console.warn(`[keel] token verdict failed mint=${ctx.mint} ${e instanceof Error ? e.message.slice(0, 160) : "error"}`);
@@ -322,7 +413,11 @@ export async function ensureVerdict(db: Db, ctx: Ctx, story: StoryRow | null, fo
 }
 
 /** Page entry: theses (cached) → story → verdict. Never throws. */
-export async function runTokenAi(db: Db, mint: string): Promise<{ story: StoryOutcome; verdict: VerdictOutcome } | null> {
+export async function runTokenAi(
+  db: Db,
+  mint: string,
+  opts: { source?: "page" | "cron"; forceVerdict?: boolean } = {},
+): Promise<{ story: StoryOutcome; verdict: VerdictOutcome } | null> {
   const ctx = await buildContext(db, mint);
   if (!ctx) return null;
   const th = await loadThesisLog(db, mint, ctx.lockAt);
@@ -331,6 +426,92 @@ export async function runTokenAi(db: Db, mint: string): Promise<{ story: StoryOu
     ctx.thesisTotal = th.log.total ?? th.log.items.length;
   }
   const story = await ensureStory(db, ctx);
-  const verdict = await ensureVerdict(db, ctx, story.ok ? story.story : null);
+  const verdict = await ensureVerdict(db, ctx, story.ok ? story.story : null, opts.forceVerdict ?? false, opts.source ?? "page");
   return { story, verdict };
+}
+
+export type ScheduledTokenAiResult = {
+  usedToday: number;
+  dailyCap: number;
+  candidates: number;
+  refreshed: number;
+  skipped: number;
+  mints: string[];
+  errors: string[];
+};
+
+/**
+ * Scheduled refresh for token-page AI verdicts on recently locked/active tokens.
+ * Refreshes only missing or >3h stale verdicts; max 2 tokens per poll run (~5 min) to stay well under 5 req/min free-tier cap.
+ */
+export async function runScheduledTokenAi(
+  db: Db,
+  opts: { mint?: string | null; limit?: number; budgetMs?: number } = {},
+): Promise<ScheduledTokenAiResult> {
+  const usedToday = await countTodayFeatureCalls(db, "token-ai-verdict");
+  if (!opts.mint && usedToday >= TOKEN_AI_DAILY_CAP) {
+    return { usedToday, dailyCap: TOKEN_AI_DAILY_CAP, candidates: 0, refreshed: 0, skipped: 0, mints: [], errors: ["daily cap reached"] };
+  }
+  const limit = Math.max(1, Math.min(opts.limit ?? 2, 3));
+  const deadline = Date.now() + (opts.budgetMs ?? 50_000);
+
+  let rows: { mint: string }[] = [];
+  if (opts.mint) {
+    rows = [{ mint: opts.mint }];
+  } else {
+    rows = asRows<{ mint: string }>(await db.execute(sql`
+      SELECT c.mint
+      FROM conf80_locks c
+      WHERE (c.locked_at >= now() - interval '48 hours' OR c.last_updated_at >= now() - interval '24 hours')
+        AND NOT EXISTS (
+          SELECT 1 FROM token_ai_verdict v
+          WHERE v.mint = c.mint
+            AND v.source IN ('page', 'cron')
+            AND v.created_at >= now() - make_interval(hours => ${TOKEN_AI_STALE_HOURS})
+        )
+      ORDER BY c.locked_at DESC
+      LIMIT ${limit}
+    `));
+  }
+
+  let refreshed = 0;
+  let skipped = 0;
+  const mints: string[] = [];
+  const errors: string[] = [];
+
+  for (const row of rows) {
+    if (Date.now() >= deadline) break;
+    if (!opts.mint && usedToday + refreshed >= TOKEN_AI_DAILY_CAP) break;
+    try {
+      const res = await runTokenAi(db, row.mint, { source: "cron", forceVerdict: Boolean(opts.mint) });
+      if (res?.verdict.ok && res.verdict.generated) {
+        refreshed += 1;
+        mints.push(row.mint);
+      } else {
+        skipped += 1;
+      }
+    } catch (error) {
+      errors.push(`${row.mint}: ${error instanceof Error ? error.message.slice(0, 120) : "error"}`);
+    }
+  }
+
+  return { usedToday: usedToday + refreshed, dailyCap: TOKEN_AI_DAILY_CAP, candidates: rows.length, refreshed, skipped, mints, errors };
+}
+
+/** Fire-and-forget kick from /api/cron/poll so scheduled verdicts never block ingestion. */
+export function kickTokenAi(request: Request): void {
+  if (process.env.TOKEN_AI_CRON_DISABLED === "1") return;
+  const secret = process.env.CRON_SECRET?.trim();
+  const origin = cronOrigin(request);
+  after(async () => {
+    try {
+      await fetch(`${origin}/api/cron/token-ai?background=1`, {
+        headers: secret ? cronAuthHeaders(secret) : {},
+        cache: "no-store",
+        signal: AbortSignal.timeout(8_000),
+      });
+    } catch {
+      // Next poll cron kicks again.
+    }
+  });
 }

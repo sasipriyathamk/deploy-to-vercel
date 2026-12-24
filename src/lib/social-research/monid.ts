@@ -27,19 +27,26 @@ export type MonidCall = {
 
 export type MonidResult = { output: unknown; costUsd: number };
 
+/** Primary X timeline search via TikHub ($0.003/call; AnyAPI giraffe route retired & AnyAPI lane often at capacity). */
 export function xSearchCall(query: string): MonidCall {
   return {
-    provider: "anyapi",
-    endpoint: "/twitter.search",
-    input: { query, queryType: "Latest", route: "giraffe", max_cost_usd: 0.0005 },
-    maxCost: 0.0005,
+    provider: "tikhub",
+    endpoint: "/api/v1/twitter/web/fetch_search_timeline",
+    input: { keyword: query, search_type: "Latest" },
+    maxCost: 0.004,
     listPrice: MONID_LIST_PRICES.xSearch,
   };
 }
 
-/** Documented alternate X timeline search; cap spend and retry only a rejected 400. */
+/** Alternate X search via AnyAPI without retired route pinning; used if TikHub fails. */
 export function xSearchFallbackCall(query: string): MonidCall {
-  return { provider: "tikhub", endpoint: "/api/v1/twitter/web/fetch_search_timeline", input: { keyword: query, search_type: "Latest" }, maxCost: 0.001, listPrice: 0.001 };
+  return {
+    provider: "anyapi",
+    endpoint: "/twitter.search",
+    input: { query, queryType: "Latest", max_cost_usd: 0.001 },
+    maxCost: 0.001,
+    listPrice: 0.00055,
+  };
 }
 export function userAboutCall(username: string): MonidCall {
   return {

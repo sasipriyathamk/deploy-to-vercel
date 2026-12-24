@@ -1,6 +1,7 @@
 import type { FomoRead } from "@/lib/ai/fomo";
 import { readHolderTheses } from "@/lib/ai/fomo";
 import { requestVerdict as callVerdictModel } from "@/lib/ai/gateway";
+import { logAiUsage } from "@/lib/ai/usage-log";
 import type { HolderThesis } from "@/lib/ai/types";
 import {
   MODEL_CALL_MIN_MS,
@@ -306,6 +307,9 @@ async function judgeOne(input: {
     row.model = call.model;
     row.countsTowardCap = call.reason !== "missing_env";
     await insertAiVerdict(input.db, row);
+    if (call.model) {
+      await logAiUsage(input.db, { feature: "ai-verdict-shadow", mint: token.mint, model: call.model, ok: false });
+    }
     console.warn(`[keel] ai verdict unavailable ${token.mint} ${call.reason}`);
     return {
       action: "stored",
@@ -335,6 +339,15 @@ async function judgeOne(input: {
     prompt: prompt.user,
   });
   await insertAiVerdict(input.db, row);
+  await logAiUsage(input.db, {
+    feature: "ai-verdict-shadow",
+    mint: token.mint,
+    model: call.model,
+    promptTokens: call.usage.promptTokens,
+    completionTokens: call.usage.completionTokens,
+    costUsd: call.usage.costUsd,
+    ok: true,
+  });
   console.info(`[keel] ai verdict ${token.mint} ${row.verdict} trigger=${decision.reason}`);
   return { action: "stored", countsTowardCap: true, stop: null };
 }

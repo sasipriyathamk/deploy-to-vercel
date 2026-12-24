@@ -1,6 +1,6 @@
+import { createGateway, generateText } from "ai";
 import type { AiVerdictBody } from "@/lib/ai/types";
 import {
-  chatCompletionsUrl,
   gatewayConfigured,
   isUnsupportedModelError,
   MODEL_CALL_MIN_MS,
@@ -37,18 +37,6 @@ export function modelCallTimeoutMs(timeoutMs: number, deadlineMs?: number, now =
   return Math.min(cap, left);
 }
 
-function readContent(content: unknown): string {
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return "";
-  return content
-    .map((part) => {
-      if (typeof part === "string") return part;
-      if (part && typeof part === "object" && "text" in part) return String((part as { text?: unknown }).text ?? "");
-      return "";
-    })
-    .join("");
-}
-
 export function readUsage(body: unknown): ModelUsage {
   if (!body || typeof body !== "object") return { promptTokens: null, completionTokens: null, costUsd: null };
   const record = body as Record<string, unknown>;
@@ -64,57 +52,44 @@ export function readUsage(body: unknown): ModelUsage {
   };
 }
 
-function errorMessage(body: unknown, status: number): string {
-  if (body && typeof body === "object") {
-    const record = body as Record<string, unknown>;
-    if (typeof record.error === "string") return record.error;
-    if (record.error && typeof record.error === "object") {
-      const message = (record.error as { message?: unknown }).message;
-      if (typeof message === "string") return message;
-    }
-    if (typeof record.message === "string") return record.message;
-  }
-  return `http ${status}`;
-}
-
 async function completeOnce(
-  config: VerdictConfig,
+  gw: ReturnType<typeof createGateway>,
   model: string,
   messages: ChatMessage[],
-  fetchImpl: typeof fetch,
   timeoutMs: number,
 ): Promise<{ content: string; usage: ModelUsage } | { unsupported: true; message: string } | { failed: true; message: string }> {
-  const url = chatCompletionsUrl(config.gatewayUrl ?? "");
   try {
-    const response = await fetchImpl(url, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${config.apiKey ?? ""}`,
-        "Lovable-API-Key": config.apiKey ?? "",
-        "X-Lovable-AIG-SDK": "vercel-ai-sdk",
+    const system = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
+    const nonSystem = messages.filter((m) => m.role !== "system").map((m) => ({
+      role: m.role as "user" | "assistant",
+      content: m.content,
+    }));
+    const res = await generateText({
+      model: gw(model),
+      system: system || undefined,
+      messages: nonSystem,
+      temperature: 0.2,
+      maxRetries: 0,
+      maxOutputTokens: 900,
+      timeout: timeoutMs,
+      abortSignal: AbortSignal.timeout(timeoutMs),
+      providerOptions: {
+        gateway: { tags: ["feature:ai-verdict"] },
+        ...(model === "google/gemini-2.5-flash" ? { google: { thinkingConfig: { thinkingBudget: 0 } } } : {}),
       },
-      body: JSON.stringify({ model, temperature: 0.2, messages }),
-      signal: AbortSignal.timeout(timeoutMs),
     });
-    const text = await response.text();
-    let json: unknown = null;
-    try {
-      json = text ? (JSON.parse(text) as unknown) : null;
-    } catch {
-      json = null;
-    }
-    if (!response.ok) {
-      const message = errorMessage(json, response.status);
-      if (isUnsupportedModelError(message) || isUnsupportedModelError(text.slice(0, 300))) {
-        return { unsupported: true, message };
-      }
-      return { failed: true, message: `http ${response.status}` };
-    }
-    const choice = (json as { choices?: { message?: { content?: unknown } }[] } | null)?.choices?.[0]?.message?.content;
-    return { content: readContent(choice), usage: readUsage(json) };
+    const gwMeta = (res.providerMetadata as { gateway?: { cost?: unknown } } | undefined)?.gateway;
+    const rawCost = typeof gwMeta?.cost === "number" || typeof gwMeta?.cost === "string" ? Number(gwMeta.cost) : Number.NaN;
+    const usage: ModelUsage = {
+      promptTokens: res.usage?.inputTokens ?? null,
+      completionTokens: res.usage?.outputTokens ?? null,
+      costUsd: Number.isFinite(rawCost) ? rawCost : null,
+    };
+    return { content: res.text, usage };
   } catch (error) {
-    return { failed: true, message: safeError(error) };
+    const message = safeError(error);
+    if (isUnsupportedModelError(message)) return { unsupported: true, message };
+    return { failed: true, message };
   }
 }
 
@@ -124,22 +99,24 @@ export async function requestVerdict(
   options: { fetchImpl?: typeof fetch; timeoutMs?: number; deadlineMs?: number } = {},
 ): Promise<VerdictCall> {
   if (!gatewayConfigured(config)) return { ok: false, reason: "missing_env", model: null };
-  const fetchImpl = options.fetchImpl ?? fetch;
+  const gw = createGateway(config.apiKey ? { apiKey: config.apiKey } : {});
   const timeoutMs = options.timeoutMs ?? MODEL_CALL_TIMEOUT_MS;
   const chain = modelChain(config.model);
   let sawUnsupported = false;
+  let lastModel: string | null = null;
   for (const model of chain) {
+    lastModel = model;
     const firstTimeout = modelCallTimeoutMs(timeoutMs, options.deadlineMs);
     if (firstTimeout == null) return { ok: false, reason: "model_error", model };
-    const first = await completeOnce(config, model, messages, fetchImpl, firstTimeout);
+    const first = await completeOnce(gw, model, messages, firstTimeout);
     if ("unsupported" in first) {
       sawUnsupported = true;
       console.warn(`[keel] ai verdict model unsupported ${model.split("/").pop() ?? "model"}`);
       continue;
     }
     if ("failed" in first) {
-      console.warn(`[keel] ai verdict model error ${first.message}`);
-      return { ok: false, reason: "model_error", model };
+      console.warn(`[keel] ai verdict model error ${model}: ${first.message}`);
+      continue;
     }
     const parsed = parseVerdictText(first.content);
     if (parsed.ok) return { ok: true, verdict: parsed.value, model, usage: first.usage };
@@ -150,18 +127,18 @@ export async function requestVerdict(
       { role: "assistant", content: first.content.slice(0, 2000) },
       { role: "user", content: `That was not valid. Validation: ${parsed.error}. Return only the JSON object.` },
     ];
-    const second = await completeOnce(config, model, retryMessages, fetchImpl, retryTimeout);
+    const second = await completeOnce(gw, model, retryMessages, retryTimeout);
     if ("unsupported" in second) {
       sawUnsupported = true;
       continue;
     }
     if ("failed" in second) {
-      console.warn(`[keel] ai verdict retry error ${second.message}`);
-      return { ok: false, reason: "model_error", model };
+      console.warn(`[keel] ai verdict retry error ${model}: ${second.message}`);
+      continue;
     }
     const again = parseVerdictText(second.content);
     if (again.ok) return { ok: true, verdict: again.value, model, usage: second.usage };
     return { ok: false, reason: "invalid_json", model };
   }
-  return { ok: false, reason: sawUnsupported ? "model_unsupported" : "model_error", model: null };
+  return { ok: false, reason: sawUnsupported ? "model_unsupported" : "model_error", model: lastModel };
 }
