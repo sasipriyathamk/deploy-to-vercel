@@ -16,6 +16,8 @@ import type { V1FeedResponse, V1RunPhase, V1TokenCard, V1VerdictTier } from "./t
 export type V1FeedOptions = V01FeedOptions & {
   verdict?: V1VerdictTier | "all";
   phase?: V1RunPhase | "all";
+  /** Return every matching card (no display limit). Used by the STRONG-entry capture cron. */
+  uncapped?: boolean;
 };
 
 async function batchLoadMcapTimelines(db: AppDb, mints: string[]): Promise<Map<string, McapPoint[]>> {
@@ -63,7 +65,7 @@ export async function loadV1Feed(db: AppDb, opts: V1FeedOptions = {}): Promise<V
       q: opts.q,
       minConf: opts.minConf,
       freshOnly: opts.freshOnly,
-      limit: opts.limit ?? 80,
+      limit: opts.uncapped ? 200 : (opts.limit ?? 80),
     }),
     getV01AiCostEstimate(db),
   ]);
@@ -144,7 +146,7 @@ export async function loadV1Feed(db: AppDb, opts: V1FeedOptions = {}): Promise<V
   return {
     ...v01,
     running: enrichedRunning,
-    items: filteredItems,
+    items: opts.uncapped ? filteredItems : filteredItems.slice(0, opts.limit ?? 80),
     totalMatching: filteredItems.length,
     verdictCounts,
     aiEstimate,
