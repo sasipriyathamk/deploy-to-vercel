@@ -2,6 +2,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { GainPill } from "./bits";
 import { usd } from "@/lib/ui/format";
+import { latestPairList, onlyPumpfunCurve, replaceDeadCurvePairs } from "@/lib/curve-pair";
 
 /**
  * Live market caps for locked tokens. The browser asks DexScreener directly (free, CORS-open, 30 mints per call)
@@ -18,14 +19,30 @@ const emit = () => {
 };
 const useVersion = () => useSyncExternalStore(subscribe, () => version, () => 0);
 
-type Pair = { chainId?: string; baseToken?: { address?: string }; marketCap?: number; fdv?: number; liquidity?: { usd?: number } };
+type Pair = { chainId?: string; dexId?: string; baseToken?: { address?: string }; marketCap?: number; fdv?: number; liquidity?: { usd?: number } };
 
 async function poll(mints: string[], signal: AbortSignal) {
   let ok = false;
   for (let i = 0; i < mints.length; i += 30) {
     const res = await fetch("https://api.dexscreener.com/tokens/v1/solana/" + mints.slice(i, i + 30).join(","), { signal });
     if (!res.ok) throw new Error(String(res.status));
-    const pairs = (await res.json()) as Pair[];
+    let pairs = (await res.json()) as Pair[];
+    // CRY-224: /tokens/v1 can return only the dead pumpfun curve pair of a graduated token. Re-read those mints
+    // from /latest/dex/tokens (all pairs) and use the real pool. If that read fails, skip them this round.
+    const batch = mints.slice(i, i + 30);
+    const curveOnly = batch.filter((m) => onlyPumpfunCurve(m, pairs));
+    if (curveOnly.length) {
+      let latest: Pair[] | null = null;
+      try {
+        const alt = await fetch("https://api.dexscreener.com/latest/dex/tokens/" + curveOnly.join(","), { signal });
+        if (alt.ok) latest = latestPairList<Pair>(await alt.json());
+      } catch {
+        latest = null;
+      }
+      pairs = latest
+        ? replaceDeadCurvePairs(batch, pairs, latest)
+        : pairs.filter((p) => !curveOnly.includes(p.baseToken?.address ?? ""));
+    }
     const best = new Map<string, Pair>();
     for (const p of pairs) {
       const m = p.baseToken?.address;

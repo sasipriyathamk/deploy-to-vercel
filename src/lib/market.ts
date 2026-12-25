@@ -1,4 +1,5 @@
 import { guardQuotes } from "@/lib/logic/quote-integrity";
+import { isPumpfunCurveDex, latestPairList, onlyPumpfunCurve, replaceDeadCurvePairs } from "@/lib/curve-pair";
 import type { AppDb } from "@/lib/db/index";
 import { PROTOCOL_VAULT_OWNERS, knownPoolAccounts } from "@/lib/protocol-accounts";
 import {
@@ -364,6 +365,34 @@ function imageForBase(pairs: DexPair[]): string | null {
   return null;
 }
 
+async function graduatedMints(db: AppDb, mints: string[]): Promise<Set<string>> {
+  if (!mints.length) return new Set();
+  try {
+    const rows = asRows<{ mint: string }>(await db.execute(sql`SELECT mint FROM tokens WHERE graduated AND mint IN (SELECT jsonb_array_elements_text(${JSON.stringify(mints)}::jsonb))`));
+    return new Set(rows.map((r) => r.mint));
+  } catch {
+    return new Set();
+  }
+}
+
+/**
+ * CRY-224: /tokens/v1 returns one pair per mint, sometimes the dead pumpfun curve pair of a graduated token.
+ * For mints whose v1 answer is curve-only, read /latest/dex/tokens (all pairs) and use its non-curve pools.
+ */
+async function preferGraduatedPools(db: AppDb, mints: string[], pairs: DexPair[]): Promise<DexPair[]> {
+  const curveOnly = mints.filter((m) => onlyPumpfunCurve(m, pairs));
+  if (!curveOnly.length) return pairs;
+  let latest: DexPair[] | null = null;
+  try {
+    const res = await providerFetch(db, "dexscreener", `https://api.dexscreener.com/latest/dex/tokens/${curveOnly.join(",")}`, { timeoutMs: 6_000 });
+    if (res.ok) latest = latestPairList<DexPair>(await res.json());
+  } catch {
+    latest = null;
+  }
+  const graduated = await graduatedMints(db, curveOnly);
+  return replaceDeadCurvePairs(mints, pairs, latest, graduated);
+}
+
 export async function getDexSnapshots(db: AppDb, mints: string[], options?: {freshAfter?:Date}): Promise<Map<string, MarketSnapshot>> {
   const unique = [...new Set(mints)].slice(0, 30);
   const out = new Map<string, MarketSnapshot>();
@@ -375,10 +404,16 @@ export async function getDexSnapshots(db: AppDb, mints: string[], options?: {fre
     (SELECT jsonb_array_elements_text(${JSON.stringify(keys)}::jsonb))
     AND fetched_at >= now()-interval '90 seconds'`));
   const byKey = new Map(cached.map(r => [r.cache_key,r.payload]));
+  // A cached pumpfun curve reading is not trusted for a graduated token (it may be the dead curve pair).
+  const cachedCurve = unique.filter((m) => {
+    const hit = byKey.get('dex:' + m);
+    return hit?.observedAt && (!options?.freshAfter || new Date(hit.observedAt)>=options.freshAfter) && isPumpfunCurveDex(hit.dexId);
+  });
+  const graduatedCached = await graduatedMints(db, cachedCurve);
   for (const mint of unique) {
     const key = 'dex:' + mint;
     const hit = byKey.get(key);
-    if (hit?.observedAt && (!options?.freshAfter || new Date(hit.observedAt)>=options.freshAfter)) out.set(mint, hit);
+    if (hit?.observedAt && (!options?.freshAfter || new Date(hit.observedAt)>=options.freshAfter) && !graduatedCached.has(mint)) out.set(mint, hit);
     else missing.push(mint);
   }
   await guardQuotes(db,out,"dexscreener");
@@ -395,7 +430,8 @@ export async function getDexSnapshots(db: AppDb, mints: string[], options?: {fre
     if (!response.ok) throw new Error(`DexScreener HTTP ${response.status}`);
     const body = (await response.json()) as unknown;
     if (!Array.isArray(body)) throw new Error("DexScreener returned an unexpected payload");
-    const pairs = body as DexPair[];
+    let pairs = body as DexPair[];
+    pairs = await preferGraduatedPools(db, missing, pairs);
     for (const mint of missing) fresh.set(mint, { ...snapshotFromPairs(mint, pairs), observedAt: new Date().toISOString() });
   } catch (error) {
     dexError = error; // Dex down, 429 or bad payload: the fallback chain below takes over

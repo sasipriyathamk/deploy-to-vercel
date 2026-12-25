@@ -1,7 +1,8 @@
 import {sql} from "drizzle-orm";
+import {isPumpfunCurveDex} from "@/lib/curve-pair";
 import type {AppDb} from "@/lib/db";
 import {asRows,asNumber} from "@/lib/db/rows";
-type Quote={priceUsd?:number|null;mcapUsd?:number|null;observedAt?:string|null;source?:string};
+type Quote={priceUsd?:number|null;mcapUsd?:number|null;observedAt?:string|null;source?:string;dexId?:string|null};
 type Base={price:number|null;mc:number|null;at:number|null};
 const positive=(v:unknown)=>{const n=asNumber(v);return n!=null&&n>0&&Number.isFinite(n)?n:null;};
 const time=(v:unknown)=>v==null?null:new Date(v as string).getTime();
@@ -25,7 +26,7 @@ export async function guardQuotes<T extends Quote>(db:AppDb,quotes:Map<string,T>
  if(!quotes.size)return quotes;
  const ids=JSON.stringify([...quotes.keys()]);
  const rows=asRows<Record<string,unknown>>(await db.execute(sql`
- SELECT t.mint,t.last_price_usd,t.last_mcap_usd,t.price_at,t.gmgn,
+ SELECT t.mint,t.last_price_usd,t.last_mcap_usd,t.price_at,t.gmgn,t.dex_id,t.graduated,
  j.payload jup,d.payload dex
  FROM tokens t LEFT JOIN market_cache j ON j.cache_key='jupq:'||t.mint
  LEFT JOIN market_cache d ON d.cache_key='dex:'||t.mint
@@ -34,9 +35,20 @@ export async function guardQuotes<T extends Quote>(db:AppDb,quotes:Map<string,T>
  for(const r of rows){
   const mint=String(r.mint),raw=quotes.get(mint);if(!raw)continue;
   const q={...raw,source:raw.source??defaultSource};
-  const baseline={price:positive(r.last_price_usd),mc:positive(r.last_mcap_usd),at:time(r.price_at)};
+  // CRY-224: a dead pumpfun curve reading on a graduated token is never accepted, and a stored curve reading
+  // (tokens.dex_id pumpfun, or the cached Dex snapshot is the curve pair at the stored MC) is never the baseline.
+  const graduated=r.graduated===true;
+  const d=r.dex as (Quote&{dexId?:string|null})|null;
+  if(graduated&&isPumpfunCurveDex(q.dexId)){
+   rejected.push({mint,observed_at:q.observedAt??new Date().toISOString(),source:q.source,reason:"dead_curve_pair",price_usd:q.priceUsd??null,mcap_usd:q.mcapUsd??null,baseline_price:positive(r.last_price_usd),baseline_mcap:positive(r.last_mcap_usd),payload:{quote:q,references:[]}});
+   quotes.delete(mint);continue;
+  }
+  let baseline={price:positive(r.last_price_usd),mc:positive(r.last_mcap_usd),at:time(r.price_at)};
+  const storedMc=baseline.mc, cachedMc=positive(d?.mcapUsd);
+  const baselineIsCurve=graduated&&(isPumpfunCurveDex(typeof r.dex_id==="string"?r.dex_id:null)||(!!d&&isPumpfunCurveDex(d.dexId)&&storedMc!=null&&cachedMc!=null&&Math.abs(cachedMc/storedMc-1)<=0.01));
+  if(baselineIsCurve)baseline={price:null,mc:null,at:null};
   const reason=suspiciousQuote(q,baseline);if(!reason)continue;
-  const g=r.gmgn as Record<string,unknown>|null,j=r.jup as Record<string,unknown>|null,d=r.dex as Quote|null;
+  const g=r.gmgn as Record<string,unknown>|null,j=r.jup as Record<string,unknown>|null;
   const now=Date.now();
   const refs:Quote[]=[{source:"gmgn",priceUsd:positive(g?.priceUsd),mcapUsd:positive(g?.mcapUsd),observedAt:positive(g?.at)?new Date(Number(g!.at)).toISOString():null},{source:"jupiter",priceUsd:positive(j?.price),mcapUsd:positive(j?.mcap),observedAt:typeof j?.at==="string"?j.at:null},...(d?[d]:[])];
   if(reason==="extreme_unconfirmed_move"&&refs.some(ref=>agrees(q,ref,now)))continue;
