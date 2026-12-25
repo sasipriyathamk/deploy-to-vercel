@@ -12,7 +12,7 @@
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
 import { asRows } from "@/lib/db/rows";
-import { providerFetch, snapshotFromPairs } from "@/lib/market";
+import { preferGraduatedPools, providerFetch, snapshotFromPairs } from "@/lib/market";
 import { CONF80_MIN_MCAP_USD, MAX_MCAP_USD, CONF80_MCAP_FRESH_MIN } from "@/lib/market-bands";
 import { CONF80_LOCK_VETO_SQL, INSIDER_COUNT_NEEDS_SHARE } from "@/lib/logic/lock-vetoes";
 
@@ -84,6 +84,8 @@ export async function pollPipzoPrices(db: AppDb, deadline: number): Promise<{ po
     } catch {
       break;
     }
+    // CRY-224: /tokens/v1 can return only the dead pumpfun curve pair of a graduated token; use the real pool.
+    pairs = await preferGraduatedPools(db, batch, pairs);
     const at = new Date().toISOString();
     const rows = batch.map((mint) => {
       const s: Snap = snapshotFromPairs(mint, pairs);

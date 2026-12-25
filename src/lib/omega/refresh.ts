@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db";
 import { asRows } from "@/lib/db/rows";
-import { getAccountData, providerFetch, snapshotFromPairs } from "@/lib/market";
+import { getAccountData, preferGraduatedPools, providerFetch, snapshotFromPairs } from "@/lib/market";
 import { refreshGains } from "@/lib/pipeline";
 
 type DexPairs = Parameters<typeof snapshotFromPairs>[1];
@@ -51,6 +51,8 @@ async function lightPrices(db: AppDb, mints: string[], deadline: number) {
     } catch {
       break; // rate-limited or down: next run continues
     }
+    // CRY-224: /tokens/v1 can return only the dead pumpfun curve pair of a graduated token; use the real pool.
+    pairs = (await preferGraduatedPools(db, batch, pairs)) as DexPairs;
     const at = new Date().toISOString();
     const rows = batch
       .map((mint) => ({ mint, snap: snapshotFromPairs(mint, pairs) }))

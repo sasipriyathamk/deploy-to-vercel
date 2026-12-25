@@ -1,3 +1,4 @@
+import { PSEUDO_DEX } from "@/lib/market-fallback";
 import { orderPriceTargets } from "./price-order";
 import { captureResearchQuotes } from "@/lib/research/collection";
 import { recordSamples, type Observation } from "../degen/record";
@@ -251,6 +252,7 @@ async function pricePhase(
         mint: t.mint, price, mc: mcap, liq: positive(snap.liqUsd), symbol:snap.symbol,name:snap.name,image:snap.imageUrl, observed: observed.toISOString(),
         gain: gainPct, basis: gainBasis, high: ath.athPriceUsd, high_mc: ath.athMcapUsd,
         high_at: ath.athAt?.toISOString() ?? null, high_gain: ath.athGainPct,
+        dex: snap.dexId && !PSEUDO_DEX.has(snap.dexId) ? snap.dexId : null, pairs: snap.pairCount || null,
       });
       priced += 1;
       if (t.lockedAt) lockMints.push(t.mint);
@@ -288,10 +290,11 @@ async function pricePhase(
         ath_mcap_usd = GREATEST(t.ath_mcap_usd,u.high_mc),
         ath_at = CASE WHEN u.high > COALESCE(t.ath_price_usd,0) THEN u.high_at ELSE t.ath_at END,
         ath_gain_pct = CASE WHEN u.high >= COALESCE(t.ath_price_usd,0)
-          THEN COALESCE(u.high_gain,t.ath_gain_pct) ELSE t.ath_gain_pct END
+          THEN COALESCE(u.high_gain,t.ath_gain_pct) ELSE t.ath_gain_pct END,
+        dex_id = COALESCE(u.dex, t.dex_id), pair_count = COALESCE(u.pairs, t.pair_count)
       FROM jsonb_to_recordset(${JSON.stringify(updates)}::jsonb)
         AS u(mint text,price float8,mc float8,liq float8,symbol text,name text,image text,observed timestamptz,gain float8,basis text,
-             high float8,high_mc float8,high_at timestamptz,high_gain float8)
+             high float8,high_mc float8,high_at timestamptz,high_gain float8,dex text,pairs int)
       WHERE t.mint=u.mint AND (t.price_at IS NULL OR t.price_at<=u.observed)`);
     if(researchReadings.length && process.env.VERCEL_ENV==="production") {
       try {

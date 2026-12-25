@@ -379,7 +379,7 @@ async function graduatedMints(db: AppDb, mints: string[]): Promise<Set<string>> 
  * CRY-224: /tokens/v1 returns one pair per mint, sometimes the dead pumpfun curve pair of a graduated token.
  * For mints whose v1 answer is curve-only, read /latest/dex/tokens (all pairs) and use its non-curve pools.
  */
-async function preferGraduatedPools(db: AppDb, mints: string[], pairs: DexPair[]): Promise<DexPair[]> {
+export async function preferGraduatedPools(db: AppDb, mints: string[], pairs: DexPair[]): Promise<DexPair[]> {
   const curveOnly = mints.filter((m) => onlyPumpfunCurve(m, pairs));
   if (!curveOnly.length) return pairs;
   let latest: DexPair[] | null = null;
