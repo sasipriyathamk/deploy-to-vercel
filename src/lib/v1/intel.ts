@@ -324,12 +324,13 @@ export async function ensureV1TokenIntel(
       // Cross-reference prior mints in Keel DB for historical peak MC
       const keelPeaks = new Map<string, { symbol: string | null; peak: number | null }>();
       if (priorMints.length > 0) {
+        const priorList = sql.join(priorMints.map((m) => sql`${m}`), sql`, `);
         const dbPeaks = asRows<Record<string, unknown>>(
           await db.execute(sql`
             SELECT t.mint, t.symbol, GREATEST(COALESCE(t.ath_mcap_usd, 0), COALESCE(l.peak_mcap_usd, 0), COALESCE(t.last_mcap_usd, 0)) AS peak_mc
             FROM public.tokens t
             LEFT JOIN public.conf80_locks l ON l.mint = t.mint
-            WHERE t.mint = ANY(${priorMints}::text[])
+            WHERE t.mint IN (${priorList})
           `),
         );
         for (const r of dbPeaks) {
@@ -430,6 +431,7 @@ export async function batchLoadCachedV1Intel(
 ): Promise<Map<string, { trueAge: V1TrueAge; dev: V1DevProfile }>> {
   const out = new Map<string, { trueAge: V1TrueAge; dev: V1DevProfile }>();
   if (!mints.length) return out;
+  const mintList = sql.join(mints.map((m) => sql`${m}`), sql`, `);
 
   const rows = asRows<Record<string, unknown>>(
     await db.execute(sql`
@@ -455,7 +457,7 @@ export async function batchLoadCachedV1Intel(
         dp.reached_1m,
         dp.serial_launcher,
         dp.prior_tokens
-      FROM unnest(${mints}::text[]) AS m(mint)
+      FROM unnest(ARRAY[${mintList}]::text[]) AS m(mint)
       LEFT JOIN public.tokens t ON t.mint = m.mint
       LEFT JOIN pipzo.token_intel_v1 ti ON ti.mint = m.mint
       LEFT JOIN pipzo.dev_profiles_v1 dp ON dp.dev_wallet = ti.dev_wallet

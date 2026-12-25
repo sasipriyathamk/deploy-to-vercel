@@ -78,11 +78,12 @@ export function extractV1ThesisFromRow(row: Record<string, unknown>): V1ThesisRe
 export async function batchLoadLatestV1Theses(db: AppDb, mints: string[]): Promise<Map<string, V1ThesisRead>> {
   const out = new Map<string, V1ThesisRead>();
   if (!mints.length) return out;
+  const mintList = sql.join(mints.map((m) => sql`${m}`), sql`, `);
   const rows = asRows<Record<string, unknown>>(
     await db.execute(sql`
       SELECT DISTINCT ON (mint) mint, created_at, model, verdict, conviction, summary, raw_json
       FROM pipzo.ai_verdicts
-      WHERE mint = ANY(${mints}::text[])
+      WHERE mint IN (${mintList})
       ORDER BY mint, created_at DESC
     `),
   );

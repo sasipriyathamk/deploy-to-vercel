@@ -21,13 +21,14 @@ export type V1FeedOptions = V01FeedOptions & {
 async function batchLoadMcapTimelines(db: AppDb, mints: string[]): Promise<Map<string, McapPoint[]>> {
   const out = new Map<string, McapPoint[]>();
   if (!mints.length) return out;
+  const mintList = sql.join(mints.map((m) => sql`${m}`), sql`, `);
 
   const [pipzoRows, tshRows] = await Promise.all([
     asRows<Record<string, unknown>>(
       await db.execute(sql`
         SELECT mint, observed_at, mcap_usd
         FROM pipzo.quotes
-        WHERE mint = ANY(${mints}::text[]) AND mcap_usd IS NOT NULL AND mcap_usd > 0
+        WHERE mint IN (${mintList}) AND mcap_usd IS NOT NULL AND mcap_usd > 0
         ORDER BY mint, observed_at ASC
       `),
     ),
@@ -35,7 +36,7 @@ async function batchLoadMcapTimelines(db: AppDb, mints: string[]): Promise<Map<s
       await db.execute(sql`
         SELECT mint, observed_at, mcap_usd
         FROM public.token_score_history
-        WHERE mint = ANY(${mints}::text[]) AND mcap_usd IS NOT NULL AND mcap_usd > 0
+        WHERE mint IN (${mintList}) AND mcap_usd IS NOT NULL AND mcap_usd > 0
         ORDER BY mint, observed_at ASC
       `),
     ),
