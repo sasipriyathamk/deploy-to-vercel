@@ -5,6 +5,10 @@ import { getDb } from "@/lib/db/index";
 import { isSolanaAddress } from "@/lib/logic/address";
 import { loadV1TokenDetail } from "@/lib/v1/data";
 import { V1DetailActions } from "@/components/v1/v1-detail-client";
+import { V1ResearchSnapshots } from "@/components/v1/v1-research-snapshots";
+import { listResearchSnapshots } from "@/lib/v1/research-snapshots";
+import { sql } from "drizzle-orm";
+import { asDate, asRows } from "@/lib/db/rows";
 import { ForecastCard } from "@/components/ui/forecast-card";
 import { ProAlertCard } from "@/components/ui/pro-alert-card";
 import { PumpThesisCard } from "@/components/ui/pump-thesis-card";
@@ -30,6 +34,14 @@ export default async function PipzoV1TokenPage({ params }: { params: Promise<{ m
   if (!data) notFound();
 
   const { v01, trueAge, dev, runState, thesis, combined, aiEstimate } = data;
+  const [researchSnapshots, strongRow] = await Promise.all([
+    listResearchSnapshots(db, mint).catch(() => []),
+    db
+      .execute(sql`SELECT strong_at FROM pipzo.strong_entries_v1 WHERE mint = ${mint} AND entry_kind = 'first' LIMIT 1`)
+      .then((r) => asRows<{ strong_at: unknown }>(r)[0] ?? null)
+      .catch(() => null),
+  ]);
+  const strongAt = asDate(strongRow?.strong_at)?.getTime() ?? null;
   const t = v01.detail.item;
   const lockSnap = v01.snaps.find((x) => x.kind === "lock") ?? null;
   const lockMc = t.lock?.entry ?? lockSnap?.mcap ?? null;
@@ -160,6 +172,8 @@ export default async function PipzoV1TokenPage({ params }: { params: Promise<{ m
           initialDev={dev}
           aiEstimate={aiEstimate}
         />
+
+        <V1ResearchSnapshots mint={mint} snapshots={researchSnapshots} strongAt={strongAt} />
 
         {/* RAW LAYERS BENEATH */}
         <section className="v1-panel">
