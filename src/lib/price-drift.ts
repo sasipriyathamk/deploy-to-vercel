@@ -18,8 +18,9 @@ export async function priceDriftCheck(db: AppDb) {
     ORDER BY price_at DESC LIMIT ${SAMPLE}`));
   const top = new Map<string, { mc: number; dex: string | null }>();
   let calls = 0, failed = 0;
-  for (let i = 0; i < rows.length; i += 30) {
-    const batch = rows.slice(i, i + 30).map((r) => r.mint);
+  // /latest/dex/tokens returns at most 30 pairs in total, so ask for only 4 mints per call.
+  for (let i = 0; i < rows.length; i += 4) {
+    const batch = rows.slice(i, i + 4).map((r) => r.mint);
     try {
       const res = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${batch.join(",")}`, { signal: AbortSignal.timeout(6_000), cache: "no-store" });
       calls += 1;
