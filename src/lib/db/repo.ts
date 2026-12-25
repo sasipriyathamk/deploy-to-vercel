@@ -531,6 +531,7 @@ export async function rescueStuckSeenTokens(db: AppDb, limit = 40): Promise<numb
   const result = await db.execute(sql`SELECT t.mint FROM tokens t
     WHERE t.status = 'seen'
       AND t.last_checked_at IS NULL
+      AND NOT t.sniper_hold
       AND NOT EXISTS (
         SELECT 1 FROM pipeline_jobs j
         WHERE j.type = 'enrich_t0'
@@ -839,7 +840,12 @@ export async function backfillOrphanMints(db: AppDb, limit = 40): Promise<number
     });
     if (!inserted) continue;
     created += 1;
-    if (plan.action === "track") await enqueueMintJobIfAbsent(db, "enrich_t0", row.mint);
+    if (plan.action === "track") {
+      // Sniper hold lane: tokens first pushed by a sniper_source wallet wait unscored until promoted.
+      const { holdIfSniperOnly } = await import("@/lib/sniper-hold");
+      if (await holdIfSniperOnly(db, row.mint, row.wallet).catch(() => false)) continue;
+      await enqueueMintJobIfAbsent(db, "enrich_t0", row.mint);
+    }
   }
   return created;
 }

@@ -19,7 +19,7 @@ export async function omegaWindow(db: AppDb): Promise<{ mint: string; checked: n
       from conf80_locks c join tokens t on t.mint = c.mint
       left join (
         select r.mint, max(r.block_time) last_buy, count(distinct r.wallet) buyers
-        from raw_events r join wallets w on w.address = r.wallet and w.enabled
+        from raw_events r join wallets w on w.address = r.wallet and w.enabled and w.role is distinct from 'sniper_source'
         where not r.err and r.side = 'buy' and r.mint is not null
           and r.block_time > now() - interval '24 hours' and r.block_time <= now()
           and r.mint in (select mint from conf80_locks)

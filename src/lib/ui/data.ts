@@ -159,7 +159,7 @@ export async function loadList(db:AppDb,tab:Tab,conf:ConfStep,query:string,dn:Dn
         FROM tokens t LEFT JOIN conf80_locks c ON c.mint=t.mint
         LEFT JOIN intel_live l ON l.mint=t.mint
         LEFT JOIN keel_deepnets_reviews d ON d.mint=t.mint
-        WHERE ${sql.raw(where+" "+confSql)} AND ${sql.raw(WALLET_ORIGIN_SQL)} AND ${sql.raw(MC_OK_SQL)}
+        WHERE ${sql.raw(where+" "+confSql)} AND ${sql.raw(WALLET_ORIGIN_SQL)} AND NOT t.sniper_hold AND ${sql.raw(MC_OK_SQL)}
         ${search} ${review}
         ORDER BY ${sql.raw(order)} NULLS LAST,t.mint LIMIT ${LIST_LIMIT} OFFSET ${(page-1)*LIST_LIMIT}
       )
@@ -170,7 +170,7 @@ export async function loadList(db:AppDb,tab:Tab,conf:ConfStep,query:string,dn:Dn
   const rows = asRows<Record<string,unknown>>(await db.execute(sql`
     SELECT ${sql.raw(ITEM_SELECT)}, count(*) over()::int AS matches ${sql.raw(ITEM_JOINS)}
     LEFT JOIN keel_deepnets_reviews d ON d.mint=t.mint
-    WHERE ${sql.raw(where+ " "+confSql)} AND ${sql.raw(WALLET_ORIGIN_SQL)} AND ${sql.raw(MC_OK_SQL)}
+    WHERE ${sql.raw(where+ " "+confSql)} AND ${sql.raw(WALLET_ORIGIN_SQL)} AND NOT t.sniper_hold AND ${sql.raw(MC_OK_SQL)}
     ${search} ${review} ${sql.raw(entryBandSql(entry, mc))}
     ORDER BY ${sql.raw(order)} NULLS LAST,t.mint LIMIT ${LIST_LIMIT} OFFSET ${(page-1)*LIST_LIMIT}`));
   return {items:rows.map(itemFromRow),total:Number(rows[0]?.matches??0)};
@@ -192,7 +192,7 @@ export async function loadCounts(db: AppDb, conf: ConfStep): Promise<Record<Tab,
       )) AS intel_n
     FROM tokens t LEFT JOIN conf80_locks c ON c.mint=t.mint
     LEFT JOIN intel_live l ON l.mint=t.mint
-    WHERE ${WALLET_ORIGIN_SQL} AND ${MC_OK_SQL}`)))[0] ?? {};
+    WHERE ${WALLET_ORIGIN_SQL} AND NOT t.sniper_hold AND ${MC_OK_SQL}`)))[0] ?? {};
   return { all: Number(r.all_n) || 0, locked: Number(r.locked_n) || 0, intel: Number(r.intel_n) || 0 };
 }
 

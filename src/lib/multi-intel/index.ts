@@ -76,7 +76,7 @@ export async function refreshMultiIntel(db: AppDb): Promise<{ touched: number; d
     FROM (
       SELECT r.mint, r.wallet, COALESCE(w.label, left(r.wallet, 4) || '…') AS label,
         min(COALESCE(r.block_time, r.ingested_at)) AS first_buy, max(COALESCE(r.block_time, r.ingested_at)) AS last_buy
-      FROM raw_events r JOIN wallets w ON w.address = r.wallet AND w.enabled
+      FROM raw_events r JOIN wallets w ON w.address = r.wallet AND w.enabled AND w.role IS DISTINCT FROM 'sniper_source'
       WHERE r.side = 'buy' AND r.mint IS NOT NULL AND NOT COALESCE(r.err, false)
         AND r.mint IN (SELECT mint FROM raw_events WHERE side = 'buy' AND mint IS NOT NULL AND ingested_at > now() - interval '1 day')
       GROUP BY r.mint, r.wallet, w.label
@@ -101,7 +101,7 @@ export async function refreshMultiIntel(db: AppDb): Promise<{ touched: number; d
       FROM (
         SELECT r.mint, r.wallet, COALESCE(w.label, left(r.wallet, 4) || '…') AS label,
           min(COALESCE(r.block_time, r.ingested_at)) AS first_buy
-        FROM raw_events r JOIN wallets w ON w.address = r.wallet AND w.enabled
+        FROM raw_events r JOIN wallets w ON w.address = r.wallet AND w.enabled AND w.role IS DISTINCT FROM 'sniper_source'
         WHERE r.side = 'buy' AND NOT COALESCE(r.err, false)
           AND r.mint IN (SELECT mint FROM multi_intel WHERE wallet_count >= ${MULTI_INTEL_MIN_WALLETS})
         GROUP BY r.mint, r.wallet, w.label

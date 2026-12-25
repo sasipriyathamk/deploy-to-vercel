@@ -73,7 +73,7 @@ export async function ensureSnapshots(db: AppDb): Promise<{ discovery: number; l
           THEN 'late: first seen ' || round(EXTRACT(EPOCH FROM (now() - t.first_seen_at)) / 60) || ' min before this snapshot' END,
         now(), '{1,2,3,4,5,6,7,8,9,10,11}', ${KEEL_STATE_SQL}
       FROM tokens t
-      WHERE t.first_seen_at > now() - interval '6 hours' AND t.status <> 'rejected_junk'
+      WHERE t.first_seen_at > now() - interval '6 hours' AND t.status <> 'rejected_junk' AND NOT t.sniper_hold
         AND NOT EXISTS (SELECT 1 FROM capture_snapshots s WHERE s.mint = t.mint AND s.kind = 'discovery')
         AND NOT EXISTS (SELECT 1 FROM conf80_locks l WHERE l.mint = t.mint)
       ORDER BY t.first_seen_at DESC LIMIT 30

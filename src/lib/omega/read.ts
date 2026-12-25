@@ -17,7 +17,7 @@ export async function loadOmega(db: AppDb, mint?: string) {
  count(distinct wallet) filter(where side='buy' and block_time>=now()-interval '30 minutes')::int recent,
  count(distinct wallet) filter(where side='sell' and block_time>=now()-interval '30 minutes')::int sellers,
  max(block_time) filter(where side='buy') last_buy
- from raw_events r join wallets w on w.address=r.wallet and w.enabled
+ from raw_events r join wallets w on w.address=r.wallet and w.enabled and w.role is distinct from 'sniper_source'
  where not r.err and r.mint is not null and r.ingested_at<=now() and r.block_time between now()-interval '24 hours' and now()
  and r.side in ('buy','sell') and r.mint in (select mint from conf80_locks) ${mint ? sql`and r.mint=${mint}` : sql``}
  group by r.mint

@@ -79,6 +79,7 @@ import {
 import { planDiscovery } from "@/lib/logic/junk";
 import { tradeFollowup } from "@/lib/logic/trade-touch";
 import { runConf80Step } from "@/lib/conf80/book";
+import { holdIfSniperOnly, isSniperHeld, onTradeForHeld, runSniperHoldStep } from "@/lib/sniper-hold";
 import { runGmgnStep, runGmgnWatch } from "@/lib/gmgn/step";
 import {
   applyExternalTrade,
@@ -460,7 +461,7 @@ async function discover(db: AppDb, event: NormalizedEvent, watched: Set<string>)
     }
     return;
   }
-  await insertTokenIfNew(db, {
+  const created = await insertTokenIfNew(db, {
     mint: event.mint,
     status: "seen",
     score: 50,
@@ -473,11 +474,26 @@ async function discover(db: AppDb, event: NormalizedEvent, watched: Set<string>)
     venue: event.venue.venue,
     graduated: event.venue.graduated,
   });
+  // Sniper hold lane: a token first pushed by a sniper_source wallet waits, unscored, until promoted.
+  if (created) {
+    try {
+      if (await holdIfSniperOnly(db, event.mint, event.wallet)) return;
+    } catch (error) {
+      console.warn("[keel] sniper hold check failed", error instanceof Error ? error.message.slice(0, 120) : "error");
+    }
+  } else {
+    try {
+      if (await onTradeForHeld(db, event.mint, event.wallet, event.side ?? "")) return;
+    } catch (error) {
+      console.warn("[keel] sniper hold trade check failed", error instanceof Error ? error.message.slice(0, 120) : "error");
+    }
+  }
   await queueTradeFollowup(db, event.mint);
 }
 
 /** Enqueue enrich_t0 or a deduped trade recheck from a wallet buy/sell. Does not use wallet size or holds. */
 export async function queueTradeFollowup(db: AppDb, mint: string): Promise<"enrich_t0" | "recheck_trade" | null> {
+  if (await isSniperHeld(db, mint).catch(() => false)) return null;
   const job = tradeFollowup(await getToken(db, mint));
   if (job === "enrich_t0") {
     await enqueueMintJobIfAbsent(db, "enrich_t0", mint);
@@ -635,6 +651,7 @@ function firstAlertPatch(alert: FirstAlertFields | null): Partial<TokenPatch> {
 }
 
 async function runT0(db: AppDb, mint: string, retried: boolean): Promise<void> {
+  if (await isSniperHeld(db, mint).catch(() => false)) return;
   const token = await getToken(db, mint);
   if (!token || token.status === "rejected_junk" || token.status === "archived") return;
   const snap = await loadMarket(db, mint, true);
@@ -1200,7 +1217,8 @@ export async function runCron(db: AppDb, route: CronRoute) {
       const watch = await runGmgnWatch(db, started + 95_000);
       // Sub-$5K purge (gated by token_purge_control, no external calls). Recheck is the short run, so the backlog clears here too.
       const purge = await (await import("@/lib/purge/sub5k")).runPurgeStep(db, started + 75_000);
-      return { route, heldLease: true, polled: null, mainPoll, prices, multi, queue, conf80, lifecycle, ntfy, aplus, watch, purge };
+      const sniperHold = await sniperHoldStep(db);
+      return { route, heldLease: true, polled: null, mainPoll, prices, multi, queue, conf80, lifecycle, ntfy, aplus, watch, purge, sniperHold };
     }
     // Poll is capped at 20s so a backfill can't starve the steps below.
     const polled = walletPolled;
@@ -1228,7 +1246,8 @@ export async function runCron(db: AppDb, route: CronRoute) {
     const watch = route === "gains" ? await runGmgnWatch(db, started + 95_000) : null;
     // Sub-$5K purge: last step of gains, no external calls, off until token_purge_control.enabled. Never throws.
     const purge = route === "gains" ? await (await import("@/lib/purge/sub5k")).runPurgeStep(db, started + 95_000) : null;
-    return { route, heldLease: true, prices, multi, polled, mainPoll, queue, gmgn, conf80, lifecycle, ntfy, aplus, watch, purge };
+    const sniperHold = route === "archive" ? null : await sniperHoldStep(db);
+    return { route, heldLease: true, prices, multi, polled, mainPoll, queue, gmgn, conf80, lifecycle, ntfy, aplus, watch, purge, sniperHold };
     });
     if (raced.timedOut) {
       console.warn(`[keel] ${route} hit ${CRON_HARD_DEADLINE_MS}ms hard deadline; releasing lease`);
@@ -1242,6 +1261,16 @@ export async function runCron(db: AppDb, route: CronRoute) {
   } finally {
     await releaseDrainLease(db, holder);
     await markPipelineRun(db, route, "finish");
+  }
+}
+
+/** Sniper hold lane recheck. Never throws. */
+async function sniperHoldStep(db: AppDb) {
+  try {
+    return await runSniperHoldStep(db, Date.now() + 15_000);
+  } catch (error) {
+    console.warn("[keel] sniper hold step failed", error instanceof Error ? error.message.slice(0, 120) : "error");
+    return null;
   }
 }
 
