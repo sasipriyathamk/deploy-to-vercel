@@ -1,4 +1,5 @@
 import { createGateway, generateText } from "ai";
+import { callFreeLlmFallback, hasFreeLlmFallback } from "@/lib/ai/free-llm-fallback";
 import type { AiVerdictBody } from "@/lib/ai/types";
 import {
   gatewayConfigured,
@@ -98,17 +99,18 @@ export async function requestVerdict(
   messages: { role: "system" | "user"; content: string }[],
   options: { fetchImpl?: typeof fetch; timeoutMs?: number; deadlineMs?: number } = {},
 ): Promise<VerdictCall> {
-  if (!gatewayConfigured(config)) return { ok: false, reason: "missing_env", model: null };
-  const gw = createGateway(config.apiKey ? { apiKey: config.apiKey } : {});
+  const gwReady = gatewayConfigured(config);
+  if (!gwReady && !hasFreeLlmFallback()) return { ok: false, reason: "missing_env", model: null };
+  const gw = gwReady ? createGateway(config.apiKey ? { apiKey: config.apiKey } : {}) : null;
   const timeoutMs = options.timeoutMs ?? MODEL_CALL_TIMEOUT_MS;
-  const chain = modelChain(config.model);
+  const chain = gw ? modelChain(config.model) : [];
   let sawUnsupported = false;
   let lastModel: string | null = null;
   for (const model of chain) {
     lastModel = model;
     const firstTimeout = modelCallTimeoutMs(timeoutMs, options.deadlineMs);
     if (firstTimeout == null) return { ok: false, reason: "model_error", model };
-    const first = await completeOnce(gw, model, messages, firstTimeout);
+    const first = await completeOnce(gw!, model, messages, firstTimeout);
     if ("unsupported" in first) {
       sawUnsupported = true;
       console.warn(`[keel] ai verdict model unsupported ${model.split("/").pop() ?? "model"}`);
@@ -127,7 +129,7 @@ export async function requestVerdict(
       { role: "assistant", content: first.content.slice(0, 2000) },
       { role: "user", content: `That was not valid. Validation: ${parsed.error}. Return only the JSON object.` },
     ];
-    const second = await completeOnce(gw, model, retryMessages, retryTimeout);
+    const second = await completeOnce(gw!, model, retryMessages, retryTimeout);
     if ("unsupported" in second) {
       sawUnsupported = true;
       continue;
@@ -139,6 +141,31 @@ export async function requestVerdict(
     const again = parseVerdictText(second.content);
     if (again.ok) return { ok: true, verdict: again.value, model, usage: second.usage };
     return { ok: false, reason: "invalid_json", model };
+  }
+  if (hasFreeLlmFallback()) {
+    const freeTimeout = modelCallTimeoutMs(timeoutMs, options.deadlineMs);
+    if (freeTimeout != null) {
+      const free = await callFreeLlmFallback({
+        messages,
+        temperature: 0.2,
+        maxOutputTokens: 900,
+        timeoutMs: freeTimeout,
+        fetchImpl: options.fetchImpl,
+      });
+      if (free.ok) {
+        const parsed = parseVerdictText(free.text);
+        if (parsed.ok) {
+          return {
+            ok: true,
+            verdict: parsed.value,
+            model: free.model,
+            usage: { promptTokens: free.promptTokens, completionTokens: free.completionTokens, costUsd: 0 },
+          };
+        }
+        return { ok: false, reason: "invalid_json", model: free.model };
+      }
+      console.warn(`[keel] ai verdict free fallback error: ${free.error}`);
+    }
   }
   return { ok: false, reason: sawUnsupported ? "model_unsupported" : "model_error", model: lastModel };
 }

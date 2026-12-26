@@ -13,13 +13,13 @@ import { loadSocial } from "@/lib/socials/store";
 import { twitterHandle } from "@/lib/socials/parse";
 import { buildNarrative, validateRepositories, type NarrativeInput } from "./narrative";
 import { readPump } from "./pump";
-import { searchTavily } from "./tavily";
+import { searchWebWithFallback } from "./tavily";
 import { logAiUsage } from "@/lib/ai/usage-log";
 import { writeSocialStory } from "./ai";
 import { judgePosts } from "./classify";
 import { crowdHeat, firstRealAt, type FomoScoreInput, type ProfileFlags } from "./heat";
 import { engagementMismatch, linkReferenced, publicHttps, readPublicPage, telegramChannel, tickerQuery, type ProjectRef } from "./links";
-import { runMonid, telegramPostsCall, telegramSearchCall, userAboutCall, xProfileCall, xSearchCall, xSearchFallbackCall, xTweetsCall } from "./monid";
+import { monidPaidFallbackEnabled, runMonid, telegramPostsCall, telegramSearchCall, userAboutCall, xProfileCall, xSearchCall, xSearchFallbackCall, xTweetsCall } from "./monid";
 import { parsePosts, parseRecentTweets, parseUserAbout, parseXProfile, type RecentTweet, type UserAbout, type XProfile } from "./parse";
 import { loadSocialReport, reserveFetch, saveReport } from "./store";
 import type { LinkMatch, RawPost, SocialProfileView, SocialReportView, SourceNote } from "./types";
@@ -106,10 +106,12 @@ export async function fetchSocialResearch(db: AppDb, key: string, mint: string, 
     if (cost > 0) monidCost += cost;
   };
 
+  const allowPaidMonid = monidPaidFallbackEnabled();
   const findX = async (query: string, source: string) => {
     try {
       return await runMonid(key, xSearchCall(query), fetchImpl);
     } catch (error) {
+      if (!allowPaidMonid) throw error;
       note(notes, source + " primary", "error", `${safeError(error)}; trying alternate provider`);
       return runMonid(key, xSearchFallbackCall(query), fetchImpl);
     }
@@ -151,25 +153,29 @@ export async function fetchSocialResearch(db: AppDb, key: string, mint: string, 
   } = { about: null, profile: null, tweets: [], channelPosts: [], siteText: null, fomo: { count: 0, authors: 0, likes: 0, beforeLock: 0 }, fomoLines: [] };
   const linkedX = handle
     ? Promise.all([
-      runMonid(key, userAboutCall(handle), fetchImpl).then((result) => {
-        addCost(result.costUsd);
-        got.about = parseUserAbout(result.output);
-        note(notes, "X account about", got.about ? "ok" : "error", got.about ? `${got.about.usernameChanges ?? "unknown"} username changes` : "Unrecognized profile.");
-      }).catch((error) => note(notes, "X account about", "error", safeError(error))),
+      allowPaidMonid
+        ? runMonid(key, userAboutCall(handle), fetchImpl).then((result) => {
+          addCost(result.costUsd);
+          got.about = parseUserAbout(result.output);
+          note(notes, "X account about", got.about ? "ok" : "error", got.about ? `${got.about.usernameChanges ?? "unknown"} username changes` : "Unrecognized profile.");
+        }).catch((error) => note(notes, "X account about", "error", safeError(error)))
+        : Promise.resolve(note(notes, "X account about", "skipped", "Paid Monid disabled (using $0 free X profile).")),
       runMonid(key, xProfileCall(handle), fetchImpl).then((result) => {
         addCost(result.costUsd);
         got.profile = parseXProfile(result.output);
-        note(notes, "X profile", got.profile ? "ok" : "error", got.profile ? `${got.profile.followers ?? "unknown"} followers` : "Unrecognized profile.");
+        note(notes, "X profile", got.profile ? "ok" : "error", got.profile ? `${got.profile.followers ?? "unknown"} followers ($0 free)` : "Unrecognized profile.");
       }).catch((error) => note(notes, "X profile", "error", safeError(error))),
-      runMonid(key, xTweetsCall(handle), fetchImpl).then((result) => {
-        addCost(result.costUsd);
-        got.tweets = parseRecentTweets(result.output);
-        note(notes, "X recent posts", "ok", `${got.tweets.length} posts`);
-      }).catch((error) => note(notes, "X recent posts", "error", safeError(error))),
+      allowPaidMonid
+        ? runMonid(key, xTweetsCall(handle), fetchImpl).then((result) => {
+          addCost(result.costUsd);
+          got.tweets = parseRecentTweets(result.output);
+          note(notes, "X recent posts", "ok", `${got.tweets.length} posts`);
+        }).catch((error) => note(notes, "X recent posts", "error", safeError(error)))
+        : Promise.resolve(note(notes, "X recent posts", "skipped", "Paid Monid disabled ($0 free mode).")),
     ])
     : Promise.resolve(note(notes, "Linked X", "skipped", "No linked X on this token."));
 
-  const linkedTg = telegram.channel
+  const linkedTg = telegram.channel && allowPaidMonid
     ? runMonid(key, telegramPostsCall(telegram.channel), fetchImpl).then((result) => {
       addCost(result.costUsd);
       got.channelPosts = parsePosts(result.output, "telegram", false).map((post) => ({
@@ -183,12 +189,12 @@ export async function fetchSocialResearch(db: AppDb, key: string, mint: string, 
     }).catch((error) => note(notes, "Telegram channel", "error", safeError(error)))
     : Promise.resolve(note(notes, "Telegram channel", "skipped", telegram.unreadable ? "The Telegram link is an invite, so its posts were not read." : "No linked Telegram on this token."));
 
-  const tgSearch = runMonid(key, telegramSearchCall(mint), fetchImpl, 40_000).then((result) => {
+  const tgSearch = allowPaidMonid ? runMonid(key, telegramSearchCall(mint), fetchImpl, 40_000).then((result) => {
     addCost(result.costUsd);
     const found = markCrowd(parsePosts(result.output, "telegram", true), project);
     note(notes, "Telegram search", "ok", `${found.length} posts`);
     posts.push(...found);
-  }).catch((error) => note(notes, "Telegram search", "error", safeError(error)));
+  }).catch((error) => note(notes, "Telegram search", "error", safeError(error))) : Promise.resolve(note(notes, "Telegram search", "skipped", "Paid Monid disabled ($0 free mode)."));
 
   const site = website
     ? readPublicPage(website, fetchImpl).then((text) => {
@@ -224,9 +230,18 @@ export async function fetchSocialResearch(db: AppDb, key: string, mint: string, 
     }
     note(notes,"PumpFOMO callouts","ok",rows.length+" returned; cost "+(result.cost??"unknown")+" credits; latest page only.");
   }).catch(error=>note(notes,"PumpFOMO callouts","error",safeError(error))) : Promise.resolve(note(notes,"PumpFOMO callouts","skipped",options.includePump?"Provider not configured.":"Optional paid callouts not requested."));
-  const webJob = options.includeTavily ? searchTavily(process.env.TAVILY_API_KEY?.trim(),mint,fetchImpl).then(result=>{ note(notes,"Tavily web search",result.state,result.detail);return result; }) : Promise.resolve(undefined);
-  if(!options.includeTavily) note(notes,"Tavily web search","skipped","Optional web search not requested.");
-  const [webSearch] = await Promise.all([webJob, Promise.all([xMint, xTicker, ...free, linkedX, linkedTg, tgSearch, site, fomoJob, pumpJob])]);
+  const exaKey = process.env.EXA_API_KEY?.trim();
+  const tavilyKey = process.env.TAVILY_API_KEY?.trim();
+  await Promise.all([xMint, xTicker, ...free, linkedX, linkedTg, tgSearch, site, fomoJob, pumpJob]);
+  const xPostCount = posts.filter((p) => p.platform === "x").length;
+  const shouldRunWeb = Boolean(options.includeTavily || (xPostCount === 0 && (exaKey || tavilyKey)));
+  const webSearch = shouldRunWeb
+    ? await searchWebWithFallback(exaKey, tavilyKey, mint, fetchImpl).then((result) => {
+      note(notes, "Web search (Exa/Tavily)", result.state, result.detail);
+      return result;
+    })
+    : undefined;
+  if (!shouldRunWeb) note(notes, "Web search (Exa/Tavily)", "skipped", "Optional web search not requested.");
 
   const xText = [got.profile?.bio, got.profile?.website, got.profile?.location, got.profile?.name, ...got.tweets.map((tweet) => tweet.text)].filter(Boolean).join("\n");
   const xMatch: LinkMatch = !handle ? "none" : !xText ? "unknown" : linkReferenced(xText, project) ? "match" : "mismatch";

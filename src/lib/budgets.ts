@@ -7,7 +7,9 @@ export type ProviderName =
   | "helius"
   | "pump"
   | "gmgn"
-  | "jupiter_lite";
+  | "jupiter_lite"
+  | "coingecko"
+  | "birdeye";
 
 /** Helius RPC and the enhanced transactions API share one key, so they share one gate. */
 export function providerGate(provider: ProviderName): string {
@@ -21,11 +23,15 @@ export function budgetPerMinute(provider: ProviderName): number {
     case "dexscreener":
       return 200;
     case "jupiter":
-      return process.env.JUPITER_API_KEY ? 120 : 20;
+      return process.env.JUPITER_API_KEY ? 25 : 20;
     case "rugcheck":
       return 50;
     case "geckoterminal":
       return 10; // free tier says ~30/min but a burst of 7 calls in 17s from one IP drew a 429; stay well under
+    case "coingecko":
+      return process.env.COINGECKO_API_KEY ? 80 : 15;
+    case "birdeye":
+      return 50; // free tier: 60/min, 1 req/s
     case "pump":
       return 30;
     case "gmgn":
@@ -48,8 +54,12 @@ export function minGapMs(provider: ProviderName): number {
       return 1100;
     case "geckoterminal":
       return 3_000;
+    case "coingecko":
+      return process.env.COINGECKO_API_KEY ? 650 : 3_000;
+    case "birdeye":
+      return 1_100; // strictly <= 1 req/s on Birdeye free tier
     case "jupiter":
-      return process.env.JUPITER_API_KEY ? 250 : 2500;
+      return process.env.JUPITER_API_KEY ? 2_000 : 2_500; // Jupiter Free Plan: 1 req/2s
     case "pump":
       return 250;
     case "gmgn":

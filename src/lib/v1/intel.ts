@@ -111,6 +111,93 @@ async function fetchRugcheck(mint: string): Promise<RugcheckResp | null> {
   }
 }
 
+
+type JupTokenV2Resp = {
+  id?: string;
+  dev?: string | null;
+  launchpad?: string | null;
+  holderCount?: number | null;
+  organicScore?: number | null;
+  firstPool?: { id?: string; createdAt?: string | null } | null;
+  audit?: {
+    devMints?: number | null;
+    devMigrations?: number | null;
+    devBalancePercentage?: number | null;
+    topHoldersPercentage?: number | null;
+    mintAuthorityDisabled?: boolean | null;
+    freezeAuthorityDisabled?: boolean | null;
+  } | null;
+};
+
+async function fetchJupiterTokenV2(mint: string): Promise<JupTokenV2Resp | null> {
+  const jupKey = process.env.JUPITER_API_KEY?.trim();
+  const urls: { url: string; headers: Record<string, string> }[] = [];
+  if (jupKey) {
+    urls.push({
+      url: `https://api.jup.ag/tokens/v2/search?query=${encodeURIComponent(mint)}`,
+      headers: { Accept: "application/json", "x-api-key": jupKey },
+    });
+  }
+  urls.push({
+    url: `https://lite-api.jup.ag/tokens/v2/search?query=${encodeURIComponent(mint)}`,
+    headers: { Accept: "application/json" },
+  });
+  for (const target of urls) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 5_500);
+    try {
+      const res = await fetch(target.url, { signal: ctrl.signal, headers: target.headers, cache: "no-store" });
+      if (!res.ok) continue;
+      const arr = (await res.json()) as JupTokenV2Resp[];
+      if (Array.isArray(arr)) {
+        const hit = arr.find((item) => item?.id === mint) ?? arr[0];
+        if (hit) return hit;
+      }
+    } catch {
+      // try next
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return null;
+}
+
+let lastBirdeyeHolderAt = 0;
+type BirdeyeHolderSummary = { top10HoldPercent: number | null; totalHolders: number | null };
+
+async function fetchBirdeyeHolders(mint: string): Promise<BirdeyeHolderSummary | null> {
+  const beKey = process.env.BIRDEYE_API_KEY?.trim();
+  if (!beKey) return null;
+  const now = Date.now();
+  const wait = 1_100 - (now - lastBirdeyeHolderAt);
+  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+  lastBirdeyeHolderAt = Date.now();
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 5_500);
+  try {
+    const res = await fetch(
+      `https://public-api.birdeye.so/defi/v3/token/holder?address=${encodeURIComponent(mint)}&limit=10`,
+      {
+        signal: ctrl.signal,
+        headers: { Accept: "application/json", "X-API-KEY": beKey, "x-chain": "solana" },
+        cache: "no-store",
+      },
+    );
+    if (!res.ok) return null;
+    const body = (await res.json()) as {
+      data?: { top10_hold_percent?: unknown; total?: unknown; items?: { percentage?: unknown }[] };
+    };
+    const top10 = asNumber(body?.data?.top10_hold_percent);
+    const total = asNumber(body?.data?.total);
+    if (top10 == null && total == null) return null;
+    return { top10HoldPercent: top10, totalHolders: total };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function fetchDexPairCreatedAt(mint: string): Promise<number | null> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 5_000);
@@ -222,10 +309,12 @@ export async function ensureV1TokenIntel(
     };
   }
 
-  // 2. Live free fetch from Rugcheck (once per mint!)
-  const rc = await fetchRugcheck(mint);
+  // 2. Live free fetch from Rugcheck + Jupiter Tokens v2 (+ Birdeye holders fallback) once per mint
+  const [rc, jupV2] = await Promise.all([fetchRugcheck(mint), fetchJupiterTokenV2(mint)]);
   const rcDetectedMs = rc?.detectedAt ? Date.parse(rc.detectedAt) : NaN;
   const validRcDetected = Number.isFinite(rcDetectedMs) && rcDetectedMs > 1_500_000_000_000 ? rcDetectedMs : null;
+  const jupCreatedMs = jupV2?.firstPool?.createdAt ? Date.parse(jupV2.firstPool.createdAt) : NaN;
+  const validJupCreated = Number.isFinite(jupCreatedMs) && jupCreatedMs > 1_500_000_000_000 ? jupCreatedMs : null;
 
   let trueCreatedAt: number | null = null;
   let creationSource: string | null = null;
@@ -233,6 +322,7 @@ export async function ensureV1TokenIntel(
   if (gmgnCreatedMs != null) candidates.push({ ts: gmgnCreatedMs, src: "gmgn" });
   if (pairCreatedMs != null) candidates.push({ ts: pairCreatedMs, src: "dexscreener_db" });
   if (validRcDetected != null) candidates.push({ ts: validRcDetected, src: "rugcheck" });
+  if (validJupCreated != null) candidates.push({ ts: validJupCreated, src: "jupiter_v2" });
 
   if (candidates.length === 0) {
     const dexMs = await fetchDexPairCreatedAt(mint);
@@ -244,16 +334,30 @@ export async function ensureV1TokenIntel(
     creationSource = candidates[0].src;
   }
 
-  const devWallet = rc?.creator && rc.creator.length >= 32 ? rc.creator : null;
+  const devWallet =
+    rc?.creator && rc.creator.length >= 32
+      ? rc.creator
+      : jupV2?.dev && jupV2.dev.length >= 32
+        ? jupV2.dev
+        : null;
+  const jupDevBalPct = asNumber(jupV2?.audit?.devBalancePercentage);
   let devHoldPct: number | null = null;
   if (rc?.creatorBalance != null && rc?.token?.supply && rc.token.supply > 0) {
     devHoldPct = Math.max(0, Math.min(100, Math.round((rc.creatorBalance / rc.token.supply) * 1000) / 10));
   } else if (gmgnDevHoldRate != null) {
     devHoldPct = Math.max(0, Math.min(100, Math.round(gmgnDevHoldRate * 1000) / 10));
+  } else if (jupDevBalPct != null) {
+    devHoldPct = Math.max(0, Math.min(100, Math.round(jupDevBalPct * 10) / 10));
   }
   const devSoldOut = devHoldPct != null ? devHoldPct === 0 : null;
   const devRuggedFlag = Boolean(rc?.rugged);
-  const launchpad = rc?.launchpad?.name ?? (gmgn?.launchpad ? String(gmgn.launchpad) : null);
+  const launchpad = rc?.launchpad?.name ?? jupV2?.launchpad ?? (gmgn?.launchpad ? String(gmgn.launchpad) : null);
+  const jupDevMints = asNumber(jupV2?.audit?.devMints);
+  const effectiveCreatorCreated = gmgnCreatorCreated ?? jupDevMints;
+  const birdeyeHolders =
+    asNumber(jupV2?.audit?.topHoldersPercentage) == null && asNumber(jupV2?.holderCount) == null
+      ? await fetchBirdeyeHolders(mint)
+      : null;
 
   await db.execute(sql`
     INSERT INTO pipzo.token_intel_v1 (
@@ -268,9 +372,9 @@ export async function ensureV1TokenIntel(
       ${devSoldOut},
       ${devRuggedFlag},
       ${launchpad},
-      ${gmgnCreatorCreated != null ? Math.round(gmgnCreatorCreated) : null},
+      ${effectiveCreatorCreated != null ? Math.round(effectiveCreatorCreated) : null},
       ${gmgnRugRatio},
-      ${rc ? JSON.stringify({ creator: rc.creator, creatorBalance: rc.creatorBalance, rugged: rc.rugged, detectedAt: rc.detectedAt, launchpad: rc.launchpad, creatorTokensCount: rc.creatorTokens?.length ?? 0 }) : null}::jsonb,
+      ${rc || jupV2 || birdeyeHolders ? JSON.stringify({ creator: rc?.creator ?? jupV2?.dev ?? null, creatorBalance: rc?.creatorBalance ?? null, rugged: rc?.rugged ?? null, detectedAt: rc?.detectedAt ?? null, launchpad: rc?.launchpad ?? jupV2?.launchpad ?? null, creatorTokensCount: rc?.creatorTokens?.length ?? 0, jupAudit: jupV2 ? { devMints: jupV2.audit?.devMints ?? null, devMigrations: jupV2.audit?.devMigrations ?? null, devBalancePercentage: jupV2.audit?.devBalancePercentage ?? null, topHoldersPercentage: jupV2.audit?.topHoldersPercentage ?? null, organicScore: jupV2.organicScore ?? null, holderCount: jupV2.holderCount ?? null } : null, birdeyeHolders }) : null}::jsonb,
       NOW()
     )
     ON CONFLICT (mint) DO UPDATE SET
@@ -288,7 +392,7 @@ export async function ensureV1TokenIntel(
   `);
 
   // 3. Build & cache dev profile if devWallet is known
-  let totalLaunches: number | null = gmgnCreatorCreated != null ? Math.round(gmgnCreatorCreated) : null;
+  let totalLaunches: number | null = effectiveCreatorCreated != null ? Math.round(effectiveCreatorCreated) : null;
   let priorChecked = 0;
   let ruggedOrDead = 0;
   let reached100k = 0;

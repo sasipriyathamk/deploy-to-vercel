@@ -36,7 +36,7 @@ export function isCurveDex(dexId: string | null | undefined): boolean {
 const CURVE_EXCHANGES = new Set(["pump", "meteora_virtual_curve", "launchlab", "raydium_launchlab"]);
 export const isCurveExchange = (x: string | null | undefined): boolean => !!x && CURVE_EXCHANGES.has(x.toLowerCase());
 /** Names we use for non-exchange sources. They are never a real pool, so they never mean "graduated". */
-export const PSEUDO_DEX = new Set(["geckoterminal", "jupiter", "jupiter_lite", "gmgn", "unavailable", "none"]);
+export const PSEUDO_DEX = new Set(["geckoterminal", "jupiter", "jupiter_lite", "gmgn", "coingecko", "birdeye", "unavailable", "none"]);
 
 export type JupStats = { vol: number | null; buys: number | null; sells: number | null; chg: number | null };
 export type JupRow = {
@@ -216,8 +216,24 @@ async function jupiterRows(db: AppDb, mints: string[]): Promise<Map<string, JupR
     const chunk = missing.slice(i, i + 100);
     let rows: unknown;
     try {
-      const res = await providerFetch(db, "jupiter_lite", `https://lite-api.jup.ag/tokens/v2/search?query=${chunk.join(",")}`, { timeoutMs: 6_000 });
-      if (!res.ok) continue;
+      const jupKey = process.env.JUPITER_API_KEY?.trim();
+      let res: Response | null = null;
+      if (jupKey) {
+        try {
+          const authRes = await providerFetch(db, "jupiter", `https://api.jup.ag/tokens/v2/search?query=${chunk.join(",")}`, {
+            timeoutMs: 6_000,
+            headers: { "x-api-key": jupKey },
+          });
+          if (authRes.ok) res = authRes;
+        } catch {
+          res = null;
+        }
+      }
+      if (!res) {
+        const liteRes = await providerFetch(db, "jupiter_lite", `https://lite-api.jup.ag/tokens/v2/search?query=${chunk.join(",")}`, { timeoutMs: 6_000 });
+        if (liteRes.ok) res = liteRes;
+      }
+      if (!res) continue;
       rows = await res.json();
     } catch {
       continue; // rate limit, timeout, outage: callers keep what Dex gave
@@ -272,6 +288,147 @@ async function pairSnapshot(db: AppDb, mint: string, pool: string, base: MarketS
  * Check the Dex snapshots of one batch and repair the suspect ones. `dexFailed` = the Dex call itself failed, so every
  * mint is "no_data". Returns the same map (repaired entries replaced). Never throws.
  */
+
+async function fallbackQuoteFromFreeKeys(db: AppDb, mint: string, base: MarketSnapshot): Promise<MarketSnapshot | null> {
+  const cached = await cacheGet<MarketSnapshot | { none: true }>(db, `freeq:${mint}`, 2 * 60_000);
+  if (cached) return "none" in cached ? null : cached;
+
+  const nowIso = new Date().toISOString();
+
+  // 1. Jupiter Price v3 (authenticated with JUPITER_API_KEY)
+  const jupKey = process.env.JUPITER_API_KEY?.trim();
+  if (jupKey) {
+    try {
+      const res = await providerFetch(db, "jupiter", `https://api.jup.ag/price/v3?ids=${encodeURIComponent(mint)}`, {
+        timeoutMs: 6_000,
+        headers: { "x-api-key": jupKey },
+      });
+      if (res.ok) {
+        const body = (await res.json()) as Record<string, { usdPrice?: unknown; price?: unknown }>;
+        const entry = body?.[mint];
+        const price = pos(entry?.usdPrice ?? entry?.price);
+        if (price != null) {
+          const snap: MarketSnapshot = {
+            ...base,
+            priceUsd: price,
+            source: "jupiter",
+            observedAt: nowIso,
+          };
+          await cachePut(db, `freeq:${mint}`, snap);
+          return snap;
+        }
+      }
+    } catch {
+      // fall through to CoinGecko
+    }
+  }
+
+  // 2. CoinGecko Demo Onchain (COINGECKO_API_KEY, 100 RPM)
+  const cgKey = process.env.COINGECKO_API_KEY?.trim();
+  if (cgKey) {
+    try {
+      const res = await providerFetch(
+        db,
+        "coingecko",
+        `https://api.coingecko.com/api/v3/onchain/networks/solana/tokens/${encodeURIComponent(mint)}`,
+        {
+          timeoutMs: 6_000,
+          headers: { accept: "application/json", "x-cg-demo-api-key": cgKey },
+        },
+      );
+      if (res.ok) {
+        const body = (await res.json()) as {
+          data?: {
+            attributes?: {
+              price_usd?: unknown;
+              market_cap_usd?: unknown;
+              fdv_usd?: unknown;
+              total_reserve_in_usd?: unknown;
+              volume_usd?: { h24?: unknown };
+              symbol?: unknown;
+              name?: unknown;
+            };
+          };
+        };
+        const attr = body?.data?.attributes;
+        const price = pos(attr?.price_usd);
+        const mcap = pos(attr?.market_cap_usd) ?? pos(attr?.fdv_usd);
+        if (price != null || mcap != null) {
+          const snap: MarketSnapshot = {
+            ...base,
+            priceUsd: price ?? base.priceUsd,
+            mcapUsd: mcap ?? base.mcapUsd,
+            liqUsd: pos(attr?.total_reserve_in_usd) ?? base.liqUsd,
+            volH24: pos(attr?.volume_usd?.h24) ?? base.volH24,
+            symbol: typeof attr?.symbol === "string" && attr.symbol ? base.symbol ?? attr.symbol : base.symbol,
+            name: typeof attr?.name === "string" && attr.name ? base.name ?? attr.name : base.name,
+            source: "coingecko",
+            observedAt: nowIso,
+          };
+          await cachePut(db, `freeq:${mint}`, snap);
+          return snap;
+        }
+      }
+    } catch {
+      // fall through to Birdeye
+    }
+  }
+
+  // 3. Birdeye token overview (BIRDEYE_API_KEY, <= 1 RPS via providerFetch gate)
+  const beKey = process.env.BIRDEYE_API_KEY?.trim();
+  if (beKey) {
+    try {
+      const res = await providerFetch(
+        db,
+        "birdeye",
+        `https://public-api.birdeye.so/defi/token_overview?address=${encodeURIComponent(mint)}`,
+        {
+          timeoutMs: 6_000,
+          headers: { accept: "application/json", "X-API-KEY": beKey, "x-chain": "solana" },
+        },
+      );
+      if (res.ok) {
+        const body = (await res.json()) as {
+          data?: {
+            price?: unknown;
+            mc?: unknown;
+            fdv?: unknown;
+            liquidity?: unknown;
+            v1hUSD?: unknown;
+            v24hUSD?: unknown;
+            symbol?: unknown;
+            name?: unknown;
+          };
+        };
+        const d = body?.data;
+        const price = pos(d?.price);
+        const mcap = pos(d?.mc) ?? pos(d?.fdv);
+        if (price != null || mcap != null) {
+          const snap: MarketSnapshot = {
+            ...base,
+            priceUsd: price ?? base.priceUsd,
+            mcapUsd: mcap ?? base.mcapUsd,
+            liqUsd: pos(d?.liquidity) ?? base.liqUsd,
+            volH1: pos(d?.v1hUSD) ?? base.volH1,
+            volH24: pos(d?.v24hUSD) ?? base.volH24,
+            symbol: typeof d?.symbol === "string" && d.symbol ? base.symbol ?? d.symbol : base.symbol,
+            name: typeof d?.name === "string" && d.name ? base.name ?? d.name : base.name,
+            source: "birdeye",
+            observedAt: nowIso,
+          };
+          await cachePut(db, `freeq:${mint}`, snap);
+          return snap;
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  await cachePut(db, `freeq:${mint}`, { none: true });
+  return null;
+}
+
 export async function reconcileSnapshots(db: AppDb, snaps: Map<string, MarketSnapshot>, mints: string[], dexFailed = false): Promise<Map<string, MarketSnapshot>> {
   try {
     const now = Date.now();
@@ -296,6 +453,10 @@ export async function reconcileSnapshots(db: AppDb, snaps: Map<string, MarketSna
       else if (plan.kind === "gmgn" && c.gmgn) next = snapshotFromGmgn(base, c.gmgn);
       else if (plan.kind === "fill" && j) next = fillFromJupiter(base, j);
       else if (plan.kind === "keep" && plan.migrated === false) next = { ...base, migrated: false };
+      if ((!next || (next.priceUsd == null && next.mcapUsd == null)) && (reason === "no_data" || (base.priceUsd == null && base.mcapUsd == null))) {
+        const freeQuote = await fallbackQuoteFromFreeKeys(db, mint, next ?? base);
+        if (freeQuote) next = freeQuote;
+      }
       if (next) snaps.set(mint, next);
     }
     return snaps;

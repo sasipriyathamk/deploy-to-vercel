@@ -1,3 +1,4 @@
+import { callFreeLlmFallback } from "@/lib/ai/free-llm-fallback";
 /**
  * Pipzo V0.1 Snapshot-Level AI Judgement via Vercel AI Gateway.
  *
@@ -242,6 +243,40 @@ export async function generateV01AiVerdict(
     } catch (err) {
       lastErr = modelId + ": " + (err instanceof Error ? err.message.slice(0, 200) : "error") + (lastErr && lastErr !== "AI Gateway call failed" ? " | " + lastErr : "");
       await logAiUsage(db, { feature: PIPZO_V01_AI_FEATURE, mint, model: modelId, ok: false });
+    }
+  }
+
+  if (!parsed) {
+    const freeRes = await callFreeLlmFallback({
+      system: SYSTEM_PROMPT,
+      prompt: promptText,
+      temperature: 0.2,
+      maxOutputTokens: 900,
+      timeoutMs: 22_000,
+    });
+    if (freeRes.ok) {
+      try {
+        const raw = freeRes.text.trim().replace(/^\`\`\`json\s*/i, "").replace(/^\`\`\`\s*/i, "").replace(/\`\`\`\s*$/i, "").trim();
+        parsed = VerdictSchema.parse(clampVerdict(JSON.parse(raw)));
+        usedModel = freeRes.model;
+        promptTokens = freeRes.promptTokens;
+        completionTokens = freeRes.completionTokens;
+        costUsd = 0;
+        await logAiUsage(db, {
+          feature: PIPZO_V01_AI_FEATURE,
+          mint,
+          model: usedModel,
+          promptTokens,
+          completionTokens,
+          costUsd: 0,
+          ok: true,
+        });
+      } catch (err) {
+        lastErr += " | free-fallback: " + (err instanceof Error ? err.message.slice(0, 120) : "parse error");
+        await logAiUsage(db, { feature: PIPZO_V01_AI_FEATURE, mint, model: freeRes.model, ok: false });
+      }
+    } else {
+      lastErr += " | " + freeRes.error;
     }
   }
 

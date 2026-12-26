@@ -1,17 +1,13 @@
 /**
- * Paid Monid calls for one manual fetch.
+ * Monid social-research calls.
  *
- * HTTP shape matches the public-mentions client: POST https://api.monid.ai/v1/run
- * `{ provider, endpoint, maxCost, input }` where `input` is the endpoint body or query fields
- * (the catalog's body / queryParams, flattened the same way `/free/.../search` sends `query`).
+ * Primary X search & profile calls use Monid's verified $0.00 free endpoints:
+ * - sft POST /free/x/search { query, limit: 10 } — $0.00
+ * - sft POST /free/x/profile { handle } — $0.00
+ * - sft POST /free/reddit/search { query, limit: 10 } — $0.00
  *
- * Catalog (inspected Dec 2026):
- * - anyapi POST /twitter.search body { query, queryType: "Latest", max_cost_usd: 0.0005 } — $0.00039
- * - everyinfra POST /twitter/user_about body { username } — $0.000806
- * - crawl4ai POST /x/profile body { username, timeout: 15 } — $0.00014
- * - crawl4ai POST /x/user-tweets body { username, limit: 10, timeout: 15 } — $0.00013
- * - litescrape GET /telegram/posts query { channel, timeout: 20 } — $0.00015
- * - everyinfra POST /telegram/search body { keyword, limit: 10 } — $0.000556 per block of 20
+ * Paid routes (TikHub, AnyAPI, EveryInfra, Crawl4AI, LiteScrape) are kept only behind
+ * MONID_ALLOW_PAID_FALLBACK=1 so workspace budget exhaustion cannot silently burn credits.
  */
 import { MONID_LIST_PRICES } from "./types";
 
@@ -27,18 +23,22 @@ export type MonidCall = {
 
 export type MonidResult = { output: unknown; costUsd: number };
 
-/** Primary X timeline search via TikHub ($0.003/call; AnyAPI giraffe route retired & AnyAPI lane often at capacity). */
+export function monidPaidFallbackEnabled(): boolean {
+  return process.env.MONID_ALLOW_PAID_FALLBACK === "1";
+}
+
+/** Primary X search via Monid $0.00 free route (sft /free/x/search). */
 export function xSearchCall(query: string): MonidCall {
   return {
-    provider: "tikhub",
-    endpoint: "/api/v1/twitter/web/fetch_search_timeline",
-    input: { keyword: query, search_type: "Latest" },
-    maxCost: 0.004,
-    listPrice: MONID_LIST_PRICES.xSearch,
+    provider: "sft",
+    endpoint: "/free/x/search",
+    input: { query: query.trim().slice(0, 300), limit: 10 },
+    maxCost: 0,
+    listPrice: 0,
   };
 }
 
-/** Alternate X search via AnyAPI without retired route pinning; used if TikHub fails. */
+/** Optional paid X search fallback via AnyAPI (only used when MONID_ALLOW_PAID_FALLBACK=1). */
 export function xSearchFallbackCall(query: string): MonidCall {
   return {
     provider: "anyapi",
@@ -48,6 +48,18 @@ export function xSearchFallbackCall(query: string): MonidCall {
     listPrice: 0.00055,
   };
 }
+
+/** Free Reddit search via Monid $0.00 route (sft /free/reddit/search). */
+export function redditSearchFreeCall(query: string): MonidCall {
+  return {
+    provider: "sft",
+    endpoint: "/free/reddit/search",
+    input: { query: query.trim().slice(0, 300), limit: 10 },
+    maxCost: 0,
+    listPrice: 0,
+  };
+}
+
 export function userAboutCall(username: string): MonidCall {
   return {
     provider: "everyinfra",
@@ -58,13 +70,14 @@ export function userAboutCall(username: string): MonidCall {
   };
 }
 
+/** Primary X profile lookup via Monid $0.00 free route (sft /free/x/profile). */
 export function xProfileCall(username: string): MonidCall {
   return {
-    provider: "crawl4ai",
-    endpoint: "/x/profile",
-    input: { username, timeout: 15 },
-    maxCost: 0.0002,
-    listPrice: MONID_LIST_PRICES.xProfile,
+    provider: "sft",
+    endpoint: "/free/x/profile",
+    input: { handle: username.replace(/^@/, "").trim().slice(0, 200) },
+    maxCost: 0,
+    listPrice: 0,
   };
 }
 
@@ -132,9 +145,17 @@ export async function runMonid(key: string, call: MonidCall, fetchImpl: typeof f
   } catch (error) {
     throw new Error(safeError(error));
   }
+  // Monid's $0 free routes (e.g. sft /free/x/search) return HTTP 404 when no results match.
+  if (response.status === 404) {
+    const missing = (await response.json().catch(() => null)) as { providerResponse?: { httpStatus?: number } } | null;
+    if (missing?.providerResponse?.httpStatus === 404) {
+      return { output: null, costUsd: 0 };
+    }
+    throw new Error("Monid returned HTTP 404");
+  }
   if (response.status !== 200 && response.status !== 202) throw new Error(`Monid returned HTTP ${response.status}`);
   type RunBody = { status?: string; runId?: string; id?: string; output?: unknown; providerResponse?: { httpStatus?: number; error?: unknown } };
-  let body = await response.json() as RunBody;
+  let body = (await response.json()) as RunBody;
   const pending = (b: RunBody) => ["RUNNING", "PENDING", "QUEUED", "STARTED", "IN_PROGRESS"].includes(String(b.status ?? "").toUpperCase());
   if (response.status === 202 || pending(body)) {
     const runId = body.runId ?? body.id;
@@ -157,7 +178,7 @@ export async function runMonid(key: string, call: MonidCall, fetchImpl: typeof f
       }
       if (poll.status === 202) continue;
       if (poll.status !== 200) throw new Error(`Monid returned HTTP ${poll.status}`);
-      body = await poll.json() as RunBody;
+      body = (await poll.json()) as RunBody;
       if (!pending(body)) { done = true; break; }
     }
     if (!done) throw new Error("Monid run timed out");
@@ -165,6 +186,7 @@ export async function runMonid(key: string, call: MonidCall, fetchImpl: typeof f
   if (body.status === "BLOCKED") throw new Error("Monid blocked the call. The workspace budget or balance stopped it.");
   if (body.status !== "COMPLETED") throw new Error(`Monid status ${body.status ?? "unknown"}`);
   const httpStatus = body.providerResponse?.httpStatus;
+  if (httpStatus === 404 && call.maxCost === 0) return { output: null, costUsd: 0 };
   if (httpStatus != null && (httpStatus < 200 || httpStatus >= 300)) throw new Error(`Provider returned HTTP ${httpStatus}`);
   const cost = readCost(body);
   return { output: body.output ?? null, costUsd: cost != null && cost >= 0 ? cost : call.listPrice };

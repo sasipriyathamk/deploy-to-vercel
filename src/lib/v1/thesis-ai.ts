@@ -1,3 +1,4 @@
+import { callFreeLlmFallback } from "@/lib/ai/free-llm-fallback";
 /**
  * Pipzo V1 Market-Cap-Independent Thesis & Ceiling Reasoning.
  *
@@ -211,5 +212,62 @@ export async function generateV1ThesisVerdict(
       }).catch(() => {});
     }
   }
+  // Automatic free LLM fallback (Groq -> OpenRouter :free) if primary AI Gateway fails
+  const freeRes = await callFreeLlmFallback({
+    system: SYSTEM_PROMPT,
+    prompt: lines,
+    temperature: 0.25,
+    maxOutputTokens: 900,
+    timeoutMs: 20_000,
+  });
+  if (freeRes.ok) {
+    try {
+      const text = freeRes.text.trim().replace(/^\`\`\`json\s*/i, "").replace(/^\`\`\`\s*/i, "").replace(/\`\`\`\s*$/i, "").trim();
+      const parsed = V1ThesisSchema.parse(JSON.parse(text));
+      await logAiUsage(db, {
+        feature: PIPZO_V01_AI_FEATURE,
+        model: freeRes.model,
+        mint,
+        promptTokens: freeRes.promptTokens,
+        completionTokens: freeRes.completionTokens,
+        costUsd: 0,
+        ok: true,
+      });
+      const rawJson = {
+        ...parsed,
+        v1_thesis: {
+          thesis_score: parsed.thesis_score,
+          ceiling_low_usd: parsed.ceiling_low_usd,
+          ceiling_high_usd: parsed.ceiling_high_usd,
+          ceiling_reasoning: parsed.ceiling_reasoning,
+        },
+      };
+      const inserted = asRows<Record<string, unknown>>(
+        await db.execute(sql`
+          INSERT INTO pipzo.ai_verdicts (
+            mint, trigger, model, verdict, conviction, summary, story_arc,
+            bull_points, risk_flags, next_watch, snapshot_count, latest_snapshot_at,
+            mcap_at_verdict, inputs_hash, prompt_tokens, completion_tokens, cost_usd, raw_json
+          ) VALUES (
+            ${mint}, ${"v1_" + trigger}, ${freeRes.model}, ${parsed.verdict}, ${parsed.conviction},
+            ${parsed.summary}, ${parsed.story_arc},
+            ${JSON.stringify(parsed.bull_points)}::jsonb,
+            ${JSON.stringify(parsed.risk_flags)}::jsonb,
+            ${parsed.next_watch}, ${data.snaps.length}, ${null},
+            ${t.mcap}, ${inputsHash}, ${freeRes.promptTokens}, ${freeRes.completionTokens}, ${0}, ${JSON.stringify(rawJson)}::jsonb
+          )
+          RETURNING created_at, model, verdict, conviction, summary, raw_json
+        `),
+      );
+      const thesis = extractV1ThesisFromRow(inserted[0] ?? { model: freeRes.model, verdict: parsed.verdict, conviction: parsed.conviction, summary: parsed.summary, raw_json: rawJson });
+      if (thesis) return { ok: true, thesis };
+    } catch (err) {
+      lastErr += " | free-fallback parse: " + (err instanceof Error ? err.message.slice(0, 120) : String(err));
+      await logAiUsage(db, { feature: PIPZO_V01_AI_FEATURE, model: freeRes.model, mint, ok: false }).catch(() => {});
+    }
+  } else {
+    lastErr += " | " + freeRes.error;
+  }
+
   return { ok: false, status: 502, error: lastErr };
 }

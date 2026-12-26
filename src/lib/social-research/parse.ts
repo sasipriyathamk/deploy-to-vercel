@@ -128,17 +128,17 @@ export type XProfile = {
 
 export function parseXProfile(output: unknown): XProfile | null {
   const rows = records(output);
-  const row = rows.find((item) => field(item, "bio") != null)
-    ?? rows.find((item) => field(item, "followers", "follower_count") != null && postText(item) === "");
+  const row = rows.find((item) => field(item, "bio", "description") != null)
+    ?? rows.find((item) => field(item, "followers", "follower_count", "followers_count", "followersCount") != null && postText(item) === "");
   if (!row) return null;
   return {
-    username: textOf(field(row, "username", "screen_name")).replace(/^@/, "") || null,
-    name: textOf(field(row, "name", "display_name")) || null,
+    username: textOf(field(row, "username", "screen_name", "handle")).replace(/^@/, "") || null,
+    name: textOf(field(row, "name", "display_name", "displayName")) || null,
     bio: textOf(field(row, "bio", "description")).slice(0, 500) || null,
-    followers: countOf(field(row, "followers", "follower_count", "followers_count")),
-    joinedAt: timeOf(field(row, "created", "created_at", "joined")),
+    followers: countOf(field(row, "followers", "follower_count", "followers_count", "followersCount")),
+    joinedAt: timeOf(field(row, "created", "created_at", "joined", "joinedAt")),
     website: textOf(field(row, "website", "url")) || null,
-    verified: boolOf(field(row, "verified", "is_verified", "verified_type")),
+    verified: boolOf(field(row, "verified", "is_verified", "verified_type", "isVerified")),
     location: textOf(field(row, "location")) || null,
   };
 }
