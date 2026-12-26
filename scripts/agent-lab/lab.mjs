@@ -38,7 +38,7 @@ if (mode === "export") {
 } else if (mode === "apply") {
   // Reads one offline command stream from stdin. Keep sandbox and demo books separate.
   if (!path?.endsWith(".paper.sqlite")) throw Error("Supply a local .paper.sqlite file");
-  const book = new Broker(path);
+  const book = new Broker(path, process.argv[4] ? JSON.parse(process.argv[4]) : undefined);
   for (const c of JSON.parse(readFileSync(0, "utf8"))) book.submit(c);
   console.log(JSON.stringify(book.snapshot(), null, 2));
   book.close();

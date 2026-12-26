@@ -36,7 +36,16 @@ function owners(risk, pool) {
   if (risk.topHolders.reduce((sum, v) => sum + v.pct, 0) > 100.000001) return null;
   return [...totals].map(([owner, pct]) => ({ owner, pct })).sort((a, b) => b.pct - a.pct);
 }
-export function assess(e, check, arm) {
+export function variant({ floor = 12000, revival = false, tries = 4 } = {}) {
+  if (
+    ![6000, 8000, 12000].includes(floor) ||
+    ![2, 4].includes(tries) ||
+    typeof revival !== "boolean"
+  )
+    throw Error("Invalid experiment");
+  return { floor, revival, tries };
+}
+export function assess(e, check, arm, experiment) {
   const { at, primary, backup, risk } = check;
   let q = valid(primary, e, at, 120000) ? primary : null;
   if (
@@ -62,6 +71,18 @@ export function assess(e, check, arm) {
       Number.isInteger(check.freshWallets) && check.freshWallets >= 0 ? check.freshWallets : 0,
   };
   const result = { at, source: q === primary ? "primary" : "backup" };
+  result.mc = q.mc;
+  // Normalize only the two overridden comparisons on a private copy. The depth
+  // score starts at $20k, so qualifying sub-$12k pools get no extra points.
+  if (arm === "B" && experiment) {
+    const { floor, revival } = variant(experiment);
+    if (facts.liq >= floor && facts.liq < policy.depth) facts.liq = policy.depth;
+    if (revival && facts.age > 1440 && Number.isFinite(facts.age)) {
+      if (!(facts.buys >= 12 && facts.buys > facts.sells && facts.volume >= 5000))
+        return { ...result, reason: "Weak buy flow" };
+      facts.age = 1440;
+    }
+  }
   const first = gate(facts);
   if (first !== "Safety pending") return { ...result, reason: first };
   if (!valid(risk, e, at, 600000) || !Array.isArray(risk.topHolders))
@@ -154,7 +175,7 @@ function stats(rows) {
     worstUnresolvedDebitUSD: unresolved * policy.size,
   };
 }
-export function replay(input, { slipBps = 0 } = {}) {
+export function replay(input, { slipBps = 0, experiment } = {}) {
   if (!Number.isInteger(slipBps) || slipBps < 0 || slipBps >= 10000)
     throw Error("Invalid slippage");
   const ids = new Set();
@@ -192,7 +213,14 @@ export function replay(input, { slipBps = 0 } = {}) {
           c.at - checks.at(-1)?.at < 10 * minute
         )
           continue;
-        const v = assess(e, c, arm);
+        const mode = arm === "B" && experiment ? variant(experiment) : null;
+        if (
+          mode &&
+          checks.at(-1)?.reason === "Weak buy flow" &&
+          (checks.length >= mode.tries || c.at - start > 40 * minute)
+        )
+          break;
+        const v = assess(e, c, arm, mode);
         checks.push(v);
         if (
           v.score ||
@@ -281,4 +309,24 @@ export function replay(input, { slipBps = 0 } = {}) {
       "Research only. Review censoring, unmatched entries and independent holdout before interpreting.",
   };
   return report;
+}
+
+export function compare(input, slipBps = 100) {
+  const results = [];
+  for (const floor of [6000, 8000, 12000])
+    for (const revival of [false, true])
+      for (const tries of [2, 4]) {
+        const experiment = { floor, revival, tries };
+        const d = replay(input, { slipBps, experiment });
+        const subset = d.rows.filter(
+          (r) => r.protocol.toLowerCase() === "pumpswap" && r.B.checks[0]?.mc < 50000,
+        );
+        results.push({
+          ...experiment,
+          slipBps,
+          overall: d.B,
+          smallPumpSwap: stats(subset.map((r) => r.B)),
+        });
+      }
+  return results;
 }

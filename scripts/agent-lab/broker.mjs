@@ -1,7 +1,7 @@
 // Offline only. USDC integers are millionths. Token amounts are raw integer strings.
 import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
-import { assess } from "./replay.mjs";
+import { assess, variant } from "./replay.mjs";
 import { mark, policy } from "../../src/lib/rules.mjs";
 
 export const ticket = 25_000_000,
@@ -107,7 +107,7 @@ function route(q, p, t, side, earliest) {
     );
   return q.tokens === p.tokens && amount(q.usdc) && q.usdc > q.cost;
 }
-function eligible(e, check, t) {
+function eligible(e, check, t, mode) {
   return (
     e.source === "tracked" &&
     key(e.mint) &&
@@ -117,7 +117,7 @@ function eligible(e, check, t) {
     BigInt(e.lockId) <= BigInt(t) * 1000n &&
     BigInt(e.lockId) > BigInt(t - 60 * minute) * 1000n &&
     check?.at === t &&
-    !!assess(e, check, "B").score
+    !!assess(e, check, "B", mode).score
   );
 }
 function step(b, c) {
@@ -159,7 +159,18 @@ function step(b, c) {
   if (c.kind === "INTENT") {
     const e = c.episode;
     if (blocked(b, t)) return "Entries paused";
-    if (!e || !eligible(e, c.check, t)) return "Ineligible";
+    if (b.experiment && e && c.check?.at === t) {
+      const id = e.mint + ":" + e.lockId;
+      const prev = b.flow[id];
+      if (prev && (prev.n >= b.experiment.tries || t - Number(e.lockId) / 1000 > 2400000))
+        return "Flow expired";
+      if (prev && t - prev.at < 600000) return "Retry not due";
+      if (assess(e, c.check, "B", b.experiment).reason === "Weak buy flow") {
+        b.flow[id] = { n: (prev?.n || 0) + 1, at: t };
+        return b.flow[id].n < b.experiment.tries ? "Retry flow" : "Flow expired";
+      }
+    }
+    if (!e || !eligible(e, c.check, t, b.experiment)) return "Ineligible";
     const id = e.mint + ":" + e.lockId;
     if (b.used.includes(id)) return "Already committed";
     if (b.closed.some((p) => p.mint === e.mint && t - p.closed < 86400000)) return "Cooldown";
@@ -184,7 +195,7 @@ function step(b, c) {
     if (
       c.kind === "CANCEL" ||
       blocked(b, t) ||
-      !eligible(p, c.check, t) ||
+      !eligible(p, c.check, t, b.experiment) ||
       !route(c.buy, p, t, "BUY", p.at) ||
       c.buy.impactBps > 200 ||
       !route(c.reverse, { ...p, tokens: c.buy.tokens }, t, "SELL", p.at) ||
@@ -268,7 +279,9 @@ function apply(books, c) {
 // Only local, trusted fixture files. Never configure this with a network connection.
 export class Broker {
   #db;
-  constructor(path = ":memory:") {
+  #experiment;
+  constructor(path = ":memory:", experiment) {
+    this.#experiment = experiment ? variant(experiment) : null;
     this.#db = new DatabaseSync(path);
     this.#db.exec(`PRAGMA busy_timeout=3000;
       CREATE TABLE IF NOT EXISTS paper(
@@ -278,7 +291,8 @@ export class Broker {
   }
   #restore() {
     const books = [initial("primary"), initial("research")];
-    let digest = "start";
+    if (this.#experiment) Object.assign(books[1], { experiment: this.#experiment, flow: {} });
+    let digest = this.#experiment ? sha(JSON.stringify(this.#experiment)) : "start";
     for (const r of this.#db.prepare("SELECT * FROM paper ORDER BY seq").iterate()) {
       const c = JSON.parse(r.body);
       digest = sha(JSON.stringify([digest, r.body, r.outcome]));
