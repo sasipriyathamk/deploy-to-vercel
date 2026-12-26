@@ -1,3 +1,4 @@
+import { CodexLink } from "@/components/ui/codex-link";
 import Ratings from "./Ratings";
 import { backups } from "./backups";
 import Coverage from "./Coverage";
@@ -13,6 +14,7 @@ import {
   type Token,
   type Review,
 } from "@/lib/desk/model";
+import { Ownership } from "@/components/ui/ownership";
 import type { Detail } from "@/lib/desk/detail";
 import type { Tick } from "./useLiveDexPrices";
 import { Panels, grade } from "./Card";
@@ -272,6 +274,7 @@ export default function Inspect({
                     {pct(e.delta)} · Liquidity {pct(e.depth)}
                   </p>
                 )}
+                {data.ownership && <Ownership data={data.ownership}/>}
                 {data.rankHolders &&
                   data.rankHolders.count !== v.latest.holders && (
                     <p>
@@ -323,7 +326,7 @@ export default function Inspect({
                 >
                   Deepnets ↗
                 </a>
-                <a
+                <CodexLink mint={t.mint}/><a
                   href={"https://gmgn.ai/sol/token/" + t.mint}
                   target="_blank"
                   rel="noreferrer"

@@ -1,3 +1,4 @@
+import { CodexLink } from "@/components/ui/codex-link";
 import { unstable_cache } from "next/cache";
 import Link from "next/link";
 import { Avatar } from "@/components/ui/avatar";
@@ -163,7 +164,7 @@ function Results({ data, query, offset, limit }: {
                     </div>
                     <div className="pro-alert-links">
                       <CopyAddress key={t.mint} name={name} mint={t.mint} />
-                      <a href={gmgnToken(mint)} target="_blank" rel="noreferrer" aria-label={`Open ${name} on GMGN`}>GMGN</a>
+                      <CodexLink mint={mint}/><a href={gmgnToken(mint)} target="_blank" rel="noreferrer" aria-label={`Open ${name} on GMGN`}>GMGN</a>
                       <a href={deepnetsToken(mint)} target="_blank" rel="noreferrer" aria-label={`Open ${name} on Deepnets`}>Deepnets</a>
                     </div>
                   </div>
@@ -188,7 +189,7 @@ function Results({ data, query, offset, limit }: {
               <td data-label="Current review"><span className="pro-review-badge" data-color={REVIEW_TONE[t.review_state]}>{REVIEW[t.review_state]}</span>
                 {t.risk_flags.map(flag=><small key={flag} data-tone="down">{flag}</small>)}
                 {!t.risk_complete?<small>Evidence incomplete / older than 24h</small>:null}
-                <details className="pro-risk-detail"><summary>Evidence</summary><small>RugCheck {t.rug_score??"—"} · Top 10 {percent(t.top10)} · Insiders {percent(t.insider_share)}</small><small>Last full safety check {t.safety_at?istDateTime(Date.parse(t.safety_at)):"—"}</small></details>
+                <details className="pro-risk-detail"><summary>Evidence</summary><small>GMGN top 10 {percent(t.top10)} · GMGN insider (composite) {percent(t.insider_share)}</small><small>Last full safety check {t.safety_at?istDateTime(Date.parse(t.safety_at)):"—"}</small></details>
               </td>
             </tr>;
           })}</tbody>

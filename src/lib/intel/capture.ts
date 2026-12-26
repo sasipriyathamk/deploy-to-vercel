@@ -5,6 +5,7 @@
  *  2. Record each later wallet-count increase as an event (x3 at time T with the MC then).
  *  3. Keep live fields moving (price, current MC, monotonic peak since entry). Entry and score never change.
  */
+import {current} from "../ui/ownership.mjs";
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
 import { asDate, asJson, asNumber, asRows } from "@/lib/db/rows";
@@ -100,7 +101,7 @@ export async function sampleAround(db: AppDb, mint: string, atMs: number): Promi
   }
   const cur = asRows<Record<string, unknown>>(await db.execute(sql`
     SELECT confidence, last_price_usd, last_mcap_usd, last_liq_usd, last_buys_h1, last_sells_h1, last_vol_h1, last_price_change_h1,
-      total_holders, gmgn, price_at FROM tokens WHERE mint = ${mint}`))[0];
+      gmgn_at, gmgn, price_at FROM tokens WHERE mint = ${mint}`))[0];
   if (!cur) return { ...EMPTY };
   const g = (asJson<Record<string, unknown>>(cur.gmgn) ?? {}) as Record<string, unknown>;
   return {
@@ -117,7 +118,7 @@ export async function sampleAround(db: AppDb, mint: string, atMs: number): Promi
     chg1h: asNumber(g.change1h) ?? asNumber(cur.last_price_change_h1),
     smart: asNumber(g.smartDegen),
     kol: asNumber(g.renowned),
-    holders: asNumber(cur.total_holders),
+    holders: current(g,cur.gmgn_at).holders,
     src: "current",
     sampledAt: asDate(cur.price_at)?.toISOString() ?? null,
     lagSec: null,

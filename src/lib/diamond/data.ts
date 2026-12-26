@@ -1,3 +1,4 @@
+import { current } from "../ui/ownership.mjs";
 import { sql } from "drizzle-orm";
 import { getDb, type AppDb } from "@/lib/db";
 import { asRows, asJson, asNumber as num, asDate } from "@/lib/db/rows";
@@ -212,6 +213,10 @@ function assemble(row: Raw): Series[] {
     }
     return s;
   });
+  // Keep historical evaluation inputs intact. Present only fresh ownership metadata.
+  const display = current(gmgn,row.gmgn_at,cutoff);
+  const ownership = {holders:display.holders,holderAt:display.holderAt?new Date(display.holderAt).toISOString():null,
+    insider:display.insiderPct==null?null:display.insiderPct/100,top10:display.top10==null?null:display.top10/100};
   return [{mint:String(row.mint),symbol:String(row.ticker||row.symbol||String(row.mint).slice(0,6)),
-    metadata:{...meta,social:socials[0]?.label||null,socialAt:socials[0]?.at?new Date(socials[0].at).toISOString():null},samples,recorded:list(row.recorded).map(r=>({kind:r.kind as NonNullable<Series['recorded']>[number]['kind'],at:new Date(stamp(r.at)!).toISOString(),mc:Number(r.mc),reason:String(r.reason),prospective:r.prospective===true}))}];
+    metadata:{...meta,...ownership,social:socials[0]?.label||null,socialAt:socials[0]?.at?new Date(socials[0].at).toISOString():null},samples,recorded:list(row.recorded).map(r=>({kind:r.kind as NonNullable<Series['recorded']>[number]['kind'],at:new Date(stamp(r.at)!).toISOString(),mc:Number(r.mc),reason:String(r.reason),prospective:r.prospective===true}))}];
 }

@@ -1,0 +1,117 @@
+{
+  "dataset": "Keel Phase 0 \u00b7 26 Dec 2026 \u00b7 lock metadata only",
+  "episodes": [
+    {
+      "mint": "q3ZhjidUVi9eDkqEfBSuk1c3atNJvmov6G89rperpup",
+      "symbol": "PERPUP",
+      "lockId": "1798263401008487",
+      "source": "tracked",
+      "firstAfter": null
+    },
+    {
+      "mint": "7wt1yWvwu9e2vaXEaA7WwsnuUEKmyKMAFZtkSwfnpump",
+      "symbol": "Eden",
+      "lockId": "1798263685906388",
+      "source": "tracked",
+      "firstAfter": "2026-12-26T05:42:15.666Z"
+    },
+    {
+      "mint": "84pvQtNyFYFdehFwoyjF6GoiS2U5h9Rgp2B23ktLpump",
+      "symbol": "CTO",
+      "lockId": "1798266383064171",
+      "source": "tracked",
+      "firstAfter": null
+    },
+    {
+      "mint": "FgBMqU5LAftQtih1W4FwHLJKuQFRgR8uFk6vaCzwpump",
+      "symbol": "LIBRE",
+      "lockId": "1798266383064171",
+      "source": "tracked",
+      "firstAfter": null
+    },
+    {
+      "mint": "8vNF7pyB33EyUn6fJVi2j6RimGtV7DUaDYojRzmLpump",
+      "symbol": "FlyTrader",
+      "lockId": "1798266716609819",
+      "source": "tracked",
+      "firstAfter": "2026-12-26T06:38:15.566Z"
+    },
+    {
+      "mint": "8UN2oSjtNjALbepuy9BvKnTr7dngSSKmgtZyr41hczAC",
+      "symbol": "CTO",
+      "lockId": "1798269416639553",
+      "source": "tracked",
+      "firstAfter": null
+    },
+    {
+      "mint": "CqWwmMxBtu7UD8w3tDTKaJP5FADhjE8k4xXmQAaKpump",
+      "symbol": "Catstro",
+      "lockId": "1798269416639553",
+      "source": "tracked",
+      "firstAfter": null
+    },
+    {
+      "mint": "catcGFMatG2qR1SrX2BL5HTQpcTNt5FNzLr4QnxZdjq",
+      "symbol": "CC",
+      "lockId": "1798270315928951",
+      "source": "tracked",
+      "firstAfter": "2026-12-26T07:34:22.277Z"
+    },
+    {
+      "mint": "aqQRs3UJmHs7ktoLo46HZAzvG9P3oCoZ41nENqFbory",
+      "symbol": "PIE",
+      "lockId": "1798270541272266",
+      "source": "tracked",
+      "firstAfter": null
+    },
+    {
+      "mint": "8PDAzbpoRSUL3kYwVaKJG3UzugNFxowkGXY6NBATpump",
+      "symbol": "xQc",
+      "lockId": "1798270885760823",
+      "source": "tracked",
+      "firstAfter": null
+    },
+    {
+      "mint": "3Mwok1iDzMdKovwCrhURNbq5aTbkiWj5aNSKrXcgETCH",
+      "symbol": "HARD",
+      "lockId": "1798273017936882",
+      "source": "tracked",
+      "firstAfter": null
+    },
+    {
+      "mint": "BEDeeMmY7iBx4pY1mwdSyHC8K622rwkXoMShFTFapump",
+      "symbol": "Scramble",
+      "lockId": "1798273584255356",
+      "source": "tracked",
+      "firstAfter": null
+    },
+    {
+      "mint": "BP8RUdhLKBL2vgVXc3n7oTSZKWaQVbD8S6QcPaMVBAPo",
+      "symbol": "FAFO",
+      "lockId": "1798275383374844",
+      "source": "tracked",
+      "firstAfter": null
+    },
+    {
+      "mint": "FLweqpDc9sFvPTksDo5kcotVfSvBovADH4bGQGFHpump",
+      "symbol": "Scanny",
+      "lockId": "1798275383374844",
+      "source": "tracked",
+      "firstAfter": null
+    },
+    {
+      "mint": "HEU3Gb66S6wAa3S2bByB6gV5snQoNLsbXQmLPnrRpump",
+      "symbol": "CTO",
+      "lockId": "1798275383374844",
+      "source": "tracked",
+      "firstAfter": null
+    },
+    {
+      "mint": "4fLuSiBTiMsJRmYqnY5sGuVsaDR7UwRt3cZTur4npump",
+      "symbol": "Freenet",
+      "lockId": "1798275715243200",
+      "source": "sniper_source",
+      "firstAfter": "2026-12-26T09:04:15.496Z"
+    }
+  ]
+}

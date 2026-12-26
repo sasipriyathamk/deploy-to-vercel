@@ -1,5 +1,7 @@
 "use client";
 
+import { Ownership, type Facts } from "@/components/ui/ownership";
+import { CodexLink } from "@/components/ui/codex-link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, Pause, Play, RefreshCw, Sparkles, ShieldAlert } from "lucide-react";
@@ -24,7 +26,7 @@ export type V01LiveHeaderProps = {
   waitedLock: boolean;
   deepnetsVerdict: string | null;
   selectedBuyers: { wallet: string; label: string; at: number | null; sol: number | null }[];
-  initialLive: {
+  initialLive: Facts & {
     generatedAt: number;
     mcap: number | null;
     priceAt: number | null;
@@ -73,6 +75,7 @@ export function V01DetailLiveClient(props: V01LiveHeaderProps) {
   const [aiMsg, setAiMsg] = useState<string | null>(null);
   const [passcode, setPasscode] = useState("");
   const mountedRef = useRef(true);
+  const requestId = useRef(0);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -89,12 +92,13 @@ export function V01DetailLiveClient(props: V01LiveHeaderProps) {
   };
 
   const pollOnce = useCallback(async (silent = false) => {
+    const id = ++requestId.current;
     if (!silent) setRefreshing(true);
     try {
       const res = await fetch("/api/v01/tokens/" + encodeURIComponent(props.mint), { cache: "no-store" });
       if (!res.ok) return;
       const data = await res.json();
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || id !== requestId.current) return;
       setLive({
         generatedAt: data.generatedAt,
         mcap: data.mcap,
@@ -106,6 +110,14 @@ export function V01DetailLiveClient(props: V01LiveHeaderProps) {
         buysH1: data.buysH1,
         sellsH1: data.sellsH1,
         holders: data.holders,
+        holderSource: data.holderSource,
+        holderAt: data.holderAt,
+        top10: data.top10,
+        insiderPct: data.insiderPct,
+        primaryPool: data.primaryPool,
+        primaryLiqUsd: data.primaryLiqUsd,
+        primaryLpLockPct: data.primaryLpLockPct,
+        largestNonPoolPct: data.largestNonPoolPct,
         confidence: data.confidence,
         smartCount: data.smartCount,
         kolCount: data.kolCount,
@@ -163,6 +175,7 @@ export function V01DetailLiveClient(props: V01LiveHeaderProps) {
 
   return (
     <>
+      <Ownership data={live}/>
       <header className="v01-topbar">
         <div className="v01-topbar-inner">
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -231,7 +244,7 @@ export function V01DetailLiveClient(props: V01LiveHeaderProps) {
             <div className="v01-stat">
               <div className="v01-stat-label">Liquidity</div>
               <div className="v01-stat-val">{usd(live.liq)}</div>
-              <div className="v01-stat-sub">Holders {live.holders ?? "Pending"}</div>
+              <div className="v01-stat-sub">Holders {live.holders ?? "Unavailable"}</div>
             </div>
             <div className="v01-stat">
               <div className="v01-stat-label">Vol 1h</div>
@@ -247,7 +260,7 @@ export function V01DetailLiveClient(props: V01LiveHeaderProps) {
                 : "Not bought by currently selected wallets (viewing via direct link)."}
             </div>
             <div className="v01-links">
-              <a className="v01-ext" href={gmgnToken(props.mint)} target="_blank" rel="noreferrer">GMGN ↗</a>
+              <CodexLink mint={props.mint}/><a className="v01-ext" href={gmgnToken(props.mint)} target="_blank" rel="noreferrer">GMGN ↗</a>
               <a className="v01-ext" href={deepnetsToken(props.mint)} target="_blank" rel="noreferrer">Deepnets ↗</a>
               <a className="v01-ext" href={pumpToken(props.mint)} target="_blank" rel="noreferrer">Pump.fun ↗</a>
               <Link className="v01-ext" href={"/tokens/" + props.mint}>Keel page ↗</Link>

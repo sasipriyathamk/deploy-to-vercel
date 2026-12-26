@@ -33,7 +33,7 @@ describe("PRO Suggested Alerts", () => {
     await sweepProAlerts(db);
     let alert = await loadProAlert(db, "archived");
     expect(alert).toMatchObject({ source: "capture", label: "Trigger", confidence: 93, entryAt: at(20).getTime(),
-      entryMcap: 67000, peakMcap: 200000, latestMcap: 4000, metrics: { safety: 70, momentum: 83, holders: 2098, liq: 16000, bundler: 1.3 } });
+      entryMcap: 67000, peakMcap: 200000, latestMcap: 4000, metrics: { safety: 70, momentum: 83, holders: null, liq: 16000, bundler: 1.3 } });
     expect(alert?.peakMultiple).toBeCloseTo(200000 / 67000);
     expect(alert?.latestMultiple).toBeCloseTo(4000 / 67000);
     expect(await loadProAlert(db, "exactly90")).toMatchObject({ confidence: 90 });
@@ -76,4 +76,17 @@ describe("PRO Suggested Alerts", () => {
     expect(await loadProAlert(db, "intel")).toMatchObject({ source: "intel", confidence: 95, entryMcap: 50000, metrics: { smart: 2, chgH1: 12 } });
     expect(await loadProAlert(db, "wallet")).toMatchObject({ source: "wallet_follow", confidence: 94, entryMcap: 31000 });
   });
+});
+
+it("uses a successful ownership observation, never the last attempted refresh", async () => {
+  const {tokenMetrics}=await import("@/lib/pro-alerts/readings");
+  for (const age of [0, 300000]) {
+    const g = JSON.stringify({at:Date.now()-age,holderCount:370,insiderRate:0,top10Rate:0.3307});
+    const result = await db.execute(sql`SELECT ${tokenMetrics} AS metrics FROM
+      (SELECT ${g}::jsonb gmgn, now() gmgn_at, 1801 total_holders,
+       100 last_liq_usd, 1 last_price_change_h1, 500 last_mcap_usd, 50 last_vol_h1) t`);
+    expect(result.rows[0].metrics).toMatchObject(age===0
+      ? {holders:370,insiders:0,top10:33.07}
+      : {holders:null,insiders:null,top10:null});
+  }
 });

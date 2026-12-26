@@ -1,3 +1,4 @@
+import { activeHolders } from "@/lib/ui/ownership-sql";
 import { sql, type SQL } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
 import { asRows, asJson } from "@/lib/db/rows";
@@ -59,7 +60,7 @@ const tokenRows = sql`
   SELECT t.mint, t.symbol, t.name, t.image_url, t.status, t.confidence, c.entry_confidence AS lock_conf,
     m.mc AS market_cap, m.price AS price,
     b.entry_mc, COALESCE(l.liq_usd, t.last_liq_usd) AS liquidity,
-    t.last_vol_h24 AS volume, t.total_holders AS holders,
+    t.last_vol_h24 AS volume, ${activeHolders} AS holders,
     m.at AS latest_at,
     (m.mc / b.entry_mc - 1) * 100 AS gain,
     (p.peak_mc / b.entry_mc - 1) * 100 AS peak,

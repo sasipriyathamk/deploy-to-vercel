@@ -1,4 +1,5 @@
 "use client";
+import { CodexLink } from "@/components/ui/codex-link";
 import { useEffect,useState } from "react";
 import { useRouter } from "next/navigation";
 import type { CaptureResult } from "@/lib/ui/deepnets-jobs";
@@ -64,6 +65,7 @@ export default function DeepnetsQueue({candidates,compact=false}:{candidates:Can
         <label>Keel write passcode<input type="password" autoComplete="off" value={pass} onChange={e=>setPass(e.target.value)} disabled={busy}/></label>
         <button type="button" onClick={()=>void act("request")} disabled={!candidate||!pass||busy||!!job&&["running","draft","saved"].includes(job.state)}>{busy?"Working…":"Fetch Deepnets"}</button>
         <button type="button" className={s.secondary} onClick={()=>void act("status")} disabled={!candidate||!pass||busy}>Check status</button>
+        {candidate&&<CodexLink mint={candidate.mint}/>}
         {candidate&&<a href={"https://deepnets.ai/token/"+candidate.mint} target="_blank" rel="noreferrer">Open source ↗</a>}
       </div>
       <p className={s.hint}>Keel reads the existing public report on its server when you click Fetch. No local worker, paid refresh or scheduled polling.</p>

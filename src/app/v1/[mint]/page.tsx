@@ -1,3 +1,4 @@
+import {Ownership} from "@/components/ui/ownership";
 import "../v1.css";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -67,7 +68,7 @@ export default async function PipzoV1TokenPage({ params }: { params: Promise<{ m
             <a href={"https://dexscreener.com/solana/" + mint} target="_blank" rel="noreferrer" className="v1-btn">
               DexScreener
             </a>
-            <a href={"https://gmgn.ai/sol/token/" + mint} target="_blank" rel="noreferrer" className="v1-btn">
+            <CodexLink mint={mint}/><a href={"https://gmgn.ai/sol/token/" + mint} target="_blank" rel="noreferrer" className="v1-btn">
               GMGN
             </a>
             <Link href={"/v01/" + mint} className="v1-btn v1-btn-ghost">V0.1</Link>
@@ -99,6 +100,7 @@ export default async function PipzoV1TokenPage({ params }: { params: Promise<{ m
             </div>
           </div>
         </header>
+      <Ownership data={v01.detail}/>
 
         {/* ONE COMBINED READ */}
         <section className="v1-panel">
@@ -213,7 +215,7 @@ export default async function PipzoV1TokenPage({ params }: { params: Promise<{ m
             <div className="v1-stat"><div className="v1-stat-k">Conf</div><div className="v1-stat-v">{t.confidence != null ? Math.round(t.confidence) : "N/A"}</div></div>
             <div className="v1-stat"><div className="v1-stat-k">Smart</div><div className="v1-stat-v">{v01.smartCount ?? "N/A"}</div></div>
             <div className="v1-stat"><div className="v1-stat-k">KOL</div><div className="v1-stat-v">{v01.kolCount ?? "N/A"}</div></div>
-            <div className="v1-stat"><div className="v1-stat-k">Holders</div><div className="v1-stat-v">{v01.detail.holders ?? "N/A"}</div></div>
+            <div className="v1-stat"><div className="v1-stat-k">Holders</div><div className="v1-stat-v">{v01.detail.holders ?? "Unavailable"}</div></div>
           </div>
           <p className="v1-muted" style={{ margin: "-4px 0 12px" }}>Data quality: {v01.quality.label}</p>
 
@@ -272,3 +274,5 @@ export default async function PipzoV1TokenPage({ params }: { params: Promise<{ m
     </div>
   );
 }
+
+import { CodexLink } from "@/components/ui/codex-link";

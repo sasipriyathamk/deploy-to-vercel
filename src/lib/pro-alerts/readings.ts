@@ -1,3 +1,4 @@
+import { activeHolders, activeTop10, activeInsider } from "@/lib/ui/ownership-sql";
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db";
 
@@ -10,9 +11,9 @@ export function isProConfidence(value: number | null | undefined): boolean {
 /** Use the quote and metrics stored alongside the published score. */
 export const tokenMetrics = sql`jsonb_build_object(
   'safety', t.gmgn->'safety', 'momentum', t.gmgn->'momentum', 'flow', t.gmgn->'flow',
-  'liq', t.last_liq_usd, 'holders', COALESCE(NULLIF(t.gmgn->'holderCount', 'null'::jsonb), to_jsonb(t.total_holders)),
-  'bundler', CASE WHEN jsonb_typeof(t.gmgn->'bundlerRate') = 'number' THEN (t.gmgn->>'bundlerRate')::numeric * 100 END, 'top10', t.top10_pct,
-  'insiders', t.insider_supply_pct, 'dev', CASE WHEN jsonb_typeof(t.gmgn->'devHoldRate') = 'number' THEN (t.gmgn->>'devHoldRate')::numeric * 100 END,
+  'liq', t.last_liq_usd, 'holders', ${activeHolders},
+  'bundler', CASE WHEN jsonb_typeof(t.gmgn->'bundlerRate') = 'number' THEN (t.gmgn->>'bundlerRate')::numeric * 100 END, 'top10', ${activeTop10},
+  'insiders', ${activeInsider}, 'dev', CASE WHEN jsonb_typeof(t.gmgn->'devHoldRate') = 'number' THEN (t.gmgn->>'devHoldRate')::numeric * 100 END,
   'kol', t.gmgn->'renowned', 'smart', t.gmgn->'smartDegen', 'chgH1', t.last_price_change_h1,
   'volMc', CASE WHEN t.last_mcap_usd > 0 THEN t.last_vol_h1 / t.last_mcap_usd END)`;
 

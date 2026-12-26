@@ -1,3 +1,4 @@
+import { CodexLink } from "@/components/ui/codex-link";
 import { loadProAlert } from "@/lib/pro-alerts/store";
 import { ProAlertCard } from "@/components/ui/pro-alert-card";
 import Link from "next/link";
@@ -34,7 +35,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
     <Link className="chankeel-back" href="/chankeel">← All tokens</Link>
     <header className="chankeel-title"><div className="chankeel-token"><Avatar src={summary.image_url} label={name} size={54} />
       <div><h1>{name}</h1><p className="chankeel-address">{mint}</p></div></div>
-      <div className="chankeel-links"><Link href={`/chankeel/tools?mint=${encodeURIComponent(mint)}`}>MadeOnSol tools</Link><a href={gmgnToken(encodeURIComponent(mint))} target="_blank" rel="noreferrer">GMGN ↗</a><a href={deepnetsToken(encodeURIComponent(mint))} target="_blank" rel="noreferrer">Deepnets ↗</a></div>
+      <div className="chankeel-links"><Link href={`/chankeel/tools?mint=${encodeURIComponent(mint)}`}>MadeOnSol tools</Link><CodexLink mint={mint}/><a href={gmgnToken(encodeURIComponent(mint))} target="_blank" rel="noreferrer">GMGN ↗</a><a href={deepnetsToken(encodeURIComponent(mint))} target="_blank" rel="noreferrer">Deepnets ↗</a></div>
     </header>
     <div className="chankeel-metrics">
       {[["Market cap", usd(summary.market_cap)], ["Entry MC", usd(summary.entry_mc)], ["Liquidity", usd(summary.liquidity)],

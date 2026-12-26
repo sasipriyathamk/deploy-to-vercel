@@ -1,4 +1,5 @@
 "use client";
+import { CodexLink } from "@/components/ui/codex-link";
 import { DeepnetsCaptureButton } from "@/components/ui/deepnets-capture-button";
 import { useState, useEffect } from "react";
 import dynamic from "next/dynamic";
@@ -867,7 +868,7 @@ export default function Board({
                   >
                     DEX ↗
                   </a>
-                  <a
+                  <CodexLink mint={r.mint}/><a
                     href={"https://gmgn.ai/sol/token/" + r.mint}
                     target="_blank"
                     rel="noopener noreferrer"

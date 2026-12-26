@@ -1,0 +1,52 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Keel · Paper lab</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:820px;padding:20px;background:#f1f5f0;font:16px/1.5 system-ui;color:#133d35}header,nav,.line{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}h1,h2,p{margin:8px 0}header b{font-size:22px}small{font-size:13px;letter-spacing:.02em}section,article{margin:14px 0;padding:18px;border-radius:20px;background:white;border:1px solid #cdded6;overflow-wrap:anywhere}section{background:#103f37;color:white}section small{color:#c4e9dd}nav{margin:18px 0}button{font:inherit;font-weight:600;border-radius:12px;border:1px solid #c3d6cd;background:white;color:#113a34;padding:10px 12px;cursor:pointer}button[aria-selected=true],button.go{background:#11674f;color:white}button:disabled{opacity:.55;cursor:default}#books{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:10px}#books article{margin:0}hr{border:none;border-bottom:1px solid #dae2da}strong{color:#995323}summary{padding:11px 0;cursor:pointer}#audit{font:12px/1.4 monospace;overflow-wrap:anywhere}footer{margin:18px 0;font-size:13px}input{width:100%;accent-color:#11674f}button:focus-visible{outline:3px solid #d69627}#history article{margin:6px 0;padding:12px}h2{font-size:21px}
+</style>
+<header><b>Keel / Paper lab</b><small>OFFLINE • NO SIGNING</small></header>
+<nav><button id="bookTab" aria-selected="true">Paper books</button><button id="queueTab" aria-selected="false">Lock replay</button></nav>
+<main id="book">
+<section aria-live="polite"><small id="stage"></small><h2 id="headline"></h2><p id="desc"></p></section>
+<div id="transport" class="line"><button id="back">Back</button><button class="go" id="next">Next event →</button></div>
+<input id="slider" type="range" aria-label="Scenario step" min="0" value="0" max="10">
+<div id="controls" class="line" hidden><button id="pause">Pause</button><button id="resume">Resume</button><button id="flatten">Request exits</button></div>
+<div id="books"></div><details><summary>Decision journal fingerprint</summary><p id="audit"></p></details>
+<footer>Simulated USDC · Each book starts with $1,000. Both receive identical synthetic inputs. A triggered exit waits for the next available sell quote. Research continues past the $25 daily loss limit. This exercise measures control behavior only.</footer>
+</main>
+<main id="history" hidden><section><small>PHASE 0 • DEC 26 • ARCHIVED LOCKS</small><h2>16 locks · 15 standard · 1 held</h2><p>These files contain lock identities and timestamps. The corresponding decisions, safety reports and execution quotes are missing. No return estimate is available.</p></section>
+<p>A uses recorded events. A0 uses frozen rules. B tests same-pool fallback and pool-excluded ownership. Tap a lock for its evidence.</p><div id="locks"></div></main>
+<script>
+const dataset=/*DATA*/null;
+const el=id=>document.getElementById(id);
+const money=n=>n==null?"Unpriced":(n/1e6).toLocaleString("en-US",{style:"currency",currency:"USD"});
+const label=(k,v)=>'<div class="line"><span>'+k+'</span><b>'+v+'</b></div>';
+const titles=["Ready to replay","DELTA reserved","DELTA entry quote","DELTA stop triggered","DELTA sell quote","RIDGE reserved","RIDGE entry quote","RIDGE stop triggered","RIDGE sell quote","COVE reservation request","COVE entry quote"];
+let state,step=0;
+function show(s,rows){
+ state=s;step=s.step;
+ el("stage").textContent="SYNTHETIC SCENARIO · "+step+" / "+s.count;
+ el("headline").textContent=titles[step];
+ el("desc").textContent=step===0?"Follow three simulated opportunities through two books.":step===3||step===7?"The price drops 27%. The route is missing. Watch the unresolved exposure.":step===4||step===8?"The next sell quote arrives below the stop. Inspect realized results and the daily brake.":step>=9?"Compare the primary loss brake with the research book.":"Check the available balance and reserved cash.";
+ el("back").disabled=step===0;el("next").disabled=step===s.count;el("slider").value=step;
+ el("books").innerHTML=s.books.map(b=>'<article><small>'+b.name.toUpperCase()+'</small><h2>'+money(b.equity)+'</h2><strong>'+(b.brake?"Loss brake":b.paused?"Paused":b.positions.some(p=>p.exit)?"Exit pending":b.equity==null?"Stale":"Monitoring")+'</strong><hr>'+label("Cash",money(b.cash))+label("Reserved",money(b.reserved))+label("Available",money(b.cash-b.reserved))+label("Realized",money(b.net))+label("Loss breaches",b.breaches.length)+b.positions.map(p=>'<hr>'+label(p.mint,p.exit||"Open")+label("Sell value",money(p.value))+label("At risk",money(p.debit))).join("")+b.closed.map(p=>'<hr>'+label(p.mint,money(p.realized))+'<small>'+p.exit+' · '+money(p.proceeds)+' returned</small>').join("")+'</article>').join("");
+ el("audit").textContent=s.digest;
+ el("locks").innerHTML=rows.map(r=>'<article><details><summary>'+r.symbol+' · '+r.B.status+'</summary><small>'+r.id+'</small>'+label("A","Unavailable")+label("A0",r.A0.status)+label("B",r.B.status)+'</details></article>').join("");
+}
+function tab(history){el("history").hidden=!history;el("book").hidden=history;el("bookTab").setAttribute("aria-selected",!history);el("queueTab").setAttribute("aria-selected",history)}
+el("queueTab").onclick=()=>tab(true);el("bookTab").onclick=()=>tab(false);
+const token=location.hash.slice(1);
+async function send(action){
+ const r=await fetch(action?"/"+action:"/state",{method:action?"POST":"GET",headers:{Authorization:"Bearer "+token,"If-Match":state?.digest||""}});
+ if(!r.ok){el("headline").textContent="Access denied or stale state. Reload from the local link.";return}
+ const s=await r.json();show(s,s.rows)
+}
+if(dataset){
+ el("controls").style.display="none";
+ const go=n=>show(dataset.frames[n],dataset.rows);
+ el("slider").oninput=e=>go(Number(e.target.value));el("next").onclick=()=>go(step+1);el("back").onclick=()=>go(step-1);go(0);
+}else{
+ el("controls").hidden=false;el("slider").hidden=true;el("back").hidden=true;
+ for(const id of ["next","pause","resume","flatten"])el(id).onclick=()=>send(id.toUpperCase());
+ send();
+}
+</script></html>

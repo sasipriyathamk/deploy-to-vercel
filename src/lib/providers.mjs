@@ -5,13 +5,20 @@ export const valid = (m) =>
 export const isPumpfunCurveDex = (dexId) =>
   String(dexId || "").toLowerCase() === "pumpfun";
 
-async function json(url, options = {}, timeoutMs = 4500) {
+async function json(url, options = {}, timeoutMs = 4500, trace) {
   const r = await fetch(url, {
     ...options,
     signal: AbortSignal.timeout(timeoutMs),
     cache: "no-store",
   });
-  if (!r.ok) throw Error("HTTP " + r.status);
+  if(trace) trace.status=r.status;
+  if (!r.ok) {
+    const error=Error("HTTP "+r.status);
+    const raw=r.headers?.get("retry-after");
+    const delay=Number(raw)*1000 || Date.parse(raw)-Date.now();
+    if(delay>0) error.retryMs=delay;
+    throw error;
+  }
   return r.json();
 }
 
@@ -87,7 +94,11 @@ export function replaceDeadCurvePairs(mints, v1Pairs, latestPairs) {
 }
 
 export function providerCode(error) {
+  if(error?.message==="Truncated review")return "TRUNCATED_REVIEW";
   if (error?.name === "TimeoutError" || error?.name === "AbortError") return "TIMEOUT";
+  if (error?.message === "Empty model output") return "EMPTY_REVIEW";
+  if (error?.message === "Invalid review action") return "INVALID_ACTION";
+  if (error?.message === "Placeholder review text") return "INVALID_REVIEW_TEXT";
   if (error instanceof SyntaxError) return "INVALID_RESPONSE";
   if (error?.message === "HTTP 429") return "RATE_LIMIT";
   return /^HTTP [0-9]{3}$/.test(error?.message) ? error.message.replace(" ", "_") : "NETWORK_ERROR";
@@ -165,7 +176,7 @@ export function parseReviewResponse(rawContent) {
     cleaned = cleaned.slice(firstBrace, lastBrace + 1);
   }
   const result = JSON.parse(cleaned);
-  if (typeof result.allow !== "boolean") throw Error("Invalid allow");
+  if (!["SUPPORT","WAIT","VETO"].includes(result?.action) || Object.keys(result).length !== 3) throw Error("Invalid review action");
   const reason = typeof result.reason === "string" ? result.reason.trim() : "";
   const risk = typeof result.risk === "string" ? result.risk.trim() : "";
   if (
@@ -177,7 +188,7 @@ export function parseReviewResponse(rawContent) {
     throw Error("Placeholder review text");
   }
   return {
-    allow: result.allow,
+    action: result.action,
     reason: reason.slice(0, 180),
     risk: risk.slice(0, 140),
   };
@@ -255,7 +266,8 @@ export function providers(warn, onAiUsage = null) {
       };
     },
     safety: (m) => json("https://api.rugcheck.xyz/v1/tokens/" + m + "/report"),
-    async think(q) {
+    async think(q, {routesLog=[],cooldowns={}}={}) {
+      const deadline=Date.now()+29000;
       // Match src/lib/ai/usage-log.ts: Vercel OIDC first, then KEEL_AI_API_KEY.
       // Never use the stale AI_GATEWAY_API_KEY.
       let gateway = env.VERCEL_OIDC_TOKEN?.trim() || "";
@@ -302,7 +314,7 @@ export function providers(warn, onAiUsage = null) {
       const { mint, symbol, ...facts } = q;
       const threshold = (q.wallets || 0) >= 2 ? 80 : 85;
       const prompt = [
-        "You are a disciplined Solana paper-trade risk reviewer. You may only approve or veto an entry that ALREADY passed all hard gates.",
+        "You are a disciplined Solana paper-trade risk reviewer. You may only support, defer (WAIT), or veto an entry that ALREADY passed all hard gates.",
         "Hard gates already verified: market cap $11K-$600K, liquidity >= $12K, pool age 10-1440 min, 5m change -10%..+60%, 1h change -30%..+500%, 1h volume >= $5K, 5m buys >= 12 and buys > sells, RugCheck clean (not rugged, mint & freeze revoked, norm score < 70, insiders < 30%, top-10 <= 45%).",
         "Scoring rubric: 70 base + 10 if liquidity >= $20K + 10 if 5m buys >= 1.5x sells + 10 if 1h volume >= $15K. Entry threshold is " +
           threshold +
@@ -311,25 +323,37 @@ export function providers(warn, onAiUsage = null) {
           ".",
         "Units: mc, liq, volume (1h) are USD; buys/sells and change are 5m; hour is 1h % change; age is minutes; rug is RugCheck normalised score (0-100, lower is safer).",
         "Rules: Base your reason and risk strictly on the numeric facts below — never contradict them (e.g., do not claim thin liquidity when liq >= $20K). Veto only on genuine numeric weaknesses (e.g., overextended 1h pump, weak buy/sell ratio, elevated rug score, or liq/mc imbalance).",
-        'Return ONLY valid JSON: {"allow": boolean, "reason": "concise metric-backed thesis or veto reason (max 160 chars)", "risk": "specific numeric invalidation trigger (e.g. Liq < $15K or 5m sells > buys) — NEVER write literal placeholder words like invalidation or risk"}.',
+        'Return ONLY valid JSON: {"action": "SUPPORT" | "WAIT" | "VETO", "reason": "concise metric-backed thesis or veto reason (max 160 chars)", "risk": "specific numeric invalidation trigger (e.g. Liq < $15K or 5m sells > buys) — NEVER write literal placeholder words like invalidation or risk"}.',
         "Facts: " + JSON.stringify(facts),
       ].join("\n");
 
-      for (const [name, providerSlug, url, key, model] of routes) {
+      for (const [name, providerSlug, url, credential, model] of routes) {
+        const key=credential?.trim();
+        const trace={name,status:null,code:"NO_KEY"};
+        routesLog.push(trace);
         if (!key) continue;
+        if(cooldowns[providerSlug]>Date.now()){
+          Object.assign(trace,{code:"COOLDOWN",until:cooldowns[providerSlug]});
+          continue;
+        }
+        const remaining=deadline-Date.now();
+        if(remaining<1000){trace.code="TIME_BUDGET";continue}
         let promptTokens = null;
         let completionTokens = null;
         let usageCost = null;
         try {
           const body = {
             model,
-            max_tokens: 900,
+            max_tokens: 1800,
             messages: [{ role: "user", content: prompt }],
           };
-          if (name === "Gateway") {
-            body.response_format = { type: "json_object" };
-          } else if (name === "Groq") {
-            body.response_format = { type: "json_object" };
+          if (name === "Gateway" || name === "Groq") {
+            body.response_format={type:"json_schema",json_schema:{name:"entry_review",strict:true,schema:{
+              type:"object",additionalProperties:false,required:["action","reason","risk"],
+              properties:{action:{type:"string",enum:["SUPPORT","WAIT","VETO"]},reason:{type:"string"},risk:{type:"string"}}
+            }}};
+          }
+          if (name === "Groq") {
             body.reasoning_effort = "low";
           }
           const data = await json(
@@ -342,12 +366,13 @@ export function providers(warn, onAiUsage = null) {
               },
               body: JSON.stringify(body),
             },
-            12000,
+            Math.min(12000,remaining),trace,
           );
           promptTokens = data?.usage?.prompt_tokens ?? null;
           completionTokens = data?.usage?.completion_tokens ?? null;
           usageCost = data?.usage?.cost ?? null;
 
+          if(data?.choices?.[0]?.finish_reason==="length")throw Error("Truncated review");
           const parsed = parseReviewResponse(data?.choices?.[0]?.message?.content);
           const costUsd = estimateCostUsd(
             providerSlug,
@@ -368,14 +393,20 @@ export function providers(warn, onAiUsage = null) {
               ok: true,
             });
           }
+          trace.code=parsed.action;
           return {
             model,
             provider: providerSlug,
-            allow: parsed.allow,
+            action: parsed.action,
             reason: parsed.reason,
             risk: parsed.risk,
           };
         } catch (e) {
+          trace.code=providerCode(e);
+          if(trace.status===429 || trace.status>=500 || trace.code==="TIMEOUT"){
+            const delay=e.retryMs || (trace.status===429? 900000:60000);
+            trace.until=cooldowns[providerSlug]=Date.now()+Math.min(86400000,delay);
+          }
           if (onAiUsage) {
             const costUsd = estimateCostUsd(
               providerSlug,

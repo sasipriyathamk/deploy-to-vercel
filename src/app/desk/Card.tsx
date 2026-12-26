@@ -1,3 +1,4 @@
+import { CodexLink } from "@/components/ui/codex-link";
 import { DeepnetsCaptureButton } from "@/components/ui/deepnets-capture-button";
 import Ratings from "./Ratings";
 import Coverage from "./Coverage";
@@ -238,7 +239,7 @@ export default function Card({
         </span>
         {!t.dn && (mc ?? 0) >= 5000 && <DeepnetsCaptureButton mint={t.mint} symbol={t.symbol} confidence={t.lockScore} mc={mc} />}
       </div>
-      <div className={s.links}>
+      <div className={s.links}><CodexLink mint={t.mint}/>
         <button
           title={copy}
           onClick={async () => {

@@ -23,7 +23,7 @@ export async function cycle(
     issues.push(
       stage +
         " · " +
-        (/^HTTP \d{3}$/.test(e?.message) ? e.message : "unavailable"),
+        (/^HTTP \d{3}$/.test(e?.message) ? e.message : e ? providerCode(e) : "unavailable"),
     );
   const api = make(warn, onAiUsage);
   const event = (kind, q, reason, extra = {}) =>
@@ -162,14 +162,18 @@ export async function cycle(
         continue;
       }
       reviewed = true;
+      const routesLog=[];
       const thesis = await api
-        .think({ ...q, score, rug: risk.score_normalised })
+        .think({ ...q, score, rug: risk.score_normalised }, {routesLog,cooldowns:s.aiCooldowns??={}})
         .catch((e) => {
           warn("Model", e);
           return null;
         });
-      if (!thesis) {
+      q.routesLog=routesLog;
+      s.lastReview={at:now,symbol:q.symbol,routesLog};
+      if (!["SUPPORT","WAIT","VETO"].includes(thesis?.action)) {
         warn("No valid thesis");
+        q.aiStatus="unavailable";
         event("Wait", q, "Model unavailable");
         continue;
       }
@@ -185,11 +189,11 @@ export async function cycle(
         thesis,
       });
       const digest = seal(snapshot);
-      event(thesis.allow ? "Open" : "Veto", q, thesis.reason, {
+      event(thesis.action === "SUPPORT" ? "Open" : thesis.action === "VETO" ? "Veto" : "Wait", q, thesis.reason, {
         digest,
         snapshot,
       });
-      if (thesis.allow)
+      if (thesis.action === "SUPPORT")
         s.open.push({
           ...q,
           at: now,
@@ -198,7 +202,7 @@ export async function cycle(
           peak: 1,
           score,
           digest,
-          ...thesis,
+          action: thesis.action, reason: thesis.reason, risk: thesis.risk, model: thesis.model,
           pnl: policy.size * ((1 - policy.fee) / (1 + policy.fee) - 1),
         });
     }
@@ -210,7 +214,7 @@ export async function cycle(
     }
     s.scan = log
       .filter((x) => x.kind !== "Exit")
-      .map(({ snapshot, ...x }) => x);
+      .map(({ snapshot, ...x }) => x.kind === "Wait" && !x.retry ? {...x,kind:"Expired"} : x);
   }
   // Show only current-cycle health warnings (never carry discovery warnings into position checks).
   delete s.lastScanIssues;

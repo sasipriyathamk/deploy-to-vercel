@@ -1,5 +1,6 @@
 "use client";
 
+import { CodexLink } from "@/components/ui/codex-link";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
@@ -93,10 +94,10 @@ function Evidence({ row }: { row: Candidate }) {
   const pct=(v:number|null|undefined)=>v==null?null:(v*100).toFixed(1)+"%";
   const metrics = [
     ["First lock", stamp(row.first.at)], ["Latest quote", stamp(last.at)], ["Quote source", last.source],
-    ["Price USD", last.price==null?null:"$"+last.price.toPrecision(6)], ["Liquidity", last.liq==null?null:usd(last.liq)], ["DEX",md?.dex], ["Current confidence (last evaluation)",md?.confidence], ["Evaluation timestamp",md?.confidenceAt?stamp(md.confidenceAt):null], ["Holder data timestamp",md?.holderAt?stamp(md.holderAt):null], ["Holders", last.holders ?? md?.holders], ["Smart wallets", last.smart ?? md?.smart],
+    ["Price USD", last.price==null?null:"$"+last.price.toPrecision(6)], ["Liquidity", last.liq==null?null:usd(last.liq)], ["DEX",md?.dex], ["Current confidence (last evaluation)",md?.confidence], ["Evaluation timestamp",md?.confidenceAt?stamp(md.confidenceAt):null], ["Holder data timestamp",md?.holderAt?stamp(md.holderAt):null], ["Holders", md?.holders], ["Smart wallets", last.smart ?? md?.smart],
     ["Tracked wallets", last.wallets], ["Returning buyers", last.returning], ["Volume pace", multiple(last.pace ?? null)], ["5m volume", usd(last.volume5m)],
     ["5m trades", last.trades5m], ["Buy share", last.buyShare == null ? null : last.buyShare.toFixed(1) + "%"],
-    ["Social posts", last.posts], ["Bundler share", pct(last.bundler??md?.bundler)], ["Insider share", pct(last.insider??md?.insider)], ["Dev holdings",pct(last.dev??md?.dev)], ["Top ten",pct(last.top10??md?.top10)],
+    ["Social posts", last.posts], ["Bundler share", pct(last.bundler??md?.bundler)], ["GMGN insider (composite)", pct(md?.insider)], ["Dev holdings",pct(last.dev??md?.dev)], ["GMGN top ten",pct(md?.top10)],
   ];
   const events = [
     ...row.locks.map(lock => ({ ...lock, kind: "Lock", reason: "Confidence " + (lock.confidence ?? "—") + " · " + lock.source })),
@@ -107,7 +108,7 @@ function Evidence({ row }: { row: Candidate }) {
       <h3>Market and last-known evidence</h3>
       <div className={s.links}>
         <Link prefetch={false} href={`/tokens/${encodeURIComponent(row.mint)}`}>Token details <ArrowUpRight size={15}/></Link>
-        <a href={gmgnToken(row.mint)} target="_blank" rel="noreferrer">GMGN ↗</a>
+        <CodexLink mint={row.mint}/><a href={gmgnToken(row.mint)} target="_blank" rel="noreferrer">GMGN ↗</a>
         {md?.website&&<a href={md.website} target="_blank" rel="noreferrer">Website ↗</a>}
         {md?.twitter&&<a href={md.twitter} target="_blank" rel="noreferrer">X ↗</a>}
         {md?.telegram&&<a href={md.telegram} target="_blank" rel="noreferrer">Telegram ↗</a>}
@@ -216,7 +217,7 @@ export default function Radar({ initial }: { initial: Board }) {
       const key = [
         r.score, trigger && Date.parse(trigger.at), Date.parse(r.first.at), r.latest.mc, r.first.mc,
         r.latest.mc / r.first.mc, r.peakMc, r.coverage, r.first.confidence, Date.parse(r.latest.at),r.latest.price,r.latest.liq,r.latest.volume5m,r.latest.trades5m,r.latest.buyShare,
-        r.latest.holders??r.metadata?.holders,r.latest.smart??r.metadata?.smart,r.latest.wallets,r.peakMc/r.first.mc,
+        r.metadata?.holders,r.latest.smart??r.metadata?.smart,r.latest.wallets,r.peakMc/r.first.mc,
         (1-r.latest.mc/r.peakMc)*100,r.latest.confidence??r.metadata?.confidence,
       ][sorts.findIndex(label => label === sort)];
       return { r, trigger, key };

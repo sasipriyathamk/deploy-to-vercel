@@ -1,5 +1,5 @@
 /**
- * Read-only data for the app screens. Neon only: no provider calls, no writes, no syncs.
+ * Read-only data for the app screens. Single-token ownership may use bounded external reads. No writes or syncs.
  * Ingestion (crons, scoring, locks, Intel, lifecycle, gains) fills these tables; the UI just reads them.
  */
 import { entryBandSql, type EntryBand } from "./entry-bands";
@@ -286,7 +286,8 @@ export function reviewStats(rows: ReviewRow[]): ReviewStats {
 }
 
 export type ChartPoint = { t: number; mc: number };
-export type TokenDetail = {
+import {current,ownership} from "./ownership.mjs";
+export type TokenDetail = Awaited<ReturnType<typeof ownership>> & {
   item: TokenItem;
   liq: number | null; volH1: number | null; volH24: number | null; holders: number | null; holderSource:string|null; holderAt:number|null; top10: number | null;
   buysH1: number | null; sellsH1: number | null; chgH1: number | null; firstSeenMcap: number | null; athMcap: number | null; athAt: number | null;
@@ -297,8 +298,8 @@ export type TokenDetail = {
 
 export async function loadTokenDetail(db: AppDb, mint: string, showLowMarketCap = false): Promise<TokenDetail | null> {
   const r = asRows<Record<string, unknown>>(await db.execute(sql.raw(`
-    SELECT ${ITEM_SELECT}, t.last_liq_usd, t.last_vol_h1, t.last_vol_h24, t.total_holders, t.gmgn->>'holderCount' AS gmgn_holders,t.gmgn_at,t.rug_full_at,
-      t.top10_pct, t.last_buys_h1, t.last_sells_h1, t.last_price_change_h1, t.ath_at, t.venue, t.sniper_wallet, w.label AS sniper_label,
+    SELECT ${ITEM_SELECT}, t.last_liq_usd, t.last_vol_h1, t.last_vol_h24, t.gmgn,t.gmgn_at,
+      t.last_buys_h1, t.last_sells_h1, t.last_price_change_h1, t.ath_at, t.venue, t.sniper_wallet, w.label AS sniper_label,
       c.peak_at AS lock_peak_at, c.hit_2x_at AS lock_hit2x_at, c.pre_graduation
     ${ITEM_JOINS}
     LEFT JOIN wallets w ON w.address = t.sniper_wallet
@@ -319,7 +320,7 @@ export async function loadTokenDetail(db: AppDb, mint: string, showLowMarketCap 
   return {
     item: itemFromRow(r),
     liq: asNumber(r.last_liq_usd), volH1: asNumber(r.last_vol_h1), volH24: asNumber(r.last_vol_h24),
-    holders: asNumber(r.gmgn_holders) ?? asNumber(r.total_holders), holderSource:asNumber(r.gmgn_holders)!=null?"GMGN":asNumber(r.total_holders)!=null?"RugCheck":null, holderAt:ms(asNumber(r.gmgn_holders)!=null?r.gmgn_at:r.rug_full_at), top10: asNumber(r.top10_pct),
+    ...await ownership(mint,current(r.gmgn,r.gmgn_at)),
     buysH1: asNumber(r.last_buys_h1), sellsH1: asNumber(r.last_sells_h1), chgH1: asNumber(r.last_price_change_h1),
     firstSeenMcap: asNumber(r.first_seen_mcap_usd), athMcap: asNumber(r.ath_mcap_usd), athAt: ms(r.ath_at),
     venue: str(r.venue), sniperWallet: str(r.sniper_wallet), sniperLabel: str(r.sniper_label),

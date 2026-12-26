@@ -51,7 +51,7 @@ export function sample() {
     count: 6,
     net: 13.45,
     events: [
-      { kind: "Skip", symbol: "PORT", reason: "Thin liquidity", at },
+      { kind: "Wait", symbol: "PORT", reason: "Thin liquidity", at },
       { kind: "Veto", symbol: "BUOY", reason: "Volume fading", at },
       ...open.map((x) => ({ ...x, kind: "Open" })),
     ],

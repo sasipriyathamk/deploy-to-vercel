@@ -9,7 +9,7 @@ try {
   const page = await browser.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  for (const width of [320, 390, 1024]) {
+  for (const width of [320, 390, 768, 1024, 1440]) {
     await page.setViewportSize({ width, height: 830 });
     await page.goto(base + "/agent", {
       waitUntil: "networkidle",
@@ -32,6 +32,7 @@ try {
       if (tab === "Scan") {
         await page.getByRole("button", { name: /Waiting 1/ }).click();
         await page.locator("summary").first().click();
+        await page.getByLabel("Decision path").getByText("6/7").waitFor({timeout:3000});
         await page.getByText("Previous check · Thin liquidity").waitFor({timeout: 3000});
         await page.getByText(/Liquidity · .*7,200.*8,400/).waitFor({timeout: 3000});
       } else if (tab !== "Health") await page.locator("summary").first().click();

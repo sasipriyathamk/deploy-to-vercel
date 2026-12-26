@@ -1,5 +1,6 @@
 import "./style.css";
 export const metadata = { title: "Keel · Paper agent" };
+import { scanStateSql, scanState } from "../../lib/scan-state.mjs";
 import Desk from "./desk";
 import { db, loadHistory } from "../../lib/store.mjs";
 import { initial } from "../../lib/rules.mjs";
@@ -18,12 +19,12 @@ export default async function Page() {
     try {
       const query = db();
       const [rows, historyPage, exitsPage] = await Promise.all([
-        query("select state from keel_agent where id=1"),
+        query(scanStateSql),
         loadHistory(query, { type: "events", kind: "All", limit: 50, offset: 0 }).catch(() => null),
         loadHistory(query, { type: "exits", limit: 50, offset: 0 }).catch(() => null),
       ]);
       const [row] = rows || [];
-      if (row?.state?.at) state = row.state;
+      if (row?.state?.at) state = scanState(row);
       else message = "Waiting for first cycle";
       initialHistory = historyPage;
       initialExits = exitsPage;
