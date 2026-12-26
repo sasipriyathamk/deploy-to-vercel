@@ -4,7 +4,18 @@ import { providers } from "./providers.mjs";
 export function seal(snapshot) {
   return createHash("sha256").update(snapshot).digest("hex");
 }
-export async function cycle(previous, now, wallets, make = providers) {
+const NON_RETRYABLE_WAIT_REASONS = new Set([
+  "Daily review limit",
+  "Below entry band",
+  "Incomplete quote",
+]);
+export async function cycle(
+  previous,
+  now,
+  wallets,
+  make = providers,
+  onAiUsage = null,
+) {
   const s = structuredClone(previous?.open ? previous : initial());
   const issues = [],
     log = [],
@@ -15,7 +26,7 @@ export async function cycle(previous, now, wallets, make = providers) {
         " · " +
         (/^HTTP \d{3}$/.test(e?.message) ? e.message : "unavailable"),
     );
-  const api = make(warn);
+  const api = make(warn, onAiUsage);
   const event = (kind, q, reason, extra = {}) =>
     log.push({
       at: now,
@@ -55,7 +66,14 @@ export async function cycle(previous, now, wallets, make = providers) {
       s.closed = [a, ...s.closed].slice(0, 24);
       s.net += a.pnl;
       s.count++;
-      event("Exit", a, a.exit, { pnl: a.pnl, entry: a.digest });
+      event("Exit", a, a.exit, {
+        pnl: a.pnl,
+        entry: a.digest,
+        openedAt: a.at,
+        peak: a.peak,
+        entryPrice: a.price,
+        exitPrice: a.last,
+      });
       return false;
     });
   if (full) {
@@ -64,10 +82,11 @@ export async function cycle(previous, now, wallets, make = providers) {
       warn("Discovery", e);
       return [];
     });
-    // Reprice up to six pending tokens without carrying stale quotes or wallet votes.
+    // Fresh candidates come first so retries never crowd them out;
+    // up to 6 eligible retries fill remaining slots up to 18.
     const queued = (s.waiting || []).filter((x) => now - x.firstSeen < 3600000);
     const list = [
-      ...new Map([...queued, ...fresh].map((x) => [x.mint, x])).values(),
+      ...new Map([...fresh, ...queued].map((x) => [x.mint, x])).values(),
     ].slice(0, 18);
     s.scanned = list.length;
     if (!list.length) warn("No candidates");
@@ -144,7 +163,6 @@ export async function cycle(previous, now, wallets, make = providers) {
         continue;
       }
       reviewed = true;
-      s.used++;
       const thesis = await api
         .think({ ...q, score, rug: risk.score_normalised })
         .catch((e) => {
@@ -156,6 +174,8 @@ export async function cycle(previous, now, wallets, make = providers) {
         event("Wait", q, "Model unavailable");
         continue;
       }
+      // Increment daily AI review cap only after a valid model response.
+      s.used++;
       const snapshot = JSON.stringify({
         policy,
         at: now,
@@ -188,7 +208,7 @@ export async function cycle(previous, now, wallets, make = providers) {
         (x) =>
           x.kind === "Wait" &&
           x.facts.attempt < 4 &&
-          x.reason !== "Daily review limit",
+          !NON_RETRYABLE_WAIT_REASONS.has(x.reason),
       )
       .sort(
         (a, b) =>
@@ -205,8 +225,9 @@ export async function cycle(previous, now, wallets, make = providers) {
       .filter((x) => x.kind !== "Exit")
       .map(({ snapshot, ...x }) => x);
   }
-  if (full) s.lastScanIssues = issues.slice();
-  s.issues = [...new Set([...issues, ...(s.lastScanIssues || [])])];
+  // Show only current-cycle health warnings (never carry discovery warnings into position checks).
+  delete s.lastScanIssues;
+  s.issues = [...new Set(issues)];
   s.events = [...log, ...s.events].slice(0, 40);
   return { state: s, log };
 }

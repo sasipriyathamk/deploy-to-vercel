@@ -2,23 +2,110 @@ import { getVercelOidcToken } from "@vercel/oidc";
 const env = process.env;
 export const valid = (m) =>
   typeof m === "string" && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(m);
-async function json(url, options = {}) {
+export const isPumpfunCurveDex = (dexId) =>
+  String(dexId || "").toLowerCase() === "pumpfun";
+
+async function json(url, options = {}, timeoutMs = 4500) {
   const r = await fetch(url, {
     ...options,
-    signal: AbortSignal.timeout(4500),
+    signal: AbortSignal.timeout(timeoutMs),
     cache: "no-store",
   });
   if (!r.ok) throw Error("HTTP " + r.status);
   return r.json();
 }
+
+function latestPairList(body) {
+  if (Array.isArray(body)) return body.filter(Boolean);
+  const list = body?.pairs;
+  return Array.isArray(list) ? list.filter(Boolean) : [];
+}
+
+function pairMint(p) {
+  return p?.baseToken?.address;
+}
+
+export function onlyPumpfunCurve(mint, list) {
+  const mine = list.filter((p) => pairMint(p) === mint && p?.chainId === "solana");
+  return mine.length > 0 && mine.every((p) => isPumpfunCurveDex(p.dexId));
+}
+
+export function hasNonCurvePool(mint, list) {
+  return list.some(
+    (p) => pairMint(p) === mint && p?.chainId === "solana" && !isPumpfunCurveDex(p.dexId),
+  );
+}
+
+/**
+ * Mirrors src/lib/curve-pair.ts replaceDeadCurvePairs:
+ * When /tokens/v1 returns only a pumpfun curve pair (or no usable pair) for a mint,
+ * replace it with non-curve pools from /latest/dex/tokens if available.
+ */
+export function replaceDeadCurvePairs(mints, v1Pairs, latestPairs) {
+  let out = Array.isArray(v1Pairs) ? v1Pairs.filter(Boolean) : [];
+  const latest = Array.isArray(latestPairs) ? latestPairs.filter(Boolean) : [];
+  for (const mint of mints) {
+    const mineV1 = out.filter((p) => pairMint(p) === mint && p?.chainId === "solana");
+    const hasUsableNonCurveV1 = mineV1.some(
+      (p) =>
+        !isPumpfunCurveDex(p.dexId) &&
+        +p.priceUsd > 0 &&
+        p.marketCap > 0 &&
+        Number.isFinite(p.liquidity?.usd) &&
+        p.liquidity.usd >= 0,
+    );
+    if (hasUsableNonCurveV1) continue;
+    const latestNonCurve = latest.filter(
+      (p) =>
+        pairMint(p) === mint &&
+        p?.chainId === "solana" &&
+        !isPumpfunCurveDex(p.dexId),
+    );
+    if (latestNonCurve.length > 0) {
+      out = [
+        ...out.filter((p) => pairMint(p) !== mint),
+        ...latestNonCurve,
+      ];
+    } else if (onlyPumpfunCurve(mint, out)) {
+      // If /latest shows no curve pair either (dead curve on a graduated token), drop the curve pair
+      const latestHasCurve = latest.some(
+        (p) =>
+          pairMint(p) === mint &&
+          p?.chainId === "solana" &&
+          isPumpfunCurveDex(p.dexId) &&
+          Number.isFinite(p.liquidity?.usd) &&
+          p.liquidity.usd > 0,
+      );
+      if (!latestHasCurve) {
+        out = out.filter((p) => pairMint(p) !== mint);
+      }
+    }
+  }
+  return out;
+}
+
 export function pairs(data) {
+  const list = Array.isArray(data) ? data : [];
+  // Track which mints have at least one non-curve pool so dead pumpfun curves never win.
+  const nonCurveMints = new Set();
+  for (const x of list) {
+    const m = x?.baseToken?.address;
+    if (valid(m) && x.chainId === "solana" && !isPumpfunCurveDex(x.dexId)) {
+      nonCurveMints.add(m);
+    }
+  }
   const out = {};
-  for (const x of data) {
-    const m = x.baseToken?.address;
+  for (const x of list) {
+    const m = x?.baseToken?.address;
+    if (!valid(m) || x.chainId !== "solana") continue;
+    if (nonCurveMints.has(m) && isPumpfunCurveDex(x.dexId)) continue;
     if (
-      !valid(m) ||
-      x.chainId !== "solana" ||
-      !(+x.priceUsd > 0 && x.marketCap > 0 && x.liquidity?.usd >= 0) ||
+      !(
+        +x.priceUsd > 0 &&
+        x.marketCap > 0 &&
+        Number.isFinite(x.liquidity?.usd) &&
+        x.liquidity.usd >= 0
+      ) ||
       out[m]?.liq >= x.liquidity.usd
     )
       continue;
@@ -34,11 +121,58 @@ export function pairs(data) {
       change: x.priceChange?.m5 ?? NaN,
       hour: x.priceChange?.h1 ?? NaN,
       age: Math.floor((Date.now() - x.pairCreatedAt) / 60000),
+      dexId: x.dexId || null,
     };
   }
   return out;
 }
-export function providers(warn) {
+
+const PLACEHOLDER_RE =
+  /^(invalidation|risk|none|n\/?a|na|unknown|tbd|placeholder|short thesis|reason|null|undefined)\.?$/i;
+
+export function parseReviewResponse(rawContent) {
+  if (typeof rawContent !== "string" || !rawContent.trim()) {
+    throw Error("Empty model output");
+  }
+  let cleaned = rawContent.trim();
+  const fence = cleaned.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  if (fence) cleaned = fence[1].trim();
+  const firstBrace = cleaned.indexOf("{");
+  const lastBrace = cleaned.lastIndexOf("}");
+  if (firstBrace >= 0 && lastBrace > firstBrace) {
+    cleaned = cleaned.slice(firstBrace, lastBrace + 1);
+  }
+  const result = JSON.parse(cleaned);
+  if (typeof result.allow !== "boolean") throw Error("Invalid allow");
+  const reason = typeof result.reason === "string" ? result.reason.trim() : "";
+  const risk = typeof result.risk === "string" ? result.risk.trim() : "";
+  if (
+    reason.length < 8 ||
+    risk.length < 8 ||
+    PLACEHOLDER_RE.test(reason) ||
+    PLACEHOLDER_RE.test(risk)
+  ) {
+    throw Error("Placeholder review text");
+  }
+  return {
+    allow: result.allow,
+    reason: reason.slice(0, 180),
+    risk: risk.slice(0, 140),
+  };
+}
+
+function estimateCostUsd(providerSlug, model, promptTokens, completionTokens, usageCost) {
+  if (Number.isFinite(usageCost) && usageCost >= 0) return usageCost;
+  if (providerSlug === "groq" || String(model).endsWith(":free")) return 0;
+  if (model === "google/gemini-2.5-flash") {
+    const pt = Number.isFinite(promptTokens) ? promptTokens : 0;
+    const ct = Number.isFinite(completionTokens) ? completionTokens : 0;
+    return Math.round(((pt * 0.3 + ct * 2.5) / 1e6) * 1e7) / 1e7;
+  }
+  return null;
+}
+
+export function providers(warn, onAiUsage = null) {
   const dex = "https://api.dexscreener.com";
   return {
     async discover(wallets) {
@@ -91,8 +225,33 @@ export function providers(warn) {
         .map(([mint, set]) => ({ mint, wallets: set.size }));
     },
     async quotes(ids) {
-      if (!ids.length) return {};
-      return pairs(await json(dex + "/tokens/v1/solana/" + ids.join(",")));
+      const uniqueIds = [...new Set((ids || []).filter(valid))];
+      if (!uniqueIds.length) return {};
+      const v1Raw = await json(dex + "/tokens/v1/solana/" + uniqueIds.join(","));
+      const v1List = latestPairList(v1Raw);
+      const initial = pairs(v1List);
+
+      // Mints with no usable quote or only a pumpfun curve pair need /latest/dex/tokens fallback
+      // (queried 4 mints at a time because /latest caps response at 30 pairs).
+      const needLatest = uniqueIds.filter(
+        (m) => !initial[m] || onlyPumpfunCurve(m, v1List),
+      );
+      if (!needLatest.length) return initial;
+
+      const chunks = [];
+      for (let i = 0; i < needLatest.length; i += 4) {
+        chunks.push(needLatest.slice(i, i + 4));
+      }
+      const latestLists = await Promise.all(
+        chunks.map((chunk) =>
+          json(dex + "/latest/dex/tokens/" + chunk.join(","))
+            .then(latestPairList)
+            .catch(() => []),
+        ),
+      );
+      const mergedLatest = latestLists.flat();
+      const fixedList = replaceDeadCurvePairs(needLatest, v1List, mergedLatest);
+      return pairs(fixedList);
     },
     async backup(m) {
       if (!env.BIRDEYE_API_KEY) return null;
@@ -115,83 +274,145 @@ export function providers(warn) {
     },
     safety: (m) => json("https://api.rugcheck.xyz/v1/tokens/" + m + "/report"),
     async think(q) {
-      let gateway = env.AI_GATEWAY_API_KEY;
-      if (!gateway && env.VERCEL)
+      // Match src/lib/ai/usage-log.ts: Vercel OIDC first, then KEEL_AI_API_KEY.
+      // Never use the stale AI_GATEWAY_API_KEY.
+      let gateway = env.VERCEL_OIDC_TOKEN?.trim() || "";
+      if (!gateway && env.VERCEL) {
         try {
-          gateway = await getVercelOidcToken();
+          gateway = (await getVercelOidcToken()) || "";
         } catch {
           warn("Gateway identity");
         }
+      }
+      if (!gateway) gateway = env.KEEL_AI_API_KEY?.trim() || "";
+
       const routes = [
         [
           "Gateway",
+          "vercel-ai-gateway",
           "https://ai-gateway.vercel.sh/v1",
           gateway,
           "google/gemini-2.5-flash",
         ],
         [
           "Groq",
+          "groq",
           "https://api.groq.com/openai/v1",
           env.GROQ_API_KEY,
           "openai/gpt-oss-120b",
         ],
         [
           "OpenRouter",
+          "openrouter",
           "https://openrouter.ai/api/v1",
           env.OPENROUTER_API_KEY,
           "google/gemma-4-31b-it:free",
         ],
         [
           "OpenRouter GLM",
+          "openrouter",
           "https://openrouter.ai/api/v1",
           env.OPENROUTER_API_KEY,
           "z-ai/glm-5.3:free",
         ],
       ];
-      for (const [name, url, key, model] of routes) {
+
+      const { mint, symbol, ...facts } = q;
+      const threshold = (q.wallets || 0) >= 2 ? 80 : 85;
+      const prompt = [
+        "You are a disciplined Solana paper-trade risk reviewer. You may only approve or veto an entry that ALREADY passed all hard gates.",
+        "Hard gates already verified: market cap $11K-$600K, liquidity >= $12K, pool age 10-1440 min, 5m change -10%..+60%, 1h change -30%..+500%, 1h volume >= $5K, 5m buys >= 12 and buys > sells, RugCheck clean (not rugged, mint & freeze revoked, norm score < 70, insiders < 30%, top-10 <= 45%).",
+        "Scoring rubric: 70 base + 10 if liquidity >= $20K + 10 if 5m buys >= 1.5x sells + 10 if 1h volume >= $15K. Entry threshold is " +
+          threshold +
+          " (85 standard, 80 with >=2 tracked wallets). This candidate scored " +
+          q.score +
+          ".",
+        "Units: mc, liq, volume (1h) are USD; buys/sells and change are 5m; hour is 1h % change; age is minutes; rug is RugCheck normalised score (0-100, lower is safer).",
+        "Rules: Base your reason and risk strictly on the numeric facts below — never contradict them (e.g., do not claim thin liquidity when liq >= $20K). Veto only on genuine numeric weaknesses (e.g., overextended 1h pump, weak buy/sell ratio, elevated rug score, or liq/mc imbalance).",
+        'Return ONLY valid JSON: {"allow": boolean, "reason": "concise metric-backed thesis or veto reason (max 160 chars)", "risk": "specific numeric invalidation trigger (e.g. Liq < $15K or 5m sells > buys) — NEVER write literal placeholder words like invalidation or risk"}.',
+        "Facts: " + JSON.stringify(facts),
+      ].join("\n");
+
+      for (const [name, providerSlug, url, key, model] of routes) {
         if (!key) continue;
+        let promptTokens = null;
+        let completionTokens = null;
+        let usageCost = null;
         try {
-          const { mint, symbol, ...facts } = q;
-          const data = await json(url + "/chat/completions", {
-            method: "POST",
-            headers: {
-              authorization: "Bearer " + key,
-              "content-type": "application/json",
+          const body = {
+            model,
+            max_tokens: 900,
+            messages: [{ role: "user", content: prompt }],
+          };
+          if (name === "Gateway") {
+            body.response_format = { type: "json_object" };
+          } else if (name === "Groq") {
+            body.response_format = { type: "json_object" };
+            body.reasoning_effort = "low";
+          }
+          const data = await json(
+            url + "/chat/completions",
+            {
+              method: "POST",
+              headers: {
+                authorization: "Bearer " + key,
+                "content-type": "application/json",
+              },
+              body: JSON.stringify(body),
             },
-            body: JSON.stringify({
+            12000,
+          );
+          promptTokens = data?.usage?.prompt_tokens ?? null;
+          completionTokens = data?.usage?.completion_tokens ?? null;
+          usageCost = data?.usage?.cost ?? null;
+
+          const parsed = parseReviewResponse(data?.choices?.[0]?.message?.content);
+          const costUsd = estimateCostUsd(
+            providerSlug,
+            model,
+            promptTokens,
+            completionTokens,
+            usageCost,
+          );
+          if (onAiUsage) {
+            await onAiUsage({
+              feature: "agent_review",
+              mint: mint || null,
+              provider: providerSlug,
               model,
-              ...(name === "Groq"
-                ? {
-                    response_format: { type: "json_object" },
-                    reasoning_effort: "low",
-                  }
-                : {}),
-              max_tokens: 900,
-              messages: [
-                {
-                  role: "user",
-                  content:
-                    'Review these numeric Solana paper-trade facts. mc, liq and volume are USD, volume is hourly, buys/sells and change are 5m, age in minutes. Veto weak evidence. Return only JSON {"allow":boolean,"reason":"short thesis","risk":"invalidation"} ' +
-                    JSON.stringify(facts),
-                },
-              ],
-            }),
-          });
-          const result = JSON.parse(data.choices[0].message.content);
-          if (
-            typeof result.allow !== "boolean" ||
-            ![result.reason, result.risk].every(
-              (x) => typeof x === "string" && x.trim(),
-            )
-          )
-            throw Error();
+              promptTokens,
+              completionTokens,
+              costUsd,
+              ok: true,
+            });
+          }
           return {
             model,
-            allow: result.allow,
-            reason: result.reason.slice(0, 180),
-            risk: result.risk.slice(0, 140),
+            provider: providerSlug,
+            allow: parsed.allow,
+            reason: parsed.reason,
+            risk: parsed.risk,
           };
         } catch (e) {
+          if (onAiUsage) {
+            const costUsd = estimateCostUsd(
+              providerSlug,
+              model,
+              promptTokens,
+              completionTokens,
+              usageCost,
+            );
+            await onAiUsage({
+              feature: "agent_review",
+              mint: mint || null,
+              provider: providerSlug,
+              model,
+              promptTokens,
+              completionTokens,
+              costUsd,
+              ok: false,
+            });
+          }
           warn(name, e);
         }
       }

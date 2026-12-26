@@ -1,12 +1,14 @@
 import "./style.css";
 export const metadata = { title: "Keel · Paper agent" };
 import Desk from "./desk";
-import { db } from "../../lib/store.mjs";
+import { db, loadHistory } from "../../lib/store.mjs";
 import { initial } from "../../lib/rules.mjs";
 export const dynamic = "force-dynamic";
 export default async function Page() {
   let state = initial(),
-    message = "";
+    message = "",
+    initialHistory = null,
+    initialExits = null;
   if (process.env.KEEL_DEMO === "1" && !process.env.VERCEL) {
     state = (await import("./sample.mjs")).sample();
     message = "Sample data · offline";
@@ -14,11 +16,26 @@ export default async function Page() {
     message = "Offline · database not connected";
   else
     try {
-      const [row] = await db()("select state from keel_agent where id=1");
-      if (row?.state.at) state = row.state;
+      const query = db();
+      const [rows, historyPage, exitsPage] = await Promise.all([
+        query("select state from keel_agent where id=1"),
+        loadHistory(query, { type: "events", kind: "All", limit: 50, offset: 0 }).catch(() => null),
+        loadHistory(query, { type: "exits", limit: 50, offset: 0 }).catch(() => null),
+      ]);
+      const [row] = rows || [];
+      if (row?.state?.at) state = row.state;
       else message = "Waiting for first cycle";
+      initialHistory = historyPage;
+      initialExits = exitsPage;
     } catch {
       message = "Storage unavailable · check migration and connection";
     }
-  return <Desk data={state} message={message} />;
+  return (
+    <Desk
+      data={state}
+      message={message}
+      initialHistory={initialHistory}
+      initialExits={initialExits}
+    />
+  );
 }

@@ -4,8 +4,13 @@ import { PGlite } from "@electric-sql/pglite";
 import { readFileSync } from "node:fs";
 import { cycle, seal } from "../src/lib/engine.mjs";
 import { gate, mark, initial } from "../src/lib/rules.mjs";
-import { providers } from "../src/lib/providers.mjs";
-import { run } from "../src/lib/store.mjs";
+import {
+  providers,
+  pairs,
+  replaceDeadCurvePairs,
+  parseReviewResponse,
+} from "../src/lib/providers.mjs";
+import { run, loadHistory } from "../src/lib/store.mjs";
 const mint = "A".repeat(44),
   now = Date.now();
 const q = {
@@ -35,8 +40,8 @@ const mock = () => ({
   safety: async () => risk,
   think: async () => ({
     allow: true,
-    reason: "flow",
-    risk: "depth",
+    reason: "Strong 5m buy flow and $25K liquidity",
+    risk: "Exit if liquidity drops below $12K",
     model: "fixture",
   }),
 });
@@ -76,14 +81,26 @@ test("record before entry, skip duplicate, position-only check and exit", async 
   assert.equal(mark(a, { ...q, price: 2, mc: 22000 }, now).hit2x, now);
   assert.equal(mark(a, q, now + 21600000).exit, "Time limit");
 });
-test("cap, outage and veto prevent entry", async () => {
-  for (const value of [null, { allow: false, reason: "weak" }]) {
-    const { state } = await cycle({}, now, [], () => ({
-      ...mock(),
-      think: async () => value,
-    }));
-    assert.equal(state.open.length, 0);
-  }
+test("cap, outage and veto prevent entry and failed model does not burn cap", async () => {
+  const failed = await cycle({}, now, [], () => ({
+    ...mock(),
+    think: async () => null,
+  }));
+  assert.equal(failed.state.open.length, 0);
+  assert.equal(failed.state.used, 0);
+
+  const vetoed = await cycle({}, now, [], () => ({
+    ...mock(),
+    think: async () => ({
+      allow: false,
+      reason: "Overextended 1h move with slowing buy flow",
+      risk: "Invalidate if 5m buys exceed 2x sells",
+      model: "fixture",
+    }),
+  }));
+  assert.equal(vetoed.state.open.length, 0);
+  assert.equal(vetoed.state.used, 1);
+
   const s = {
     ...initial(),
     used: 12,
@@ -91,44 +108,87 @@ test("cap, outage and veto prevent entry", async () => {
   };
   assert.equal((await cycle(s, now, [], mock)).state.open.length, 0);
 });
-test("AI fallback rejects bad JSON and handles throttling", async (t) => {
+test("AI fallback uses KEEL_AI_API_KEY, rejects bad JSON/placeholders, logs usage", async (t) => {
   const old = { ...process.env };
+  delete process.env.VERCEL_OIDC_TOKEN;
+  delete process.env.VERCEL;
   Object.assign(process.env, {
-    ...old,
-    AI_GATEWAY_API_KEY: "fixture",
-    GROQ_API_KEY: "fixture",
-    OPENROUTER_API_KEY: "fixture",
+    AI_GATEWAY_API_KEY: "stale-should-be-ignored",
+    KEEL_AI_API_KEY: "fixture-keel",
+    GROQ_API_KEY: "fixture-groq",
+    OPENROUTER_API_KEY: "fixture-or",
   });
   try {
     let calls = 0;
-    t.mock.method(globalThis, "fetch", async () => {
+    const authHeaders = [];
+    t.mock.method(globalThis, "fetch", async (_url, opts) => {
       calls++;
-      return calls === 1
-        ? new Response("", { status: 429 })
-        : Response.json({
-            choices: [
-              {
-                message: {
-                  content:
-                    calls === 2
-                      ? "bad"
-                      : JSON.stringify({
-                          allow: false,
-                          reason: "flow",
-                          risk: "low",
-                        }),
-                },
+      authHeaders.push(opts?.headers?.authorization);
+      if (calls === 1) return new Response("", { status: 429 });
+      if (calls === 2) {
+        // Placeholder risk text must be rejected
+        return Response.json({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  allow: false,
+                  reason: "Strong liquidity and balanced flow",
+                  risk: "invalidation",
+                }),
               },
-            ],
-          });
+            },
+          ],
+          usage: { prompt_tokens: 100, completion_tokens: 20 },
+        });
+      }
+      return Response.json({
+        choices: [
+          {
+            message: {
+              content:
+                "```json\n" +
+                JSON.stringify({
+                  allow: false,
+                  reason: "Weak 5m buy-to-sell ratio at current cap",
+                  risk: "Invalidate if 5m buys exceed 2x sells above $30K liq",
+                }) +
+                "\n```",
+            },
+          },
+        ],
+        usage: { prompt_tokens: 120, completion_tokens: 30 },
+      });
     });
     const errors = [];
-    const result = await providers((e) => errors.push(e)).think(q);
+    const logged = [];
+    const result = await providers(
+      (e) => errors.push(e),
+      (entry) => logged.push(entry),
+    ).think({ ...q, score: 90, rug: 5 });
     assert.equal(result.allow, false);
+    assert.equal(authHeaders[0], "Bearer fixture-keel");
     assert.deepEqual(errors, ["Gateway", "Groq"]);
+    assert.equal(logged.length, 3);
+    assert.equal(logged[0].ok, false);
+    assert.equal(logged[1].ok, false);
+    assert.equal(logged[2].ok, true);
+    assert.equal(logged[2].feature, "agent_review");
+    assert.throws(() =>
+      parseReviewResponse(
+        JSON.stringify({
+          allow: true,
+          reason: "Good setup with solid flow",
+          risk: "invalidation",
+        }),
+      ),
+    );
   } finally {
     for (const k of [
+      "VERCEL_OIDC_TOKEN",
+      "VERCEL",
       "AI_GATEWAY_API_KEY",
+      "KEEL_AI_API_KEY",
       "GROQ_API_KEY",
       "OPENROUTER_API_KEY",
     ])
@@ -136,7 +196,61 @@ test("AI fallback rejects bad JSON and handles throttling", async (t) => {
       else delete process.env[k];
   }
 });
-test("additive schema, atomic journal and lease replay protection", async () => {
+test("dead-curve pairs on graduated tokens fall back to /latest/dex/tokens non-curve pool", async (t) => {
+  const deadCurve = {
+    chainId: "solana",
+    dexId: "pumpfun",
+    baseToken: { address: mint, symbol: "GRAD" },
+    priceUsd: "0.0000227",
+    marketCap: 22700,
+    pairCreatedAt: now - 3600000,
+  };
+  const realPool = {
+    chainId: "solana",
+    dexId: "pumpswap",
+    baseToken: { address: mint, symbol: "GRAD" },
+    priceUsd: "0.0000268",
+    marketCap: 26800,
+    liquidity: { usd: 19700 },
+    volume: { h1: 18000 },
+    txns: { m5: { buys: 25, sells: 10 } },
+    priceChange: { m5: 4, h1: 22 },
+    pairCreatedAt: now - 3600000,
+  };
+  const replaced = replaceDeadCurvePairs([mint], [deadCurve], [deadCurve, realPool]);
+  const parsed = pairs(replaced);
+  assert.equal(parsed[mint].mc, 26800);
+  assert.equal(parsed[mint].liq, 19700);
+  assert.equal(parsed[mint].dexId, "pumpswap");
+
+  // Also test full providers().quotes() fallback path
+  const urls = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    urls.push(String(url));
+    if (String(url).includes("/tokens/v1/solana/")) {
+      return Response.json([deadCurve]);
+    }
+    return Response.json({ pairs: [deadCurve, realPool] });
+  });
+  const got = await providers(() => {}).quotes([mint]);
+  assert.equal(got[mint].mc, 26800);
+  assert.equal(got[mint].liq, 19700);
+  assert.ok(urls.some((u) => u.includes("/latest/dex/tokens/")));
+});
+test("discovery health warnings do not carry into subsequent position check cycles", async () => {
+  const brokenDiscovery = () => ({
+    ...mock(),
+    discover: async () => {
+      throw Error("HTTP 503");
+    },
+  });
+  const first = await cycle({}, now, [], brokenDiscovery);
+  assert.ok(first.state.issues.some((x) => x.includes("Discovery")));
+  const posCheck = await cycle(first.state, now + 120000, [], mock);
+  assert.equal(posCheck.state.mode, "Position check");
+  assert.deepEqual(posCheck.state.issues, []);
+});
+test("additive schema, atomic journal, history paging and lease replay protection", async () => {
   const db = new PGlite();
   try {
     const sql = readFileSync("db/migrations/0073_agent.sql", "utf8");
@@ -149,10 +263,9 @@ test("additive schema, atomic journal and lease replay protection", async () => 
       run(query, simulate),
     ]);
     assert.equal(results.filter((x) => x.skipped).length, 1);
-    assert.equal(
-      (await query("select decisions from keel_cycles"))[0].decisions[0].kind,
-      "Open",
-    );
+    const hist = await loadHistory(query, { type: "events", limit: 10, offset: 0 });
+    assert.equal(hist.total, 1);
+    assert.equal(hist.items[0].kind, "Open");
   } finally {
     await db.close();
   }
@@ -176,21 +289,34 @@ test("waiting quotes are refreshed without carrying previous wallet votes", asyn
   assert.equal(again.state.open[0].liq, 25000);
   assert.equal(again.state.waiting.length, 0);
 });
-test("only six opportunities reserve retries and the fourth attempt expires", async () => {
-  const list = Array.from({ length: 18 }, (_, i) => ({
-    mint: mint + i,
-    wallets: 0,
-  }));
-  const run = () => ({
+test("hopeless Below entry band and Incomplete quote do not reserve retry slots; eligible waits cap at 6 and expire on attempt 4", async () => {
+  // Hopeless tokens must not reserve retry slots
+  const mints = Array.from({ length: 18 }, (_, i) =>
+    ("B".repeat(42) + String(i).padStart(2, "0")).slice(0, 44),
+  );
+  const hopeless = await cycle({}, now, [], () => ({
     ...mock(),
-    discover: async () => list,
-    quotes: async () => ({}),
+    discover: async () => mints.map((m) => ({ mint: m, wallets: 0 })),
+    quotes: async () => ({
+      [mints[0]]: { ...q, mint: mints[0], mc: 2000 }, // Below entry band
+    }),
+  }));
+  assert.equal(hopeless.state.waiting.length, 0);
+
+  // Eligible waits (e.g. Thin liquidity) reserve at most 6 slots and expire on attempt 4
+  const thinQuotes = Object.fromEntries(
+    mints.map((m) => [m, { ...q, mint: m, liq: 8000 }]),
+  );
+  const runThin = () => ({
+    ...mock(),
+    discover: async () => mints.map((m) => ({ mint: m, wallets: 0 })),
+    quotes: async () => thinQuotes,
   });
-  let { state } = await cycle({}, now, [], run);
+  let { state } = await cycle({}, now, [], runThin);
   assert.equal(state.waiting.length, 6);
   for (let n = 1; n < 4; n++)
     ({ state } = await cycle(state, now + n * 610000, [], () => ({
-      ...run(),
+      ...runThin(),
       discover: async () => [],
     })));
   assert.equal(state.waiting.length, 0);

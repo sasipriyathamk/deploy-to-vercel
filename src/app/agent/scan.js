@@ -1,6 +1,11 @@
 import { marketChecks, scoreCard } from "../../lib/rules.mjs";
 import { useState } from "react";
-const clock = (t) => new Date(t).toISOString().slice(11, 16) + " UTC";
+const IST_OFFSET_MS = 330 * 60 * 1000;
+const clock = (t) => {
+  if (!t) return "Pending";
+  const d = new Date(Number(t) + IST_OFFSET_MS);
+  return Number.isNaN(d.getTime()) ? "Pending" : d.toISOString().slice(11, 16) + " IST";
+};
 export function Checks({ q }) {
   if (!q) return null;
   const { score, threshold, factors } = scoreCard(q);
@@ -88,7 +93,7 @@ export function Scan({ s }) {
                   x.facts.attempt +
                   " of 4"
                 : x.reason === "Daily review limit"
-                  ? "Review allowance resets at 00:00 UTC."
+                  ? "Review allowance resets at 05:30 IST (00:00 UTC)."
                   : "No reserved retry. Can return through discovery."}
             </p>
           )}
