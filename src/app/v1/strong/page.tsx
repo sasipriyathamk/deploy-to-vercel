@@ -52,7 +52,7 @@ export default async function StrongEntriesPage() {
           <div className="v1-kpi"><div className="v1-kpi-k">Entries</div><div className="v1-kpi-v">{rows.length}</div></div>
           <div className="v1-kpi"><div className="v1-kpi-k">Hit 2x</div><div className="v1-kpi-v v1-x-up2">{hit2}</div><div className="v1-kpi-s">of {resolved.length} tracked</div></div>
           <div className="v1-kpi"><div className="v1-kpi-k">Died</div><div className="v1-kpi-v v1-x-dead">{died}</div><div className="v1-kpi-s">of {resolved.length} tracked</div></div>
-          <div className="v1-kpi"><div className="v1-kpi-k">2x rate</div><div className="v1-kpi-v">{resolved.length ? Math.round((hit2 / resolved.length) * 100) + "%" : NA}</div><div className="v1-kpi-s">peak after entry</div></div>
+          <div className="v1-kpi"><div className="v1-kpi-k">2x rate</div><div className="v1-kpi-v">{resolved.length ? Math.round((hit2 / resolved.length) * 100) + "%" : NA}</div><div className="v1-kpi-s">after entry</div></div>
         </section>
 
         {rows.length === 0 ? (
