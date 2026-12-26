@@ -27,7 +27,7 @@ import { isSolanaAddress } from "@/lib/logic/address";
 import { ago, gainPct, gmgnWallet, istDateTime, istTime, short, usd, xs } from "@/lib/ui/format";
 import { Shell } from "@/components/ui/shell";
 import { Avatar } from "@/components/ui/avatar";
-import { ConfBadge, GainPill, Stat, Tag, XBadge } from "@/components/ui/bits";
+import { ConfBadge, GainPill, Stat, Tag, TokenLinks, XBadge } from "@/components/ui/bits";
 import { McChart } from "@/components/ui/mc-chart";
 import { SortTable, type SortCol, type SortRow } from "@/components/ui/sort-table";
 import { loadSocialReport } from "@/lib/social-research/store";
@@ -90,6 +90,7 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
               {t.graduated ? <Tag kind="grad">Graduated</Tag> : d.preGrad ? <Tag kind="muted">Pre-grad at lock</Tag> : null}
               {life ? <Tag kind={life.lifecycleStage === "dead" ? "dead" : "muted"}>{life.stageLabel}</Tag> : null}
               <span className="dim mono" title={t.mint}>{short(t.mint)}</span>
+              <span className="ext"><TokenLinks mint={t.mint} /></span>
             </div>
           </div>
         </div>
