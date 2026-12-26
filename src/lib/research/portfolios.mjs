@@ -1,4 +1,4 @@
-import { gate, mark, policy, scoreCard } from "../rules.mjs";
+import { researchGate as gate, mark, policy, scoreCard } from "../rules.mjs";
 import { readEpisodes, readExposure, writeEpisodes } from "./episode-store.mjs";
 import { createObserver } from "./observations.mjs";
 

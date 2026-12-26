@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { PGlite } from "@electric-sql/pglite";
 import { readFileSync } from "node:fs";
 import { cycle, seal } from "../src/lib/engine.mjs";
-import { gate, mark, initial } from "../src/lib/rules.mjs";
+import { gate, researchGate, mark, initial } from "../src/lib/rules.mjs";
 import {
   providers,
   pairs,
@@ -46,6 +46,13 @@ const mock = () => ({
     model: "fixture",
   }),
 });
+test("Primary liquidity starts at $8.5K while Research keeps $12K", () => {
+  assert.equal(gate({ ...q, liq: 8499 }), "Thin liquidity");
+  assert.equal(gate({ ...q, liq: 8500 }), "Safety pending");
+  assert.equal(researchGate({ ...q, liq: 11999 }), "Thin liquidity");
+  assert.equal(researchGate({ ...q, liq: 12000 }), "Safety pending");
+});
+
 test("boundaries, missing data, concentration and wallet path", () => {
   assert.equal(gate(q, risk), 100);
   assert.equal(gate({ ...q, mc: 600000 }, risk), 100);
@@ -468,7 +475,7 @@ test("Wait tiers follow the current quote, with a strict lock-time deadline", as
   async function check(attempt, market, age = 0) {
     const intake = async () => ({ rows: [{ ...(await batch()).rows[0], attempt }] });
     const { log, state } = await cycle({}, now + age, intake, () => ({
-      ...mock(), quotes: async () => ({ [mint]: { ...q, ...market } }),
+      ...mock(), quotes: async () => ({ [mint]: { ...q, buys: 1, ...market } }),
     }));
     assert.equal(log[0].kind, "Wait");
     assert.equal(state.scan[0].kind, log[0].retry ? "Wait" : "Expired");
@@ -502,7 +509,7 @@ test("durable retries reach eight through the linked journal under the original 
     for (let i = 1; i <= 8; i++) {
       await db.exec("update keel_agent set last_start=null,state=state-'discovery'; update keel_candidates set next_check=now() where next_check is not null");
       await run(query,(s,n,load)=>cycle(s,n,load,()=>({
-        ...mock(), quotes: async () => ({ [mint]: { ...q, liq: 10000 } }),
+        ...mock(), quotes: async () => ({ [mint]: { ...q, buys: 1, liq: 10000 } }),
       })));
       const [row] = await query("select k.*,j.decisions from keel_candidates k join keel_cycles j on j.id=k.last_cycle");
       const [event] = row.decisions;

@@ -3,7 +3,7 @@ export const policy = {
   version: 1,
   min: 11000,
   max: 600000,
-  depth: 12000,
+  depth: 8500,
   capacity: 3,
   size: 25,
   fee: 0.01,
@@ -13,7 +13,11 @@ export const policy = {
   target: 2,
   ttl: 6 * 3600000,
 };
-export function marketChecks(q = {}) {
+// Keep the Phase 6 cohorts on their original entry floor.
+export const researchDepth = 12000;
+export const researchGate = (q, r) => gate(q, r, researchDepth);
+
+export function marketChecks(q = {}, depth = policy.depth) {
   const fmt = (n, unit = "") =>
     Number.isFinite(n)
       ? unit + Number(n.toFixed(2)).toLocaleString("en-US")
@@ -36,8 +40,8 @@ export function marketChecks(q = {}) {
     row(
       "Liquidity",
       fmt(q.liq, "$"),
-      "≥ $12K",
-      q.liq >= policy.depth,
+      `≥ $${depth / 1000}K`,
+      q.liq >= depth,
       "Thin liquidity",
     ),
     row(
@@ -130,7 +134,7 @@ export function ownershipTop10(r) {
 }
 
 
-export function gate(q, r) {
+export function gate(q, r, depth = policy.depth) {
   if (
     !q ||
     ![
@@ -147,7 +151,7 @@ export function gate(q, r) {
     !(q.price > 0 && q.mc > 0 && q.liq >= 0 && q.age >= 0)
   )
     return "Incomplete quote";
-  const failed = marketChecks(q).find((x) => !x.pass);
+  const failed = marketChecks(q, depth).find((x) => !x.pass);
   if (failed) return failed.reason;
   if (!r) return "Safety pending";
   if (

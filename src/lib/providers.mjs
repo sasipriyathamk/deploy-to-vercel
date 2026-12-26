@@ -1,3 +1,4 @@
+import { policy, researchDepth } from "./rules.mjs";
 import { cachedMarketsSql } from "./agent-coverage.mjs";
 import { getVercelOidcToken } from "@vercel/oidc";
 const env = process.env;
@@ -342,7 +343,7 @@ export function providers(warn, onAiUsage = null, query = null) {
       const threshold = (q.wallets || 0) >= 2 ? 80 : 85;
       const prompt = [
         "You are a disciplined Solana paper-trade risk reviewer. You may only support, defer (WAIT), or veto an entry that ALREADY passed all hard gates.",
-        "Hard gates already verified: market cap $11K-$600K, liquidity >= $12K, pool age 10-1440 min, 5m change -10%..+60%, 1h change -30%..+500%, 1h volume >= $5K, 5m buys >= 12 and buys > sells, RugCheck clean (not rugged, mint & freeze revoked, norm score < 70, insiders < 30%, top-10 <= 45%).",
+        `Hard gates already verified: market cap $11K-$600K, liquidity >= $${(researchKey ? researchDepth : policy.depth) / 1000}K, pool age 10-1440 min, 5m change -10%..+60%, 1h change -30%..+500%, 1h volume >= $5K, 5m buys >= 12 and buys > sells, RugCheck clean (not rugged, mint & freeze revoked, norm score < 70, insiders < 30%, top-10 <= 45%).`,
         researchKey ? "Research C: evaluate the market and safety evidence without applying a score threshold." : "Scoring rubric: 70 base + 10 if liquidity >= $20K + 10 if 5m buys >= 1.5x sells + 10 if 1h volume >= $15K. Entry threshold is " +
           threshold +
           " (85 standard, 80 with >=2 tracked wallets). This candidate scored " +

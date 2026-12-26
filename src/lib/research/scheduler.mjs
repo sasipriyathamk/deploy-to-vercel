@@ -1,5 +1,5 @@
 import { providers } from "../providers.mjs";
-import { gate } from "../rules.mjs";
+import { researchGate as gate } from "../rules.mjs";
 import { createResearchRunner } from "./portfolios.mjs";
 import { createObserver } from "./observations.mjs";
 import { createJupiterQuotes } from "./jupiter-quote.mjs";

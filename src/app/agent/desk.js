@@ -529,7 +529,7 @@ export default function Desk({ data: s, message, initialHistory, initialExits })
                   <article>
                     <b>Entry</b>
                     <p>
-                      $11K–$600K market cap, $12K liquidity minimum. Check age, momentum, buy flow,
+                      $11K–$600K market cap, ${p.depth / 1000}K liquidity minimum. Check age, momentum, buy flow,
                       authorities and holder concentration. Require 85 points or 80 with two
                       qualifying wallets. AI can support, wait or veto.
                     </p>
