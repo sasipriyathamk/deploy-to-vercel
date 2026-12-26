@@ -3,15 +3,7 @@ import assert from "node:assert/strict";
 import {replay} from "./replay.mjs";
 import {readFileSync} from "node:fs";
 
-const t=1798266000000;
-export function fixture(mint="mint") {
-  const stamp={mint,pool:"pool",observed:t,received:t};
-  const primary={...stamp,price:1,mc:50000,liq:20000,age:15,volume:30000,buys:25,sells:12,change:5,hour:30};
-  const risk={...stamp,rugged:false,token:{mintAuthority:null,freezeAuthority:null},score_normalised:1,creator:"dev",
-    verifiedPools:["pool"],topHolders:Array.from({length:11},(_,i)=>({owner:i?"owner"+i:"pool",pct:2}))};
-  return {mint,lockId:String(t*1000),protocol:"pumpswap",source:"tracked",pool:"pool",
-    checks:[{at:t,primary,risk}],marks:[1,.79,.5].map((price,i)=>({...primary,price,observed:t+1000+i*120000,received:t+1000+i*120000}))};
-}
+import {fixture,t} from "./fixtures.mjs";
 const row=e=>replay({episodes:[e]}).rows[0];
 test("historical cohort preserves unavailable episodes and source holds",()=>{
   const d=replay(JSON.parse(readFileSync(new URL("./phase0.json",import.meta.url))));
