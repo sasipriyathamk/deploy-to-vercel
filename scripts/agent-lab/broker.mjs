@@ -180,6 +180,7 @@ export class Broker {
     return {books,digest};
   }
   snapshot(){ return this.#restore(); }
+  history(){this.#restore();return this.#db.prepare("SELECT body FROM paper ORDER BY seq").all().map(x=>JSON.parse(x.body));}
   submit(input) {
     const body=JSON.stringify(input,(k,v)=>{
       if(/signature|transaction|privatekey|secret|mnemonic|keypair/i.test(k)) throw Error("Paper input only");
