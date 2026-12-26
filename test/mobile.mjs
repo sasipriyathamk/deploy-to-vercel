@@ -1,5 +1,6 @@
 import { chromium } from "playwright-core";
 import assert from "node:assert/strict";
+const base = "http://localhost:" + (process.env.TEST_PORT || 3135);
 const browser = await chromium.launch({
   executablePath: process.env.CHROME || "/usr/bin/chromium",
   args: ["--no-sandbox"],
@@ -10,7 +11,7 @@ try {
   page.on("pageerror", (e) => errors.push(e.message));
   for (const width of [320, 390, 1024]) {
     await page.setViewportSize({ width, height: 830 });
-    await page.goto("http://localhost:3135/agent", {
+    await page.goto(base + "/agent", {
       waitUntil: "networkidle",
     });
     for (const tab of ["Scan", "Positions", "Journal", "Health"]) {
@@ -28,7 +29,12 @@ try {
         )
         .first()
         .waitFor({ timeout: 3000 });
-      if (tab !== "Health") await page.locator("summary").first().click();
+      if (tab === "Scan") {
+        await page.getByRole("button", { name: /Waiting 1/ }).click();
+        await page.locator("summary").first().click();
+        await page.getByText("Previous check · Thin liquidity").waitFor({timeout: 3000});
+        await page.getByText(/Liquidity · .*7,200.*8,400/).waitFor({timeout: 3000});
+      } else if (tab !== "Health") await page.locator("summary").first().click();
       assert(
         await page.evaluate(
           () => document.documentElement.scrollWidth <= innerWidth,
@@ -38,13 +44,13 @@ try {
         await page.screenshot({ path: "/tmp/section.png" });
     }
   }
-  await page.goto("http://localhost:3135/");
+  await page.goto(base + "/");
   await page
     .locator('a[href="/agent"]:visible')
     .first()
     .waitFor({ timeout: 5000 });
   assert.equal(
-    (await page.request.get("http://localhost:3135/api/cycle")).status(),
+    (await page.request.get(base + "/api/cycle")).status(),
     401,
   );
   assert.deepEqual(errors, []);

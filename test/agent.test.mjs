@@ -34,8 +34,9 @@ const risk = {
   creator: "known",
   topHolders: Array(10).fill({ pct: 2 }),
 };
+const batch = async () => ({rows: [{mint, lockId: "123", firstSeen: now, origin: "Keel lock", attempt: 1, wallets: 0}]});
 const mock = () => ({
-  discover: async () => [{ mint, wallets: 0 }],
+
   quotes: async () => ({ [mint]: q }),
   safety: async () => risk,
   think: async () => ({
@@ -63,11 +64,11 @@ test("boundaries, missing data, concentration and wallet path", () => {
   assert.equal(typeof gate(weak, risk), "string");
 });
 test("record before entry, skip duplicate, position-only check and exit", async () => {
-  const { state, log } = await cycle({}, now, [], mock);
+  const { state, log } = await cycle({}, now, batch, mock);
   assert.equal(seal(log[0].snapshot), state.open[0].digest);
-  const next = await cycle(state, now + 610000, [], mock);
+  const next = await cycle(state, now + 610000, batch, mock);
   assert.equal(next.state.open.length, 1);
-  const stop = await cycle(state, now + 120000, [], () => ({
+  const stop = await cycle(state, now + 120000, batch, () => ({
     ...mock(),
     quotes: async () => ({ [mint]: { ...q, price: 0.7 } }),
   }));
@@ -82,14 +83,14 @@ test("record before entry, skip duplicate, position-only check and exit", async 
   assert.equal(mark(a, q, now + 21600000).exit, "Time limit");
 });
 test("cap, outage and veto prevent entry and failed model does not burn cap", async () => {
-  const failed = await cycle({}, now, [], () => ({
+  const failed = await cycle({}, now, batch, () => ({
     ...mock(),
     think: async () => null,
   }));
   assert.equal(failed.state.open.length, 0);
   assert.equal(failed.state.used, 0);
 
-  const vetoed = await cycle({}, now, [], () => ({
+  const vetoed = await cycle({}, now, batch, () => ({
     ...mock(),
     think: async () => ({
       allow: false,
@@ -106,7 +107,7 @@ test("cap, outage and veto prevent entry and failed model does not burn cap", as
     used: 12,
     day: new Date(now).toISOString().slice(0, 10),
   };
-  assert.equal((await cycle(s, now, [], mock)).state.open.length, 0);
+  assert.equal((await cycle(s, now, batch, mock)).state.open.length, 0);
 });
 test("AI fallback uses KEEL_AI_API_KEY, rejects bad JSON/placeholders, logs usage", async (t) => {
   const old = { ...process.env };
@@ -238,15 +239,9 @@ test("dead-curve pairs on graduated tokens fall back to /latest/dex/tokens non-c
   assert.ok(urls.some((u) => u.includes("/latest/dex/tokens/")));
 });
 test("discovery health warnings do not carry into subsequent position check cycles", async () => {
-  const brokenDiscovery = () => ({
-    ...mock(),
-    discover: async () => {
-      throw Error("HTTP 503");
-    },
-  });
-  const first = await cycle({}, now, [], brokenDiscovery);
-  assert.ok(first.state.issues.some((x) => x.includes("Discovery")));
-  const posCheck = await cycle(first.state, now + 120000, [], mock);
+  const first = await cycle({}, now, async () => { throw Error("HTTP 503"); }, mock);
+  assert.ok(first.state.issues.some((x) => x.includes("Lock intake")));
+  const posCheck = await cycle(first.state, now + 120000, batch, mock);
   assert.equal(posCheck.state.mode, "Position check");
   assert.deepEqual(posCheck.state.issues, []);
 });
@@ -257,7 +252,8 @@ test("additive schema, atomic journal, history paging and lease replay protectio
     await db.exec(sql);
     await db.exec(sql);
     const query = async (q, args) => (await db.query(q, args)).rows;
-    const simulate = (s, n, w) => cycle(s, n, w, mock);
+    await setup(db);
+    const simulate = (s, n) => cycle(s, n, batch, mock);
     const results = await Promise.all([
       run(query, simulate),
       run(query, simulate),
@@ -270,55 +266,122 @@ test("additive schema, atomic journal, history paging and lease replay protectio
     await db.close();
   }
 });
-test("waiting quotes are refreshed without carrying previous wallet votes", async () => {
-  const weak = () => ({
-    ...mock(),
-    discover: async () => [{ mint, wallets: 2 }],
-    quotes: async () => ({ [mint]: { ...q, liq: 8000 } }),
-  });
-  const { state } = await cycle({}, now, [], weak);
-  assert.equal(state.scan[0].reason, "Thin liquidity");
-  assert.equal(state.waiting.length, 1);
-  const again = await cycle(state, now + 610000, [], () => ({
-    ...mock(),
-    discover: async () => [],
-  }));
-  assert.equal(again.state.scan[0].kind, "Open");
-  assert.equal(again.state.scan[0].facts.origin, "Wallet buy");
-  assert.equal(again.state.scan[0].facts.wallets, 0);
-  assert.equal(again.state.open[0].liq, 25000);
-  assert.equal(again.state.waiting.length, 0);
+import { intakeSql, dueSql } from "../src/lib/intake.mjs";
+const migration = readFileSync("db/migrations/0074_agent_intake.sql", "utf8");
+async function setup(db) {
+  await db.exec(`
+    create schema pipzo;
+    create table pipzo.selected_wallets(address text,enabled boolean,added_at timestamptz);
+    insert into pipzo.selected_wallets values ('a',true,now()),('b',true,now());
+    create table conf80_locks(mint text primary key, locked_at timestamptz, symbol text);
+    create table wallets(address text, enabled boolean, role text, created_at timestamptz);
+    create table raw_events(mint text, wallet text, err boolean, side text, ingested_at timestamptz, block_time timestamptz);
+    insert into wallets values ('a',true,null,'epoch'),('b',true,null,'epoch'),('c',true,'sniper_source','epoch');
+  `);
+  await db.exec(migration);
+  await db.exec(migration);
+}
+const sql73 = readFileSync("db/migrations/0073_agent.sql","utf8");
+test("Phase 0 replay: 16 locks, tied timestamps, provenance, atomic retry and late commits", async () => {
+  const db = new PGlite();
+  const query = async (s, args) => (await db.query(s,args)).rows;
+  try {
+    await db.exec(sql73);
+    await setup(db);
+    const id = "11111111-1111-1111-1111-111111111111";
+    await db.exec(`update keel_agent set owner='${id}',lease_until=now()+interval '80 seconds';
+      update keel_intake_cursor set start_at='2026-12-26 04:32Z', watermark='2026-12-26 04:32Z', reconcile_at='2026-12-26 04:32Z'`);
+    const fixtures = JSON.parse(readFileSync("test/fixtures/locks.json"));
+    // Translate only the clock so the test also works before the fixture date.
+    await db.exec("set timezone='UTC'");
+    const shift = (await query("select floor(extract(epoch from now()))::bigint - 1798275900 as delta"))[0].delta;
+    await query("update keel_intake_cursor set start_at=start_at+$1::bigint*interval '1 second',watermark=watermark+$1::bigint*interval '1 second',reconcile_at=reconcile_at+$1::bigint*interval '1 second'",[shift]);
+    for (const [m,sym,us] of fixtures) {
+      await query("insert into conf80_locks values ($1,'epoch'::timestamptz + $2::bigint*interval '1 microsecond' + $3::bigint*interval '1 second',$4)",[m,us,shift,sym]);
+      await query("insert into raw_events values ($1,$2,false,'buy','epoch','epoch')",[m,sym==="Freenet"?"c":"a"]);
+    }
+    await db.exec("begin");
+    assert.equal((await query(intakeSql,[id]))[0].added,16);
+    await db.exec("rollback");
+    assert.equal((await query("select * from keel_candidates")).length,0);
+    assert.deepEqual((await query(intakeSql,[id]))[0],{added:16,review:1});
+    assert.equal((await query(intakeSql,[id]))[0].added,0);
+    const stored = await query("select mint,lock_id::text as id from keel_candidates");
+    for (const [m,,us] of fixtures)
+      assert.equal(stored.find(x=>x.mint===m).id,(BigInt(us)+BigInt(shift)*1000000n).toString());
+    await db.exec(`insert into conf80_locks select 'near',watermark-interval '4 minutes','near' from keel_intake_cursor;
+      insert into conf80_locks select 'older',watermark-interval '25 minutes','older' from keel_intake_cursor`);
+    assert.equal((await query(intakeSql,[id]))[0].added,1);
+    assert.equal((await query("select mint from keel_candidates where mint='near'")).length,1);
+    assert.equal((await query(intakeSql,[id]))[0].added,1);
+    await query("update conf80_locks set locked_at=now() where mint=$1",[fixtures[0][0]]);
+    assert.equal((await query(intakeSql,[id]))[0].added,1);
+    assert.equal((await query("select * from keel_candidates")).length,19);
+    assert.ok(!(await query(dueSql)).some(x=>x.symbol==='Freenet'));
+  } finally {await db.close()}
 });
-test("hopeless Below entry band and Incomplete quote do not reserve retry slots; eligible waits cap at 6 and expire on attempt 4", async () => {
-  // Hopeless tokens must not reserve retry slots
-  const mints = Array.from({ length: 18 }, (_, i) =>
-    ("B".repeat(42) + String(i).padStart(2, "0")).slice(0, 44),
-  );
-  const hopeless = await cycle({}, now, [], () => ({
-    ...mock(),
-    discover: async () => mints.map((m) => ({ mint: m, wallets: 0 })),
-    quotes: async () => ({
-      [mints[0]]: { ...q, mint: mints[0], mc: 2000 }, // Below entry band
-    }),
-  }));
-  assert.equal(hopeless.state.waiting.length, 0);
 
-  // Eligible waits (e.g. Thin liquidity) reserve at most 6 slots and expire on attempt 4
-  const thinQuotes = Object.fromEntries(
-    mints.map((m) => [m, { ...q, mint: m, liq: 8000 }]),
-  );
-  const runThin = () => ({
-    ...mock(),
-    discover: async () => mints.map((m) => ({ mint: m, wallets: 0 })),
-    quotes: async () => thinQuotes,
-  });
-  let { state } = await cycle({}, now, [], runThin);
-  assert.equal(state.waiting.length, 6);
-  for (let n = 1; n < 4; n++)
-    ({ state } = await cycle(state, now + n * 610000, [], () => ({
-      ...runThin(),
-      discover: async () => [],
-    })));
-  assert.equal(state.waiting.length, 0);
-  assert.equal(state.scan[0].facts.attempt, 4);
+test("durable lock loop remembers blockers, ignores legacy retries, refreshes votes and journals exactly once",async()=>{
+  let db=new PGlite();
+  const query=async(s,a)=>(await db.query(s,a)).rows;
+  try {
+    await db.exec(sql73);
+    await setup(db);
+    await query("insert into conf80_locks values ($1,now()-interval '1 minute','TEST')",[mint]);
+    await query("insert into raw_events select $1,address,false,'buy',now()-interval '2 minutes',now()-interval '2 minutes' from wallets",[mint]);
+    await db.exec(`update keel_agent set state='{"open":[],"closed":[],"net":0,"count":0,"waiting":[{"mint":"old","attempt":1}]}';`);
+    const first = (s,n,load)=>cycle(s,n,load,()=>({...mock(),quotes:async(ids)=>{
+      if(ids.length) assert.deepEqual(ids,[mint]);
+      return {[mint]:{...q,liq:8000}};
+    }}));
+    await run(query,first);
+    const read=async()=> (await query("select state from keel_agent"))[0].state;
+    const loadDataDir = await db.dumpDataDir();
+    await db.close();
+    db = new PGlite({loadDataDir});
+    const stored=await read();
+    assert.equal(stored.scan[0].facts.wallets,2);
+    assert.equal(stored.scan[0].reason,"Thin liquidity");
+    assert.equal(stored.scan[0].retry,true);
+    await db.exec(`update keel_agent set last_start=null,state=state-'discovery';
+      update keel_candidates set next_check=now();
+      update raw_events set block_time=now()-interval '20 minutes'`);
+    await run(query,(s,n,load)=>cycle(s,n,load,mock));
+    const next=await read();
+    assert.equal(next.scan[0].facts.previousReason,"Thin liquidity");
+    assert.equal(next.scan[0].facts.previousLiquidity,8000);
+    assert.equal(next.scan[0].facts.attempt,2);
+    assert.equal(next.scan[0].facts.wallets,0);
+    assert.equal(next.open[0].liq,25000);
+    assert.equal((await query("select status from keel_candidates"))[0].status,"Open");
+    assert.equal((await query(dueSql)).length,0);
+    assert.equal((await loadHistory(query)).total,2);
+    await db.exec(`
+      insert into conf80_locks select 'token'||i,now()-interval '1 minute','TEST' from generate_series(1,30) i;
+      insert into keel_candidates(mint,lock_id,locked_at,source,status,next_check,attempts)
+        select mint,1,locked_at,'tracked','Queued',locked_at,
+          case when substring(mint,6)::int <= 10 then 1 else 0 end
+        from conf80_locks where mint like 'token%';
+    `);
+    const due=await query(dueSql);
+    assert.equal(due.length,18);
+    assert.equal(due.filter(x=>x.attempts>0).length,6);
+    assert.equal((await query("select mint from keel_candidates where next_check is not null")).length,30);
+  } finally {await db.close()}
+});
+
+test("provider failures, field gaps and fourth check",async(t)=>{
+  for(const [error,code] of [["HTTP 429","RATE_LIMIT"],["HTTP 503","HTTP_503"]]){
+    const {log}=await cycle({},now,batch,()=>({...mock(),quotes:async()=>{throw Error(error)}}));
+    assert.equal(log[0].facts.quoteCode,code);
+    assert.ok(log[0].retry);
+  }
+  const fourth=async()=>({rows:[{...(await batch()).rows[0],attempt:4}]});
+  const {log}=await cycle({},now,fourth,()=>({...mock(),quotes:async()=>({[mint]:{...q,change:null}})}));
+  assert.equal(log[0].facts.quoteCode,"MISSING_CHANGE");
+  assert.equal(log[0].retry,false);
+  t.mock.method(globalThis,"fetch",async()=>Response.json([{chainId:"solana",dexId:"raydium",baseToken:{address:mint},priceUsd:1}]));
+  const diag={};
+  await providers(()=>{}).quotes([mint],diag);
+  assert.equal(diag[mint],"MISSING_CAP");
 });

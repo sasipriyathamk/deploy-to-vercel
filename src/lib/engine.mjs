@@ -1,22 +1,21 @@
 import { createHash } from "node:crypto";
 import { gate, mark, policy, initial } from "./rules.mjs";
-import { providers } from "./providers.mjs";
+import { providers, providerCode } from "./providers.mjs";
 export function seal(snapshot) {
   return createHash("sha256").update(snapshot).digest("hex");
 }
 const NON_RETRYABLE_WAIT_REASONS = new Set([
   "Daily review limit",
   "Below entry band",
-  "Incomplete quote",
 ]);
 export async function cycle(
   previous,
   now,
-  wallets,
+  intake,
   make = providers,
   onAiUsage = null,
 ) {
-  const s = structuredClone(previous?.open ? previous : initial());
+  const s = structuredClone({ ...initial(), ...previous });
   const issues = [],
     log = [],
     day = new Date(now).toISOString().slice(0, 10);
@@ -78,33 +77,33 @@ export async function cycle(
     });
   if (full) {
     s.discovery = now;
-    const fresh = await api.discover(wallets).catch((e) => {
-      warn("Discovery", e);
-      return [];
+    // Only a committed lock can enter. Ignore any legacy profile retry state.
+    delete s.waiting;
+    const batch = await intake().catch((e) => {
+      warn("Lock intake", e);
+      return { rows: [], stats: null };
     });
-    // Fresh candidates come first so retries never crowd them out;
-    // up to 6 eligible retries fill remaining slots up to 18.
-    const queued = (s.waiting || []).filter((x) => now - x.firstSeen < 3600000);
-    const list = [
-      ...new Map([...fresh, ...queued].map((x) => [x.mint, x])).values(),
-    ].slice(0, 18);
+    s.intake = batch.stats;
+    const list = batch.rows;
     s.scanned = list.length;
-    if (!list.length) warn("No candidates");
-    const quotes = await api.quotes(list.map((x) => x.mint)).catch((e) => {
+    const diagnostics = {};
+    const quotes = await api.quotes(list.map((x) => x.mint), diagnostics).catch((e) => {
       warn("Market", e);
+      for (const c of list) diagnostics[c.mint] = providerCode(e);
       return {};
     });
     let checks = 0,
       reviewed = false;
     for (const c of list) {
-      const prev = queued.find((x) => x.mint === c.mint);
-      const q = {
-        ...quotes[c.mint],
-        ...c,
-        firstSeen: prev?.firstSeen || now,
-        origin: prev?.origin || (c.wallets ? "Wallet buy" : "DEX profile"),
-        attempt: (prev?.attempt || 0) + 1,
-      };
+      const quote = quotes[c.mint];
+      const q = { ...quote, ...c, symbol: c.symbol || quote?.symbol };
+      if (!quote) q.quoteCode = diagnostics[c.mint] || "NO_PAIR";
+      else {
+        const missing = ["price","mc","liq","age","buys","sells","volume","change","hour"]
+          .filter(field => !Number.isFinite(q[field]));
+        if (missing.length) q.quoteCode = "MISSING_" + missing.join("_").toUpperCase();
+        else if (q.age < 0) q.quoteCode = "FUTURE_POOL";
+      }
       if (s.open.some((a) => a.mint === c.mint)) {
         event("Held", q, "Already in positions");
         continue;
@@ -203,24 +202,12 @@ export async function cycle(
           pnl: policy.size * ((1 - policy.fee) / (1 + policy.fee) - 1),
         });
     }
-    const pending = log
-      .filter(
-        (x) =>
-          x.kind === "Wait" &&
-          x.facts.attempt < 4 &&
-          !NON_RETRYABLE_WAIT_REASONS.has(x.reason),
-      )
-      .sort(
-        (a, b) =>
-          Number(!!b.facts.safety) - Number(!!a.facts.safety) ||
-          Number(!!b.facts.price) - Number(!!a.facts.price),
-      )
-      .slice(0, 6);
-    s.waiting = pending.map((x) => {
-      x.retry = true;
-      const { mint, firstSeen, origin, attempt } = x.facts;
-      return { mint, firstSeen, origin, attempt, wallets: 0 };
-    });
+    for (const x of log) {
+      if (x.kind !== "Wait") continue;
+      x.retry = x.facts.attempt < 4 && now + 600000 < x.facts.firstSeen + 3600000
+        && !NON_RETRYABLE_WAIT_REASONS.has(x.reason);
+      if (x.retry) x.nextCheck = now + 600000;
+    }
     s.scan = log
       .filter((x) => x.kind !== "Exit")
       .map(({ snapshot, ...x }) => x);

@@ -18,7 +18,9 @@ async function json(url, options = {}, timeoutMs = 4500) {
 function latestPairList(body) {
   if (Array.isArray(body)) return body.filter(Boolean);
   const list = body?.pairs;
-  return Array.isArray(list) ? list.filter(Boolean) : [];
+  if (list === null) return [];
+  if (!Array.isArray(list)) throw new SyntaxError("Unexpected pair response");
+  return list.filter(Boolean);
 }
 
 function pairMint(p) {
@@ -84,6 +86,24 @@ export function replaceDeadCurvePairs(mints, v1Pairs, latestPairs) {
   return out;
 }
 
+export function providerCode(error) {
+  if (error?.name === "TimeoutError" || error?.name === "AbortError") return "TIMEOUT";
+  if (error instanceof SyntaxError) return "INVALID_RESPONSE";
+  if (error?.message === "HTTP 429") return "RATE_LIMIT";
+  return /^HTTP [0-9]{3}$/.test(error?.message) ? error.message.replace(" ", "_") : "NETWORK_ERROR";
+}
+
+function rejectedPairCode(mint, rows) {
+  const mine = rows.filter(p => p.chainId === "solana" && pairMint(p) === mint);
+  if (!mine.length) return rows.some(p => p.quoteToken?.address === mint) ? "QUOTE_SIDE_ONLY" : "NO_PAIR";
+  const pools = mine.filter(p => !isPumpfunCurveDex(p.dexId));
+  if (!pools.length) return "CURVE_UNCONFIRMED";
+  const priced = pools.filter(p => Number.isFinite(+p.priceUsd) && +p.priceUsd > 0);
+  if (!priced.length) return "MISSING_PRICE";
+  if (!priced.some(p => Number.isFinite(p.marketCap) && p.marketCap > 0)) return "MISSING_CAP";
+  return "MISSING_LIQUIDITY";
+}
+
 export function pairs(data) {
   const list = Array.isArray(data) ? data : [];
   // Track which mints have at least one non-curve pool so dead pumpfun curves never win.
@@ -101,7 +121,7 @@ export function pairs(data) {
     if (nonCurveMints.has(m) && isPumpfunCurveDex(x.dexId)) continue;
     if (
       !(
-        +x.priceUsd > 0 &&
+        Number.isFinite(+x.priceUsd) && +x.priceUsd > 0 && Number.isFinite(x.marketCap) &&
         x.marketCap > 0 &&
         Number.isFinite(x.liquidity?.usd) &&
         x.liquidity.usd >= 0
@@ -120,7 +140,9 @@ export function pairs(data) {
       sells: x.txns?.m5?.sells,
       change: x.priceChange?.m5 ?? NaN,
       hour: x.priceChange?.h1 ?? NaN,
-      age: Math.floor((Date.now() - x.pairCreatedAt) / 60000),
+      age: Number.isFinite(x.pairCreatedAt) && x.pairCreatedAt > 0
+        ? Math.floor((Date.now() - x.pairCreatedAt) / 60000) : NaN,
+      pair: x.pairAddress || null,
       dexId: x.dexId || null,
     };
   }
@@ -175,56 +197,7 @@ function estimateCostUsd(providerSlug, model, promptTokens, completionTokens, us
 export function providers(warn, onAiUsage = null) {
   const dex = "https://api.dexscreener.com";
   return {
-    async discover(wallets) {
-      const found = new Map();
-      const add = (m, w) => {
-        if (valid(m)) {
-          if (!found.has(m)) found.set(m, new Set());
-          if (w) found.get(m).add(w);
-        }
-      };
-      if (env.KEEL_HELIUS_API_KEY)
-        await Promise.all(
-          wallets
-            .filter(valid)
-            .slice(0, 2)
-            .map(async (w) => {
-              try {
-                const rows = await json(
-                  "https://api.helius.xyz/v0/addresses/" +
-                    w +
-                    "/transactions?type=SWAP&limit=10&api-key=" +
-                    encodeURIComponent(env.KEEL_HELIUS_API_KEY),
-                );
-                for (const t of rows)
-                  if (
-                    !t.transactionError &&
-                    t.timestamp * 1000 > Date.now() - 600000 &&
-                    t.events?.swap?.nativeInput?.account === w &&
-                    +t.events.swap.nativeInput.amount > 0
-                  )
-                    for (const o of t.events.swap.tokenOutputs || [])
-                      if (
-                        o.userAccount === w &&
-                        +o.rawTokenAmount?.tokenAmount > 0
-                      )
-                        add(o.mint, w);
-              } catch (e) {
-                warn("Helius", e);
-              }
-            }),
-        );
-      try {
-        for (const row of await json(dex + "/token-profiles/latest/v1"))
-          if (row.chainId === "solana") add(row.tokenAddress);
-      } catch (e) {
-        warn("Discovery", e);
-      }
-      return [...found]
-        .slice(0, 18)
-        .map(([mint, set]) => ({ mint, wallets: set.size }));
-    },
-    async quotes(ids) {
+    async quotes(ids, diagnostics = {}) {
       const uniqueIds = [...new Set((ids || []).filter(valid))];
       if (!uniqueIds.length) return {};
       const v1Raw = await json(dex + "/tokens/v1/solana/" + uniqueIds.join(","));
@@ -246,12 +219,21 @@ export function providers(warn, onAiUsage = null) {
         chunks.map((chunk) =>
           json(dex + "/latest/dex/tokens/" + chunk.join(","))
             .then(latestPairList)
-            .catch(() => []),
+            .catch((error) => {
+              for (const mint of chunk) diagnostics[mint] = providerCode(error);
+              return [];
+            }),
         ),
       );
       const mergedLatest = latestLists.flat();
       const fixedList = replaceDeadCurvePairs(needLatest, v1List, mergedLatest);
-      return pairs(fixedList);
+      const result = pairs(fixedList);
+      for (const mint of needLatest) {
+        if (!result[mint] && !diagnostics[mint]) {
+          diagnostics[mint] = rejectedPairCode(mint, [...v1List, ...mergedLatest]);
+        }
+      }
+      return result;
     },
     async backup(m) {
       if (!env.BIRDEYE_API_KEY) return null;

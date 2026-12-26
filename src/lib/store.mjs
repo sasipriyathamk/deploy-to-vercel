@@ -1,3 +1,4 @@
+import { loadLocks, saveSql } from "./intake.mjs";
 import { neon } from "@neondatabase/serverless";
 import { randomUUID } from "node:crypto";
 import { cycle } from "./engine.mjs";
@@ -97,21 +98,11 @@ export async function run(query, simulate = null) {
     [id],
   );
   if (!row) return { skipped: true };
-  const wallets = await query(
-    "select address from pipzo.selected_wallets where enabled order by added_at limit 2",
-  ).catch(() => null);
   const onAiUsage = (entry) => logAgentAiUsage(query, entry);
-  const runner =
-    simulate || ((s, n, w) => cycle(s, n, w, providers, onAiUsage));
-  const { state, log } = await runner(
-    row.state,
-    Date.now(),
-    wallets?.map((x) => x.address) || [],
-  );
-  if (!wallets) state.issues.push("Wallet configuration unavailable");
+  const runner = simulate || ((s, n, intake) => cycle(s, n, intake, providers, onAiUsage));
+  const { state, log } = await runner(row.state, Date.now(), () => loadLocks(query, id));
   const saved = await query(
-    `with saved as (update keel_agent set state=$1::jsonb,owner=null,lease_until=null where owner=$2 and lease_until>now() returning $2::uuid as owner)
- insert into keel_cycles(id,mode,issues,decisions) select owner,$3,$4::jsonb,$5::jsonb from saved returning id`,
+    saveSql,
     [
       JSON.stringify(state),
       id,

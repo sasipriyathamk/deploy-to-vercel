@@ -59,8 +59,8 @@ export function Scan({ s }) {
         <small>{s.discovery ? clock(s.discovery) : "Pending"}</small>
       </h2>
       <p>
-        Recent wallet buys and new Solana DEX profiles. Tap a token to see the
-        evidence.
+        Keel locks only. Tap a token to see its checks.
+        {s.intake && <small>{s.intake.added} new locks · {s.intake.review} held for provenance review</small>}
       </p>
       <div className="groups">
         {Object.entries(groups).map(([k, v]) => (
@@ -73,7 +73,7 @@ export function Scan({ s }) {
         <article>
           {list.length
             ? "No tokens in this group."
-            : "Waiting for discovery data."}
+            : "No eligible locks in this scan."}
         </article>
       )}
       {groups[group].map((x) => (
@@ -86,15 +86,18 @@ export function Scan({ s }) {
             </b>
           </summary>
           <p>{x.reason}</p>
+          {x.facts.previousReason && (
+            <p>Previous check · {x.facts.previousReason} {x.facts.previousCode}</p>
+          )}
+          {Number.isFinite(x.facts.previousLiquidity) && Number.isFinite(x.facts.liq) && (
+            <p>Liquidity · ${Math.round(x.facts.previousLiquidity).toLocaleString("en-US")} → ${Math.round(x.facts.liq).toLocaleString("en-US")}</p>
+          )}
+          {x.facts.quoteCode && <p>Quote · {x.facts.quoteCode.replaceAll("_", " ").toLowerCase()}</p>}
           {x.kind === "Wait" && (
             <p>
-              {x.retry
-                ? "Queued for the next discovery scan · Check " +
-                  x.facts.attempt +
-                  " of 4"
-                : x.reason === "Daily review limit"
-                  ? "Review allowance resets at 05:30 IST (00:00 UTC)."
-                  : "No reserved retry. Can return through discovery."}
+              Check {x.facts.attempt} of 4 · {x.retry
+                ? "Next eligible " + clock(x.nextCheck)
+                : "Review window closed for this lock"}
             </p>
           )}
           <Checks q={x.facts} />
