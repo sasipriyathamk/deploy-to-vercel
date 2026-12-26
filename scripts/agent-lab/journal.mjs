@@ -1,0 +1,31 @@
+// Import a local JSON export only. Require an exact episode or entry digest.
+export function withJournal(input, cycles) {
+  const copy=structuredClone(input);
+  const keys=new Map(copy.episodes.map(e=>[e.mint+":"+e.lockId,e]));
+  const opened=new Map();
+  const unmatched=[];
+  for (const cycle of cycles) for (const d of cycle.decisions) {
+    if (d.kind==="Open" && d.digest && d.facts?.lockId)
+      opened.set(d.digest,keys.get(d.mint+":"+d.facts.lockId));
+  }
+  const seen=new Set();
+  for(const cycle of cycles) for(const d of cycle.decisions) {
+    const e=d.kind==="Exit" ? opened.get(d.entry) : keys.get(d.mint+":"+d.facts?.lockId);
+    if(!e || e.mint!==d.mint) { unmatched.push({at:d.at,mint:d.mint,kind:d.kind});continue; }
+    const key=[e.mint,e.lockId,d.at,d.kind].join(":");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    (e.recorded??=[]).push({at:d.at,kind:d.kind,reason:d.reason,pnl:d.pnl});
+    // Never treat facts.safety or a model verdict as a full historical risk report.
+    if (d.facts?.pair && !e.pool) e.pool=d.facts.pair;
+    if (!e.checks && d.facts) e.checks=[];
+    if (d.facts && !e.checks.some(c=>c.at===d.at)) {
+      const {pair,price,mc,liq,age,volume,buys,sells,change,hour,wallets}=d.facts;
+      const received=Date.parse(cycle.ran_at);
+      if (!Number.isFinite(received) || received<d.at) continue;
+      e.checks.push({at:received,freshWallets:wallets,
+        primary:{mint:d.mint,pool:pair,observed:d.at,received,price,mc,liq,age,volume,buys,sells,change,hour}});
+    }
+  }
+  return {copy,unmatched};
+}
