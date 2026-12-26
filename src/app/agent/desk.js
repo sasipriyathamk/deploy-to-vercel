@@ -1,11 +1,10 @@
 "use client";
 import { Scan, Checks } from "./scan";
 import { useState, useEffect } from "react";
-import { policy as p } from "../../lib/rules.mjs";
+import { policy as p, scoreCard } from "../../lib/rules.mjs";
 const IST_OFFSET_MS = 330 * 60 * 1000;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const cash = (n) =>
-  (n < 0 ? "−" : n > 0 ? "+" : "") + "$" + Math.abs(n).toFixed(2);
+const cash = (n) => (n < 0 ? "−" : n > 0 ? "+" : "") + "$" + Math.abs(n).toFixed(2);
 const time = (t) => {
   if (!t) return "Pending";
   const d = new Date(Number(t) + IST_OFFSET_MS);
@@ -19,34 +18,164 @@ const dateTime = (t) => {
   const iso = d.toISOString();
   return iso.slice(8, 10) + " " + MONTHS[d.getUTCMonth()] + " " + iso.slice(11, 16) + " IST";
 };
-function Water() {
+import {
+  Sailboat,
+  RefreshCw,
+  ScanLine,
+  Layers,
+  BookOpen,
+  Activity,
+  BrainCircuit,
+  ArrowRight,
+  ShieldCheck,
+  History,
+  ChevronRight,
+  Radio,
+  CircleDollarSign,
+  ChartNoAxesCombined,
+} from "lucide-react";
+
+const tabs = { Scan: ScanLine, Positions: Layers, Journal: BookOpen, Health: Activity };
+
+function Overview({ s, status, stale, message, setTab }) {
+  const scan = s.scan || [];
+  const waiting = scan.filter((x) => x.kind === "Wait" && x.retry);
+  const blocked = waiting.find((x) => x.reason === "Model unavailable");
+  const open = s.open.length;
+  const headline = !s.at
+    ? "Awaiting first cycle"
+    : stale
+      ? "Cycle overdue"
+      : blocked
+        ? "AI review unavailable"
+        : open
+          ? "Monitoring " + open + " position" + (open === 1 ? "" : "s")
+          : waiting.length
+            ? "Watching " + waiting.length + " setup" + (waiting.length === 1 ? "" : "s")
+            : "Waiting for a setup";
+  const focus = waiting[0];
+  const q = focus?.facts;
+  const dollars = (n) => "$" + Math.round(n).toLocaleString("en-US");
+  const blocker =
+    focus?.reason === "Thin liquidity" && Number.isFinite(q?.liq)
+      ? focus.symbol +
+        " has " +
+        dollars(q.liq) +
+        " in liquidity. Entry requires " +
+        dollars(p.depth) +
+        "."
+      : focus?.reason?.startsWith("Score ") && q?.safety === "Passed"
+        ? focus.symbol +
+          " passed safety but scored " +
+          scoreCard(q).score +
+          " of " +
+          scoreCard(q).threshold +
+          " required points."
+        : focus?.symbol + " is waiting for another check. " + focus?.reason + ".";
+  const explanation = !s.at
+    ? "Once a cycle is recorded, its checks and decisions will appear here."
+    : stale
+      ? "This snapshot is more than five minutes old. Check cycle health before relying on it."
+      : blocked
+        ? blocked.symbol + " cleared the entry rules. No valid AI review was available."
+        : focus
+          ? blocker
+          : open
+            ? "Tracking price, liquidity and exit conditions every two minutes."
+            : scan.length
+              ? "No new entry cleared all checks in the last scan."
+              : "No eligible locks in the last scan. New locks are checked every ten minutes.";
   return (
-    <svg
-      aria-hidden="true"
-      viewBox="0 0 600 210"
-      preserveAspectRatio="none"
-      className="agent-water"
-    >
-      {Array.from({ length: 27 }, (_, i) => (
-        <path
-          key={i}
-          d={`M0 ${170 + i * 4} Q120 ${225 + i * 2} 250 ${131 + i * 4} T460 ${95 + i * 4} Q550 ${118 - i * 4} 620 ${14 + i * 6}`}
-          stroke="currentColor"
-          opacity=".38"
-          strokeWidth="1"
-          fill="none"
-        />
-      ))}
-    </svg>
+    <>
+      <section className="brain-panel" aria-label="Agent overview">
+        <div className="brain-art" aria-hidden="true" />
+        <div className="agent-copy">
+          <div className="eyebrow">
+            <BrainCircuit size={17} /> Agent activity
+          </div>
+          <h1>{headline}</h1>
+          <p>{explanation}</p>
+          <div className="agent-signals">
+            <button className="signal" onClick={() => setTab("Health")}>
+              <i className={message || stale || s.issues?.length ? "amber" : ""} />
+              {status}
+              <ChevronRight size={14} />
+            </button>
+            {s.at > 0 && <small>{time(s.at)}</small>}
+          </div>
+        </div>
+      </section>
+      <section className="agent-stats" aria-label="Paper portfolio">
+        {[
+          [ChartNoAxesCombined, "Realized P&L", cash(s.net), "Positions"],
+          [Layers, "Open positions", open + " / " + p.capacity, "Positions"],
+          [ScanLine, "Last scan", s.discovery ? s.scanned : "—", "Scan"],
+          [CircleDollarSign, "Closed trades", s.count, "Positions"],
+        ].map(([Icon, label, value, target], i) => (
+          <button key={label} onClick={() => setTab(target)}>
+            <span>
+              <Icon size={16} />
+              {label}
+            </span>
+            <b className={i === 0 && s.net !== 0 ? (s.net < 0 ? "down" : "up") : ""}>{value}</b>
+          </button>
+        ))}
+      </section>
+    </>
+  );
+}
+function Memory({ s, setTab }) {
+  const events = s.events || [];
+  return (
+    <aside className="memory">
+      <section>
+        <h2>
+          <History size={18} />
+          Agent memory
+        </h2>
+        {!events.length && <p>Decisions will appear here after the first token check.</p>}
+        <ol>
+          {events.slice(0, 5).map((x, i) => (
+            <li key={i} data-state={x.kind}>
+              <div>
+                <b>{x.symbol || x.mint?.slice(0, 6)}</b>
+                <time title={dateTime(x.at)}>{time(x.at)}</time>
+              </div>
+              <p>
+                <span>{x.kind}</span> · {x.reason || "Decision recorded"}
+              </p>
+            </li>
+          ))}
+        </ol>
+        <button className="text-action" onClick={() => setTab("Journal")}>
+          View decision journal <ArrowRight size={15} />
+        </button>
+      </section>
+      <section>
+        <h2>
+          <Radio size={18} />
+          Cycle monitor
+        </h2>
+        {[
+          ["Last scan", time(s.discovery)],
+          ["Last cycle", time(s.at)],
+          ["AI reviews today", s.used + " / 12"],
+        ].map(([k, v]) => (
+          <p className="agent-line" key={k}>
+            {k}
+            <b>{v}</b>
+          </p>
+        ))}
+        <button className="text-action" onClick={() => setTab("Health")}>
+          Health & rules <ArrowRight size={15} />
+        </button>
+      </section>
+    </aside>
   );
 }
 function Mint({ mint }) {
   return mint && !mint.startsWith("Demo") ? (
-    <a
-      href={"https://dexscreener.com/solana/" + mint}
-      target="_blank"
-      rel="noreferrer"
-    >
+    <a href={"https://dexscreener.com/solana/" + mint} target="_blank" rel="noreferrer">
       {mint.slice(0, 6)}…{mint.slice(-5)} ↗
     </a>
   ) : null;
@@ -120,8 +249,7 @@ export default function Desk({ data: s, message, initialHistory, initialExits })
     setLoadingExits(true);
     try {
       const r = await fetch(
-        "/api/agent/history?type=exits&limit=50&offset=" +
-          exitsHistory.items.length,
+        "/api/agent/history?type=exits&limit=50&offset=" + exitsHistory.items.length,
       );
       if (r.ok) {
         const next = await r.json();
@@ -135,15 +263,15 @@ export default function Desk({ data: s, message, initialHistory, initialExits })
     }
   }
 
+  function showSection(name) {
+    setTab(name);
+    document.querySelector(".agent-workspace")?.scrollIntoView({ block: "start" });
+  }
+
   const alerts = s.issues || [],
     stale = s.at && now - s.at > 300000;
   const status =
-    message ||
-    (stale
-      ? "Cycle overdue"
-      : alerts.length
-        ? "Needs attention"
-        : "On schedule");
+    message || (stale ? "Cycle overdue" : alerts.length ? "Needs attention" : "On schedule");
 
   const list = hasDbHistory
     ? journal.items
@@ -165,242 +293,220 @@ export default function Desk({ data: s, message, initialHistory, initialExits })
     <div className="agent-scope">
       <main>
         <header>
-          <strong>
-            <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
-              <rect width="32" height="32" rx="10" fill="#123d39" />
-              <path
-                d="M6 20L17 5V19ZM19 10L26 19H19ZM6 22H26L21 26H11Z"
-                fill="#bff9d2"
-              />
-            </svg>
-            <a href="/">Keel</a>
-          </strong>
-          <span>Agent / Paper</span>
+          <a href="/" aria-label="Keel home">
+            <Sailboat size={27} />
+            Keel
+          </a>
+          <span className="brand-divider">/</span>
+          <b>Agent</b>
+          <span className="paper-tag">
+            <ShieldCheck size={15} />
+            Paper trading
+          </span>
+          <small>{s.at ? "Updated " + time(s.at) : "No snapshot"}</small>
           <button
             className="agent-refresh"
             onClick={() => location.reload()}
             aria-label="Refresh snapshot"
           >
-            ↻
+            <RefreshCw size={17} />
           </button>
         </header>
-        <div className="agent-status">
-          <i className={message || stale || alerts.length ? "amber" : ""} />
-          {status}
-          <small>{s.at ? time(s.at) : ""}</small>
-        </div>
-        <section className="agent-hero">
-          <Water />
-          <div>Realized paper P&amp;L</div>
-          <h1>{cash(s.net)}</h1>
-          <div className="agent-stats">
-            {[
-              [s.count, "Closed"],
-              [s.open.length + " / " + p.capacity, "Open"],
-              [s.scanned, "Last scan"],
-            ].map(([n, l]) => (
-              <div key={l}>
-                <b>{n}</b>
-                {l}
-              </div>
-            ))}
-          </div>
-        </section>
-        <nav>
-          {["Scan", "Positions", "Journal", "Health"].map((x) => (
-            <button key={x} aria-pressed={tab === x} onClick={() => setTab(x)}>
-              {x}
-              {x === "Health" && alerts.length ? " •" : ""}
-            </button>
-          ))}
-        </nav>
-        {tab === "Scan" && <Scan s={s} />}
-        {tab === "Positions" && (
-          <>
-            <h2>
-              Open positions <small>$25 each</small>
-            </h2>
-            {!s.open.length && (
-              <article className="agent-empty">
-                <b>No open positions</b>
-                <p>
-                  {message || stale
-                    ? "Check Health for the last cycle."
-                    : "The agent waits for a setup that clears every check."}
-                </p>
-                <button onClick={() => setTab("Journal")}>
-                  See decisions →
+        <Overview s={s} status={status} message={message} stale={stale} setTab={showSection} />
+        <div className="agent-workspace">
+          <div className="agent-content">
+            <nav aria-label="Agent sections">
+              {Object.entries(tabs).map(([x, Icon]) => (
+                <button key={x} aria-pressed={tab === x} onClick={() => setTab(x)}>
+                  <Icon size={17} />
+                  {x}
+                  {x === "Health" && alerts.length > 0 && <i className="amber" />}
                 </button>
-              </article>
-            )}
-            {s.open.map((x) => (
-              <details key={x.mint}>
-                <summary>
-                  <strong>{x.symbol}</strong>
-                  <small>{x.score} pts</small>
-                  <b className={x.pnl < 0 ? "down" : "up"}>
-                    {x.stale || stale ? "Stale" : cash(x.pnl)}
-                  </b>
-                </summary>
-                <p>{x.reason}</p>
-                <Checks q={x.facts || (x.origin ? x : null)} />
-                <p>Invalidation · {x.risk}</p>
-                <p>
-                  Entry ${x.price.toPrecision(4)} · Last $
-                  {x.last.toPrecision(4)} · Peak {x.peak.toFixed(2)}×
-                </p>
-                <small>
-                  {x.model} · {time(x.checked)}
-                </small>
-                <p>
-                  <Mint mint={x.mint} />
-                </p>
-              </details>
-            ))}
-            <h2>
-              Exits <small>{allExitsCount} total</small>
-            </h2>
-            {!s.closed.length && !extraExits.length && (
-              <p>No paper exits recorded.</p>
-            )}
-            {s.closed.map((x) => (
-              <details key={x.digest || x.mint + ":" + x.checked}>
-                <summary>
-                  <strong>{x.symbol}</strong>
-                  <small>{x.exit}</small>
-                  <b className={x.pnl < 0 ? "down" : "up"}>{cash(x.pnl)}</b>
-                </summary>
-                <p>
-                  {dateTime(x.at)} → {dateTime(x.checked)} · Peak{" "}
-                  {x.peak.toFixed(2)}×
-                </p>
-                <p>{x.reason}</p>
-                <Checks q={x.facts || (x.origin ? x : null)} />
-                <Mint mint={x.mint} />
-              </details>
-            ))}
-            {extraExits.map((x, i) => (
-              <details key={(x.entry || x.mint) + ":" + x.at + ":" + i}>
-                <summary>
-                  <strong>{x.symbol}</strong>
-                  <small>{x.reason}</small>
-                  <b className={x.pnl < 0 ? "down" : "up"}>
-                    {Number.isFinite(x.pnl) ? cash(x.pnl) : "—"}
-                  </b>
-                </summary>
-                <p>
-                  {x.openedAt ? dateTime(x.openedAt) + " → " : ""}
-                  {dateTime(x.at)}
-                  {Number.isFinite(x.peak) ? " · Peak " + x.peak.toFixed(2) + "×" : ""}
-                </p>
-                <Mint mint={x.mint} />
-              </details>
-            ))}
-            {exitsHistory.hasMore && (
-              <button
-                onClick={loadMoreExits}
-                disabled={loadingExits}
-                style={{ width: "100%", marginTop: 8 }}
-              >
-                {loadingExits ? "Loading older exits…" : "Load older exits"}
-              </button>
-            )}
-          </>
-        )}
-        {tab === "Journal" && (
-          <>
-            <h2>
-              Decisions{" "}
-              <small>
-                {list.length}
-                {hasDbHistory ? " / " + journal.total : ""}
-              </small>
-              <select
-                aria-label="Filter decisions"
-                value={filter}
-                onChange={(e) => onFilterChange(e.target.value)}
-              >
-                {["All", "Open", "Exit", "Veto", "Wait", "Skip", "Held"].map(
-                  (k) => (
-                    <option key={k}>{k}</option>
-                  ),
-                )}
-              </select>
-            </h2>
-            {!list.length && (
-              <p>{loadingJournal ? "Loading decisions…" : "No matching decisions yet."}</p>
-            )}
-            {list.map((x, i) => (
-              <details key={filter + ":" + (x.digest || x.mint || i) + ":" + x.at + ":" + i}>
-                <summary>
-                  <strong>{x.symbol}</strong>
-                  <small>{x.kind}</small>
-                  <small>{dateTime(x.at)}</small>
-                </summary>
-                <p>{x.reason}</p>
-                <Checks q={x.facts || (x.origin ? x : null)} />
-                <Mint mint={x.mint} />
-                {x.snapshot && (
-                  <>
-                    <p>Decision hash · SHA-256</p>
-                    <code>{x.digest}</code>
-                    <pre>{JSON.stringify(JSON.parse(x.snapshot), null, 2)}</pre>
-                  </>
-                )}
-              </details>
-            ))}
-            {hasDbHistory && journal.hasMore && (
-              <button
-                onClick={loadMoreJournal}
-                disabled={loadingJournal}
-                style={{ width: "100%", marginTop: 8 }}
-              >
-                {loadingJournal
-                  ? "Loading more…"
-                  : "Load more (" + (journal.total - list.length) + " remaining)"}
-              </button>
-            )}
-          </>
-        )}
-        {tab === "Health" && (
-          <>
-            <h2>Cycle health</h2>
-            <article>
-              {[...alerts, ...(stale ? ["No cycle in five minutes"] : [])].map(
-                (a) => (
-                  <p key={a} className="down">
-                    {a}
-                  </p>
-                ),
-              )}
-              {[
-                ["Position check · 2m", time(s.at)],
-                ["Discovery · 10m", time(s.discovery)],
-                ["AI reviews today", s.used + " / 12"],
-                ["Last cycle", s.mode || "Pending"],
-              ].map(([l, v]) => (
-                <p className="agent-line" key={l}>
-                  {l}
-                  <b>{v}</b>
-                </p>
               ))}
-            </article>
-            <h2>Rules · v{p.version}</h2>
-            <article>
-              <b>Entry</b>
-              <p>
-                $11K–$600K market cap, $12K liquidity minimum. Check age,
-                momentum, buy flow, authorities and holder concentration.
-                Require 85 points or 80 with two wallet buys. AI can veto.
-              </p>
-              <b>Exit</b>
-              <p>
-                Stop at −20%, take profit at +100%, or exit after six hours.
-                Trail 25% from peak after +40%. Leave below $8K liquidity.
-              </p>
-            </article>
-          </>
-        )}
+            </nav>
+            <div className="agent-tab" key={tab}>
+              {tab === "Scan" && <Scan s={s} />}
+              {tab === "Positions" && (
+                <>
+                  <h2>
+                    Open positions <small>$25 each</small>
+                  </h2>
+                  {!s.open.length && (
+                    <article className="agent-empty">
+                      <b>No open positions</b>
+                      <p>
+                        {message || stale
+                          ? "Check Health for the last cycle."
+                          : "The agent waits for a setup that clears every check."}
+                      </p>
+                      <button onClick={() => setTab("Journal")}>See decisions →</button>
+                    </article>
+                  )}
+                  {s.open.map((x) => (
+                    <details key={x.mint}>
+                      <summary>
+                        <strong>{x.symbol}</strong>
+                        <small>{x.score} pts</small>
+                        <b className={x.pnl < 0 ? "down" : "up"}>
+                          {x.stale || stale ? "Stale" : cash(x.pnl)}
+                        </b>
+                      </summary>
+                      <p>{x.reason}</p>
+                      <Checks q={x.facts || (x.origin ? x : null)} />
+                      <p>Invalidation · {x.risk}</p>
+                      <p>
+                        Entry ${x.price.toPrecision(4)} · Last ${x.last.toPrecision(4)} · Peak{" "}
+                        {x.peak.toFixed(2)}×
+                      </p>
+                      <small>
+                        {x.model} · {time(x.checked)}
+                      </small>
+                      <p>
+                        <Mint mint={x.mint} />
+                      </p>
+                    </details>
+                  ))}
+                  <h2>
+                    Exits <small>{allExitsCount} total</small>
+                  </h2>
+                  {!s.closed.length && !extraExits.length && <p>No paper exits recorded.</p>}
+                  {s.closed.map((x) => (
+                    <details key={x.digest || x.mint + ":" + x.checked}>
+                      <summary>
+                        <strong>{x.symbol}</strong>
+                        <small>{x.exit}</small>
+                        <b className={x.pnl < 0 ? "down" : "up"}>{cash(x.pnl)}</b>
+                      </summary>
+                      <p>
+                        {dateTime(x.at)} → {dateTime(x.checked)} · Peak {x.peak.toFixed(2)}×
+                      </p>
+                      <p>{x.reason}</p>
+                      <Checks q={x.facts || (x.origin ? x : null)} />
+                      <Mint mint={x.mint} />
+                    </details>
+                  ))}
+                  {extraExits.map((x, i) => (
+                    <details key={(x.entry || x.mint) + ":" + x.at + ":" + i}>
+                      <summary>
+                        <strong>{x.symbol}</strong>
+                        <small>{x.reason}</small>
+                        <b className={x.pnl < 0 ? "down" : "up"}>
+                          {Number.isFinite(x.pnl) ? cash(x.pnl) : "—"}
+                        </b>
+                      </summary>
+                      <p>
+                        {x.openedAt ? dateTime(x.openedAt) + " → " : ""}
+                        {dateTime(x.at)}
+                        {Number.isFinite(x.peak) ? " · Peak " + x.peak.toFixed(2) + "×" : ""}
+                      </p>
+                      <Mint mint={x.mint} />
+                    </details>
+                  ))}
+                  {exitsHistory.hasMore && (
+                    <button
+                      onClick={loadMoreExits}
+                      disabled={loadingExits}
+                      style={{ width: "100%", marginTop: 8 }}
+                    >
+                      {loadingExits ? "Loading older exits…" : "Load older exits"}
+                    </button>
+                  )}
+                </>
+              )}
+              {tab === "Journal" && (
+                <>
+                  <h2>
+                    Decisions{" "}
+                    <small>
+                      {list.length}
+                      {hasDbHistory ? " / " + journal.total : ""}
+                    </small>
+                    <select
+                      aria-label="Filter decisions"
+                      value={filter}
+                      onChange={(e) => onFilterChange(e.target.value)}
+                    >
+                      {["All", "Open", "Exit", "Veto", "Wait", "Skip", "Held"].map((k) => (
+                        <option key={k}>{k}</option>
+                      ))}
+                    </select>
+                  </h2>
+                  {!list.length && (
+                    <p>{loadingJournal ? "Loading decisions…" : "No matching decisions yet."}</p>
+                  )}
+                  {list.map((x, i) => (
+                    <details key={filter + ":" + (x.digest || x.mint || i) + ":" + x.at + ":" + i}>
+                      <summary>
+                        <strong>{x.symbol}</strong>
+                        <small>{x.kind}</small>
+                        <small>{dateTime(x.at)}</small>
+                      </summary>
+                      <p>{x.reason}</p>
+                      <Checks q={x.facts || (x.origin ? x : null)} />
+                      <Mint mint={x.mint} />
+                      {x.snapshot && (
+                        <>
+                          <p>Decision hash · SHA-256</p>
+                          <code>{x.digest}</code>
+                          <pre>{JSON.stringify(JSON.parse(x.snapshot), null, 2)}</pre>
+                        </>
+                      )}
+                    </details>
+                  ))}
+                  {hasDbHistory && journal.hasMore && (
+                    <button
+                      onClick={loadMoreJournal}
+                      disabled={loadingJournal}
+                      style={{ width: "100%", marginTop: 8 }}
+                    >
+                      {loadingJournal
+                        ? "Loading more…"
+                        : "Load more (" + (journal.total - list.length) + " remaining)"}
+                    </button>
+                  )}
+                </>
+              )}
+              {tab === "Health" && (
+                <>
+                  <h2>Cycle health</h2>
+                  <article>
+                    {[...alerts, ...(stale ? ["No cycle in five minutes"] : [])].map((a) => (
+                      <p key={a} className="down">
+                        {a}
+                      </p>
+                    ))}
+                    {[
+                      ["Position check · 2m", time(s.at)],
+                      ["Discovery · 10m", time(s.discovery)],
+                      ["AI reviews today", s.used + " / 12"],
+                      ["Last cycle", s.mode || "Pending"],
+                    ].map(([l, v]) => (
+                      <p className="agent-line" key={l}>
+                        {l}
+                        <b>{v}</b>
+                      </p>
+                    ))}
+                  </article>
+                  <h2>Rules · v{p.version}</h2>
+                  <article>
+                    <b>Entry</b>
+                    <p>
+                      $11K–$600K market cap, $12K liquidity minimum. Check age, momentum, buy flow,
+                      authorities and holder concentration. Require 85 points or 80 with two
+                      qualifying wallets. AI can support, wait or veto.
+                    </p>
+                    <b>Exit</b>
+                    <p>
+                      Stop at −20%, take profit at +100%, or exit after six hours. Trail 25% from
+                      peak after +40%. Leave below $8K liquidity.
+                    </p>
+                  </article>
+                </>
+              )}
+            </div>
+          </div>
+          <Memory s={s} setTab={showSection} />
+        </div>
         <footer>Paper only · No wallet signing · Simulated fills · Times in IST</footer>
       </main>
     </div>
