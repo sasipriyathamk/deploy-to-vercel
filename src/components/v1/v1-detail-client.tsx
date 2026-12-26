@@ -65,9 +65,9 @@ export function V1DetailActions({
 
   return (
     <>
-      <div className="v1-layers-grid">
+      <div className="v1-layers-grid" style={{ marginTop: 12 }}>
         <div className="v1-panel" style={{ marginBottom: 0 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+          <div className="v1-section-head">
             <h2 style={{ margin: 0 }}>Dev History &amp; Holdings</h2>
             <button type="button" className="v1-btn" disabled={busyDev} onClick={() => void refreshDev()}>
               {busyDev ? "Refreshing…" : "Refresh Intel"}
@@ -75,16 +75,16 @@ export function V1DetailActions({
           </div>
           <p style={{ margin: "8px 0 6px", fontWeight: 600 }}>{dev.summary}</p>
           <div className="v1-muted" style={{ display: "grid", gap: 4 }}>
-            <div>Dev Wallet: {dev.devWallet ? short(dev.devWallet) : "Not resolved"}</div>
+            <div>Dev Wallet: {dev.devWallet ? short(dev.devWallet) : "Pending"}</div>
             <div>
-              Total Launches: {dev.totalLaunches ?? "—"} {dev.serialLauncher ? "(Serial Launcher)" : ""}
+              Total Launches: {dev.totalLaunches ?? "N/A"} {dev.serialLauncher ? "(Serial Launcher)" : ""}
             </div>
             <div>
               Prior Checked: {dev.priorChecked} · Died/Rugged: {dev.ruggedOrDead} · $100K+: {dev.reached100k} · $1M+: {dev.reached1m}
             </div>
             <div>
               Current Dev Hold:{" "}
-              {dev.devHoldPct != null ? `${dev.devHoldPct.toFixed(1)}%${dev.devSoldOut ? " (Sold out)" : ""}` : "—"}
+              {dev.devHoldPct != null ? `${dev.devHoldPct.toFixed(1)}%${dev.devSoldOut ? " (Sold out)" : ""}` : "N/A"}
               {dev.launchpad ? ` · Launchpad: ${dev.launchpad}` : ""}
             </div>
           </div>
@@ -113,7 +113,7 @@ export function V1DetailActions({
         </div>
 
         <div className="v1-panel" style={{ marginBottom: 0 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+          <div className="v1-section-head">
             <h2 style={{ margin: 0 }}>MC-Independent Thesis &amp; Ceiling</h2>
             <button
               type="button"
@@ -131,7 +131,7 @@ export function V1DetailActions({
             <div style={{ marginTop: 10 }}>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center", marginBottom: 8 }}>
                 <span className={"v1-verdict v1-v-" + thesis.verdict}>
-                  Thesis {thesis.thesisScore ?? "—"}/100
+                  Thesis {thesis.thesisScore ?? "N/A"}/100
                 </span>
                 {thesis.ceilingLabel ? (
                   <span style={{ fontWeight: 700, color: "#93c5fd" }}>
@@ -153,5 +153,28 @@ export function V1DetailActions({
       </div>
       {msg ? <p className="v1-muted" style={{ marginTop: 0, marginBottom: 14 }}>{msg}</p> : null}
     </>
+  );
+}
+
+export function V1CopyMint({ mint }: { mint: string }) {
+  const [done, setDone] = useState(false);
+  return (
+    <button
+      type="button"
+      className="v1-chip-btn"
+      aria-label="Copy mint address"
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(mint);
+          setDone(true);
+          setTimeout(() => setDone(false), 1600);
+        } catch {
+          /* clipboard unavailable */
+        }
+      }}
+    >
+      <span className="v1-mono">{short(mint)}</span>
+      <span className="v1-chip-btn-act">{done ? "Copied" : "Copy"}</span>
+    </button>
   );
 }
