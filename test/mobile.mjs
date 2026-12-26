@@ -10,16 +10,20 @@ try {
   page.on("pageerror", (e) => errors.push(e.message));
   for (const width of [320, 390, 1024]) {
     await page.setViewportSize({ width, height: 830 });
-    await page.goto("http://localhost:3123/", { waitUntil: "networkidle" });
-    for (const tab of ["Positions", "Journal", "Health"]) {
+    await page.goto("http://localhost:3135/agent", {
+      waitUntil: "networkidle",
+    });
+    for (const tab of ["Scan", "Positions", "Journal", "Health"]) {
       await page.getByRole("button", { name: tab, exact: true }).click();
       await page
         .getByText(
-          tab === "Health"
-            ? "Cycle health"
-            : tab === "Journal"
-              ? "Decisions"
-              : "Open positions",
+          tab === "Scan"
+            ? "Entry checks"
+            : tab === "Health"
+              ? "Cycle health"
+              : tab === "Journal"
+                ? "Decisions"
+                : "Open positions",
           { exact: false },
         )
         .first()
@@ -30,23 +34,23 @@ try {
           () => document.documentElement.scrollWidth <= innerWidth,
         ),
       );
-      if (width === 390 && tab === "Positions")
-        await page.screenshot({ path: "/tmp/desk.png" });
+      if (width === 390 && tab === "Scan")
+        await page.screenshot({ path: "/tmp/section.png" });
     }
   }
-  for (const path of [
-    "/v1",
-    "/v01",
-    "/api/cron/poll",
-    "/api/v1/feed",
-    "/api/cycle",
-  ])
-    assert.equal(
-      (await page.request.get("http://localhost:3123" + path)).status(),
-      path === "/api/cycle" ? 401 : 404,
-    );
+  await page.goto("http://localhost:3135/");
+  await page
+    .locator('a[href="/agent"]:visible')
+    .first()
+    .waitFor({ timeout: 5000 });
+  assert.equal(
+    (await page.request.get("http://localhost:3135/api/cycle")).status(),
+    401,
+  );
   assert.deepEqual(errors, []);
-  console.log("Mobile, desktop, retired routes and cron auth passed");
+  console.log(
+    "Agent mobile layout, Keel navigation and cron authorization passed",
+  );
 } finally {
   await browser.close();
 }

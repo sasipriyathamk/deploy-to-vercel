@@ -157,3 +157,42 @@ test("additive schema, atomic journal and lease replay protection", async () => 
     await db.close();
   }
 });
+test("waiting quotes are refreshed without carrying previous wallet votes", async () => {
+  const weak = () => ({
+    ...mock(),
+    discover: async () => [{ mint, wallets: 2 }],
+    quotes: async () => ({ [mint]: { ...q, liq: 8000 } }),
+  });
+  const { state } = await cycle({}, now, [], weak);
+  assert.equal(state.scan[0].reason, "Thin liquidity");
+  assert.equal(state.waiting.length, 1);
+  const again = await cycle(state, now + 610000, [], () => ({
+    ...mock(),
+    discover: async () => [],
+  }));
+  assert.equal(again.state.scan[0].kind, "Open");
+  assert.equal(again.state.scan[0].facts.origin, "Wallet buy");
+  assert.equal(again.state.scan[0].facts.wallets, 0);
+  assert.equal(again.state.open[0].liq, 25000);
+  assert.equal(again.state.waiting.length, 0);
+});
+test("only six opportunities reserve retries and the fourth attempt expires", async () => {
+  const list = Array.from({ length: 18 }, (_, i) => ({
+    mint: mint + i,
+    wallets: 0,
+  }));
+  const run = () => ({
+    ...mock(),
+    discover: async () => list,
+    quotes: async () => ({}),
+  });
+  let { state } = await cycle({}, now, [], run);
+  assert.equal(state.waiting.length, 6);
+  for (let n = 1; n < 4; n++)
+    ({ state } = await cycle(state, now + n * 610000, [], () => ({
+      ...run(),
+      discover: async () => [],
+    })));
+  assert.equal(state.waiting.length, 0);
+  assert.equal(state.scan[0].facts.attempt, 4);
+});

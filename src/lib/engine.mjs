@@ -23,6 +23,7 @@ export async function cycle(previous, now, wallets, make = providers) {
       mint: q.mint,
       symbol: q.symbol || q.mint.slice(0, 6),
       reason,
+      ...(kind === "Exit" ? {} : { facts: q }),
       ...extra,
     });
   if (s.day !== day) Object.assign(s, { day, used: 0 });
@@ -59,10 +60,15 @@ export async function cycle(previous, now, wallets, make = providers) {
     });
   if (full) {
     s.discovery = now;
-    const list = await api.discover(wallets).catch((e) => {
+    const fresh = await api.discover(wallets).catch((e) => {
       warn("Discovery", e);
       return [];
     });
+    // Reprice up to six pending tokens without carrying stale quotes or wallet votes.
+    const queued = (s.waiting || []).filter((x) => now - x.firstSeen < 3600000);
+    const list = [
+      ...new Map([...queued, ...fresh].map((x) => [x.mint, x])).values(),
+    ].slice(0, 18);
     s.scanned = list.length;
     if (!list.length) warn("No candidates");
     const quotes = await api.quotes(list.map((x) => x.mint)).catch((e) => {
@@ -72,15 +78,27 @@ export async function cycle(previous, now, wallets, make = providers) {
     let checks = 0,
       reviewed = false;
     for (const c of list) {
-      const q = { ...quotes[c.mint], ...c };
-      if (
-        s.open.some((a) => a.mint === c.mint) ||
-        s.closed.some((a) => a.mint === c.mint && now - a.checked < 86400000)
-      )
+      const prev = queued.find((x) => x.mint === c.mint);
+      const q = {
+        ...quotes[c.mint],
+        ...c,
+        firstSeen: prev?.firstSeen || now,
+        origin: prev?.origin || (c.wallets ? "Wallet buy" : "DEX profile"),
+        attempt: (prev?.attempt || 0) + 1,
+      };
+      if (s.open.some((a) => a.mint === c.mint)) {
+        event("Held", q, "Already in positions");
         continue;
+      }
+      if (
+        s.closed.some((a) => a.mint === c.mint && now - a.checked < 86400000)
+      ) {
+        event("Skip", q, "24h cooldown");
+        continue;
+      }
       const pre = gate(q);
       if (pre !== "Safety pending") {
-        event("Skip", q, pre);
+        event(q.age > 1440 || q.mc > policy.max ? "Skip" : "Wait", q, pre);
         continue;
       }
       if (
@@ -88,7 +106,15 @@ export async function cycle(previous, now, wallets, make = providers) {
         s.open.some((a) => a.stale) ||
         log.some((x) => x.kind === "Exit")
       ) {
-        event("Wait", q, "Exposure guard");
+        event(
+          "Wait",
+          q,
+          s.open.length >= policy.capacity
+            ? "All positions filled"
+            : s.open.some((a) => a.stale)
+              ? "Missing position price"
+              : "Exit this cycle",
+        );
         continue;
       }
       if (checks >= 2 || reviewed || s.used >= 12) {
@@ -101,9 +127,20 @@ export async function cycle(previous, now, wallets, make = providers) {
         return null;
       });
       const score = gate(q, risk?.mint === q.mint ? risk : null);
+      q.safety =
+        typeof score === "number" || String(score).startsWith("Score ")
+          ? "Passed"
+          : score;
+      if (risk?.mint === q.mint) q.rug = risk.score_normalised;
       if (typeof score !== "number") {
         if (score === "Safety pending") warn("Safety missing");
-        event("Skip", q, score);
+        event(
+          score === "Safety pending" || score.startsWith("Score ")
+            ? "Wait"
+            : "Skip",
+          q,
+          score,
+        );
         continue;
       }
       reviewed = true;
@@ -146,6 +183,27 @@ export async function cycle(previous, now, wallets, make = providers) {
           pnl: policy.size * ((1 - policy.fee) / (1 + policy.fee) - 1),
         });
     }
+    const pending = log
+      .filter(
+        (x) =>
+          x.kind === "Wait" &&
+          x.facts.attempt < 4 &&
+          x.reason !== "Daily review limit",
+      )
+      .sort(
+        (a, b) =>
+          Number(!!b.facts.safety) - Number(!!a.facts.safety) ||
+          Number(!!b.facts.price) - Number(!!a.facts.price),
+      )
+      .slice(0, 6);
+    s.waiting = pending.map((x) => {
+      x.retry = true;
+      const { mint, firstSeen, origin, attempt } = x.facts;
+      return { mint, firstSeen, origin, attempt, wallets: 0 };
+    });
+    s.scan = log
+      .filter((x) => x.kind !== "Exit")
+      .map(({ snapshot, ...x }) => x);
   }
   if (full) s.lastScanIssues = issues.slice();
   s.issues = [...new Set([...issues, ...(s.lastScanIssues || [])])];

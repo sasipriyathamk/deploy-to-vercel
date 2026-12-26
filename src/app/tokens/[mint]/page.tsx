@@ -1,0 +1,211 @@
+import { TokenResearchBrief } from "@/components/ui/token-research-brief";
+import { PumpThesisCard } from "@/components/ui/pump-thesis-card";
+import { readSupplementalAi } from "@/lib/research/ai-worker";
+import { loadPumpTheses } from "@/lib/research/pump-theses";
+import { TokenResearchWorkspace } from "@/components/ui/token-research-workspace";
+import { buildQualitativeWorkspace,loadThesisReceipts } from "@/lib/research/qualitative";
+import { readResearchEvidence } from "@/lib/research/collection";
+import { AutoRefresh } from "@/components/ui/auto-refresh";
+import buyerQualityStyles from "@/components/ui/buyer-quality-card.module.css";
+import { BuyerQualityCard } from "@/components/ui/buyer-quality-card";
+import { loadBuyerQuality } from "@/lib/buyer-quality/read";
+import { loadProAlert } from "@/lib/pro-alerts/store";
+import { ProAlertCard } from "@/components/ui/pro-alert-card";
+import { ForecastCard } from "@/components/ui/forecast-card";
+import { ForecastVerdictBanner } from "@/components/ui/forecast-verdict";
+import { loadTokenForecast } from "@/lib/forecast/compute-v3";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { sql } from "drizzle-orm";
+import { asRows,asNumber } from "@/lib/db/rows";
+import { getDb } from "@/lib/db/index";
+import { loadTokenDetail } from "@/lib/ui/data";
+import { loadLifecycle } from "@/lib/lifecycle/sync";
+import { loadSnapshots, SNAP_KIND_LABEL, type SnapRow } from "@/lib/ui/snapshots";
+import { isSolanaAddress } from "@/lib/logic/address";
+import { ago, gainPct, gmgnWallet, istDateTime, istTime, short, usd, xs } from "@/lib/ui/format";
+import { Shell } from "@/components/ui/shell";
+import { Avatar } from "@/components/ui/avatar";
+import { ConfBadge, GainPill, Stat, Tag, XBadge } from "@/components/ui/bits";
+import { McChart } from "@/components/ui/mc-chart";
+import { SortTable, type SortCol, type SortRow } from "@/components/ui/sort-table";
+import { loadSocialReport } from "@/lib/social-research/store";
+import { loadSocial } from "@/lib/socials/store";
+
+export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
+
+const MILESTONE: Record<string, string> = {
+  first_seen: "First seen", conf80_lock: "Conf80 lock", new_peak: "New peak", gain_2x: "Hit 2x", gain_3x: "Hit 3x", gain_5x: "Hit 5x",
+};
+const SNAP_COLS: SortCol[] = [
+  { label: "Snapshot (IST)", sort: "num" },
+  ...["Conf", "Safety", "Mom", "Flow", "Liq", "Holders", "Bundler", "Top10", "Insiders", "Dev", "KOL", "Smart", "1h move", "Vol/MC", "MC"].map((label): SortCol => ({ label, cls: "r", sort: "num" })),
+];
+const n0 = (v: number | null) => (v == null ? "—" : String(Math.round(v)));
+const pc = (v: number | null) => (v == null ? "—" : `${v.toFixed(1)}%`);
+const label = (k: string) => MILESTONE[k] ?? k.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
+
+export async function generateMetadata({ params }: { params: Promise<{ mint: string }> }) {
+  const { mint } = await params;
+  return { title: `Keel · ${short(mint)}` };
+}
+
+export default async function TokenPage({ params }: { params: Promise<{ mint: string }> }) {
+  const { mint } = await params;
+  if (!isSolanaAddress(mint)) notFound();
+  const db = await getDb();
+  const pro = loadProAlert(db, mint);
+  const [d, life, snaps, social, report, proAlert, quality, research, receipts, pump] = await Promise.all([loadTokenDetail(db, mint, true), loadLifecycle(db, mint), loadSnapshots(db, mint).catch(() => [] as SnapRow[]), loadSocial(db, mint), loadSocialReport(db, mint).catch(() => null), pro, loadBuyerQuality(db, mint).catch(() => null), readResearchEvidence(db,mint).catch(()=>[]),loadThesisReceipts(db,mint),loadPumpTheses(db,mint).catch(()=>({status:"unavailable",attemptedAt:null,savedAt:null,cost:null,items:[]}))]);
+  if (!d) notFound();
+  const t = d.item;
+  const [incidentsRes, forecast] = await Promise.all([
+    db.execute(sql`SELECT observed_at,source,reason,price_usd,mcap_usd,baseline_mcap FROM market_quote_quarantine WHERE mint=${mint} ORDER BY observed_at DESC LIMIT 5`),
+    loadTokenForecast(db, mint, t.lock?.at ?? null, d.chart).catch(() => null),
+  ]);
+  const incidents=asRows<{observed_at:string;source:string;reason:string;price_usd:unknown;mcap_usd:unknown;baseline_mcap:unknown}>(incidentsRes);
+  // eslint-disable-next-line react-hooks/purity
+  const now = Date.now();
+  const supplementalAi=research[0]?.ai??(pump.savedAt?await readSupplementalAi(db,mint).catch(()=>null):null);
+  const workspace=buildQualitativeWorkspace(mint,receipts.items,social,report,t.lock?.at??null,now);
+  const lockSnap = snaps.find((x) => x.kind === "lock") ?? null;
+  const lockMc = t.lock?.entry ?? lockSnap?.mcap ?? null;
+  const lockMcDiff = t.lock?.entry != null && t.lock.entry > 0 && lockSnap?.mcap != null && Math.abs(lockSnap.mcap / t.lock.entry - 1) > 0.01;
+  const milestones = (life?.milestones ?? []).slice(-14).reverse().map(m=>({...m,toNowPct:t.mcap!=null&&m.mcapUsd!=null&&m.mcapUsd>0?(t.mcap/m.mcapUsd-1)*100:null}));
+  return (
+    <Shell current={null} updatedAt={`${istTime(now)} IST`}><AutoRefresh seconds={60}/>
+      <Link href="/" className="back">← Tokens</Link>
+      <Link href={`/research/history?mint=${encodeURIComponent(t.mint)}`} className="back">Historical evidence ↗</Link>
+      <section className="card hero">
+        <div className="hero-id">
+          <Avatar src={t.image} label={t.symbol} size={64} />
+          <div>
+            <h1>{t.symbol} <span className="nm">{t.name ?? ""}</span></h1>
+            <div className="hero-tags">
+              <ConfBadge conf={t.confidence} title="Current confidence" />
+              {t.lock ? <Tag kind="lock">Locked {t.lock.conf}</Tag> : null}
+              {t.intel ? <Tag kind="intel">Keel Intel</Tag> : null}
+              {t.graduated ? <Tag kind="grad">Graduated</Tag> : d.preGrad ? <Tag kind="muted">Pre-grad at lock</Tag> : null}
+              {life ? <Tag kind={life.lifecycleStage === "dead" ? "dead" : "muted"}>{life.stageLabel}</Tag> : null}
+              <span className="dim mono" title={t.mint}>{short(t.mint)}</span>
+            </div>
+          </div>
+        </div>
+        <div className="hero-mc">
+          <span className="big-num">{usd(t.mcap)}</span>
+          <span className="hero-sub"><GainPill x={t.nowX} big /> <span className="dim">{t.basis === "lock" ? "since lock" : t.basis === "intel" ? "since Intel entry" : t.basis === "seen" ? "since first seen" : ""}</span></span>
+        </div>
+      </section>
+      {incidents.length>0&&<section className="card pad" role="status" style={{border:"1px solid #eab308",background:"#eab3080c"}}><div className="sec-h"><h2>⚠ Market data integrity</h2><span className="dim">Rejected observations</span></div><p>One or more price readings could not be verified. These observations are retained for audit, not used as valid gains, peaks or milestones. Other readings may still be incomplete.</p><details><summary>View rejected readings ({incidents.length} recent)</summary>{incidents.map(r=><p key={r.observed_at+r.source}><b>{istDateTime(Date.parse(r.observed_at))} IST</b> · {r.source} · {r.reason.replaceAll("_"," ")} · reported MC {usd(asNumber(r.mcap_usd))} · prior MC {usd(asNumber(r.baseline_mcap))}</p>)}</details></section>}
+      <TokenResearchBrief detail={d} workspace={workspace} research={research[0]??null} quality={quality} available={receipts.available} cacheAt={receipts.cache?.fetchedAt??null} life={life} now={now} aiOverride={supplementalAi} pumpSavedAt={pump.savedAt}/>
+      <PumpThesisCard key={mint+":"+pump.attemptedAt+":"+pump.status} mint={mint} initial={pump} configured={Boolean(process.env.PUMPFOMO_API_KEY?.trim())}/>
+      <TokenResearchWorkspace workspace={workspace} research={research[0]??null} cacheAt={receipts.cache?.fetchedAt??null} available={receipts.available} lockAt={t.lock?.at??null} aiOverride={supplementalAi}/>
+      <section className="card pad" id="market-history" style={{scrollMarginTop:105}}>
+        <div className="sec-h"><h2>Market and lock history</h2><span className="dim">Separate from qualitative research</span></div>
+        <p className="dim">Existing market metrics, model replay and lock rules are unchanged. They are historical context, not inputs to the qualitative AI review.</p>
+        {t.lock&&<Link href={`/degen?mint=${encodeURIComponent(mint)}`} prefetch={false}>View previous market model replay ↗</Link>}
+      </section>
+      {forecast ? <ForecastCard forecast={forecast} verdict={<ForecastVerdictBanner forecast={forecast} />} social={report} /> : null}
+      {proAlert ? <ProAlertCard alert={proAlert} /> : null}
+      <section className="stats s8">
+        <Stat label="Lock MC" value={usd(t.lock?.entry)} sub={t.lock ? `${istDateTime(t.lock.at)} IST` : "not locked"} />
+        <Stat label="Peak since entry" value={xs(t.peakX)} sub={t.lock && d.lockPeakAt ? `at ${istTime(d.lockPeakAt)} IST` : usd(t.baseMcap && t.peakX ? t.baseMcap * t.peakX : null)} toneX={t.peakX} />
+        <Stat label="Now vs entry" value={xs(t.nowX)} sub={gainPct(t.nowX)} toneX={t.nowX} />
+        <Stat label="Liquidity" value={usd(d.liq)} />
+        <Stat label="Vol 1h" value={usd(d.volH1)} sub={d.buysH1 != null ? `${d.buysH1} buys · ${d.sellsH1 ?? "—"} sells` : undefined} />
+        <Stat label="Holders (last reported)" value={d.holders ?? "—"} sub={d.holderSource ? `${d.holderSource}${d.holderAt ? " · last check "+istDateTime(d.holderAt)+" IST" : " · time unavailable"}${d.top10!=null? " · RugCheck top 10 "+d.top10.toFixed(1)+"%":""}` : undefined} />
+        <Stat label="First seen" value={usd(d.firstSeenMcap)} sub={`${ago(t.seenAt, now)} ago`} />
+        <Stat label="ATH MC" value={usd(d.athMcap)} sub={d.athAt ? `${istDateTime(d.athAt)} IST` : undefined} />
+      </section>
+
+      <div className={buyerQualityStyles.layout}>
+        <section className="card pad">
+          <div className="sec-h"><h2>Market cap</h2><span className="dim">{d.chart.length} stored snapshots{d.chart.length ? ` · ${istTime(d.chart[0]!.t)}–${istTime(d.chart[d.chart.length - 1]!.t)} IST` : ""}</span></div>
+          <McChart points={d.chart} lockAt={t.lock?.at ?? null} lockMc={t.lock?.entry ?? null} />
+        </section>
+        <BuyerQualityCard data={quality} />
+      </div>
+
+      <div className="two">
+        <section className="card pad">
+          <div className="sec-h"><h2>Lock</h2></div>
+          {t.lock ? (
+            <dl className="kv">
+              <dt>Locked</dt><dd>{istDateTime(t.lock.at)} IST</dd>
+              <dt>Confidence at lock</dt><dd><ConfBadge conf={t.lock.conf} /></dd>
+              <dt>Frozen entry MC</dt><dd>{usd(t.lock.entry)}</dd>
+              <dt>Peak MC</dt><dd>{usd(t.lock.peak)} <XBadge x={t.peakX} /></dd>
+              <dt>Hit 2x</dt><dd>{d.lockHit2xAt ? `${istDateTime(d.lockHit2xAt)} IST` : t.lock.hit2x ? "yes" : "not yet"}</dd>
+              <dt>Now</dt><dd>{usd(t.mcap)} <GainPill x={t.nowX} /></dd>
+              {t.intel ? (<><dt>Keel Intel</dt><dd>{istDateTime(t.intel.at)} IST · {usd(t.intel.entry)}</dd></>) : null}
+            </dl>
+          ) : (
+            <p className="dim">Not locked. {t.intel ? `Keel Intel entry ${istDateTime(t.intel.at)} IST at ${usd(t.intel.entry)}.` : ""}</p>
+          )}
+          {life?.thesis ? <p className="thesis">{life.thesis}</p> : null}
+        </section>
+        <section className="card pad">
+          <div className="sec-h"><h2>Milestones</h2><span className="dim">{life ? `${life.archetypeLabel} · ${life.waveCount} wave${life.waveCount === 1 ? "" : "s"}` : ""}</span></div>
+          {milestones.length ? (
+            <ol className="tl">
+              {milestones.map((m, i) => (
+                <li key={`${m.kind}-${m.at}-${i}`}>
+                  <span className={`tl-dot k-${m.kind}`} />
+                  <span className="tl-body">
+                    <b>{label(m.kind)}</b>
+                    <span className="dim">{istDateTime(Date.parse(m.at))} IST{m.confidence != null ? ` · conf ${m.confidence}` : ""}</span>
+                  </span>
+                  <span className="tl-mc">{usd(m.mcapUsd)}{m.toNowPct != null ? <small className={m.toNowPct >= 0 ? "up" : "down"}> → now {m.toNowPct >= 0 ? "+" : ""}{m.toNowPct.toFixed(0)}%</small> : null}</span>
+                </li>
+              ))}
+            </ol>
+          ) : <p className="dim">No milestones recorded.</p>}
+        </section>
+      </div>
+
+      <section className="card pad">
+        <div className="sec-h"><h2>Snapshots</h2><span className="dim">{snaps.length} stored · {lockSnap ? "lock row highlighted, later rows show change vs lock MC" : "no lock snapshot"}</span></div>
+        {snaps.length ? (
+          <div className="tbl-wrap">
+            <SortTable wrap={null} className="tbl snaps" cols={SNAP_COLS} rows={snaps.map((s): SortRow => ({
+              key: String(s.id),
+              cls: s.kind === "lock" ? "lock" : undefined,
+              cc: [undefined, ...Array(14).fill("num"), "num"],
+              cells: [
+                <><b>{SNAP_KIND_LABEL[s.kind] ?? s.kind}</b> <small>{istDateTime(s.at)}</small></>,
+                n0(s.conf), n0(s.safety), n0(s.momentum), n0(s.flow), usd(s.liq), n0(s.holders), pc(s.bundler), pc(s.top10), pc(s.insiders), pc(s.dev), n0(s.kol), n0(s.smart),
+                s.chgH1 == null ? "—" : <span className={s.chgH1 >= 0 ? "up" : "down"}>{`${s.chgH1 >= 0 ? "+" : "−"}${Math.abs(s.chgH1).toFixed(0)}%`}</span>,
+                s.volMc == null ? "—" : s.volMc.toFixed(2),
+                <>{usd(s.mcap)}{s.kind !== "lock" && lockMc && s.mcap && s.at && lockSnap?.at && s.at > lockSnap.at ? <small> {xs(s.mcap / lockMc)}</small> : null}</>,
+              ],
+              sv: [s.at, s.conf, s.safety, s.momentum, s.flow, s.liq, s.holders, s.bundler, s.top10, s.insiders, s.dev, s.kol, s.smart, s.chgH1, s.volMc, s.mcap],
+            }))} />
+          </div>
+        ) : <p className="dim">No snapshots stored for this token.</p>}
+        <p className="snap-note dim">Values are exactly as stored at each capture. “—” means the field was not captured. Snapshot multiples use the frozen entry MC when available.</p>
+        {lockMcDiff && <p className="snap-note dim" role="status">The stored lock snapshot MC ({usd(lockSnap?.mcap)}) differs from the frozen entry MC ({usd(t.lock?.entry)}). Both original observations are retained; this is not a new price or a revised lock.</p>}
+      </section>
+
+      <section className="card pad">
+        <div className="sec-h"><h2>Tracked wallet buys</h2><span className="dim">{d.walletBuys.length} wallet{d.walletBuys.length === 1 ? "" : "s"}</span></div>
+        {d.walletBuys.length ? (
+          <div className="tbl-wrap">
+            <table className="tbl">
+              <thead><tr><th>Wallet</th><th>First buy (IST)</th><th className="r">SOL</th></tr></thead>
+              <tbody>
+                {d.walletBuys.map((b) => (
+                  <tr key={b.wallet}>
+                    <td><a href={gmgnWallet(b.wallet)} target="_blank" rel="noreferrer"><b>{b.label}</b> <small className="dim mono">{short(b.wallet)}</small></a>{b.wallet === d.sniperWallet ? <Tag kind="muted">first in</Tag> : null}</td>
+                    <td className="dim">{istDateTime(b.at)}</td>
+                    <td className="r num">{b.sol != null ? b.sol.toFixed(2) : "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : <p className="dim">No tracked-wallet buys recorded.</p>}
+      </section>
+    </Shell>
+  );
+}
+

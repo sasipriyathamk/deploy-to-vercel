@@ -7,6 +7,7 @@ import { Refresh } from "./refresh";
 
 const nav = [
   ["/", "Tokens", Compass],
+  ["/agent", "Agent", Sailboat],
   ["/v01", "Pipzo V0.1", Sparkles],
   ["/fresh", "Fresh Tokens", Sprout],
   ["/review", "Review", History],
@@ -29,7 +30,7 @@ function Pending() {
 export function AppNavigation() {
   const path = usePathname();
   // Legacy independent boards retain their own existing layouts.
-  if (/^\/(chankeel|degen|keel|v01)(\/|$)/.test(path)) return null;
+  if (/^\/(agent|chankeel|degen|keel|v01)(\/|$)/.test(path)) return null;
   const active = (href: string) => href === "/" ? path === "/" || path.startsWith("/tokens/") : path === href || path.startsWith(href + "/");
   const item = ([href, label, Icon]: typeof nav[number], mobile = false) =>
     <Link key={href} prefetch={false} href={href} aria-current={active(href) ? "page" : undefined}>
