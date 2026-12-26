@@ -1,0 +1,247 @@
+.agent-scope {
+  color-scheme: light;
+  min-height: 100dvh;
+  * {
+    box-sizing: border-box;
+  }
+  & {
+    margin: 0;
+    background: #f3f6f4;
+    color: #163832;
+    font:
+      15px/1.5 system-ui,
+      sans-serif;
+    font-variant-numeric: tabular-nums;
+  }
+  main {
+    width: 100%;
+    max-width: 720px;
+    margin: auto;
+    padding: 22px clamp(14px, 4vw, 32px) 60px;
+  }
+  header,
+  strong,
+  .agent-status,
+  .agent-stats,
+  nav,
+  summary,
+  .agent-line,
+  h2 {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  header strong {
+    font-size: 25px;
+    letter-spacing: -1px;
+    margin-right: auto;
+  }
+  header span,
+  small,
+  footer,
+  p {
+    color: #566d67;
+  }
+  header span,
+  small,
+  footer,
+  .agent-status {
+    font-size: 13px;
+    font-weight: 500;
+  }
+  button,
+  select {
+    font: inherit;
+    border: 0;
+    cursor: pointer;
+    background: transparent;
+    color: inherit;
+    min-height: 44px;
+    font-weight: 600;
+  }
+  .agent-refresh {
+    font-size: 23px;
+    width: 44px;
+    border-radius: 50%;
+    background: white;
+  }
+  .agent-status {
+    margin: 22px 2px 12px;
+    font-weight: 600;
+    gap: 7px;
+  }
+  .agent-status small,
+  summary > :last-child {
+    margin-left: auto;
+  }
+  i {
+    background: #21946d;
+    width: 9px;
+    height: 9px;
+    border-radius: 100%;
+  }
+  i.amber {
+    background: #dd9028;
+  }
+  .agent-hero {
+    isolation: isolate;
+    position: relative;
+    overflow: hidden;
+    background: linear-gradient(120deg, #0b322f, #126258);
+    border-radius: 24px;
+    color: #d5f4e6;
+    padding: 24px;
+  }
+  .agent-water {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    color: #87e7bf;
+    z-index: -1;
+    mask-image: linear-gradient(105deg, transparent 15%, black);
+  }
+  h1 {
+    font-size: clamp(38px, 8vw, 54px);
+    line-height: 1.1;
+    letter-spacing: -2px;
+    color: white;
+    margin: 6px 0 28px;
+  }
+  .agent-stats {
+    justify-content: space-between;
+    font-size: 13px;
+  }
+  .agent-stats b {
+    display: block;
+    font-size: 21px;
+    color: white;
+    text-shadow: 0 1px 5px #103d39;
+  }
+  nav {
+    background: #e3ebe6;
+    padding: 4px;
+    border-radius: 16px;
+    margin: 22px 0;
+    gap: 0;
+  }
+  nav button {
+    flex: 1;
+    font-size: 13px;
+    border-radius: 12px;
+  }
+  button[aria-pressed="true"] {
+    background: white;
+    box-shadow: 0 1px 5px #1234;
+  }
+  h2,
+  .agent-line {
+    justify-content: space-between;
+  }
+  h2 {
+    font-size: 18px;
+    letter-spacing: -0.4px;
+    margin: 24px 0 12px;
+  }
+  article,
+  details {
+    background: white;
+    border: 1px solid #dfe8e3;
+    border-radius: 16px;
+    padding: 17px;
+    margin-bottom: 10px;
+    overflow-wrap: anywhere;
+  }
+  summary {
+    cursor: pointer;
+    list-style: none;
+    min-height: 30px;
+  }
+  summary:after {
+    content: "⌄";
+    color: #64847a;
+  }
+  details[open] summary:after {
+    content: "⌃";
+  }
+  summary strong {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  summary small {
+    flex-shrink: 0;
+  }
+  .up,
+  a,
+  .agent-empty button {
+    color: #007556;
+  }
+  .down {
+    color: #b43832;
+  }
+  .agent-empty {
+    text-align: center;
+    padding: 30px 12px;
+  }
+  .agent-empty p {
+    margin: 6px auto;
+    max-width: 300px;
+  }
+  footer {
+    text-align: center;
+    margin: 32px 0;
+  }
+  pre {
+    white-space: pre-wrap;
+  }
+  select {
+    font-size: 13px;
+    padding: 0 12px;
+    background: white;
+    border-radius: 10px;
+  }
+
+  .groups {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-bottom: 14px;
+  }
+  .groups button {
+    font-size: 12px;
+    padding: 6px 9px;
+    border-radius: 14px;
+  }
+  .groups button[aria-pressed="true"] {
+    background: #123d39;
+    color: white;
+  }
+  .criterion {
+    display: grid;
+    grid-template-columns: 18px 1fr auto;
+    gap: 6px;
+    border-top: 1px solid #e4ebe6;
+    padding: 10px 0;
+    font-size: 14px;
+  }
+  .audit small {
+    display: block;
+  }
+  summary {
+    font-size: 14px;
+  }
+  header a {
+    color: inherit;
+  }
+  nav button {
+    padding: 4px;
+  }
+  @media (max-width: 375px) {
+    nav button {
+      font-size: 12px;
+    }
+    .groups button {
+      padding: 4px;
+    }
+  }
+}
