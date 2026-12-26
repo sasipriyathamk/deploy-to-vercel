@@ -46,6 +46,7 @@ function decode(body, request, missing, status) {
     return unavailable("invalid_route", false, status);
   return {
     ...request,
+    httpStatus: status,
     outAmount,
     minimumOut: otherAmountThreshold,
     impactBps: Number(priceImpactPct) * 10000,
@@ -61,6 +62,7 @@ export function createJupiterQuotes({
   now = Date.now,
   apiKey = process.env.JUPITER_API_KEY,
   timeoutMs = 3000,
+  shortFirstBackoff = false,
 } = {}) {
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 5000)
     throw new RangeError("Expected 1–5000ms per leg");
@@ -89,11 +91,13 @@ export function createJupiterQuotes({
       if (res.status === 429) {
         const wait = res.headers.get("retry-after")?.trim();
         const until = /^\d+$/.test(wait) ? now() + Number(wait) * 1000 : Date.parse(wait);
-        retryAt = Math.max(retryAt, until > now() ? until : now() + 60_000);
+        const delay = shortFirstBackoff && !retryAt ? 300 : 60_000;
+        retryAt = Math.max(retryAt, until > now() ? until : now() + delay);
         return { ...unavailable("rate_limited", true, 429), retryAt };
       }
       if (![200, 400, 404].includes(res.status))
         return unavailable("http_error", res.status >= 500 || res.status === 408, res.status);
+      retryAt = 0;
       const body = await res.json().catch(() => null);
       const received = now();
       const date = Date.parse(res.headers.get("date"));

@@ -1,3 +1,4 @@
+import { cachedMarketsSql } from "./agent-coverage.mjs";
 import { getVercelOidcToken } from "@vercel/oidc";
 const env = process.env;
 export const valid = (m) =>
@@ -205,7 +206,7 @@ function estimateCostUsd(providerSlug, model, promptTokens, completionTokens, us
   return null;
 }
 
-export function providers(warn, onAiUsage = null) {
+export function providers(warn, onAiUsage = null, query = null) {
   const dex = "https://api.dexscreener.com";
   return {
     async quotes(ids, diagnostics = {}) {
@@ -265,7 +266,33 @@ export function providers(warn, onAiUsage = null) {
         liq: data.liquidity,
       };
     },
-    safety: (m) => json("https://api.rugcheck.xyz/v1/tokens/" + m + "/report"),
+    cached: query ? (mints, at) => query(cachedMarketsSql,[mints,at]) : null,
+    async secondary(m, pair) {
+      if (!valid(m)) return null;
+      const {data} = await json("https://api.geckoterminal.com/api/v2/networks/solana/tokens/"+m+"/pools",{},1400);
+      const p = data.filter(x => x.relationships?.base_token?.data?.id === "solana_"+m &&
+        x.attributes?.address && (!pair || x.attributes.address === pair) &&
+        !/^(pumpfun|pump-fun)$/.test(x.relationships?.dex?.data?.id))
+        .sort((a,b)=>Number(b.attributes.reserve_in_usd)-Number(a.attributes.reserve_in_usd))[0]?.attributes;
+      if (!p) return null;
+      return {mint:m,pair:p.address,price:p.base_token_price_usd,mc:p.market_cap_usd,
+        liq:p.reserve_in_usd,volume:p.volume_usd?.h1,buys:p.transactions?.m5?.buys,
+        sells:p.transactions?.m5?.sells,change:p.price_change_percentage?.m5,
+        hour:p.price_change_percentage?.h1,age:Math.floor((Date.now()-Date.parse(p.pool_created_at))/60000)};
+    },
+    async safety(m) {
+      const key = env.GMGN_API_KEY?.trim();
+      const params = new URLSearchParams({chain:"sol",address:m,timestamp:String(Math.floor(Date.now()/1000)),client_id:crypto.randomUUID()});
+      const [report, gmgn] = await Promise.all([
+        json("https://api.rugcheck.xyz/v1/tokens/" + m + "/report"),
+        key ? json("https://openapi.gmgn.ai/v1/token/info?"+params,
+          {headers:{"X-APIKEY":key}},2500).catch(()=>null) : null,
+      ]);
+      const info=gmgn?.data?.data ?? gmgn?.data;
+      const rate=info?.address===m && Number(gmgn.code??0)===0 &&
+        Number(gmgn.data?.code??0)===0 ? Number(info.stat?.top_10_holder_rate) : null;
+      return {...report,gmgnTop10Rate:rate};
+    },
     async think(q, {routesLog=[],cooldowns={}}={}) {
       const deadline=Date.now()+29000;
       // Match src/lib/ai/usage-log.ts: Vercel OIDC first, then KEEL_AI_API_KEY.

@@ -1,0 +1,11 @@
+# Phase 6B and 6C Research runner
+
+The entry point is `createResearchRunner` in `portfolios.mjs`. No production scheduler invokes it. Use one serialized writer per Research database. The promise queue serializes calls within that worker only. The SQL adapter accepts `query(sql, params)` and returns an array of rows. Local integration tests use a disposable PGlite instance with 0076 only.
+
+Pass a single timestamped observation to the returned function. Use UTC milliseconds for `at`, a decimal microsecond lock ID string for `candidate.lockId`, and the lock's original source and eligible wallet count. Include the current attempt number. Supply same-mint market and safety observations and any same-cycle review. Missing review information stays pending. Only an explicit unavailable status enables I to shadow an outage. The runner consumes evidence and never calls the Primary AI or writes its journal. A mirrors entry rules on supplied evidence, A0 skips AI, C skips only the score threshold and I mirrors A except on outages.
+
+Feed subsequent marks using the original candidate identity. Provide token decimals and a fresh timestamped SOL/USD reference in microdollars as in Phase 6A. Use the injected observer with fixtures for offline work. The default observer performs HTTP quote requests when invoked. A pause callback suspends the entire Research runner, including marks.
+
+Keep the 20-second cache local to the worker. It does not lengthen quote validity. A stale, excessive-impact or failed quote preserves its diagnostic class and uses a synthetic paper price. The frozen fee estimate applies only to synthetic legs. Pool fees and impact in a valid quote are already embedded. A lost exit route leaves evidence on the mark or produces a synthetic paper close on an exit signal. This is not proof of liquidation. Only use `verifiedClosed` for the two-leg quote cohort. Those returns still exclude transaction landing risk and network fees.
+
+Join a 6D.1 export with `linkDelayedOutcomes`. Missing matches stay null. Regime and data quality are independent inputs and have no vote. The historical Phase 2 replay retains the exact hash-pinned 5fe90ba rules so the new ownership calculation cannot change older studies.

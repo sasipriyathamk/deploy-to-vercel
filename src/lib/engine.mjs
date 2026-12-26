@@ -1,5 +1,6 @@
+import { candidateQuotes } from "./agent-coverage.mjs";
 import { createHash } from "node:crypto";
-import { gate, mark, policy, initial } from "./rules.mjs";
+import { gate, marketChecks, ownershipTop10, mark, policy, initial } from "./rules.mjs";
 import { providers, providerCode } from "./providers.mjs";
 export function seal(snapshot) {
   return createHash("sha256").update(snapshot).digest("hex");
@@ -92,18 +93,15 @@ export async function cycle(
       for (const c of list) diagnostics[c.mint] = providerCode(e);
       return {};
     });
+    const covered = await candidateQuotes(list, quotes, diagnostics, api, now);
     let checks = 0,
       reviewed = false;
     for (const c of list) {
-      const quote = quotes[c.mint];
+      const quote = covered.get(c.mint);
       const q = { ...quote, ...c, symbol: c.symbol || quote?.symbol };
-      if (!quote) q.quoteCode = diagnostics[c.mint] || "NO_PAIR";
-      else {
-        const missing = ["price","mc","liq","age","buys","sells","volume","change","hour"]
-          .filter(field => !Number.isFinite(q[field]));
-        if (missing.length) q.quoteCode = "MISSING_" + missing.join("_").toUpperCase();
-        else if (q.age < 0) q.quoteCode = "FUTURE_POOL";
-      }
+      if (q.missing_fields.length === 9) q.quoteCode = diagnostics[c.mint] || "NO_PAIR";
+      else if (q.missing_fields.length) q.quoteCode = "MISSING_" + q.missing_fields.join("_").toUpperCase();
+      else if (q.age < 0) q.quoteCode = "FUTURE_POOL";
       if (s.open.some((a) => a.mint === c.mint)) {
         event("Held", q, "Already in positions");
         continue;
@@ -114,7 +112,12 @@ export async function cycle(
         event("Skip", q, "24h cooldown");
         continue;
       }
-      const pre = gate(q);
+      // A known disqualifier can explain a partial quote, never authorize entry.
+      const knownFailure = q.initial_quote_code && q.missing_fields.length
+        ? marketChecks(q).slice(0,3).find((x,i) => Number.isFinite([q.mc,q.liq,q.age][i]) && !x.pass)
+        : null;
+      if (knownFailure) delete q.quoteCode; // retain missing_fields separately
+      const pre = knownFailure?.reason ?? gate(q);
       if (pre !== "Safety pending") {
         event(q.age > 1440 || q.mc > policy.max ? "Skip" : "Wait", q, pre);
         continue;
@@ -149,7 +152,12 @@ export async function cycle(
         typeof score === "number" || String(score).startsWith("Score ")
           ? "Passed"
           : score;
-      if (risk?.mint === q.mint) q.rug = risk.score_normalised;
+      if (risk?.mint === q.mint) {
+        q.rug = risk.score_normalised;
+        const ownership = ownershipTop10(risk);
+        q.ownershipTop10 = ownership.pct;
+        q.ownershipSource = ownership.source;
+      }
       if (typeof score !== "number") {
         if (score === "Safety pending") warn("Safety missing");
         event(

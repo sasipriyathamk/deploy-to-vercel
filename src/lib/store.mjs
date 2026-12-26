@@ -99,7 +99,7 @@ export async function run(query, simulate = null) {
   );
   if (!row) return { skipped: true };
   const onAiUsage = (entry) => logAgentAiUsage(query, entry);
-  const runner = simulate || ((s, n, intake) => cycle(s, n, intake, providers, onAiUsage));
+  const runner = simulate || ((s, n, intake) => cycle(s, n, intake, (warn, usage) => providers(warn, usage, query), onAiUsage));
   const { state, log } = await runner(row.state, Date.now(), () => loadLocks(query, id));
   const saved = await query(
     saveSql,
