@@ -1,7 +1,7 @@
 // Local, point-in-time replay. Nothing here imports the scheduler or a provider.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { gate, mark, policy } from "../../src/lib/rules.mjs";
+import { gate, mark, policy, scoreCard } from "../../src/lib/rules.mjs";
 
 const hash = createHash("sha256")
   .update(readFileSync(new URL("../../src/lib/rules.mjs", import.meta.url)))
@@ -36,14 +36,15 @@ function owners(risk, pool) {
   if (risk.topHolders.reduce((sum, v) => sum + v.pct, 0) > 100.000001) return null;
   return [...totals].map(([owner, pct]) => ({ owner, pct })).sort((a, b) => b.pct - a.pct);
 }
-export function variant({ floor = 12000, revival = false, tries = 4 } = {}) {
+export function variant({ floor = 12000, revival = false, tries = 4, scoring = true } = {}) {
   if (
     ![6000, 8000, 12000].includes(floor) ||
     ![2, 4].includes(tries) ||
+    typeof scoring !== "boolean" ||
     typeof revival !== "boolean"
   )
     throw Error("Invalid experiment");
-  return { floor, revival, tries };
+  return scoring ? { floor, revival, tries } : { floor, revival, tries, scoring };
 }
 export function assess(e, check, arm, experiment) {
   const { at, primary, backup, risk } = check;
@@ -68,7 +69,13 @@ export function assess(e, check, arm, experiment) {
   const facts = {
     ...q,
     wallets:
-      Number.isInteger(check.freshWallets) && check.freshWallets >= 0 ? check.freshWallets : 0,
+      time(check.walletsAt) &&
+      BigInt(check.walletsAt) * 1000n <= BigInt(e.lockId) &&
+      BigInt(e.lockId) - BigInt(check.walletsAt) * 1000n <= 600000000n &&
+      Number.isInteger(check.freshWallets) &&
+      check.freshWallets >= 0
+        ? check.freshWallets
+        : 0,
   };
   const result = { at, source: q === primary ? "primary" : "backup" };
   result.mc = q.mc;
@@ -91,6 +98,13 @@ export function assess(e, check, arm, experiment) {
   if (!topHolders || topHolders.length < 10)
     return { ...result, reason: "Insufficient ownership evidence" };
   const verdict = gate(facts, { ...risk, topHolders });
+  // Frozen gate returns this exact rejection only after all hard checks pass.
+  if (
+    arm === "B" &&
+    experiment?.scoring === false &&
+    verdict === "Score " + scoreCard(facts).score + " below entry"
+  )
+    return { ...result, reason: "Hard checks passed", score: scoreCard(facts).score };
   return typeof verdict === "number"
     ? { ...result, reason: "Eligible", score: verdict }
     : { ...result, reason: verdict };
@@ -315,18 +329,19 @@ export function compare(input, slipBps = 100) {
   const results = [];
   for (const floor of [6000, 8000, 12000])
     for (const revival of [false, true])
-      for (const tries of [2, 4]) {
-        const experiment = { floor, revival, tries };
-        const d = replay(input, { slipBps, experiment });
-        const subset = d.rows.filter(
-          (r) => r.protocol.toLowerCase() === "pumpswap" && r.B.checks[0]?.mc < 50000,
-        );
-        results.push({
-          ...experiment,
-          slipBps,
-          overall: d.B,
-          smallPumpSwap: stats(subset.map((r) => r.B)),
-        });
-      }
+      for (const tries of [2, 4])
+        for (const scoring of [true, false]) {
+          const experiment = { floor, revival, tries, scoring };
+          const d = replay(input, { slipBps, experiment });
+          const subset = d.rows.filter(
+            (r) => r.protocol.toLowerCase() === "pumpswap" && r.B.checks[0]?.mc < 50000,
+          );
+          results.push({
+            ...experiment,
+            slipBps,
+            overall: d.B,
+            smallPumpSwap: stats(subset.map((r) => r.B)),
+          });
+        }
   return results;
 }

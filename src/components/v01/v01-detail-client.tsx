@@ -1,5 +1,6 @@
 "use client";
 
+import { Ownership, type Facts } from "@/components/ui/ownership";
 import { CodexLink } from "@/components/ui/codex-link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
@@ -25,7 +26,7 @@ export type V01LiveHeaderProps = {
   waitedLock: boolean;
   deepnetsVerdict: string | null;
   selectedBuyers: { wallet: string; label: string; at: number | null; sol: number | null }[];
-  initialLive: {
+  initialLive: Facts & {
     generatedAt: number;
     mcap: number | null;
     priceAt: number | null;
@@ -74,6 +75,7 @@ export function V01DetailLiveClient(props: V01LiveHeaderProps) {
   const [aiMsg, setAiMsg] = useState<string | null>(null);
   const [passcode, setPasscode] = useState("");
   const mountedRef = useRef(true);
+  const requestId = useRef(0);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -90,12 +92,13 @@ export function V01DetailLiveClient(props: V01LiveHeaderProps) {
   };
 
   const pollOnce = useCallback(async (silent = false) => {
+    const id = ++requestId.current;
     if (!silent) setRefreshing(true);
     try {
       const res = await fetch("/api/v01/tokens/" + encodeURIComponent(props.mint), { cache: "no-store" });
       if (!res.ok) return;
       const data = await res.json();
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || id !== requestId.current) return;
       setLive({
         generatedAt: data.generatedAt,
         mcap: data.mcap,
@@ -107,6 +110,14 @@ export function V01DetailLiveClient(props: V01LiveHeaderProps) {
         buysH1: data.buysH1,
         sellsH1: data.sellsH1,
         holders: data.holders,
+        holderSource: data.holderSource,
+        holderAt: data.holderAt,
+        top10: data.top10,
+        insiderPct: data.insiderPct,
+        primaryPool: data.primaryPool,
+        primaryLiqUsd: data.primaryLiqUsd,
+        primaryLpLockPct: data.primaryLpLockPct,
+        largestNonPoolPct: data.largestNonPoolPct,
         confidence: data.confidence,
         smartCount: data.smartCount,
         kolCount: data.kolCount,
@@ -164,6 +175,7 @@ export function V01DetailLiveClient(props: V01LiveHeaderProps) {
 
   return (
     <>
+      <Ownership data={live}/>
       <header className="v01-topbar">
         <div className="v01-topbar-inner">
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>

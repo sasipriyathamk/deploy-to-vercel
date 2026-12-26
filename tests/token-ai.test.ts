@@ -20,11 +20,14 @@ describe("fomo thesis parse", () => {
 });
 
 describe("snapshot flatten", () => {
-  it("reads fields first and gmgn scores from keel_state", () => {
+  it("keeps market fields but uses dated GMGN ownership instead of mixed-source holder_count", () => {
     const s = snapFromRow({ id: 1, kind: "lock", completed_at: "2026-12-05T10:00:00Z", status: "complete",
       fields: { mcap_usd: { v: 50000 }, vol_h1: { v: 25000 }, liq_usd: { v: 9000 }, holder_count: { v: 321 }, bundler_pct: { v: 4.5 } },
-      keel_state: { confidence: 82, gmgn: { safety: 70, momentum: 60, flow: 55, renowned: 2, smartDegen: 1 } } });
-    expect(s).toMatchObject({ kind: "lock", conf: 82, safety: 70, mcap: 50000, liq: 9000, holders: 321, bundler: 4.5, kol: 2, smart: 1, volMc: 0.5 });
+      keel_state: { confidence: 82, gmgn: { at: Date.parse("2026-12-05T09:59:00Z"), holderCount: 111, safety: 70, momentum: 60, flow: 55, renowned: 2, smartDegen: 1 } } });
+    expect(s).toMatchObject({ kind: "lock", conf: 82, safety: 70, mcap: 50000, liq: 9000, holders: 111, bundler: 4.5, kol: 2, smart: 1, volMc: 0.5 });
+  });
+  it("rejects stale ownership even with a recent failed refresh",()=>{
+    expect(snapFromRow({created_at:new Date(200000),keel_state:{gmgn_at:new Date(199999),gmgn:{at:1,holderCount:42,top10Rate:0.3}},fields:{holder_count:{v:500}}})).toMatchObject({holders:null,top10:null});
   });
   it("missing fields stay null", () => expect(snapFromRow({ id: 2, kind: "f15", fields: {}, keel_state: {} })).toMatchObject({ conf: null, mcap: null, volMc: null }));
 });

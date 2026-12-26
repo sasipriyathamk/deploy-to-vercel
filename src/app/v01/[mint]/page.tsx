@@ -1,4 +1,3 @@
-import {Ownership} from "@/components/ui/ownership";
 import "../v01.css";
 import { notFound } from "next/navigation";
 import { getDb } from "@/lib/db/index";
@@ -54,7 +53,6 @@ export default async function PipzoV01TokenPage({ params }: { params: Promise<{ 
 
   return (
     <div className="v01-root">
-      <Ownership data={detail}/>
       <V01DetailLiveClient
         mint={mint}
         symbol={t.symbol}
@@ -80,6 +78,14 @@ export default async function PipzoV01TokenPage({ params }: { params: Promise<{ 
           buysH1: detail.buysH1,
           sellsH1: detail.sellsH1,
           holders: detail.holders,
+          holderSource: detail.holderSource,
+          holderAt: detail.holderAt,
+          top10: detail.top10,
+          insiderPct: detail.insiderPct,
+          primaryPool: detail.primaryPool,
+          primaryLiqUsd: detail.primaryLiqUsd,
+          primaryLpLockPct: detail.primaryLpLockPct,
+          largestNonPoolPct: detail.largestNonPoolPct,
           confidence: t.confidence,
           smartCount: data.smartCount,
           kolCount: data.kolCount,

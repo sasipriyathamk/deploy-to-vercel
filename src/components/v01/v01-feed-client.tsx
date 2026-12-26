@@ -37,6 +37,7 @@ export function V01FeedClient({ initial }: { initial: V01FeedResponse }) {
   const [walletMsg, setWalletMsg] = useState<string | null>(null);
   const [walletBusy, setWalletBusy] = useState<boolean>(false);
   const mountedRef = useRef(true);
+  const requestId = useRef(0);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -53,6 +54,7 @@ export function V01FeedClient({ initial }: { initial: V01FeedResponse }) {
   };
 
   const fetchFeed = useCallback(async (opts?: { silent?: boolean }) => {
+    const id = ++requestId.current;
     if (!opts?.silent) setLoading(true);
     try {
       const params = new URLSearchParams({
@@ -65,7 +67,7 @@ export function V01FeedClient({ initial }: { initial: V01FeedResponse }) {
       const res = await fetch("/api/v01/feed?" + params.toString(), { cache: "no-store" });
       if (!res.ok) return;
       const next = (await res.json()) as V01FeedResponse;
-      if (mountedRef.current) setFeed(next);
+      if (mountedRef.current && id === requestId.current) setFeed(next);
     } catch {
       // fail soft during background polling
     } finally {

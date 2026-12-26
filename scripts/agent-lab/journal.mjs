@@ -22,7 +22,7 @@ export function withJournal(input, cycles) {
       seen.add(key);
       (e.recorded ??= []).push({ at: d.at, kind: d.kind, reason: d.reason, pnl: d.pnl });
       // Never treat facts.safety or a model verdict as a full historical risk report.
-      if (d.facts?.pair && !e.pool) e.pool = d.facts.pair;
+      // Never backfill a lock pool from a later decision.
       if (!e.checks && d.facts) e.checks = [];
       if (d.facts && !e.checks.some((c) => c.at === d.at)) {
         const { pair, price, mc, liq, age, volume, buys, sells, change, hour, wallets } = d.facts;
@@ -30,7 +30,7 @@ export function withJournal(input, cycles) {
         if (!Number.isFinite(received) || received < d.at) continue;
         e.checks.push({
           at: received,
-          freshWallets: wallets,
+          freshWallets: wallets, walletsAt: d.facts.walletsAt,
           primary: {
             mint: d.mint,
             pool: pair,

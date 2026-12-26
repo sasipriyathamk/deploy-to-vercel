@@ -13,7 +13,7 @@ function count(v) {
   return Number.isSafeInteger(x) && x > 0 ? x : null;
 }
 export function current(g, stamp, now = Date.now()) {
-  const at = g?.at === undefined ? new Date(stamp).getTime() : numeric(g.at);
+  const at = numeric(g?.at);
   const fresh = at != null && stamp != null && at <= now && now - at <= 120000;
   const rate = (v) => (fresh && pct(v) != null && +v <= 1 ? +v * 100 : null);
   const holders = fresh ? count(g?.holderCount) : null;
@@ -25,13 +25,23 @@ export function current(g, stamp, now = Date.now()) {
     insiderPct: rate(g?.insiderRate),
   };
 }
+// Process-local backpressure. Do not queue a page behind a provider outage.
+const nextCall = new Map();
 async function json(url, headers = {}) {
+  const host = new URL(url).hostname;
+  const interval = {"public-api.birdeye.so":1100,"api.jup.ag":2500,"api.geckoterminal.com":2500}[host];
+  if ((nextCall.get(host)??0)>Date.now()) return null;
+  if(interval) nextCall.set(host,Date.now()+interval);
   try {
     const r = await fetch(url, {
       headers,
       signal: AbortSignal.timeout(1600),
       next: { revalidate: 60 },
     });
+    if (r.status===429) {
+      const delay=Number(r.headers.get("retry-after"));
+      nextCall.set(host,Date.now()+1000*(delay>0?delay:60));
+    }
     if (r.ok) return await r.json();
   } catch {}
   return null;
@@ -57,11 +67,11 @@ export async function fallback(
     ],
     [
       "Jupiter",
-      () =>
+      jup && (() =>
         read(
           "https://api.jup.ag/tokens/v2/search?query=" + mint,
-          jup ? { "x-api-key": jup } : {},
-        ),
+          { "x-api-key": jup },
+        )),
       (r) =>
         Array.isArray(r) ? r.find((t) => t?.id === mint)?.holderCount : null,
     ],
@@ -151,7 +161,7 @@ export async function ownership(mint, base) {
 // Bound work across refreshes. Cache misses too, so later rows can advance.
 const recent = new Map();
 export async function fillPage(items, lookup = fallback, now = Date.now()) {
-  let budget = 3;
+  let budget = 1;
   await Promise.all(
     items.map(async (item) => {
       if (item.holders != null) return;

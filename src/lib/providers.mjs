@@ -88,6 +88,9 @@ export function replaceDeadCurvePairs(mints, v1Pairs, latestPairs) {
 
 export function providerCode(error) {
   if (error?.name === "TimeoutError" || error?.name === "AbortError") return "TIMEOUT";
+  if (error?.message === "Empty model output") return "EMPTY_REVIEW";
+  if (error?.message === "Invalid review action") return "INVALID_ACTION";
+  if (error?.message === "Placeholder review text") return "INVALID_REVIEW_TEXT";
   if (error instanceof SyntaxError) return "INVALID_RESPONSE";
   if (error?.message === "HTTP 429") return "RATE_LIMIT";
   return /^HTTP [0-9]{3}$/.test(error?.message) ? error.message.replace(" ", "_") : "NETWORK_ERROR";
@@ -165,7 +168,7 @@ export function parseReviewResponse(rawContent) {
     cleaned = cleaned.slice(firstBrace, lastBrace + 1);
   }
   const result = JSON.parse(cleaned);
-  if (!["SUPPORT","WAIT","VETO"].includes(result.action) || Object.keys(result).length !== 3) throw Error("Invalid review action");
+  if (!["SUPPORT","WAIT","VETO"].includes(result?.action) || Object.keys(result).length !== 3) throw Error("Invalid review action");
   const reason = typeof result.reason === "string" ? result.reason.trim() : "";
   const risk = typeof result.risk === "string" ? result.risk.trim() : "";
   if (

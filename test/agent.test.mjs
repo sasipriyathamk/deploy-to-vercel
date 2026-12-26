@@ -391,3 +391,53 @@ test("WAIT never opens and schedules a retry",async()=>{
  assert.equal(log[0].kind,"Wait")
  assert.equal(log[0].retry,true)
 })
+
+import {scanStateSql,scanState} from "../src/lib/scan-state.mjs";
+test("lock-time votes include non-selected tracked sources, exclude disabled, special, late and stale buyers; scan reads current queue",async()=>{
+ const db=new PGlite();
+ const query=async(s,a)=>(await db.query(s,a)).rows;
+ try{
+ await db.exec(sql73);await setup(db);
+ await db.exec(`
+ insert into wallets values ('unlisted',true,null,'epoch'),('off',false,null,'epoch'),('late',true,null,'epoch'),('old',true,null,'epoch');
+ update pipzo.selected_wallets set enabled=false where address='a';
+ insert into conf80_locks values ('unpaid',now()-interval '30 minutes','unpaid');
+ insert into raw_events select 'unpaid',address,false,'buy',
+ now()-case when address='late' then interval '29 minutes' else interval '31 minutes' end,
+ now()-case when address='old' then interval '41 minutes' else interval '34 minutes' end from wallets where address<>'b';
+ insert into raw_events select * from raw_events where wallet='unlisted';
+ insert into keel_candidates(mint,lock_id,locked_at,source,status,next_check,attempts)
+ select mint,123,locked_at,'tracked','Wait',now(),2 from conf80_locks;
+ insert into keel_candidates(mint,lock_id,locked_at,source,status) values
+ ('FREENET',456,now(),'tracked','Expired'),('FREENET',457,now(),'sniper_source','Review'),('other',458,now(),'sniper_source','Review');
+ update keel_agent set state='{"intake":{"added":0,"review":0},"scan":[{"mint":"FREENET","kind":"Wait","retry":true,"facts":{"lockId":"456"}}]}';
+ `);
+ assert.equal((await query(dueSql))[0].wallets,1);
+ await db.exec("insert into raw_events values ('unpaid','b',false,'buy',now()-interval '32 minutes',now()-interval '33 minutes')");
+ assert.equal((await query(dueSql))[0].wallets,2);
+ const [row]=await query(scanStateSql);
+ const view=scanState(row);
+ assert.equal(view.intake.review,2);
+ assert.equal(view.scan[0].kind,"Expired");
+ assert.equal(row.state.scan[0].kind,"Wait");
+ } finally{await db.close()}
+});
+test("0075 applies twice locally without changing existing token rows",async()=>{
+ const db=new PGlite()
+ try{
+ const ddl=readFileSync("db/migrations/0075_primary_lp_lock.sql","utf8")
+ await db.exec("create table tokens(mint text);insert into tokens values ('m');"+ddl+ddl);
+ assert.deepEqual((await db.query("select * from tokens")).rows,[{mint:"m",primary_lp_lock_pct:null,primary_pool_address:null,primary_lp_observed_at:null}])
+ }finally{await db.close()}
+})
+
+test("review failures are classified without leaking raw messages and cannot inject position fields",async()=>{
+ for(const [error,code] of [[new SyntaxError("secret"),"INVALID_RESPONSE"],[new DOMException("secret","TimeoutError"),"TIMEOUT"],[Error("Invalid review action"),"INVALID_ACTION"]]){
+ const {state}=await cycle({},now,batch,()=>({...mock(),think:async()=>{throw error}}))
+ assert.equal(state.open.length,0)
+ assert.ok(state.issues.includes("Model · "+code))
+ }
+ const {state}=await cycle({},now,batch,()=>({...mock(),think:async()=>({...await mock().think(),mint:"wrong",price:9000})}))
+ assert.equal(state.open[0].mint,mint)
+ assert.equal(state.open[0].price,q.price)
+})

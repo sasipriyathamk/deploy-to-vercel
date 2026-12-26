@@ -17,7 +17,7 @@ test("revival and thin pool only in research", () => {
   const e = fixture();
   Object.assign(e.checks[0].primary, intent.check.primary, { mint: e.mint });
   const results = compare({ episodes: [e] });
-  assert.equal(results.length, 12);
+  assert.equal(results.length, 24);
   for (const r of results)
     assert.equal(r.smallPumpSwap.closed, Number(r.floor === 6000 && r.revival));
 });
@@ -62,3 +62,38 @@ test("Research retry budget survives journal replay and keeps Primary independen
     b.close();
   }
 });
+
+test("unpaid-like score 80: hard checks only in Research; no safety bypass or Primary drift",()=>{
+ const patch={liq:15300,buys:25,sells:20,volume:126000,mc:60200}
+ const e=fixture("unpaid")
+ Object.assign(e.checks[0].primary,patch)
+ const run=()=>replay({episodes:[e]},{experiment:{scoring:false}}).rows[0]
+ assert.equal(run().A0.status,"Score 80 below entry")
+ assert.equal(run().B.status,"Closed")
+ e.checks[0].risk.rugged=true
+ assert.equal(run().B.status,"Contract risk or unknown")
+ const {intent,fill,tick,exit}=order("unpaid")
+ const baseline=new Broker(), trial=new Broker(":memory:",{scoring:false})
+ for(const c of [intent,fill])Object.assign(c.check.primary,patch)
+ for(const c of [intent,fill,tick(t+120000,.7),exit(t+121000,17000000)]){
+ baseline.submit(c);trial.submit(c)
+ const a=baseline.snapshot(),b=trial.snapshot()
+ assert.deepEqual(a.books[0],b.books[0])
+ assert.equal(a.primaryDigest,b.primaryDigest)
+ }
+ assert.equal(trial.snapshot().books[1].closed.length,1)
+ assert.equal(baseline.snapshot().books[1].closed.length,0)
+ trial.close();baseline.close()
+})
+test("late and undated votes cannot lower the replay threshold",()=>{
+ const e=fixture()
+ const c=e.checks[0]
+ Object.assign(c.primary,{liq:15300,buys:25,sells:20})
+ c.freshWallets=2
+ const status=()=>replay({episodes:[e]}).rows[0].B.status
+ assert.equal(status(),"Score 80 below entry")
+ c.walletsAt=t+1
+ assert.equal(status(),"Score 80 below entry")
+ c.walletsAt=t
+ assert.equal(status(),"Closed")
+})

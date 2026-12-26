@@ -40,6 +40,7 @@ with c as materialized (
     where r.mint=u.mint and not r.err and r.side='buy'
       and r.ingested_at<=u.locked_at and r.block_time<=u.locked_at
       and w.enabled and w.created_at<=u.locked_at
+      and not exists (select from pipzo.selected_wallets s where s.address=r.wallet and not s.enabled)
   ),'unverified') as source from unseen u
 ), added as (
   insert into keel_candidates(mint,lock_id,locked_at,symbol,source,status,next_check)
@@ -57,7 +58,8 @@ update keel_intake_cursor i set
   reconcile_at=coalesce(r.locked_at,c.start_at),reconcile_mint=coalesce(r.mint,'')
 from c left join last_forward f on true left join last_audit r on true
 where i.id=c.id returning (select count(*)::int from added) added,
-  (select count(*)::int from added where source<>'tracked') review`;
+  ((select count(*) from keel_candidates where status='Review') +
+   (select count(*) from added where source<>'tracked'))::int review`;
 
 export const dueSql = `
 with expired as (
@@ -80,11 +82,13 @@ select b.mint,b.symbol,b.lock_id::text as "lockId",b.source,
  b.attempts,b.last_reason as "previousReason",b.last_code as "previousCode", b.last_liq as "previousLiquidity",
  (select count(distinct r.wallet)::int from public.raw_events r
    join public.wallets w on w.address=r.wallet and w.enabled and w.role is distinct from 'sniper_source'
-   join (select address from pipzo.selected_wallets where enabled order by added_at limit 2) selected
-     on selected.address=r.wallet
-   where r.mint=b.mint and not r.err and r.side='buy'
-   and r.block_time between now()-interval '10 minutes' and now()
-   and r.ingested_at<=now()) as wallets
+   -- Keel tracks public.wallets. A disabled Pipzo override vetoes participation.
+   -- Anchor the ten-minute evidence window to this lock, never to a later retry.
+   where w.created_at<=b.locked_at
+   and not exists (select from pipzo.selected_wallets s where s.address=r.wallet and not s.enabled)
+   and r.mint=b.mint and not r.err and r.side='buy'
+   and r.block_time between b.locked_at-interval '10 minutes' and b.locked_at
+   and r.ingested_at<=b.locked_at) as wallets
 from batch b order by b.next_check,b.mint`;
 
 export async function loadLocks(query, owner) {
@@ -94,7 +98,7 @@ export async function loadLocks(query, owner) {
   return {
     stats,
     rows: rows.map(({lockedMs, attempts, ...r}) => ({
-      ...r, origin: "Keel lock", firstSeen: Number(lockedMs), attempt: attempts + 1,
+      ...r, origin: "Keel lock", firstSeen: Number(lockedMs), walletsAt: Number(lockedMs), attempt: attempts + 1,
     })),
   };
 }

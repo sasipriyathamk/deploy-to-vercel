@@ -1,4 +1,5 @@
 {
+  "git": { "deploymentEnabled": { "codex/phase2-3-build": false } },
   "regions": [
     "sin1"
   ],

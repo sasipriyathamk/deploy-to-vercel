@@ -12,11 +12,11 @@ import { readFileSync } from "node:fs";
 test("fresh GMGN only; zero composite is valid, zero holders is not", () => {
   const g = { holderCount: 370, top10Rate: 0.3307, insiderRate: 0 };
   assert.equal(current({ ...g, at: 1 }, 120002, 120002).holders, null);
-  assert.equal(current(g, 1, 120001).top10, 33.07);
-  assert.equal(current(g, 1, 120001).insiderPct, 0);
+  assert.equal(current({...g,at:1}, 1, 120001).top10, 33.07);
+  assert.equal(current({...g,at:1}, 1, 120001).insiderPct, 0);
   for (const at of [0, 120002, null, "bad"])
     assert.equal(current(g, at, 120001).holders, null);
-  assert.equal(current({ holderCount: 0 }, 1, 2).holders, null);
+  assert.equal(current({ at:1,holderCount: 0 }, 1, 2).holders, null);
 });
 test("holder order, failover, exact mint and exhaustion", async () => {
   const urls = [];
@@ -71,7 +71,7 @@ test("holder order, failover, exact mint and exhaustion", async () => {
 });
 test("page budget advances past misses", async () => {
   let calls = 0;
-  const page = Array.from({ length: 6 }, (_, i) => ({
+  const page = Array.from({ length: 500 }, (_, i) => ({
     mint: "m" + i,
     holders: null,
   }));
@@ -80,9 +80,9 @@ test("page budget advances past misses", async () => {
     return { holders: null };
   };
   await fillPage(page, lookup, 1);
-  assert.equal(calls, 3);
+  assert.equal(calls, 1);
   await fillPage(page, lookup, 2);
-  assert.equal(calls, 6);
+  assert.equal(calls, 2);
 });
 test("lock is primary only and pool wallets excluded", () => {
   const pairs = [1, 10000].map((usd) => ({
@@ -159,3 +159,24 @@ test("Codex destination and safe accessible button", () => {
   ])
     assert.ok(src.includes(text));
 });
+test("one feed uses at most one chain, missing keys skipped, 429 backs off",async()=>{
+ const calls=[]
+ const original=globalThis.fetch
+ try{
+ globalThis.fetch=async(url,opts)=>{
+ assert.ok(opts.signal)
+ calls.push(new URL(url).hostname)
+ return new Response("",{status:429,headers:{"retry-after":"60"}})
+ }
+ const lookup=m=>fallback(m,undefined,"b","j")
+ const page=Array.from({length:1000},(_,i)=>({mint:"many"+i}))
+ await Promise.all([fillPage(page,lookup),fillPage(page,lookup)])
+ assert.deepEqual(calls,["public-api.birdeye.so","api.jup.ag","api.geckoterminal.com"])
+ await lookup("next")
+ assert.equal(calls.length,3)
+ const urls=[]
+ await fallback("missing",async url=>{urls.push(url);throw Error("timeout")},"","")
+ assert.equal(urls.length,1)
+ assert.match(urls[0],/geckoterminal/)
+ }finally{globalThis.fetch=original}
+})

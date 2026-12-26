@@ -327,7 +327,8 @@ export class Broker {
   #restore() {
     const books = [initial("primary"), initial("research")];
     if (this.#experiment)
-      Object.assign(books[1], { experiment: this.#experiment, flow: {} });
+      Object.assign(books[1], { experiment: {...this.#experiment}, flow: {} });
+    let primaryDigest = "start";
     let digest = this.#experiment
       ? sha(JSON.stringify(this.#experiment))
       : "start";
@@ -335,6 +336,7 @@ export class Broker {
       .prepare("SELECT * FROM paper ORDER BY seq")
       .iterate()) {
       const c = JSON.parse(r.body);
+      primaryDigest=sha(JSON.stringify([primaryDigest,r.body,JSON.parse(r.outcome).primary]));
       digest = sha(JSON.stringify([digest, r.body, r.outcome]));
       requireThat(
         c.id === r.event && r.digest === digest,
@@ -345,7 +347,7 @@ export class Broker {
         "Replay mismatch",
       );
     }
-    return { books, digest };
+    return { books, digest, primaryDigest };
   }
   snapshot() {
     const state = this.#restore();
@@ -402,8 +404,7 @@ export function lessonGate(outcomes, { holdoutPassed, humanApproved } = {}) {
     outcomes
       .filter(
         (x) =>
-          typeof x?.mint === "string" &&
-          x.mint.trim() &&
+          key(x?.mint) &&
           Number.isSafeInteger(x.closed) &&
           x.closed > 0 &&
           Number.isSafeInteger(x.realized),

@@ -1,5 +1,5 @@
 import type { ownership } from "@/lib/ui/ownership.mjs";
-type Facts = Awaited<ReturnType<typeof ownership>>;
+export type Facts = Awaited<ReturnType<typeof ownership>>;
 const pct = (v: number | null) =>
   v == null ? "Unavailable" : v.toFixed(2) + "%";
 export function Ownership({ data: d }: { data: Facts }) {

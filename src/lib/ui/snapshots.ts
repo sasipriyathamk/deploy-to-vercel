@@ -1,4 +1,5 @@
 /** Stored capture snapshots for one token, flattened to the fields shown on the token page. Neon only. */
+import { current } from "./ownership.mjs";
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
 
@@ -42,6 +43,9 @@ export function snapFromRow(r: Record<string, unknown>): SnapRow {
   const g = (k.gmgn && typeof k.gmgn === "object" ? k.gmgn : {}) as Record<string, unknown>;
   const mcap = fv(f, "mcap_usd") ?? asNumber(k.mcap_usd);
   const volH1 = fv(f, "vol_h1") ?? asNumber(k.vol_h1);
+  // Historical cards need evidence fresh at capture, never refreshed by a later attempt.
+  const captured = asDate(r.created_at)?.getTime() ?? asDate(r.completed_at)?.getTime();
+  const ownership = current(g,g.at,captured ?? NaN);
   const gm = (key: string) => asNumber(g[key]);
   const rate = (key: string) => { const v = gm(key); return v == null ? null : v * 100; };
   return {
@@ -54,10 +58,10 @@ export function snapFromRow(r: Record<string, unknown>): SnapRow {
     momentum: gm("momentum"),
     flow: gm("flow"),
     liq: fv(f, "liq_usd") ?? asNumber(k.liq_usd),
-    holders: (gm("holderCount")??0)>0 ? gm("holderCount") : null,
+    holders: ownership.holders,
     bundler: fv(f, "bundler_pct") ?? rate("bundlerRate"),
-    top10: rate("top10Rate"),
-    insiders: rate("insiderRate"),
+    top10: ownership.top10,
+    insiders: ownership.insiderPct,
     dev: fv(f, "dev_balance_pct") ?? rate("devHoldRate"),
     kol: fv(f, "renowned_count") ?? gm("renowned"),
     smart: fv(f, "smart_count") ?? gm("smartDegen"),
