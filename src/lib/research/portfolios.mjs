@@ -109,6 +109,8 @@ export function createResearchRunner({ query, observe = createObserver(), paused
     sol,
     regime = null,
     dataDegraded = false,
+    marksOnly = false,
+    entriesOnly = false,
     at,
   }) {
     if (paused()) return [];
@@ -139,10 +141,11 @@ export function createResearchRunner({ query, observe = createObserver(), paused
       if (prior && (Date.parse(prior.checked_at) >= at || !["Wait", "Open"].includes(prior.status)))
         continue;
       if (prior?.status === "Open") {
-        if (held) continue;
+        if (held || entriesOnly) continue;
         changes.push(await manage(prior, q, at, observe, sol));
         continue;
       }
+      if (marksOnly) continue;
       const positions = exposure.filter((p) => p.portfolio === portfolio);
       let [status, reason, ai_status, ai_verdict] = held
         ? ["Review", "Provenance review", "not_requested", null]
@@ -166,7 +169,7 @@ export function createResearchRunner({ query, observe = createObserver(), paused
       }
       if (
         status === "Wait" &&
-        (q.mc > policy.max || q.age > 1440 || c.attempt >= 4 || at + 600000 >= locked + 3600000)
+        (q.mc > policy.max || q.age > 1440 || c.attempt >= 4 || at + 300000 >= locked + 3600000)
       )
         status = "Rejected";
       const row = {

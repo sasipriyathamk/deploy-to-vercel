@@ -17,6 +17,7 @@ export async function cycle(
   onAiUsage = null,
 ) {
   const s = structuredClone({ ...initial(), ...previous });
+  const safetyReports = new Map();
   const issues = [],
     log = [],
     day = new Date(now).toISOString().slice(0, 10);
@@ -39,7 +40,7 @@ export async function cycle(
     });
   if (s.day !== day) Object.assign(s, { day, used: 0 });
   s.at = now;
-  const full = !s.discovery || now - s.discovery >= 600000;
+  const full = !s.discovery || now - s.discovery >= 300000;
   s.mode = full ? "Discovery" : "Position check";
   // Prioritize management even on a broken discovery or model service.
   const prices = await api.quotes(s.open.map((a) => a.mint)).catch((e) => {
@@ -153,6 +154,7 @@ export async function cycle(
           ? "Passed"
           : score;
       if (risk?.mint === q.mint) {
+        safetyReports.set(q.mint, risk);
         q.rug = risk.score_normalised;
         const ownership = ownershipTop10(risk);
         q.ownershipTop10 = ownership.pct;
@@ -216,9 +218,9 @@ export async function cycle(
     }
     for (const x of log) {
       if (x.kind !== "Wait") continue;
-      x.retry = x.facts.attempt < 4 && now + 600000 < x.facts.firstSeen + 3600000
+      x.retry = x.facts.attempt < 4 && now + 300000 < x.facts.firstSeen + 3600000
         && !NON_RETRYABLE_WAIT_REASONS.has(x.reason);
-      if (x.retry) x.nextCheck = now + 600000;
+      if (x.retry) x.nextCheck = now + 300000;
     }
     s.scan = log
       .filter((x) => x.kind !== "Exit")
@@ -228,5 +230,5 @@ export async function cycle(
   delete s.lastScanIssues;
   s.issues = [...new Set(issues)];
   s.events = [...log, ...s.events].slice(0, 40);
-  return { state: s, log };
+  return { state: s, log, safetyReports };
 }

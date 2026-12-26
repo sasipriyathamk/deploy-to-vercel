@@ -3,9 +3,9 @@ import { neon } from "@neondatabase/serverless";
 import { randomUUID } from "node:crypto";
 import { cycle } from "./engine.mjs";
 import { providers } from "./providers.mjs";
-export function db() {
+export function db(signal) {
   const sql = neon(process.env.DATABASE_URL);
-  return (q, args = []) => sql.query(q, args);
+  return (q, args = []) => sql.query(q, args, signal ? {fetchOptions:{signal}} : {});
 }
 export async function logAgentAiUsage(query, entry) {
   try {
@@ -90,17 +90,19 @@ export async function loadHistory(
     hasMore: safeOffset + items.length < total,
   };
 }
-export async function run(query, simulate = null) {
+export async function run(query, simulate = null, afterCommit = null) {
   const id = randomUUID();
   const [row] = await query(
     `update keel_agent set owner=$1,lease_until=now()+interval '80 seconds',last_start=now()
- where id=1 and (lease_until is null or lease_until<now()) and (last_start is null or last_start<now()-interval '90 seconds') returning state`,
+ where id=1 and (lease_until is null or lease_until<now()) and (last_start is null or last_start<now()-interval '90 seconds'
+ or (last_start<now()-interval '45 seconds' and
+   (state->>'discovery')::bigint <= extract(epoch from now())*1000-300000)) returning state`,
     [id],
   );
   if (!row) return { skipped: true };
   const onAiUsage = (entry) => logAgentAiUsage(query, entry);
   const runner = simulate || ((s, n, intake) => cycle(s, n, intake, (warn, usage) => providers(warn, usage, query), onAiUsage));
-  const { state, log } = await runner(row.state, Date.now(), () => loadLocks(query, id));
+  const { state, log, safetyReports } = await runner(row.state, Date.now(), () => loadLocks(query, id));
   const saved = await query(
     saveSql,
     [
@@ -112,5 +114,12 @@ export async function run(query, simulate = null) {
     ],
   );
   if (!saved.length) throw Error("Expired lease");
+  // The lease, decision journal and all Primary positions are committed before handoff.
+  try {
+    Promise.resolve(afterCommit?.({ id, mode: state.mode, at: state.at, log, safetyReports }))
+      .catch(() => console.warn("Research scheduling failed"));
+  } catch {
+    console.warn("Research scheduling failed");
+  }
   return { id, mode: state.mode, issues: state.issues, decisions: log.length };
 }

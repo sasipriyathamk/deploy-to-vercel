@@ -293,12 +293,12 @@ export function providers(warn, onAiUsage = null, query = null) {
         Number(gmgn.data?.code??0)===0 ? Number(info.stat?.top_10_holder_rate) : null;
       return {...report,gmgnTop10Rate:rate};
     },
-    async think(q, {routesLog=[],cooldowns={}}={}) {
+    async think(q, {routesLog=[],cooldowns={},researchKey=null}={}) {
       const deadline=Date.now()+29000;
       // Match src/lib/ai/usage-log.ts: Vercel OIDC first, then KEEL_AI_API_KEY.
       // Never use the stale AI_GATEWAY_API_KEY.
       let gateway = env.VERCEL_OIDC_TOKEN?.trim() || "";
-      if (!gateway && env.VERCEL) {
+      if (!researchKey && !gateway && env.VERCEL) {
         try {
           gateway = (await getVercelOidcToken()) || "";
         } catch {
@@ -307,7 +307,7 @@ export function providers(warn, onAiUsage = null, query = null) {
       }
       if (!gateway) gateway = env.KEEL_AI_API_KEY?.trim() || "";
 
-      const routes = [
+      const routes = researchKey ? [["Groq","groq","https://api.groq.com/openai/v1",researchKey,"openai/gpt-oss-120b"]] : [
         [
           "Gateway",
           "vercel-ai-gateway",
@@ -343,7 +343,7 @@ export function providers(warn, onAiUsage = null, query = null) {
       const prompt = [
         "You are a disciplined Solana paper-trade risk reviewer. You may only support, defer (WAIT), or veto an entry that ALREADY passed all hard gates.",
         "Hard gates already verified: market cap $11K-$600K, liquidity >= $12K, pool age 10-1440 min, 5m change -10%..+60%, 1h change -30%..+500%, 1h volume >= $5K, 5m buys >= 12 and buys > sells, RugCheck clean (not rugged, mint & freeze revoked, norm score < 70, insiders < 30%, top-10 <= 45%).",
-        "Scoring rubric: 70 base + 10 if liquidity >= $20K + 10 if 5m buys >= 1.5x sells + 10 if 1h volume >= $15K. Entry threshold is " +
+        researchKey ? "Research C: evaluate the market and safety evidence without applying a score threshold." : "Scoring rubric: 70 base + 10 if liquidity >= $20K + 10 if 5m buys >= 1.5x sells + 10 if 1h volume >= $15K. Entry threshold is " +
           threshold +
           " (85 standard, 80 with >=2 tracked wallets). This candidate scored " +
           q.score +

@@ -36,7 +36,8 @@ export async function writeEpisodes(query, rows) {
     on conflict (mint,lock_id,portfolio) do update set ${update}
     where e.checked_at < excluded.checked_at and e.source=excluded.source
       and (e.status='Wait' or (e.status='Open' and excluded.status in ('Open','Closed')
-        and e.entry_at=excluded.entry_at and e.entry_price=excluded.entry_price))`,
+        and e.entry_at=excluded.entry_at and e.entry_price=excluded.entry_price))
+    returning (e.is_synthetic_quote and (e.entry_at=e.checked_at or e.exit_at=e.checked_at)) as synthetic`,
     [JSON.stringify(rows)],
   );
 }
