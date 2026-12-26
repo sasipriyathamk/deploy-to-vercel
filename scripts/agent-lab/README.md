@@ -41,3 +41,13 @@ Synthetic demo: two $25 debits return $9.99 each. The primary loses $30.02 and p
 The replay report separates tracked rejection outcomes (rejected) from sniper_source (sniper). The 15m, 1h and 6h rates measure returns at each horizon, not peak excursions. Missing quotes stay unavailable. Treat fewer than 20 distinct quoted mints as insufficient evidence.
 
 Use a matched model-unavailable decision on a tracked INTENT or supply aiStatus "unavailable" for a simulated outage. Only Research can reserve that tracked trade. Normal safety, variant and fill evidence still apply. See research.test.mjs for command examples. The optional sniperSleeve adds a separate third book for sniper_source only. Use a fresh SQLite file and keep its configuration fixed across runs. Neither study changes the live queue.
+
+### Phase 6D.1 · delayed rejection observations
+
+    node scripts/agent-lab/log-outcomes.mjs episodes.json cycles.json 2026-12-26T16:56:00Z > outcomes.json
+
+Use the export cutoff in UTC and complete episode histories. Regenerate this local snapshot from the same inputs instead of appending duplicate rows. The cutoff applies to rejection analysis only. The full replay also includes these observations under rejected, defaulting to the current clock unless the input supplies asOf in UTC milliseconds.
+
+Tracked terminal rejections only. Each row is keyed by mint and lock ID. Horizons run from the final rejection, not the lock or a subsequent reclaim. Select the first valid same-pool price received from the target through +2 minutes for 15m/1h/6h and through +15 minutes for 24h/48h/72h/7d. Maximum quote age at receipt remains two minutes. Each outcome preserves its timestamps. Pending observations, missing quotes and missing anchors do not enter return denominators. A missing anchor is flagged immediately. No remote requests or live scheduling.
+
+6B.1 stays deferred. These gross endpoint price returns cannot establish first passage, MC doubling, or executable P&L. Before reopening catalyst research, separately test a predefined subset of at least 20 distinct mints using timestamped paths after delayed reclaim. Compare +50% before −50% with the same-source 25/84 reference under matching follow-up and coverage, retain unresolved paths and check uncertainty on independent observations. No automatic promotion.

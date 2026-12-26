@@ -22,6 +22,7 @@ export function withJournal(input, cycles) {
       seen.add(key);
       (e.recorded ??= []).push({
         at: d.at,
+        loggedAt: Date.parse(cycle.ran_at),
         kind: d.kind,
         reason: d.reason,
         pnl: d.pnl,
