@@ -32,3 +32,12 @@ For custom stress tests use apply with an existing parent folder and a separate 
 INTENT and FILL each require a qualifying tracked episode and contemporaneous B evidence. The reservation is $25, valid for 30 seconds. Normalized BUY and reverse SELL quotes must match the mint, pool and quantity, be at most ten seconds old, and have impact at most 200 bps. Route usdc and cost are integer micro-USDC, tokens is a raw unsigned amount string. Quote amounts already reflect swap fees and impact. Cost is additional, e.g. network costs. Only the next valid sell quote after a trigger closes exposure. Missing quotes prevent new entries. No external route fetch or live execution path is included.
 
 Synthetic demo: two $25 debits return $9.99 each. The primary loses $30.02 and pauses. Research records the same breach and can reserve a third ticket. These are deterministic fault tests, not expected investment results.
+
+### Offline outage and rejection studies
+
+    node scripts/agent-lab/run-replay.mjs episodes.json 100 cycles.json
+    node scripts/agent-lab/lab.mjs apply trial.paper.sqlite '{"sniperSleeve":true}' < commands.json
+
+The replay report separates tracked rejection outcomes (rejected) from sniper_source (sniper). The 15m, 1h and 6h rates measure returns at each horizon, not peak excursions. Missing quotes stay unavailable. Treat fewer than 20 distinct quoted mints as insufficient evidence.
+
+Use a matched model-unavailable decision on a tracked INTENT or supply aiStatus "unavailable" for a simulated outage. Only Research can reserve that tracked trade. Normal safety, variant and fill evidence still apply. See research.test.mjs for command examples. The optional sniperSleeve adds a separate third book for sniper_source only. Use a fresh SQLite file and keep its configuration fixed across runs. Neither study changes the live queue.

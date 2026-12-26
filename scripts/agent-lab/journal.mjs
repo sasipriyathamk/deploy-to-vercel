@@ -20,17 +20,33 @@ export function withJournal(input, cycles) {
       const key = [e.mint, e.lockId, d.at, d.kind].join(":");
       if (seen.has(key)) continue;
       seen.add(key);
-      (e.recorded ??= []).push({ at: d.at, kind: d.kind, reason: d.reason, pnl: d.pnl });
+      (e.recorded ??= []).push({
+        at: d.at,
+        kind: d.kind,
+        reason: d.reason,
+        pnl: d.pnl,
+        retry: d.retry,
+        price: d.facts?.price,
+        pair: d.facts?.pair,
+      });
       // Never treat facts.safety or a model verdict as a full historical risk report.
       // Never backfill a lock pool from a later decision.
       if (!e.checks && d.facts) e.checks = [];
-      if (d.facts && !e.checks.some((c) => c.at === d.at)) {
+      if (d.facts) {
         const { pair, price, mc, liq, age, volume, buys, sells, change, hour, wallets } = d.facts;
         const received = Date.parse(cycle.ran_at);
         if (!Number.isFinite(received) || received < d.at) continue;
+        const existing = e.checks.find((c) => c.at === received);
+        if (existing) {
+          if (d.reason === "Model unavailable") existing.aiStatus = "unavailable";
+          continue;
+        }
         e.checks.push({
           at: received,
-          freshWallets: wallets, walletsAt: d.facts.walletsAt,
+          aiStatus:
+            d.facts.aiStatus ?? (d.reason === "Model unavailable" ? "unavailable" : undefined),
+          freshWallets: wallets,
+          walletsAt: d.facts.walletsAt,
           primary: {
             mint: d.mint,
             pool: pair,

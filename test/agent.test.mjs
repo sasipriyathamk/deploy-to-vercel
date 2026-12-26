@@ -441,3 +441,25 @@ test("review failures are classified without leaking raw messages and cannot inj
  assert.equal(state.open[0].mint,mint)
  assert.equal(state.open[0].price,q.price)
 })
+
+test("AI failure diagnostics persist shared cooldown and redact provider bodies",async t=>{
+ const old={...process.env};
+ try{
+ Object.assign(process.env,{VERCEL_OIDC_TOKEN:"fake-key",GROQ_API_KEY:"fake-key",OPENROUTER_API_KEY:"fake-key"})
+ let requests=0
+ t.mock.method(globalThis,"fetch",async(url,opts)=>{
+ requests++
+ if(url.includes("openrouter"))return new Response("sensitive",{status:429,headers:{"Retry-After":"1200"}})
+ assert.equal(JSON.parse(opts.body).response_format.type,"json_schema")
+ return Response.json({choices:[{finish_reason:url.includes("groq")?"stop":"length",message:{content:"sensitive"}}]})
+ })
+ const make=(warn)=>({...mock(),think:providers(warn).think})
+ const {state,log}=await cycle({},now,batch,make)
+ assert.equal(state.open.length,0)
+ assert.equal(state.used,0)
+ assert.deepEqual(log[0].facts.routesLog.map(x=>[x.status,x.code]),[[200,"TRUNCATED_REVIEW"],[200,"INVALID_RESPONSE"],[429,"RATE_LIMIT"],[null,"COOLDOWN"]])
+ assert.doesNotMatch(JSON.stringify(state),/sensitive|fake-key/)
+ await cycle(state,now+610000,batch,make)
+ assert.equal(requests,5)
+ }finally{for(const k of ["VERCEL_OIDC_TOKEN","GROQ_API_KEY","OPENROUTER_API_KEY"])if(old[k]==null)delete process.env[k];else process.env[k]=old[k]}
+})

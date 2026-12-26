@@ -5,13 +5,20 @@ export const valid = (m) =>
 export const isPumpfunCurveDex = (dexId) =>
   String(dexId || "").toLowerCase() === "pumpfun";
 
-async function json(url, options = {}, timeoutMs = 4500) {
+async function json(url, options = {}, timeoutMs = 4500, trace) {
   const r = await fetch(url, {
     ...options,
     signal: AbortSignal.timeout(timeoutMs),
     cache: "no-store",
   });
-  if (!r.ok) throw Error("HTTP " + r.status);
+  if(trace) trace.status=r.status;
+  if (!r.ok) {
+    const error=Error("HTTP "+r.status);
+    const raw=r.headers?.get("retry-after");
+    const delay=Number(raw)*1000 || Date.parse(raw)-Date.now();
+    if(delay>0) error.retryMs=delay;
+    throw error;
+  }
   return r.json();
 }
 
@@ -87,6 +94,7 @@ export function replaceDeadCurvePairs(mints, v1Pairs, latestPairs) {
 }
 
 export function providerCode(error) {
+  if(error?.message==="Truncated review")return "TRUNCATED_REVIEW";
   if (error?.name === "TimeoutError" || error?.name === "AbortError") return "TIMEOUT";
   if (error?.message === "Empty model output") return "EMPTY_REVIEW";
   if (error?.message === "Invalid review action") return "INVALID_ACTION";
@@ -258,7 +266,8 @@ export function providers(warn, onAiUsage = null) {
       };
     },
     safety: (m) => json("https://api.rugcheck.xyz/v1/tokens/" + m + "/report"),
-    async think(q) {
+    async think(q, {routesLog=[],cooldowns={}}={}) {
+      const deadline=Date.now()+29000;
       // Match src/lib/ai/usage-log.ts: Vercel OIDC first, then KEEL_AI_API_KEY.
       // Never use the stale AI_GATEWAY_API_KEY.
       let gateway = env.VERCEL_OIDC_TOKEN?.trim() || "";
@@ -318,21 +327,33 @@ export function providers(warn, onAiUsage = null) {
         "Facts: " + JSON.stringify(facts),
       ].join("\n");
 
-      for (const [name, providerSlug, url, key, model] of routes) {
+      for (const [name, providerSlug, url, credential, model] of routes) {
+        const key=credential?.trim();
+        const trace={name,status:null,code:"NO_KEY"};
+        routesLog.push(trace);
         if (!key) continue;
+        if(cooldowns[providerSlug]>Date.now()){
+          Object.assign(trace,{code:"COOLDOWN",until:cooldowns[providerSlug]});
+          continue;
+        }
+        const remaining=deadline-Date.now();
+        if(remaining<1000){trace.code="TIME_BUDGET";continue}
         let promptTokens = null;
         let completionTokens = null;
         let usageCost = null;
         try {
           const body = {
             model,
-            max_tokens: 900,
+            max_tokens: 1800,
             messages: [{ role: "user", content: prompt }],
           };
-          if (name === "Gateway") {
-            body.response_format = { type: "json_object" };
-          } else if (name === "Groq") {
-            body.response_format = { type: "json_object" };
+          if (name === "Gateway" || name === "Groq") {
+            body.response_format={type:"json_schema",json_schema:{name:"entry_review",strict:true,schema:{
+              type:"object",additionalProperties:false,required:["action","reason","risk"],
+              properties:{action:{type:"string",enum:["SUPPORT","WAIT","VETO"]},reason:{type:"string"},risk:{type:"string"}}
+            }}};
+          }
+          if (name === "Groq") {
             body.reasoning_effort = "low";
           }
           const data = await json(
@@ -345,12 +366,13 @@ export function providers(warn, onAiUsage = null) {
               },
               body: JSON.stringify(body),
             },
-            12000,
+            Math.min(12000,remaining),trace,
           );
           promptTokens = data?.usage?.prompt_tokens ?? null;
           completionTokens = data?.usage?.completion_tokens ?? null;
           usageCost = data?.usage?.cost ?? null;
 
+          if(data?.choices?.[0]?.finish_reason==="length")throw Error("Truncated review");
           const parsed = parseReviewResponse(data?.choices?.[0]?.message?.content);
           const costUsd = estimateCostUsd(
             providerSlug,
@@ -371,6 +393,7 @@ export function providers(warn, onAiUsage = null) {
               ok: true,
             });
           }
+          trace.code=parsed.action;
           return {
             model,
             provider: providerSlug,
@@ -379,6 +402,11 @@ export function providers(warn, onAiUsage = null) {
             risk: parsed.risk,
           };
         } catch (e) {
+          trace.code=providerCode(e);
+          if(trace.status===429 || trace.status>=500 || trace.code==="TIMEOUT"){
+            const delay=e.retryMs || (trace.status===429? 900000:60000);
+            trace.until=cooldowns[providerSlug]=Date.now()+Math.min(86400000,delay);
+          }
           if (onAiUsage) {
             const costUsd = estimateCostUsd(
               providerSlug,

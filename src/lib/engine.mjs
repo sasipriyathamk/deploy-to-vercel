@@ -162,14 +162,18 @@ export async function cycle(
         continue;
       }
       reviewed = true;
+      const routesLog=[];
       const thesis = await api
-        .think({ ...q, score, rug: risk.score_normalised })
+        .think({ ...q, score, rug: risk.score_normalised }, {routesLog,cooldowns:s.aiCooldowns??={}})
         .catch((e) => {
           warn("Model", e);
           return null;
         });
+      q.routesLog=routesLog;
+      s.lastReview={at:now,symbol:q.symbol,routesLog};
       if (!["SUPPORT","WAIT","VETO"].includes(thesis?.action)) {
         warn("No valid thesis");
+        q.aiStatus="unavailable";
         event("Wait", q, "Model unavailable");
         continue;
       }

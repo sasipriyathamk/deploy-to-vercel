@@ -189,7 +189,26 @@ function stats(rows) {
     worstUnresolvedDebitUSD: unresolved * policy.size,
   };
 }
-export function replay(input, { slipBps = 0, experiment } = {}) {
+export function replay(input, opts = {}) {
+  return cohort(input, opts, "tracked");
+}
+export function sniperReport(input, slipBps = 100) {
+  const source = "sniper_source";
+  const report = cohort(
+    { ...input, episodes: input.episodes.filter((e) => e.source === source) },
+    { slipBps },
+    source,
+  );
+  return {
+    source,
+    slipBps,
+    ...report.B,
+    insufficientSample:
+      new Set(report.rows.filter((r) => r.B.status === "Closed").map((r) => r.id.split(":")[0]))
+        .size < 20,
+  };
+}
+function cohort(input, { slipBps = 0, experiment } = {}, source) {
   if (!Number.isInteger(slipBps) || slipBps < 0 || slipBps >= 10000)
     throw Error("Invalid slippage");
   const ids = new Set();
@@ -215,7 +234,7 @@ export function replay(input, { slipBps = 0, experiment } = {}) {
     };
     for (const arm of ["A0", "B"]) {
       const checks = [];
-      if (e.source !== "tracked") {
+      if (e.source !== source || (source === "sniper_source" && arm !== "B")) {
         row[arm] = { status: "Review", checks };
         continue;
       }
@@ -235,6 +254,7 @@ export function replay(input, { slipBps = 0, experiment } = {}) {
         )
           break;
         const v = assess(e, c, arm, mode);
+        if (arm === "B" && c.aiStatus === "unavailable") v.aiStatus = "unavailable";
         checks.push(v);
         if (
           v.score ||
@@ -254,7 +274,10 @@ export function replay(input, { slipBps = 0, experiment } = {}) {
       const last = checks.at(-1);
       row[arm] = { checks, status: last?.reason || "Missing assessment" };
       if (last?.score)
-        Object.assign(row[arm], simulate(e, last.at, slipBps), { decision: last.at });
+        Object.assign(row[arm], simulate(e, last.at, slipBps), {
+          decision: last.at,
+          ...(last.aiStatus ? { aiStatus: last.aiStatus } : {}),
+        });
       else if (last) row[arm].counterfactual = simulate(e, last.at, slipBps);
     }
     return row;
@@ -297,12 +320,13 @@ export function replay(input, { slipBps = 0, experiment } = {}) {
         row[arm] = { checks: r.checks, status: "Capacity or cooldown", counterfactual: r };
       } else active.push(row);
     }
-    const arms = rows.map((r) => r[arm]);
+    const included = rows.filter((r) => r.source === source);
+    const arms = included.map((r) => r[arm]);
     report[arm] = {
       ...stats(arms),
       rejected: stats(arms.flatMap((r) => (r.counterfactual ? [r.counterfactual] : []))),
       byProtocol: Object.fromEntries(
-        Object.entries(Object.groupBy(rows, (r) => r.protocol)).map(([k, v]) => [
+        Object.entries(Object.groupBy(included, (r) => r.protocol)).map(([k, v]) => [
           k,
           stats(v.map((x) => x[arm])),
         ]),

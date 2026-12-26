@@ -122,9 +122,9 @@ function route(q, p, t, side, earliest) {
     );
   return q.tokens === p.tokens && amount(q.usdc) && q.usdc > q.cost;
 }
-function eligible(e, check, t, mode) {
+function eligible(e, check, t, mode, sleeve) {
   return (
-    e.source === "tracked" &&
+    e.source === (sleeve==="sniper_source"?"sniper_source":"tracked") &&
     key(e.mint) &&
     key(e.pool) &&
     typeof e.lockId === "string" &&
@@ -176,6 +176,11 @@ function step(b, c) {
   }
   if (c.kind === "INTENT") {
     const e = c.episode;
+    if(b.name==="sniper_source" && e?.source!=="sniper_source")return "Ineligible";
+    if(b.name!=="sniper_source" && e?.source==="sniper_source")return "Ineligible";
+    const aiStatus=c.aiStatus??c.check?.aiStatus;
+    if(aiStatus==="unavailable" && b.name==="primary")return "Model unavailable";
+    if(aiStatus!=null && !["unavailable","SUPPORT"].includes(aiStatus))return "AI hold";
     if (blocked(b, t)) return "Entries paused";
     if (b.experiment && e && c.check?.at === t) {
       const id = e.mint + ":" + e.lockId;
@@ -193,7 +198,7 @@ function step(b, c) {
           : "Flow expired";
       }
     }
-    if (!e || !eligible(e, c.check, t, b.experiment)) return "Ineligible";
+    if (!e || !eligible(e, c.check, t, b.experiment,b.name)) return "Ineligible";
     const id = e.mint + ":" + e.lockId;
     if (b.used.includes(id)) return "Already committed";
     if (b.closed.some((p) => p.mint === e.mint && t - p.closed < 86400000))
@@ -213,6 +218,7 @@ function step(b, c) {
       lockId,
       source,
       digest,
+      ...(aiStatus==="unavailable"?{aiStatus}:{}),
       id: c.id,
       at: t,
       expires: t + 30000,
@@ -228,7 +234,7 @@ function step(b, c) {
     if (
       c.kind === "CANCEL" ||
       blocked(b, t) ||
-      !eligible(p, c.check, t, b.experiment) ||
+      !eligible(p, c.check, t, b.experiment,b.name) ||
       !route(c.buy, p, t, "BUY", p.at) ||
       c.buy.impactBps > 200 ||
       !route(c.reverse, { ...p, tokens: c.buy.tokens }, t, "SELL", p.at) ||
@@ -315,7 +321,9 @@ function apply(books, c) {
 export class Broker {
   #db;
   #experiment;
+  #sniper;
   constructor(path = ":memory:", experiment) {
+    this.#sniper=experiment?.sniperSleeve===true;
     this.#experiment = experiment ? variant(experiment) : null;
     this.#db = new DatabaseSync(path);
     this.#db.exec(`PRAGMA busy_timeout=3000;
@@ -328,10 +336,12 @@ export class Broker {
     const books = [initial("primary"), initial("research")];
     if (this.#experiment)
       Object.assign(books[1], { experiment: {...this.#experiment}, flow: {} });
+    if(this.#sniper)books.push(initial("sniper_source"));
     let primaryDigest = "start";
     let digest = this.#experiment
       ? sha(JSON.stringify(this.#experiment))
       : "start";
+    if(this.#sniper)digest=sha(digest+"sniper_source");
     for (const r of this.#db
       .prepare("SELECT * FROM paper ORDER BY seq")
       .iterate()) {
@@ -351,7 +361,9 @@ export class Broker {
   }
   snapshot() {
     const state = this.#restore();
-    return { ...state, learning: lessonGate(state.books[1].closed) };
+    const sleeve=state.books[2];
+    const sniper=sleeve?{source:sleeve.name,closed:sleeve.closed.length,expectancyUSD:sleeve.closed.length?sleeve.net/1e6/sleeve.closed.length:null,insufficientSample:new Set(sleeve.closed.map(x=>x.mint)).size<20}:undefined;
+    return { ...state,...(sniper?{sniper}:{}), learning: lessonGate(state.books[1].closed) };
   }
   history() {
     this.#restore();
@@ -361,6 +373,18 @@ export class Broker {
       .map((x) => JSON.parse(x.body));
   }
   submit(input) {
+    // Accept an actual journal outage alongside independently timed Research evidence.
+    // Never persist the model body, or turn an ordinary WAIT / VETO into an outage.
+    if(input?.decision!==undefined){
+      const {decision:d,...command}=input;
+      const e=command.episode;
+      requireThat(command.kind==="INTENT"&&e?.source==="tracked"&&d?.kind==="Wait"&&
+        d.reason==="Model unavailable"&&d.mint===e.mint&&d.facts?.lockId===e.lockId&&
+        d.facts.source==="tracked"&&d.facts.pair===e.pool&&d.facts.safety==="Passed"&&
+        Number.isSafeInteger(d.at)&&d.at<=command.at&&command.at-d.at<=120000&&
+        BigInt(d.at)*1000n>=BigInt(e.lockId),"Invalid outage evidence");
+      input={...command,aiStatus:"unavailable",reviewAt:d.at};
+    }
     const body = JSON.stringify(input, (k, v) => {
       if (/signature|transaction|privatekey|secret|mnemonic|keypair/i.test(k))
         throw Error("Paper input only");

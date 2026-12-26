@@ -124,6 +124,21 @@ function Overview({ s, status, stale, message, setTab }) {
     </>
   );
 }
+function ProviderTrace({ routes }) {
+  if (!routes?.length) return null;
+  return (
+    <details className="provider-trace">
+      <summary>AI routes · {routes.length}</summary>
+      {routes.map((r) => (
+        <p key={r.name}>
+          <b>{r.name}</b> · {r.status ? "HTTP " + r.status + " · " : ""}
+          {r.code.replaceAll("_", " ")}
+          {r.until ? " · retry after " + dateTime(r.until) : ""}
+        </p>
+      ))}
+    </details>
+  );
+}
 function Memory({ s, setTab }) {
   const events = s.events || [];
   return (
@@ -144,6 +159,7 @@ function Memory({ s, setTab }) {
               <p>
                 <span>{x.kind}</span> · {x.reason || "Decision recorded"}
               </p>
+              <ProviderTrace routes={x.facts?.routesLog} />
             </li>
           ))}
         </ol>
@@ -166,6 +182,14 @@ function Memory({ s, setTab }) {
             <b>{v}</b>
           </p>
         ))}
+        {s.lastReview && (
+          <>
+            <small>
+              Last AI review · {s.lastReview.symbol} · {dateTime(s.lastReview.at)}
+            </small>
+            <ProviderTrace routes={s.lastReview.routesLog} />
+          </>
+        )}
         <button className="text-action" onClick={() => setTab("Health")}>
           Health & rules <ArrowRight size={15} />
         </button>
@@ -352,6 +376,7 @@ export default function Desk({ data: s, message, initialHistory, initialExits })
                         </b>
                       </summary>
                       <p>{x.reason}</p>
+                      <ProviderTrace routes={x.facts?.routesLog} />
                       <Checks q={x.facts || (x.origin ? x : null)} />
                       <p>Invalidation · {x.risk}</p>
                       <p>
@@ -381,6 +406,7 @@ export default function Desk({ data: s, message, initialHistory, initialExits })
                         {dateTime(x.at)} → {dateTime(x.checked)} · Peak {x.peak.toFixed(2)}×
                       </p>
                       <p>{x.reason}</p>
+                      <ProviderTrace routes={x.facts?.routesLog} />
                       <Checks q={x.facts || (x.origin ? x : null)} />
                       <Mint mint={x.mint} />
                     </details>
@@ -442,6 +468,7 @@ export default function Desk({ data: s, message, initialHistory, initialExits })
                         <small>{dateTime(x.at)}</small>
                       </summary>
                       <p>{x.reason}</p>
+                      <ProviderTrace routes={x.facts?.routesLog} />
                       <Checks q={x.facts || (x.origin ? x : null)} />
                       <Mint mint={x.mint} />
                       {x.snapshot && (
