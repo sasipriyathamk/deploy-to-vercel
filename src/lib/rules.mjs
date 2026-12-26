@@ -1,3 +1,4 @@
+import { knownPoolAccounts, PROTOCOL_VAULT_OWNERS } from "./protocol-accounts.ts";
 export const policy = {
   version: 1,
   min: 11000,
@@ -88,6 +89,47 @@ export function scoreCard(q) {
     factors,
   };
 }
+// Only addresses explicitly tied to pools/vaults in the matching report.
+// Do not drop holders by rank, percentage, or a free-form account label.
+export function poolAddressSet(r) {
+  const addresses = new Set([...PROTOCOL_VAULT_OWNERS, ...knownPoolAccounts(r?.knownAccounts)]);
+  for (const m of [r?.markets, r?.marketsData].filter(Array.isArray).flat()) {
+    for (const a of [m?.liquidityAAccount, m?.liquidityBAccount]) {
+      if (typeof a?.owner === "string" && a.owner) addresses.add(a.owner);
+    }
+    for (const obj of [m, m?.market, m?.lp]) {
+      for (const key of ["pubkey","address","liquidityA","liquidityB","tokenAccount","lpVault","baseVault","quoteVault","token0Vault","token1Vault",
+        "vaultA","vaultB","tokenVaultA","tokenVaultB","baseVaultAddress","quoteVaultAddress",
+        "coinVault","pcVault","tokenAccountA","tokenAccountB","reserveX","reserveY"]) {
+        if (typeof obj?.[key] === "string" && obj[key]) addresses.add(obj[key]);
+      }
+    }
+  }
+  return addresses;
+}
+
+export function ownershipTop10(r) {
+  const pools = poolAddressSet(r);
+  const owners = new Map();
+  for (const h of Array.isArray(r?.topHolders) ? r.topHolders : []) {
+    if (pools.has(h?.address) || pools.has(h?.tokenAccount) || pools.has(h?.owner)) continue;
+    if (!Number.isFinite(h?.pct) || h.pct < 0 || h.pct > 100)
+      return { pct: null, source: "unknown" };
+    const id = h.owner || h.address || h.tokenAccount || Symbol();
+    owners.set(id, (owners.get(id) ?? 0) + h.pct);
+  }
+  const gmgn = r?.gmgnTop10Rate;
+  if (owners.size >= 10) {
+    const pct = [...owners.values()].sort((a,b)=>b-a).slice(0,10).reduce((a,b)=>a+b,0);
+    return { pct, source: "rugcheck_ex_pool" };
+  }
+  if (Number.isFinite(gmgn) && gmgn > 0 && gmgn <= 1 &&
+      [...owners.values()].reduce((a,b)=>a+b,0) <= gmgn * 100)
+    return { pct: gmgn * 100, source: "gmgn" };
+  return { pct: null, source: "unknown" };
+}
+
+
 export function gate(q, r) {
   if (
     !q ||
@@ -132,15 +174,8 @@ export function gate(q, r) {
     )
   )
     return "Insider concentration";
-  const top = r.topHolders?.slice(0, 10);
-  if (
-    !r.creator ||
-    !top ||
-    top.length < 10 ||
-    top.some((h) => !Number.isFinite(h.pct) || h.pct < 0) ||
-    top.reduce((n, h) => n + h.pct, 0) > 45
-  )
-    return "Ownership risk or unknown";
+  const { pct } = ownershipTop10(r);
+  if (!r.creator || pct == null || pct > 45) return "Ownership risk or unknown";
   const { score, threshold } = scoreCard(q);
   if (score < threshold) return "Score " + score + " below entry";
   return score;

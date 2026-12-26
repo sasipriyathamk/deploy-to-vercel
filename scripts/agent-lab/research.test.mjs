@@ -65,7 +65,7 @@ test("terminal rejection once, horizon quotes only, no invented outcomes", () =>
   ]);
   const r = rejectedOutcomes(copy);
   assert.equal(r.rows.length, 1);
-  assert.deepEqual(r.rows[0].returns, { 15: 0.5, 60: 1, 360: -0.5 });
+  assert.deepEqual(r.rows[0].returns, { 15: 0.5, 60: 1, 360: -0.5, 1440: null, 2880: null, 4320: null, 10080: null });
   assert.equal(r.summary[0].plus50, 1);
   assert.equal(r.summary[1].double, 1);
   assert.equal(r.summary[2].minus50, 1);
@@ -127,4 +127,42 @@ test("sample guard counts distinct tracked mints and skips later entries", () =>
   assert.equal(summary().insufficientSample, false);
   episodes[0].recorded.push({ kind: "Open", at: t + 1000 });
   assert.equal(summary().insufficientSample, true);
+});
+
+test("delayed marks use the rejection clock, first receipt and bounded same-pool evidence", () => {
+  const e = fixture();
+  const at = t + 3600000;
+  const minute = 60000;
+  e.recorded = [{ at, kind: "Expired", reason: "Thin liquidity", price: 2, pair: e.pool }];
+  const mark = (m, price, lag = 0) => ({
+    mint: e.mint, pool: e.pool, observed: at + m * minute,
+    received: at + (m + lag) * minute, price,
+  });
+  e.marks = [mark(1380, 100), mark(1450, 12), mark(1441, 4, 1),
+    mark(2880, 1, 2), mark(4320 + 15, 3), mark(10080, 2)];
+  const report = m => rejectedOutcomes({ episodes: [e], asOf: at + m * minute });
+  const early = report(1441);
+  assert.equal(early.rows[0].returns[1440], null);
+  const bucket = early.summary.find(x => x.reason === "Thin liquidity" && x.minutes === 1440);
+  assert.deepEqual([bucket.n, bucket.pending, bucket.missing, bucket.double], [0, 1, 0, null]);
+  const final = report(10080);
+  assert.equal(final.summary.length, 49);
+  assert.deepEqual(final.rows[0].returns, {
+    15: null, 60: null, 360: null, 1440: 1, 2880: -0.5, 4320: 0.5, 10080: 0,
+  });
+  assert.equal(final.rows[0].outcomes[1440].received, at + 1442 * minute);
+  assert.deepEqual(report(10080), final);
+  e.marks = [{ ...mark(1440, 6), pool: "other" }, mark(1440, 5, 3), mark(1456, 8)];
+  assert.equal(report(1455).rows[0].outcomes[1440].status, "missing_quote");
+  e.recorded[0].price = null;
+  assert.equal(report(1455).rows[0].outcomes[1440].status, "missing_anchor");
+});
+
+test("future decisions cannot erase earlier outcomes and duplicate locks fail closed", () => {
+  const e = fixture();
+  e.recorded = [{ at: t, kind: "Skip", reason: "Weak buy flow", pair: e.pool, price: 1 },
+    { at: t + 5000, loggedAt: t + 10000, kind: "Open" }];
+  assert.equal(rejectedOutcomes({ episodes: [e], asOf: t + 6000 }).rows.length, 1);
+  assert.equal(rejectedOutcomes({ episodes: [e], asOf: t + 10000 }).rows.length, 0);
+  assert.throws(() => rejectedOutcomes({ episodes: [e, e] }), /Duplicate tracked lock/);
 });

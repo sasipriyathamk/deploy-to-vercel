@@ -2,7 +2,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
 import { assess, variant } from "./replay.mjs";
-import { mark, policy } from "../../src/lib/rules.mjs";
+import { mark, policy } from "./rules-5fe90ba.mjs";
 
 export const ticket = 25_000_000,
   initialCash = 1_000_000_000;

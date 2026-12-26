@@ -50,7 +50,7 @@
     },
     {
       "path": "/api/cycle",
-      "schedule": "*/2 * * * *"
+      "schedule": "* * * * *"
     }
   ]
 }

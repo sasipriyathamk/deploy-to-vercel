@@ -174,6 +174,7 @@ function Memory({ s, setTab }) {
         </h2>
         {[
           ["Last scan", time(s.discovery)],
+          ["Research", s.research?.status ?? "Disabled"],
           ["Last cycle", time(s.at)],
           ["AI reviews today", s.used + " / 12"],
         ].map(([k, v]) => (
@@ -504,7 +505,7 @@ export default function Desk({ data: s, message, initialHistory, initialExits })
                     ))}
                     {[
                       ["Position check · 2m", time(s.at)],
-                      ["Discovery · 10m", time(s.discovery)],
+                      ["Discovery · 5m", time(s.discovery)],
                       ["AI reviews today", s.used + " / 12"],
                       ["Last cycle", s.mode || "Pending"],
                     ].map(([l, v]) => (
@@ -514,6 +515,16 @@ export default function Desk({ data: s, message, initialHistory, initialExits })
                       </p>
                     ))}
                   </article>
+                  <h2>Research · {s.research?.status ?? "Disabled"}</h2>
+                  {s.research?.estimated_bytes != null && (
+                    <article>
+                      <p className="agent-line">Estimated today · UTC<b>{(s.research.estimated_bytes/1e6).toFixed(2)} / 250 MB</b></p>
+                      <p className="agent-line">Writes<b>{s.research.rows_written} rows · {(s.research.write_bytes/1e6).toFixed(2)} MB</b></p>
+                      <p className="agent-line">Jupiter 200 / 429<b>{s.research.http_200} / {s.research.http_429}</b></p>
+                      <p className="agent-line">Synthetic fills<b>{s.research.synthetic}</b></p>
+                      <a className="text-action" href="/api/agent/research">Portfolio summary · JSON</a>
+                    </article>
+                  )}
                   <h2>Rules · v{p.version}</h2>
                   <article>
                     <b>Entry</b>

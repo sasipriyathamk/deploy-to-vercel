@@ -116,7 +116,7 @@ with saved as (
   attempts=(e->'facts'->>'attempt')::int, last_cycle=j.id,
   status=case when e->>'kind'='Wait' and not coalesce((e->>'retry')::boolean,false)
               then 'Expired' else e->>'kind' end,
-  next_check=case when (e->>'retry')::boolean then to_timestamp((e->>'at')::double precision/1000)+interval '10 minutes' end,
+  next_check=case when (e->>'retry')::boolean then to_timestamp((e->>'at')::double precision/1000)+interval '5 minutes' end,
   last_liq=(e->'facts'->>'liq')::double precision,
   last_reason=e->>'reason',last_code=e->'facts'->>'quoteCode'
  from journal j cross join lateral jsonb_array_elements(j.decisions) e

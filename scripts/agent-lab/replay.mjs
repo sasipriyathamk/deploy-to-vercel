@@ -1,10 +1,10 @@
 // Local, point-in-time replay. Nothing here imports the scheduler or a provider.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { gate, mark, policy, scoreCard } from "../../src/lib/rules.mjs";
+import { gate, mark, policy, scoreCard } from "./rules-5fe90ba.mjs";
 
 const hash = createHash("sha256")
-  .update(readFileSync(new URL("../../src/lib/rules.mjs", import.meta.url)))
+  .update(readFileSync(new URL("./rules-5fe90ba.mjs", import.meta.url)))
   .digest("hex");
 if (hash !== "f535f54e3fda25d5cc202225761f59748edd00119200d687991d66eab93c89bb")
   throw Error("Policy drift from 5fe90ba. Version the replay before comparing.");

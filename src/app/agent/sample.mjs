@@ -27,7 +27,7 @@ export function sample() {
       kind: i === 1 ? "Wait" : "Open",
       reason: i === 1 ? "Thin liquidity" : "Healthy buy flow",
       retry: i === 1,
-      nextCheck: at + 600000,
+      nextCheck: at + 300000,
       facts: {
         origin: "Keel lock",
         previousReason: i === 1 ? "Thin liquidity" : null,

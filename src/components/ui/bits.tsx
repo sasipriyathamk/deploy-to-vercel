@@ -32,15 +32,24 @@ export function PeakMilestones({ peak }: { peak: number | null }) {
   return milestones.length ? <span className="badges">{milestones.map((x) => <Tag key={x} kind="win">{x}x</Tag>)}</span> : <>—</>;
 }
 
-export function ExtLinks({ mint, review, mentions = false }: { mint: string; review?: DeepnetsReview | null; mentions?: boolean }) {
-  const pump = mint.endsWith("pump");
+export function TokenLinks({ mint }: { mint: string }) {
   return (
-    <span className="ext">
-      <CodexLink mint={mint}/><a href={gmgnToken(mint)} target="_blank" rel="noopener noreferrer" title="Open on GMGN">GMGN</a>
+    <>
+      <CodexLink mint={mint}/>
+      <a href={gmgnToken(mint)} target="_blank" rel="noopener noreferrer" title="Open on GMGN">GMGN</a>
       <a href={deepnetsToken(mint)} target="_blank" rel="noopener noreferrer" title="Deepnets">
         <img src="/deepnets.svg" alt="" width={12} height={12} />
         Deepnets
       </a>
+    </>
+  );
+}
+
+export function ExtLinks({ mint, review, mentions = false }: { mint: string; review?: DeepnetsReview | null; mentions?: boolean }) {
+  const pump = mint.endsWith("pump");
+  return (
+    <span className="ext">
+      <TokenLinks mint={mint} />
       {pump ? <a href={pumpToken(mint)} target="_blank" rel="noopener noreferrer" title="Open on pump.fun">pump</a> : null}
       <DeepnetsMark mint={mint} review={review} />
       {mentions && <Link href={`/tokens/${mint}#socials`} title="Public mentions and social research">Social</Link>}

@@ -1,3 +1,4 @@
+import { researchStatus } from "../../lib/research/runtime.mjs";
 import "./style.css";
 export const metadata = { title: "Keel · Paper agent" };
 import { scanStateSql, scanState } from "../../lib/scan-state.mjs";
@@ -31,6 +32,10 @@ export default async function Page() {
     } catch {
       message = "Storage unavailable · check migration and connection";
     }
+  const enabled = process.env.KEEL_RESEARCH_ENABLED === "1";
+  state.research = enabled && process.env.DATABASE_URL
+    ? await researchStatus(db(AbortSignal.timeout(1500)), true)
+    : { status: "Disabled" };
   return (
     <Desk
       data={state}

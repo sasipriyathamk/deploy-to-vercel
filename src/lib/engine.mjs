@@ -1,5 +1,6 @@
+import { candidateQuotes } from "./agent-coverage.mjs";
 import { createHash } from "node:crypto";
-import { gate, mark, policy, initial } from "./rules.mjs";
+import { gate, marketChecks, ownershipTop10, mark, policy, initial } from "./rules.mjs";
 import { providers, providerCode } from "./providers.mjs";
 export function seal(snapshot) {
   return createHash("sha256").update(snapshot).digest("hex");
@@ -16,6 +17,7 @@ export async function cycle(
   onAiUsage = null,
 ) {
   const s = structuredClone({ ...initial(), ...previous });
+  const safetyReports = new Map();
   const issues = [],
     log = [],
     day = new Date(now).toISOString().slice(0, 10);
@@ -38,7 +40,7 @@ export async function cycle(
     });
   if (s.day !== day) Object.assign(s, { day, used: 0 });
   s.at = now;
-  const full = !s.discovery || now - s.discovery >= 600000;
+  const full = !s.discovery || now - s.discovery >= 300000;
   s.mode = full ? "Discovery" : "Position check";
   // Prioritize management even on a broken discovery or model service.
   const prices = await api.quotes(s.open.map((a) => a.mint)).catch((e) => {
@@ -92,18 +94,15 @@ export async function cycle(
       for (const c of list) diagnostics[c.mint] = providerCode(e);
       return {};
     });
+    const covered = await candidateQuotes(list, quotes, diagnostics, api, now);
     let checks = 0,
       reviewed = false;
     for (const c of list) {
-      const quote = quotes[c.mint];
+      const quote = covered.get(c.mint);
       const q = { ...quote, ...c, symbol: c.symbol || quote?.symbol };
-      if (!quote) q.quoteCode = diagnostics[c.mint] || "NO_PAIR";
-      else {
-        const missing = ["price","mc","liq","age","buys","sells","volume","change","hour"]
-          .filter(field => !Number.isFinite(q[field]));
-        if (missing.length) q.quoteCode = "MISSING_" + missing.join("_").toUpperCase();
-        else if (q.age < 0) q.quoteCode = "FUTURE_POOL";
-      }
+      if (q.missing_fields.length === 9) q.quoteCode = diagnostics[c.mint] || "NO_PAIR";
+      else if (q.missing_fields.length) q.quoteCode = "MISSING_" + q.missing_fields.join("_").toUpperCase();
+      else if (q.age < 0) q.quoteCode = "FUTURE_POOL";
       if (s.open.some((a) => a.mint === c.mint)) {
         event("Held", q, "Already in positions");
         continue;
@@ -114,7 +113,12 @@ export async function cycle(
         event("Skip", q, "24h cooldown");
         continue;
       }
-      const pre = gate(q);
+      // A known disqualifier can explain a partial quote, never authorize entry.
+      const knownFailure = q.initial_quote_code && q.missing_fields.length
+        ? marketChecks(q).slice(0,3).find((x,i) => Number.isFinite([q.mc,q.liq,q.age][i]) && !x.pass)
+        : null;
+      if (knownFailure) delete q.quoteCode; // retain missing_fields separately
+      const pre = knownFailure?.reason ?? gate(q);
       if (pre !== "Safety pending") {
         event(q.age > 1440 || q.mc > policy.max ? "Skip" : "Wait", q, pre);
         continue;
@@ -149,7 +153,13 @@ export async function cycle(
         typeof score === "number" || String(score).startsWith("Score ")
           ? "Passed"
           : score;
-      if (risk?.mint === q.mint) q.rug = risk.score_normalised;
+      if (risk?.mint === q.mint) {
+        safetyReports.set(q.mint, risk);
+        q.rug = risk.score_normalised;
+        const ownership = ownershipTop10(risk);
+        q.ownershipTop10 = ownership.pct;
+        q.ownershipSource = ownership.source;
+      }
       if (typeof score !== "number") {
         if (score === "Safety pending") warn("Safety missing");
         event(
@@ -208,9 +218,9 @@ export async function cycle(
     }
     for (const x of log) {
       if (x.kind !== "Wait") continue;
-      x.retry = x.facts.attempt < 4 && now + 600000 < x.facts.firstSeen + 3600000
+      x.retry = x.facts.attempt < 4 && now + 300000 < x.facts.firstSeen + 3600000
         && !NON_RETRYABLE_WAIT_REASONS.has(x.reason);
-      if (x.retry) x.nextCheck = now + 600000;
+      if (x.retry) x.nextCheck = now + 300000;
     }
     s.scan = log
       .filter((x) => x.kind !== "Exit")
@@ -220,5 +230,5 @@ export async function cycle(
   delete s.lastScanIssues;
   s.issues = [...new Set(issues)];
   s.events = [...log, ...s.events].slice(0, 40);
-  return { state: s, log };
+  return { state: s, log, safetyReports };
 }
