@@ -185,11 +185,11 @@ export async function cycle(
         thesis,
       });
       const digest = seal(snapshot);
-      event(thesis.allow ? "Open" : "Veto", q, thesis.reason, {
+      event(thesis.action === "SUPPORT" ? "Open" : thesis.action === "VETO" ? "Veto" : "Wait", q, thesis.reason, {
         digest,
         snapshot,
       });
-      if (thesis.allow)
+      if (thesis.action === "SUPPORT")
         s.open.push({
           ...q,
           at: now,

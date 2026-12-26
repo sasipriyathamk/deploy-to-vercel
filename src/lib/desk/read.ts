@@ -1,3 +1,4 @@
+import {current} from "../ui/ownership.mjs";
 import { isDnStatus } from "../ui/deepnets";
 import { sql } from "drizzle-orm";
 import { getDb, type AppDb } from "@/lib/db";
@@ -32,8 +33,8 @@ export async function index(db: AppDb) {
  c.hit_2x_at,c.peak_mcap_usd,case when not c.relock then c.entry_liq_usd end lock_liq,case when not c.relock then c.entry_confidence end locked_score,
  case when t.score_breakdown->>'total'=t.score::text then t.score end token_score,
  t.last_checked_at,t.score_pending,t.confidence_pending,t.confidence is null and c.cur_confidence is not null book_fallback,
- coalesce(t.confidence,c.cur_confidence) confidence,t.first_seen_at,t.last_liq_usd,t.total_holders,
- t.top10_pct,t.mint_revoked,t.freeze_revoked,t.last_buys_h1,t.last_sells_h1,
+ coalesce(t.confidence,c.cur_confidence) confidence,t.first_seen_at,t.last_liq_usd,t.gmgn_at,jsonb_build_object('at',t.gmgn->'at','holderCount',t.gmgn->'holderCount','insiderRate',t.gmgn->'insiderRate','top10Rate',t.gmgn->'top10Rate') as ownership,
+ t.mint_revoked,t.freeze_revoked,t.last_buys_h1,t.last_sells_h1,
  t.price_at,dn.status dn_status,dn.wallet_supply_pct,dn.safe_liquidity,q.mc,q.price,q.stamp,s.twitter_url,s.website,s.telegram,
  d.social_score,d.fomo_score,d.manual_score,d.deepnets_intel_count,d.review_status,d.safety_checked,d.thesis_checked,d.social_checked,d.editor,d.updated_at,d.revision
  from conf80_locks c left join tokens t using(mint)
@@ -75,14 +76,14 @@ export async function index(db: AppDb) {
       mc: n(r.mc),
       price: n(r.price),
       liq: n(r.last_liq_usd),
-      holders: n(r.total_holders),
+      holders: current(r.ownership,r.gmgn_at).holders,
       buys: n(r.last_buys_h1),
       sells: n(r.last_sells_h1),
       source: "stored",
     },
     mintOff: bool(r.mint_revoked),
     freezeOff: bool(r.freeze_revoked),
-    top: n(r.top10_pct),
+    top: current(r.ownership,r.gmgn_at).top10,
     bundle: null,
     dev: null,
     lp: null,
@@ -177,10 +178,8 @@ export async function enrich(db: AppDb, items: Token[], now: number) {
       latest.buys = n(r.snap_buys);
       latest.sells = n(r.snap_sells);
       latest.liq = n(r.liq) ?? latest.liq;
-      latest.holders = n(r.holders) ?? latest.holders;
     }
     latest.liq = latest.liq ?? n(r.liq);
-    latest.holders = latest.holders ?? n(r.holders) ?? n(h.holder_count);
     const window = asJson<Row>(r.window_info);
     const early = (asJson<Row[]>(r.cached_items) ?? []).filter(
       (x) => Number(x.at) <= t.at && Number(x.at) > t.at - 21600000,
@@ -227,10 +226,10 @@ export async function enrich(db: AppDb, items: Token[], now: number) {
               : null,
         mintOff: t.mintOff ?? flag(r.mr),
         freezeOff: t.freezeOff ?? flag(r.fr),
-        top: t.top ?? n(r.top10) ?? rate(h.top10_rate),
+        top: t.top,
         bundle: n(r.bundle) ?? rate(h.bundler_rate),
         dev: n(r.dev) ?? rate(h.dev_hold_rate),
-        lp: n(r.lp),
+        lp: null,
         lockLp: n(r.lock_lp),
         lpAt: ms(r.lp_at),
         safety: n(h.safety) ?? n(r.safety),

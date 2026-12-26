@@ -1,5 +1,6 @@
 "use client";
 
+import { CodexLink } from "@/components/ui/codex-link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { RefreshCw, Wallet, LayoutGrid, Table2, Pause, Play, ArrowLeft, Plus, Trash2, Check, Flame } from "lucide-react";
@@ -356,7 +357,7 @@ export function V01FeedClient({ initial }: { initial: V01FeedResponse }) {
                       <span className="v01-tag">Peak {xs(t.peakX)}</span>
                     </div>
                     <div className="v01-links">
-                      <a className="v01-ext" href={gmgnToken(t.mint)} target="_blank" rel="noreferrer">GMGN ↗</a>
+                      <CodexLink mint={t.mint}/><a className="v01-ext" href={gmgnToken(t.mint)} target="_blank" rel="noreferrer">GMGN ↗</a>
                       <a className="v01-ext" href={deepnetsToken(t.mint)} target="_blank" rel="noreferrer">Deepnets ↗</a>
                     </div>
                   </div>
@@ -475,7 +476,7 @@ export function V01FeedClient({ initial }: { initial: V01FeedResponse }) {
                         </td>
                         <td>
                           <div className="v01-links">
-                            <a className="v01-ext" href={gmgnToken(t.mint)} target="_blank" rel="noreferrer">GMGN</a>
+                            <CodexLink mint={t.mint}/><a className="v01-ext" href={gmgnToken(t.mint)} target="_blank" rel="noreferrer">GMGN</a>
                             <a className="v01-ext" href={deepnetsToken(t.mint)} target="_blank" rel="noreferrer">DN</a>
                           </div>
                         </td>
@@ -546,7 +547,7 @@ function TokenCard({ t, nowMs }: { t: V01TokenCard; nowMs: number }) {
           </span>
         </div>
         <div className="v01-links">
-          <a className="v01-ext" href={gmgnToken(t.mint)} target="_blank" rel="noreferrer">GMGN ↗</a>
+          <CodexLink mint={t.mint}/><a className="v01-ext" href={gmgnToken(t.mint)} target="_blank" rel="noreferrer">GMGN ↗</a>
           <a className="v01-ext" href={deepnetsToken(t.mint)} target="_blank" rel="noreferrer">Deepnets ↗</a>
           <Link className="v01-ext" href={"/v01/" + t.mint} style={{ borderColor: "var(--v01-green)", color: "var(--v01-green)" }}>Open →</Link>
         </div>

@@ -28,7 +28,6 @@ export function Checks({ q }) {
       ))}
       <p>
         Safety · {q.safety || "Not checked"}
-        {Number.isFinite(q.rug) ? " · RugCheck " + q.rug + "/100" : ""}
       </p>
       {q.safety === "Passed" && (
         <p>

@@ -34,10 +34,14 @@ function initial(name) {
   };
 }
 function priceable(b, t) {
-  return b.positions.every((p) => p.value != null && t - p.checked <= 2 * minute);
+  return b.positions.every(
+    (p) => p.value != null && t - p.checked <= 2 * minute,
+  );
 }
 export function equity(b, t = b.last) {
-  return priceable(b, t) ? b.cash + b.positions.reduce((n, p) => n + p.value, 0) : null;
+  return priceable(b, t)
+    ? b.cash + b.positions.reduce((n, p) => n + p.value, 0)
+    : null;
 }
 function cancel(b, p) {
   b.pending = b.pending.filter((x) => x !== p);
@@ -48,12 +52,15 @@ function halt(b) {
   for (const p of [...b.pending]) cancel(b, p);
 }
 function blocked(b, t) {
-  return b.paused || b.brake || !priceable(b, t) || b.positions.some((p) => p.exit);
+  return (
+    b.paused || b.brake || !priceable(b, t) || b.positions.some((p) => p.exit)
+  );
 }
 function brake(b, t) {
   const value = equity(b, t);
   if (value == null || value > b.basis - ticket) return;
-  if (!b.breaches.some((x) => x.day === b.day)) b.breaches.push({ day: b.day, at: t, value });
+  if (!b.breaches.some((x) => x.day === b.day))
+    b.breaches.push({ day: b.day, at: t, value });
   if (b.name === "primary") {
     b.brake = true;
     halt(b);
@@ -80,9 +87,17 @@ function route(q, p, t, side, earliest) {
     !q ||
     Object.keys(q).some(
       (k) =>
-        !["mint", "pool", "side", "at", "cost", "source", "impactBps", "tokens", "usdc"].includes(
-          k,
-        ),
+        ![
+          "mint",
+          "pool",
+          "side",
+          "at",
+          "cost",
+          "source",
+          "impactBps",
+          "tokens",
+          "usdc",
+        ].includes(k),
     ) ||
     !same(q, p) ||
     q.side !== side ||
@@ -122,7 +137,10 @@ function eligible(e, check, t, mode) {
 }
 function step(b, c) {
   const t = c.at;
-  requireThat(amount(t) && t >= b.last && t > 0, "Events must be chronological");
+  requireThat(
+    amount(t) && t >= b.last && t > 0,
+    "Events must be chronological",
+  );
   const day = new Date(t).toISOString().slice(0, 10);
   if (day !== b.day) {
     // Carry the last known equity benchmark across midnight until a fresh mark exists.
@@ -162,18 +180,24 @@ function step(b, c) {
     if (b.experiment && e && c.check?.at === t) {
       const id = e.mint + ":" + e.lockId;
       const prev = b.flow[id];
-      if (prev && (prev.n >= b.experiment.tries || t - Number(e.lockId) / 1000 > 2400000))
+      if (
+        prev &&
+        (prev.n >= b.experiment.tries || t - Number(e.lockId) / 1000 > 2400000)
+      )
         return "Flow expired";
       if (prev && t - prev.at < 600000) return "Retry not due";
       if (assess(e, c.check, "B", b.experiment).reason === "Weak buy flow") {
         b.flow[id] = { n: (prev?.n || 0) + 1, at: t };
-        return b.flow[id].n < b.experiment.tries ? "Retry flow" : "Flow expired";
+        return b.flow[id].n < b.experiment.tries
+          ? "Retry flow"
+          : "Flow expired";
       }
     }
     if (!e || !eligible(e, c.check, t, b.experiment)) return "Ineligible";
     const id = e.mint + ":" + e.lockId;
     if (b.used.includes(id)) return "Already committed";
-    if (b.closed.some((p) => p.mint === e.mint && t - p.closed < 86400000)) return "Cooldown";
+    if (b.closed.some((p) => p.mint === e.mint && t - p.closed < 86400000))
+      return "Cooldown";
     const all = [...b.positions, ...b.pending];
     if (
       all.length >= policy.capacity ||
@@ -183,7 +207,16 @@ function step(b, c) {
       return "Capacity";
     const { mint, pool, lockId, source } = e;
     const digest = sha(JSON.stringify([c.id, e, c.check, policy]));
-    b.pending.push({ mint, pool, lockId, source, digest, id: c.id, at: t, expires: t + 30000 });
+    b.pending.push({
+      mint,
+      pool,
+      lockId,
+      source,
+      digest,
+      id: c.id,
+      at: t,
+      expires: t + 30000,
+    });
     b.reserved += ticket;
     b.used.push(id);
     return "Reserved";
@@ -243,7 +276,9 @@ function step(b, c) {
     p.checked = t;
     p.peak = next.peak;
     p.hit2x = next.hit2x;
-    p.value = route(c.sell, p, t, "SELL", p.at) ? c.sell.usdc - c.sell.cost : null;
+    p.value = route(c.sell, p, t, "SELL", p.at)
+      ? c.sell.usdc - c.sell.cost
+      : null;
     if (!p.exit && next.exit) {
       p.exit = next.exit;
       p.triggered = t;
@@ -291,18 +326,30 @@ export class Broker {
   }
   #restore() {
     const books = [initial("primary"), initial("research")];
-    if (this.#experiment) Object.assign(books[1], { experiment: this.#experiment, flow: {} });
-    let digest = this.#experiment ? sha(JSON.stringify(this.#experiment)) : "start";
-    for (const r of this.#db.prepare("SELECT * FROM paper ORDER BY seq").iterate()) {
+    if (this.#experiment)
+      Object.assign(books[1], { experiment: this.#experiment, flow: {} });
+    let digest = this.#experiment
+      ? sha(JSON.stringify(this.#experiment))
+      : "start";
+    for (const r of this.#db
+      .prepare("SELECT * FROM paper ORDER BY seq")
+      .iterate()) {
       const c = JSON.parse(r.body);
       digest = sha(JSON.stringify([digest, r.body, r.outcome]));
-      requireThat(c.id === r.event && r.digest === digest, "Journal integrity failure");
-      requireThat(JSON.stringify(apply(books, c)) === r.outcome, "Replay mismatch");
+      requireThat(
+        c.id === r.event && r.digest === digest,
+        "Journal integrity failure",
+      );
+      requireThat(
+        JSON.stringify(apply(books, c)) === r.outcome,
+        "Replay mismatch",
+      );
     }
     return { books, digest };
   }
   snapshot() {
-    return this.#restore();
+    const state = this.#restore();
+    return { ...state, learning: lessonGate(state.books[1].closed) };
   }
   history() {
     this.#restore();
@@ -315,7 +362,8 @@ export class Broker {
     const body = JSON.stringify(input, (k, v) => {
       if (/signature|transaction|privatekey|secret|mnemonic|keypair/i.test(k))
         throw Error("Paper input only");
-      if (typeof v === "number" && !Number.isFinite(v)) throw Error("Invalid number");
+      if (typeof v === "number" && !Number.isFinite(v))
+        throw Error("Invalid number");
       return v;
     });
     const c = JSON.parse(body);
@@ -323,7 +371,9 @@ export class Broker {
     this.#db.exec("BEGIN IMMEDIATE");
     try {
       const { books, digest } = this.#restore();
-      const old = this.#db.prepare("SELECT body,outcome FROM paper WHERE event=?").get(c.id);
+      const old = this.#db
+        .prepare("SELECT body,outcome FROM paper WHERE event=?")
+        .get(c.id);
       if (old) {
         requireThat(body === old.body, "Conflicting event ID");
         this.#db.exec("COMMIT");
@@ -344,4 +394,25 @@ export class Broker {
   close() {
     this.#db.close();
   }
+}
+
+// Admission only. No model or lesson can mutate an execution policy.
+export function lessonGate(outcomes, { holdoutPassed, humanApproved } = {}) {
+  const closedMints = new Set(
+    outcomes
+      .filter(
+        (x) =>
+          typeof x?.mint === "string" &&
+          x.mint.trim() &&
+          Number.isSafeInteger(x.closed) &&
+          x.closed > 0 &&
+          Number.isSafeInteger(x.realized),
+      )
+      .map((x) => x.mint),
+  ).size;
+  return {
+    closedMints,
+    eligible:
+      closedMints >= 20 && holdoutPassed === true && humanApproved === true,
+  };
 }

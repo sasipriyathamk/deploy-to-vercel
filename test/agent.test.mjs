@@ -40,7 +40,7 @@ const mock = () => ({
   quotes: async () => ({ [mint]: q }),
   safety: async () => risk,
   think: async () => ({
-    allow: true,
+    action: "SUPPORT",
     reason: "Strong 5m buy flow and $25K liquidity",
     risk: "Exit if liquidity drops below $12K",
     model: "fixture",
@@ -93,7 +93,7 @@ test("cap, outage and veto prevent entry and failed model does not burn cap", as
   const vetoed = await cycle({}, now, batch, () => ({
     ...mock(),
     think: async () => ({
-      allow: false,
+      action: "VETO",
       reason: "Overextended 1h move with slowing buy flow",
       risk: "Invalidate if 5m buys exceed 2x sells",
       model: "fixture",
@@ -133,7 +133,7 @@ test("AI fallback uses KEEL_AI_API_KEY, rejects bad JSON/placeholders, logs usag
             {
               message: {
                 content: JSON.stringify({
-                  allow: false,
+                  action: "VETO",
                   reason: "Strong liquidity and balanced flow",
                   risk: "invalidation",
                 }),
@@ -150,7 +150,7 @@ test("AI fallback uses KEEL_AI_API_KEY, rejects bad JSON/placeholders, logs usag
               content:
                 "```json\n" +
                 JSON.stringify({
-                  allow: false,
+                  action: "VETO",
                   reason: "Weak 5m buy-to-sell ratio at current cap",
                   risk: "Invalidate if 5m buys exceed 2x sells above $30K liq",
                 }) +
@@ -167,7 +167,7 @@ test("AI fallback uses KEEL_AI_API_KEY, rejects bad JSON/placeholders, logs usag
       (e) => errors.push(e),
       (entry) => logged.push(entry),
     ).think({ ...q, score: 90, rug: 5 });
-    assert.equal(result.allow, false);
+    assert.equal(result.action, "VETO");
     assert.equal(authHeaders[0], "Bearer fixture-keel");
     assert.deepEqual(errors, ["Gateway", "Groq"]);
     assert.equal(logged.length, 3);
@@ -178,7 +178,7 @@ test("AI fallback uses KEEL_AI_API_KEY, rejects bad JSON/placeholders, logs usag
     assert.throws(() =>
       parseReviewResponse(
         JSON.stringify({
-          allow: true,
+          action: "SUPPORT",
           reason: "Good setup with solid flow",
           risk: "invalidation",
         }),
@@ -385,3 +385,9 @@ test("provider failures, field gaps and fourth check",async(t)=>{
   await providers(()=>{}).quotes([mint],diag);
   assert.equal(diag[mint],"MISSING_CAP");
 });
+test("WAIT never opens and schedules a retry",async()=>{
+ const {state,log}=await cycle({},now,batch,()=>({...mock(),think:async()=>({...await mock().think(),action:"WAIT"})}))
+ assert.equal(state.open.length,0)
+ assert.equal(log[0].kind,"Wait")
+ assert.equal(log[0].retry,true)
+})

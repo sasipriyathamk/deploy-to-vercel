@@ -1,3 +1,4 @@
+import { current,ownership } from "../ui/ownership.mjs";
 import { explainRating } from "./ratings";
 import { researchSql, socialEvidence } from "./social";
 import { analyze } from "./replay";
@@ -156,13 +157,16 @@ export async function detail(db: AppDb, t: Token) {
     points(history),
     Date.now(),
   );
+  const [row]=await query(sql`select gmgn,gmgn_at from tokens where mint=${mint}`);
+  const facts=await ownership(mint,current(row?.gmgn,row?.gmgn_at));
   return {
+    ownership:facts,
     rankHolders: ranked
       ? { at: ms(ranked.observed_at)!, count: n(ranked.holder_count) }
       : null,
     evidence,
     ratings: explainRating(t, stories[0] ?? {}),
-    t,
+    t:{...t,latest:{...t.latest,holders:facts.holders},top:facts.top10,lp:facts.primaryLpLockPct},
     snapshots,
     series: series.filter((s) => s.at >= t.at).sort((a, b) => a.at - b.at),
     changes,

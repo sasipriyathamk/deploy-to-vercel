@@ -1,5 +1,6 @@
 "use client";
 
+import { CodexLink } from "@/components/ui/codex-link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, Pause, Play, RefreshCw, Sparkles, ShieldAlert } from "lucide-react";
@@ -231,7 +232,7 @@ export function V01DetailLiveClient(props: V01LiveHeaderProps) {
             <div className="v01-stat">
               <div className="v01-stat-label">Liquidity</div>
               <div className="v01-stat-val">{usd(live.liq)}</div>
-              <div className="v01-stat-sub">Holders {live.holders ?? "Pending"}</div>
+              <div className="v01-stat-sub">Holders {live.holders ?? "Unavailable"}</div>
             </div>
             <div className="v01-stat">
               <div className="v01-stat-label">Vol 1h</div>
@@ -247,7 +248,7 @@ export function V01DetailLiveClient(props: V01LiveHeaderProps) {
                 : "Not bought by currently selected wallets (viewing via direct link)."}
             </div>
             <div className="v01-links">
-              <a className="v01-ext" href={gmgnToken(props.mint)} target="_blank" rel="noreferrer">GMGN ↗</a>
+              <CodexLink mint={props.mint}/><a className="v01-ext" href={gmgnToken(props.mint)} target="_blank" rel="noreferrer">GMGN ↗</a>
               <a className="v01-ext" href={deepnetsToken(props.mint)} target="_blank" rel="noreferrer">Deepnets ↗</a>
               <a className="v01-ext" href={pumpToken(props.mint)} target="_blank" rel="noreferrer">Pump.fun ↗</a>
               <Link className="v01-ext" href={"/tokens/" + props.mint}>Keel page ↗</Link>

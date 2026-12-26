@@ -8,7 +8,10 @@ test("revival and thin pool only in research", () => {
   const { intent, fill } = order("pool");
   for (const c of [intent, fill])
     Object.assign(c.check.primary, { age: 1600, liq: 7000, mc: 40000 });
-  assert.deepEqual(b.submit(intent), { primary: "Ineligible", research: "Reserved" });
+  assert.deepEqual(b.submit(intent), {
+    primary: "Ineligible",
+    research: "Reserved",
+  });
   assert.equal(b.submit(fill).research, "Open");
   b.close();
   const e = fixture();
@@ -29,7 +32,33 @@ test("late recovery after two misses", () => {
   });
   for (const tries of [2, 4])
     assert.equal(
-      replay({ episodes: [e] }, { experiment: { tries } }).rows[0].B.checks.length,
+      replay({ episodes: [e] }, { experiment: { tries } }).rows[0].B.checks
+        .length,
       tries === 2 ? 2 : 3,
     );
+});
+
+test("Research retry budget survives journal replay and keeps Primary independent", () => {
+  for (const tries of [2, 4]) {
+    const b = new Broker(":memory:", { tries });
+    const lock = order("retry").intent.episode;
+    for (let i = 0; i < 4; i++) {
+      const { intent } = order("retry", t + i * 600000);
+      intent.id = "retry-" + i;
+      intent.episode = lock;
+      if (i < 3) intent.check.primary.buys = 1;
+      const r = b.submit(intent);
+      assert.equal(
+        r.research,
+        i >= tries - 1 && tries === 2
+          ? "Flow expired"
+          : i === 3
+            ? "Reserved"
+            : "Retry flow",
+      );
+      assert.equal(r.primary, i === 3 ? "Reserved" : "Ineligible");
+      b.snapshot();
+    }
+    b.close();
+  }
 });

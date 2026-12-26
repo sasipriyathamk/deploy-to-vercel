@@ -36,7 +36,7 @@ export async function GET(_request: Request, ctx: { params: Promise<{ mint: stri
         volH1: data.detail.volH1,
         buysH1: data.detail.buysH1,
         sellsH1: data.detail.sellsH1,
-        holders: data.detail.holders,
+        holders: data.detail.holders, holderSource:data.detail.holderSource, top10:data.detail.top10, insiderPct:data.detail.insiderPct, primaryLpLockPct:data.detail.primaryLpLockPct, primaryLiqUsd:data.detail.primaryLiqUsd, largestNonPoolPct:data.detail.largestNonPoolPct,
         confidence: t.confidence,
         smartCount: data.smartCount,
         kolCount: data.kolCount,

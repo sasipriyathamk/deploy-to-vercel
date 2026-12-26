@@ -165,7 +165,7 @@ export function parseReviewResponse(rawContent) {
     cleaned = cleaned.slice(firstBrace, lastBrace + 1);
   }
   const result = JSON.parse(cleaned);
-  if (typeof result.allow !== "boolean") throw Error("Invalid allow");
+  if (!["SUPPORT","WAIT","VETO"].includes(result.action) || Object.keys(result).length !== 3) throw Error("Invalid review action");
   const reason = typeof result.reason === "string" ? result.reason.trim() : "";
   const risk = typeof result.risk === "string" ? result.risk.trim() : "";
   if (
@@ -177,7 +177,7 @@ export function parseReviewResponse(rawContent) {
     throw Error("Placeholder review text");
   }
   return {
-    allow: result.allow,
+    action: result.action,
     reason: reason.slice(0, 180),
     risk: risk.slice(0, 140),
   };
@@ -302,7 +302,7 @@ export function providers(warn, onAiUsage = null) {
       const { mint, symbol, ...facts } = q;
       const threshold = (q.wallets || 0) >= 2 ? 80 : 85;
       const prompt = [
-        "You are a disciplined Solana paper-trade risk reviewer. You may only approve or veto an entry that ALREADY passed all hard gates.",
+        "You are a disciplined Solana paper-trade risk reviewer. You may only support, defer (WAIT), or veto an entry that ALREADY passed all hard gates.",
         "Hard gates already verified: market cap $11K-$600K, liquidity >= $12K, pool age 10-1440 min, 5m change -10%..+60%, 1h change -30%..+500%, 1h volume >= $5K, 5m buys >= 12 and buys > sells, RugCheck clean (not rugged, mint & freeze revoked, norm score < 70, insiders < 30%, top-10 <= 45%).",
         "Scoring rubric: 70 base + 10 if liquidity >= $20K + 10 if 5m buys >= 1.5x sells + 10 if 1h volume >= $15K. Entry threshold is " +
           threshold +
@@ -311,7 +311,7 @@ export function providers(warn, onAiUsage = null) {
           ".",
         "Units: mc, liq, volume (1h) are USD; buys/sells and change are 5m; hour is 1h % change; age is minutes; rug is RugCheck normalised score (0-100, lower is safer).",
         "Rules: Base your reason and risk strictly on the numeric facts below — never contradict them (e.g., do not claim thin liquidity when liq >= $20K). Veto only on genuine numeric weaknesses (e.g., overextended 1h pump, weak buy/sell ratio, elevated rug score, or liq/mc imbalance).",
-        'Return ONLY valid JSON: {"allow": boolean, "reason": "concise metric-backed thesis or veto reason (max 160 chars)", "risk": "specific numeric invalidation trigger (e.g. Liq < $15K or 5m sells > buys) — NEVER write literal placeholder words like invalidation or risk"}.',
+        'Return ONLY valid JSON: {"action": "SUPPORT" | "WAIT" | "VETO", "reason": "concise metric-backed thesis or veto reason (max 160 chars)", "risk": "specific numeric invalidation trigger (e.g. Liq < $15K or 5m sells > buys) — NEVER write literal placeholder words like invalidation or risk"}.',
         "Facts: " + JSON.stringify(facts),
       ].join("\n");
 
@@ -371,7 +371,7 @@ export function providers(warn, onAiUsage = null) {
           return {
             model,
             provider: providerSlug,
-            allow: parsed.allow,
+            action: parsed.action,
             reason: parsed.reason,
             risk: parsed.risk,
           };

@@ -1,3 +1,4 @@
+import { activeTop10, activeInsider } from "@/lib/ui/ownership-sql";
 import { sql, type SQL } from "drizzle-orm";
 import type { AppDb } from "@/lib/db";
 import { asJson, asRows } from "@/lib/db/rows";
@@ -174,14 +175,14 @@ export async function loadProStats(db: AppDb, options: ReturnType<typeof parsePr
         CASE WHEN t.price_at>=q.at AND t.last_mcap_usd>0 AND (a.latest_at IS NULL OR t.price_at>=a.latest_at) THEN t.price_at ELSE a.latest_at END AS latest_at,
         CASE WHEN t.price_at>=q.at AND t.last_mcap_usd>0 AND (a.latest_at IS NULL OR t.price_at>=a.latest_at) THEN t.last_mcap_usd ELSE a.latest_mcap END AS latest_mcap,
         CASE WHEN t.price_at>=q.at AND t.last_mcap_usd>0 AND (a.latest_at IS NULL OR t.price_at>=a.latest_at) THEN 'Token price feed' WHEN a.latest_at IS NOT NULL THEN 'PRO outcome index' END AS quote_source,
-        t.last_liq_usd AS current_liq, t.rug_full_at AS safety_at,t.rugcheck_normalised AS rug_score,t.top10_pct AS top10,t.insider_supply_pct AS insider_share,
+        t.last_liq_usd AS current_liq, t.rug_full_at AS safety_at,NULL::float8 AS rug_score,${activeTop10} AS top10,${activeInsider} AS insider_share,
         COALESCE(${jsonNumber(sql`q.snapshot->'liq'`)},${jsonNumber(sql`q.snapshot->'fields'->'liquidity_usd'->'v'`)})::float8 AS entry_liq,
         array_remove(ARRAY[
           CASE WHEN t.mint_revoked IS FALSE THEN 'Mint authority active' END,
           CASE WHEN t.freeze_revoked IS FALSE THEN 'Freeze authority active' END,
-          CASE WHEN t.rugcheck_normalised>=70 THEN 'RugCheck risk ≥70' END,
-          CASE WHEN t.top10_pct>=50 THEN 'Top 10 concentration ≥50%' END,
-          CASE WHEN t.insider_supply_pct>=30 THEN 'Insider supply ≥30%' END,
+          CASE WHEN t.rugcheck_normalised>=70 THEN 'Legacy safety filter flagged' END,
+          CASE WHEN t.top10_pct>=50 THEN 'Legacy concentration filter flagged' END,
+          CASE WHEN t.insider_supply_pct>=30 THEN 'Legacy insider filter flagged' END,
           CASE WHEN t.price_at>=now()-interval '2 hours' AND t.last_liq_usd<1000 THEN 'Liquidity below $1K' END
         ],NULL)::text[] AS risk_flags,
         COALESCE(t.rug_full_at>=now()-interval '24 hours' AND t.mint_revoked IS NOT NULL AND t.freeze_revoked IS NOT NULL AND t.rugcheck_normalised IS NOT NULL AND t.top10_pct IS NOT NULL AND t.insider_supply_pct IS NOT NULL AND t.last_liq_usd IS NOT NULL AND t.price_at>=now()-interval '2 hours',false) AS risk_complete,

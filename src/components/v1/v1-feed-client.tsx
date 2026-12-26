@@ -1,4 +1,5 @@
 "use client";
+import { CodexLink } from "@/components/ui/codex-link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { ago, usd, xs } from "@/lib/ui/format";
@@ -227,7 +228,7 @@ function TokenCardV1({ t, now }: { t: V1TokenCard; now: number }) {
             </span>
             <span className="v1-links">
               <a href={"https://dexscreener.com/solana/" + t.mint} target="_blank" rel="noreferrer">DexScreener</a>
-              <a href={"https://gmgn.ai/sol/token/" + t.mint} target="_blank" rel="noreferrer">GMGN</a>
+              <CodexLink mint={t.mint}/><a href={"https://gmgn.ai/sol/token/" + t.mint} target="_blank" rel="noreferrer">GMGN</a>
             </span>
           </div>
         </div>

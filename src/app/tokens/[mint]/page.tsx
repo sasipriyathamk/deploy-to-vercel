@@ -1,3 +1,4 @@
+import {Ownership} from "@/components/ui/ownership";
 import { TokenResearchBrief } from "@/components/ui/token-research-brief";
 import { PumpThesisCard } from "@/components/ui/pump-thesis-card";
 import { readSupplementalAi } from "@/lib/research/ai-worker";
@@ -76,6 +77,7 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
     <Shell current={null} updatedAt={`${istTime(now)} IST`}><AutoRefresh seconds={60}/>
       <Link href="/" className="back">← Tokens</Link>
       <Link href={`/research/history?mint=${encodeURIComponent(t.mint)}`} className="back">Historical evidence ↗</Link>
+      <Ownership data={d}/>
       <section className="card hero">
         <div className="hero-id">
           <Avatar src={t.image} label={t.symbol} size={64} />
@@ -113,7 +115,7 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
         <Stat label="Now vs entry" value={xs(t.nowX)} sub={gainPct(t.nowX)} toneX={t.nowX} />
         <Stat label="Liquidity" value={usd(d.liq)} />
         <Stat label="Vol 1h" value={usd(d.volH1)} sub={d.buysH1 != null ? `${d.buysH1} buys · ${d.sellsH1 ?? "—"} sells` : undefined} />
-        <Stat label="Holders (last reported)" value={d.holders ?? "—"} sub={d.holderSource ? `${d.holderSource}${d.holderAt ? " · last check "+istDateTime(d.holderAt)+" IST" : " · time unavailable"}${d.top10!=null? " · RugCheck top 10 "+d.top10.toFixed(1)+"%":""}` : undefined} />
+        <Stat label="Holders (last reported)" value={d.holders ?? "Unavailable"} sub={d.holderSource ? `${d.holderSource}${d.holderAt ? " · last check "+istDateTime(d.holderAt)+" IST" : " · time unavailable"}${d.top10!=null? " · GMGN top 10 "+d.top10.toFixed(1)+"%":""}` : undefined} />
         <Stat label="First seen" value={usd(d.firstSeenMcap)} sub={`${ago(t.seenAt, now)} ago`} />
         <Stat label="ATH MC" value={usd(d.athMcap)} sub={d.athAt ? `${istDateTime(d.athAt)} IST` : undefined} />
       </section>
@@ -208,4 +210,3 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
     </Shell>
   );
 }
-

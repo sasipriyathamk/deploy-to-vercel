@@ -5,6 +5,7 @@
  * - Token feed includes ONLY tokens bought by enabled wallets in pipzo.selected_wallets,
  *   while enriching each token with all-wallet Keel intel (multi_intel, smart/KOL, locks, pro alerts).
  */
+import {current,fillPage} from "../ui/ownership.mjs";
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
 import { asDate, asJson, asNumber, asRows } from "@/lib/db/rows";
@@ -282,7 +283,7 @@ export async function loadV01Feed(db: AppDb, opts: V01FeedOptions = {}): Promise
       t.mint, t.symbol, t.name, t.image_url, t.first_seen_at, t.first_seen_mcap_usd,
       t.confidence, t.status, t.graduated, t.ath_mcap_usd, t.pair_created_at,
       p.last_mcap_usd AS tok_mcap, p.price_at AS tok_at, p.last_liq_usd, t.last_vol_h1,
-      t.total_holders, t.gmgn,
+      t.gmgn_at, t.gmgn,
       p.locked_at, p.entry_confidence, p.entry_mcap_usd AS lock_entry,
       p.peak_mcap_usd AS lock_peak, p.last_mcap_usd AS lock_cur,
       p.hit_2x_at AS lock_hit2x, false AS lock_relock, c.pre_graduation,
@@ -445,7 +446,7 @@ export async function loadV01Feed(db: AppDb, opts: V01FeedOptions = {}): Promise
       peakX,
       smartCount: asNumber(gmgn?.smartDegen),
       kolCount: asNumber(gmgn?.renowned),
-      holders: asNumber(r.total_holders) ?? asNumber(gmgn?.holderCount),
+      ...current(gmgn,r.gmgn_at),
       deepnetsVerdict,
       selectedBuyers,
       quality,
@@ -562,13 +563,15 @@ export async function loadV01Feed(db: AppDb, opts: V01FeedOptions = {}): Promise
     );
   }
 
+  const page=filtered.slice(0,limit);
+  await fillPage(page);
   return {
     generatedAt: nowMs,
     selectedWallets,
     stats,
     quality: qualitySummary,
     running,
-    items: filtered.slice(0, limit),
+    items: page,
     totalMatching: filtered.length,
     tab,
   };

@@ -1,3 +1,4 @@
+import { CodexLink } from "@/components/ui/codex-link";
 import Link from "next/link";
 import { unstable_cache } from "next/cache";
 import { getDb } from "@/lib/db/index";
@@ -97,7 +98,7 @@ export default async function FreshPage({searchParams}:{searchParams:Promise<Rec
  </div>}
  <details className={styles.details}><summary>Lifecycle & observation logs <span>{r.entry}</span></summary>
  <div className={styles.metrics}><Metric label="Entry evidence" value={r.entry}/><Metric label="Entry liquidity" value={usd(r.entryLiq)}/><Metric label="Pool created" value={stamp(r.poolAt)}/><Metric label="First pool quote" value={stamp(r.baseAt)} extra={r.source??"—"}/><Metric label="30m / 60m lows" value={usd(r.low30)+" / "+usd(r.low60)}/><Metric label="60m peak drawdown" value={pct(r.peakDD60)}/><Metric label="Coverage" value={r.n60+" quotes"} extra={age(r.coverageAt,r.baseAt)}/><Metric label="Reclaimed baseline" value={stamp(r.reclaimAt)} extra={age(r.reclaimAt,r.baseAt)}/><Metric label="Lock peak MC" value={usd(r.peakMc)} extra={stamp(r.peakAt)}/><Metric label="Latest quote" value={stamp(r.currentAt)}/></div>
- <div className={styles.links}><a href={"https://gmgn.ai/sol/token/"+r.mint} target="_blank" rel="noreferrer">GMGN ↗</a><a href={"https://deepnets.ai/token/"+r.mint} target="_blank" rel="noreferrer">Deepnets ↗</a><Link prefetch={false} href={"/tokens/"+r.mint}>Token details ↗</Link></div>
+ <div className={styles.links}><CodexLink mint={r.mint}/><a href={"https://gmgn.ai/sol/token/"+r.mint} target="_blank" rel="noreferrer">GMGN ↗</a><a href={"https://deepnets.ai/token/"+r.mint} target="_blank" rel="noreferrer">Deepnets ↗</a><Link prefetch={false} href={"/tokens/"+r.mint}>Token details ↗</Link></div>
  <div className={styles.scroll}><table><thead><tr><th>Recent observed (IST)</th><th>Source / DEX</th><th>MC</th><th>Price</th><th>Liquidity</th><th>Buys / sells</th></tr></thead><tbody>{r.samples.map((s,i)=><tr key={i}><td>{stamp(new Date(s.observed_at).getTime())}</td><td>{s.source} / {s.dex??"—"}</td><td>{usd(s.mc)}</td><td>{livePrice(s.price)}</td><td>{usd(s.liq)}</td><td>{s.buys??"—"} / {s.sells??"—"}</td></tr>)}</tbody></table>{!r.samples.length&&<p>No retained observations.</p>}</div>
  </details></article>)}</div>
  {!shown.length&&<div className="card empty">No matching Fresh sessions.</div>}

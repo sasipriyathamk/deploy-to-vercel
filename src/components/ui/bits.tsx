@@ -1,3 +1,4 @@
+import { CodexLink } from "@/components/ui/codex-link";
 import Link from "next/link";
 import { ENTRY_BANDS, type EntryBand } from "@/lib/ui/entry-bands";
 import { deepnetsToken, gainPct, gmgnToken, pumpToken, tone, xs } from "@/lib/ui/format";
@@ -35,7 +36,7 @@ export function ExtLinks({ mint, review, mentions = false }: { mint: string; rev
   const pump = mint.endsWith("pump");
   return (
     <span className="ext">
-      <a href={gmgnToken(mint)} target="_blank" rel="noopener noreferrer" title="Open on GMGN">GMGN</a>
+      <CodexLink mint={mint}/><a href={gmgnToken(mint)} target="_blank" rel="noopener noreferrer" title="Open on GMGN">GMGN</a>
       <a href={deepnetsToken(mint)} target="_blank" rel="noopener noreferrer" title="Deepnets">
         <img src="/deepnets.svg" alt="" width={12} height={12} />
         Deepnets
