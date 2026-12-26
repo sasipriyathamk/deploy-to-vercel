@@ -1,5 +1,5 @@
 -- Phase 1. Additive. No change to lock production or historical decisions.
-CREATE INDEX IF NOT EXISTS conf80_agent_order ON public.conf80_locks(locked_at, mint);
+CREATE INDEX IF NOT EXISTS conf80_agent_order ON public.conf80_locks(locked_at, mint) INCLUDE (symbol);
 
 CREATE TABLE IF NOT EXISTS keel_intake_cursor (
   id integer PRIMARY KEY CHECK (id=1),
