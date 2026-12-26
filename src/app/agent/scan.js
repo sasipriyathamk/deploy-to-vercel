@@ -163,7 +163,7 @@ export function Scan({ s }) {
           {x.kind === "Expired" && <p>Review window closed · {x.facts.attempt} checks</p>}
           {x.kind === "Wait" && (
             <p>
-              Check {x.facts.attempt} of 4 ·{" "}
+              Check {x.facts.attempt} of {x.maxAttempts ?? 4} ·{" "}
               {x.retry
                 ? "Next eligible " + clock(x.nextCheck)
                 : "Review window closed for this lock"}

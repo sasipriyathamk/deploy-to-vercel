@@ -73,7 +73,7 @@ const guard = (work, options = {}) =>
   });
 const status = () => researchStatus(query, true, at);
 
-test("5m exact discovery boundary and four attempts with a strict hour ceiling", async () => {
+test("5m exact discovery boundary and standard retries with a strict 90-minute ceiling", async () => {
   const batch = async () => ({ rows: [c] });
   for (const [delta, mode] of [
     [299999, "Position check"],
@@ -83,15 +83,15 @@ test("5m exact discovery boundary and four attempts with a strict hour ceiling",
     assert.equal(state.mode, mode);
   }
   for (const [attempt, age, retry] of [
-    [3, 3299999, true],
+    [3, 5099999, true],
     [4, 1200000, false],
-    [1, 3300000, false],
+    [1, 5100000, false],
   ]) {
     const { log } = await cycle(
       {},
       at + age,
       async () => ({ rows: [{ ...c, attempt }] }),
-      mock({ ...q, liq: 10 }),
+      mock({ ...q, liq: 5000 }),
     );
     assert.equal(log[0].retry, retry);
     assert.equal(log[0].nextCheck, retry ? at + age + 300000 : undefined);

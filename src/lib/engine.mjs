@@ -5,10 +5,12 @@ import { providers, providerCode } from "./providers.mjs";
 export function seal(snapshot) {
   return createHash("sha256").update(snapshot).digest("hex");
 }
-const NON_RETRYABLE_WAIT_REASONS = new Set([
-  "Daily review limit",
-  "Below entry band",
-]);
+function waitLimit({ facts: q, reason }) {
+  if (reason === "Below entry band") return 2;
+  if (q.quoteCode || q.missing_fields.length ||
+      !["dexscreener", "geckoterminal"].includes(q.field_sources.liq)) return 4;
+  return q.liq < 5000 ? 2 : q.liq >= 10000 ? 8 : 4;
+}
 export async function cycle(
   previous,
   now,
@@ -218,9 +220,11 @@ export async function cycle(
     }
     for (const x of log) {
       if (x.kind !== "Wait") continue;
-      x.retry = x.facts.attempt < 4 && now + 300000 < x.facts.firstSeen + 3600000
-        && !NON_RETRYABLE_WAIT_REASONS.has(x.reason);
-      if (x.retry) x.nextCheck = now + 300000;
+      x.maxAttempts = waitLimit(x);
+      const next = now + (x.facts.attempt < 4 ? 5 : 10) * 60000;
+      x.retry = x.reason !== "Daily review limit" && x.facts.attempt < x.maxAttempts
+        && next < x.facts.firstSeen + 90 * 60000;
+      if (x.retry) x.nextCheck = next;
     }
     s.scan = log
       .filter((x) => x.kind !== "Exit")

@@ -463,3 +463,55 @@ test("AI failure diagnostics persist shared cooldown and redact provider bodies"
  assert.equal(requests,5)
  }finally{for(const k of ["VERCEL_OIDC_TOKEN","GROQ_API_KEY","OPENROUTER_API_KEY"])if(old[k]==null)delete process.env[k];else process.env[k]=old[k]}
 })
+
+test("Wait tiers follow the current quote, with a strict lock-time deadline", async () => {
+  async function check(attempt, market, age = 0) {
+    const intake = async () => ({ rows: [{ ...(await batch()).rows[0], attempt }] });
+    const { log, state } = await cycle({}, now + age, intake, () => ({
+      ...mock(), quotes: async () => ({ [mint]: { ...q, ...market } }),
+    }));
+    assert.equal(log[0].kind, "Wait");
+    assert.equal(state.scan[0].kind, log[0].retry ? "Wait" : "Expired");
+    return log[0];
+  }
+  for (const [market, limit] of [
+    [{ liq: 4999 }, 2], [{ mc: 10999 }, 2], [{ liq: 5000 }, 4],
+    [{ liq: 9999 }, 4], [{ change: null }, 4], [{ liq: 10000 }, 8],
+  ]) {
+    for (let attempt = 1; attempt <= limit; attempt++) {
+      const e = await check(attempt, market);
+      assert.equal(e.maxAttempts, limit);
+      assert.equal(e.retry, attempt < limit);
+      assert.equal(e.nextCheck, attempt === limit ? undefined : now + (attempt < 4 ? 300000 : 600000));
+    }
+  }
+  for (const market of [{ liq: 9999 }, { mc: 9000 }, { change: null }])
+    assert.equal((await check(5, market)).retry, false);
+  assert.equal((await check(7, { liq: 10000 }, 4800000)).retry, false);
+  assert.equal((await check(7, { liq: 10000 }, 4799999)).retry, true);
+});
+
+test("durable retries reach eight through the linked journal under the original 0074 constraint", async () => {
+  const db = new PGlite();
+  const query = async (s,a) => (await db.query(s,a)).rows;
+  try {
+    await db.exec(sql73);
+    await setup(db);
+    await query("insert into conf80_locks values ($1,now()-interval '1 minute','TEST')",[mint]);
+    await query("insert into raw_events values ($1,'a',false,'buy',now()-interval '2 minutes',now()-interval '2 minutes')", [mint]);
+    for (let i = 1; i <= 8; i++) {
+      await db.exec("update keel_agent set last_start=null,state=state-'discovery'; update keel_candidates set next_check=now() where next_check is not null");
+      await run(query,(s,n,load)=>cycle(s,n,load,()=>({
+        ...mock(), quotes: async () => ({ [mint]: { ...q, liq: 10000 } }),
+      })));
+      const [row] = await query("select k.*,j.decisions from keel_candidates k join keel_cycles j on j.id=k.last_cycle");
+      const [event] = row.decisions;
+      assert.equal(event.facts.attempt,i);
+      assert.equal(row.attempts,Math.min(i,4));
+      assert.equal(row.status,i === 8 ? "Expired" : "Wait");
+      if (i === 8) assert.equal(row.next_check,null);
+      else assert.equal(+row.next_check,event.at + (i < 4 ? 300000 : 600000));
+    }
+    assert.deepEqual(await query(dueSql),[]);
+  } finally { await db.close(); }
+});

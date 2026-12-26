@@ -64,13 +64,24 @@ where i.id=c.id returning (select count(*)::int from added) added,
 export const dueSql = `
 with expired as (
  update keel_candidates k set status='Expired',next_check=null
- where next_check is not null and (locked_at<=now()-interval '1 hour'
+ where next_check is not null and (locked_at<=now()-interval '90 minutes'
    or not exists (select from public.conf80_locks l where l.mint=k.mint and l.locked_at=k.locked_at))
  returning mint
+), pending as (
+ -- 0074 caps the physical counter at four. Recover extended checks from
+ -- the exact journal row committed atomically with this candidate.
+ select k.*, case when k.attempts < 4 then k.attempts else (
+   select (e->'facts'->>'attempt')::int from keel_cycles j
+   cross join lateral jsonb_array_elements(j.decisions) e
+   where j.id=k.last_cycle and e->>'mint'=k.mint
+     and e->'facts'->>'lockId'=k.lock_id::text and e->>'kind'='Wait'
+   limit 1
+ ) end as checks_done
+ from keel_candidates k join public.conf80_locks l using(mint,locked_at)
+ where k.next_check<=now() and k.locked_at>now()-interval '90 minutes'
+ and k.source='tracked'
 ), due as materialized (
- select k.* from keel_candidates k join public.conf80_locks l using(mint,locked_at)
- where k.next_check<=now() and k.locked_at>now()-interval '1 hour'
- and source='tracked' and attempts<4
+ select * from pending where checks_done < 8
 ), batch as (
  (select * from due where attempts>0 order by next_check,mint limit 6)
  union all
@@ -79,7 +90,7 @@ with expired as (
 )
 select b.mint,b.symbol,b.lock_id::text as "lockId",b.source,
  floor(extract(epoch from b.locked_at)*1000)::bigint::text as "lockedMs",
- b.attempts,b.last_reason as "previousReason",b.last_code as "previousCode", b.last_liq as "previousLiquidity",
+ b.checks_done as attempts,b.last_reason as "previousReason",b.last_code as "previousCode", b.last_liq as "previousLiquidity",
  (select count(distinct r.wallet)::int from public.raw_events r
    join public.wallets w on w.address=r.wallet and w.enabled and w.role is distinct from 'sniper_source'
    -- Keel tracks public.wallets. A disabled Pipzo override vetoes participation.
@@ -113,10 +124,10 @@ with saved as (
  select owner,$3,$4::jsonb,$5::jsonb from saved returning id,decisions
 ), applied as (
  update keel_candidates k set
-  attempts=(e->'facts'->>'attempt')::int, last_cycle=j.id,
+  attempts=least(4,(e->'facts'->>'attempt')::int), last_cycle=j.id,
   status=case when e->>'kind'='Wait' and not coalesce((e->>'retry')::boolean,false)
               then 'Expired' else e->>'kind' end,
-  next_check=case when (e->>'retry')::boolean then to_timestamp((e->>'at')::double precision/1000)+interval '5 minutes' end,
+  next_check=case when (e->>'retry')::boolean then to_timestamp((e->>'nextCheck')::double precision/1000) end,
   last_liq=(e->'facts'->>'liq')::double precision,
   last_reason=e->>'reason',last_code=e->'facts'->>'quoteCode'
  from journal j cross join lateral jsonb_array_elements(j.decisions) e
