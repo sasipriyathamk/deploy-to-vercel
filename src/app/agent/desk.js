@@ -1,4 +1,5 @@
 "use client";
+import { Positions, PositionMetrics } from "./positions";
 import { PortfolioTruth } from "./portfolio-truth";
 import dynamic from "next/dynamic";
 const Opportunities = dynamic(() => import("./opportunities").then(m => m.Opportunities), {
@@ -386,7 +387,7 @@ export default function Desk({ images = {}, data: s, message, initialHistory, in
               {tab === "Scan" && <Scan s={s} now={now} />}
               {tab === "Opportunities" && <Opportunities />}
               {tab === "Positions" && (
-                <>
+                <Positions open={s.open.length}>
                   <h2>
                     Open positions <small>$25 each</small>
                   </h2>
@@ -410,6 +411,7 @@ export default function Desk({ images = {}, data: s, message, initialHistory, in
                           {x.stale || stale ? "Stale" : cash(x.pnl)}
                         </b>
                       </summary>
+                      <PositionMetrics entry={x.price} latest={x.last} mc={x.mc} peak={x.peak*x.price} stale={x.stale || stale} primary />
                       <p>{x.reason}</p>
                       <ProviderTrace routes={x.facts?.routesLog} />
                       <Checks q={x.facts || (x.origin ? x : null)} />
@@ -503,7 +505,7 @@ export default function Desk({ images = {}, data: s, message, initialHistory, in
                       {loadingExits ? "Loading older exits…" : "Load older exits"}
                     </button>
                   )}
-                </>
+                </Positions>
               )}
               {tab === "Journal" && (
                 <>

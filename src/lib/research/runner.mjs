@@ -150,6 +150,12 @@ update public.keel_runner_shadow s set checked_at=now(), evidence=s.evidence||c.
 from changes c where c.mint=s.mint and c.lock_id=s.lock_id and not s.evidence ? 'exit'
 returning 1`;
 
+// Match market cap to the exact sampled provider and timestamp, never the signal.
+const caps = `select observed_at,mc,'diamond' provider from public.diamond_market_samples where mint=r.mint
+ union all select observed_at,mcap_usd,'rank' from public.token_score_history where mint=r.mint and source='rank'
+ union all select observed_at,(snapshot->>'mc')::float8,'memory'
+ from public.keel_research_memory where mint=r.mint and lock_id=r.lock_id`;
+
 export const runnerReport = `
 with recent as materialized (
  select * from (
@@ -165,6 +171,8 @@ with recent as materialized (
 )
 select r.mint,r.symbol,r.lock_id::text id,r.signal_at,r.evidence,r.evidence->>'provenance' as source,
  r.signals::int,r.entries::int,r.wins::int,r.missing::int,r.filled,r.entry,r.evidence->>'fill_source' fill_source,
+ (select mc from (${caps}) c where observed_at=r.filled and provider=r.evidence->>'fill_source' limit 1) entry_mc,
+ (select mc from (${caps}) c where observed_at=m.observed_at and provider=m.provider limit 1) latest_mc,
  r.closed,r.exit_price,m.provider mark_source,
  m.observed_at marked,m.price latest,p.after_count,p.after_peak,p.peak_at,
  (m.observed_at is null or m.observed_at<now()-interval '10 minutes') stale,

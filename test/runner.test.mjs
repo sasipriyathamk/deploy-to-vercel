@@ -51,7 +51,7 @@ test("previous locks can trigger once, sources separated and only subsequent mar
  await scanRunners(query); await scanRunners(query);
  const rows=await query(runnerReport);
  assert.equal(rows.length,1);assert.equal(rows[0].entry,null);
- await pg.exec("update keel_runner_shadow set signal_at=now()-interval '30 seconds'; insert into diamond_market_samples(mint,observed_at,price) values ('a',now()-interval '25 seconds',2)");
+ await pg.exec("update keel_runner_shadow set signal_at=now()-interval '30 seconds'; insert into diamond_market_samples(mint,observed_at,price,mc) values ('a',now()-interval '25 seconds',2,42000)");
  await query(settleRunners);
  const [mark]=await query(runnerReport);
  assert.equal(mark.peak,2);assert.equal(mark.entry,2);
@@ -79,6 +79,7 @@ test("previous locks can trigger once, sources separated and only subsequent mar
  await query(settleRunners); await query(settleRunners);
  const results=await query(runnerReport);
  const win=results.find(x=>x.mint==='a');
+ assert.equal(win.entry_mc,42000);assert.equal(win.latest_mc,null);
  assert.equal(win.exit_price,4.5); assert.equal(win.latest,1);
  assert.equal(win.after_count,1);assert.equal(win.peak,4.5);
  const runner=results.find(x=>x.mint==='old');

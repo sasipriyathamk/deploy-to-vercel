@@ -10,12 +10,13 @@ const load = unstable_cache(async version => {
   return { version, rows, at: Date.now() };
 }, ["replay-v2"], {revalidate:300});
 
-const runners = unstable_cache(() => db(AbortSignal.timeout(1800))(runnerReport), ["runner-study-v1"], {revalidate:60});
+const runners = unstable_cache(() => db(AbortSignal.timeout(1800))(runnerReport), ["runner-study-v2"], {revalidate:60});
 
-export async function GET() {
+export async function GET(request) {
   if(process.env.KEEL_RESEARCH_ENABLED!=="1") return Response.json({disabled:true});
   try {
-    const [data,study] = await Promise.all([load(RESEARCH_POLICY_VERSION),
+    const positions = new URL(request.url).searchParams.get("view")==="positions";
+    const [data,study] = await Promise.all([positions ? {} : load(RESEARCH_POLICY_VERSION),
       process.env.KEEL_RUNNER_SHADOW==="1" && process.env.KEEL_RESEARCH_MEMORY==="1"
         ? runners().catch(()=>null) : undefined]);
     return Response.json({...data,study},{headers:{"Cache-Control":"private, no-store"}});
