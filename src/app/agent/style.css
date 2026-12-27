@@ -902,3 +902,18 @@
 .replay-grid { display:grid; grid-template-columns:1fr 1fr; gap:8px }
 .replay-grid b { background:#132b31; color:var(--mint); border-radius:10px; padding:12px }
 .replay details { overflow-wrap:anywhere; padding-bottom:10px }
+
+.agent-scope .marked-portfolio {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:12px;
+  padding:clamp(12px,2vw,20px);
+  border:1px solid var(--edge);
+  background:var(--panel);
+  border-radius:16px;
+}
+.marked-portfolio > div { display:grid; gap:4px; align-content:start }
+.marked-portfolio strong { font-size:clamp(18px,3vw,28px); letter-spacing:-.03em }
+.marked-portfolio span { font-size:13px; font-weight:600 }
+.marked-portfolio small { color:var(--sub) }
+.marked-portfolio > small { grid-column:1/-1; border-top:1px solid var(--edge); padding-top:8px }
