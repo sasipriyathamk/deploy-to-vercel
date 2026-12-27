@@ -43,6 +43,7 @@ export function Opportunities(){
   const closed=rows.filter(r=>r.episode.status==="Closed");
   return <section className="replay">
     <h2>Opportunities <small>{time(data.at)} IST</small></h2>
+    <RunnerStudy rows={data.study}/>
     <p>{data.version} · Showing {rows.length} locks with book {book} episodes out of {data.rows.length} tracked locks reviewed (latest 100 within 7 days).</p>
     <div className="groups">
       {["A","A0","C","I"].map(b=><button key={b} aria-pressed={b===book} onClick={()=>choose(b)}>{b}</button>)}
@@ -79,4 +80,21 @@ export function Opportunities(){
       <a href={"/tokens/"+r.mint}>Inspect token ↗</a>
     </details>)}
   </section>;
+}
+
+function RunnerStudy({rows}) {
+  if (rows===undefined) return null;
+  if (!rows) return <p>Runner study unavailable</p>;
+  return <details>
+    <summary>Runner study · {rows.length} signals · {rows.filter(r=>r.entry>0).length} sampled entries</summary>
+    <p>Latest 40 signals in 7 days · Synthetic only · No safety or AI approval implied.
+      First Diamond price within 10m after signal. Gross moves before costs, no automatic exits.</p>
+    {rows.map(r=><details key={r.mint+r.id}>
+      <summary>{r.symbol || r.mint.slice(0,6)} · {r.evidence.reasons.join(" / ")} · {r.entry>0 ? pct(r.latest/r.entry-1) : "No sampled entry"}</summary>
+      <p>{time(r.signal_at)} IST · {r.evidence.source} · {r.evidence.waves} prior observed waves</p>
+      <p>Momentum {r.evidence.momentum ?? "—"} · Buy share {pct(r.evidence.flow)} · Confidence {r.evidence.confidence ?? "—"}</p>
+      {r.entry>0 && <p>Sampled {time(r.filled)} IST · Peak {pct(r.peak/r.entry-1)} · Low {pct(r.trough/r.entry-1)} · Last mark {time(r.marked)} IST</p>}
+      <a href={"/tokens/"+r.mint}>Inspect token ↗</a>
+    </details>)}
+  </details>;
 }
