@@ -56,7 +56,7 @@ export function observation(row, quote, at, failure) {
   else if (number === 1) delay = 1; // Establish a second observation before estimating direction.
   const due = delay && number < 24 && at + delay*minute < lock+90*minute ? at+delay*minute : null;
   const snapshot = {
-    symbol: row.symbol, pair:q?.pair ?? null, price:q?.price ?? null, liq:q?.liq ?? null,
+    symbol: row.symbol, pair:q?.pair ?? null, price:q?.price ?? null, mc:q?.mc ?? null, liq:q?.liq ?? null,
     volume:q?.volume ?? null, age, flow, peak, misses, blocker, lastDecision:row.reason ?? null,
     previousBlocker:prev?.blocker ?? null,
     blockerSince:prev?.blocker===blocker && comparable ? prev.blockerSince : at,

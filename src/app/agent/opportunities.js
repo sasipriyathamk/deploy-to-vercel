@@ -43,6 +43,7 @@ export function Opportunities(){
   const closed=rows.filter(r=>r.episode.status==="Closed");
   return <section className="replay">
     <h2>Opportunities <small>{time(data.at)} IST</small></h2>
+    <RunnerStudy rows={data.study}/>
     <p>{data.version} · Showing {rows.length} locks with book {book} episodes out of {data.rows.length} tracked locks reviewed (latest 100 within 7 days).</p>
     <div className="groups">
       {["A","A0","C","I"].map(b=><button key={b} aria-pressed={b===book} onClick={()=>choose(b)}>{b}</button>)}
@@ -79,4 +80,33 @@ export function Opportunities(){
       <a href={"/tokens/"+r.mint}>Inspect token ↗</a>
     </details>)}
   </section>;
+}
+
+function RunnerStudy({rows}) {
+  if (rows===undefined) return null;
+  if (!rows) return <p>Runner study unavailable</p>;
+  return ["tracked","sniper_source"].map(source=>
+    <RunnerGroup key={source} source={source} rows={rows.filter(r=>r.source===source)}/>);
+}
+
+function RunnerGroup({rows,source}) {
+  const {signals=0,entries=0,wins=0,missing=0}=rows[0]??{};
+  return <details>
+    <summary>Runner study · {source==="tracked"?"Tracked":"Sniper source"} · {entries ? pct(wins/entries) : "—"} hit 2× · {wins}/{entries}</summary>
+    <p>7 days · {wins} closed · {entries-wins} open · {missing} missing entries · {signals-entries-missing} pending</p>
+    <p>Latest 40 signals in 7 days · Synthetic only · No safety or AI approval implied.
+      First positive Diamond, rank or memory price within 10m after signal. Closes at the first observed 2× or higher. Paper result freezes. Peak and latest mark keep updating from Keel snapshots. Gross moves before costs.</p>
+    {rows.map(r=><details key={r.mint+r.id}>
+      <summary>{r.symbol || r.mint.slice(0,6)} · {r.evidence.reasons.join(" / ")} · {r.closed ? "Closed "+pct(r.exit_price/r.entry-1) : r.entry>0 ? "Open · "+(r.latest>0?pct(r.latest/r.entry-1):"Mark unavailable") : "No sampled entry"}
+        {r.entry>0 && <> · Peak {(r.peak/r.entry).toFixed(2)}×</>}</summary>
+      <p>{time(r.signal_at)} IST · {r.evidence.historical ? "Previous lock" : "Agent lock"} · {r.evidence.source} · {r.evidence.waves} prior observed waves</p>
+      <p>Momentum {r.evidence.momentum ?? "—"} · Buy share {pct(r.evidence.flow)} · Confidence {r.evidence.confidence ?? "—"}</p>
+      {r.entry>0 && <>
+        <p>Entry via {r.fill_source} {time(r.filled)} IST · Low {pct(r.trough/r.entry-1)}</p>
+        {r.closed && <p>Paper close {(r.exit_price/r.entry).toFixed(2)}× at {time(r.closed)} IST · {r.after_count} later snapshots · Post-close peak {r.after_peak>0?(r.after_peak/r.entry).toFixed(2)+"×":"Pending"}</p>}
+        <p>Peak {pct(r.peak/r.entry-1)} at {time(r.peak_at)} IST · Latest {r.latest>0?pct(r.latest/r.entry-1):"Unavailable"} via {r.mark_source ?? "—"} {time(r.marked)} IST {r.stale && "· Stale"}</p>
+      </>}
+      <a href={"/tokens/"+r.mint}>Inspect token ↗</a>
+    </details>)}
+  </details>;
 }
