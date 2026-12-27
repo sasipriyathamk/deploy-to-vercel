@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 const load = unstable_cache(async version => {
   const rows = await db(AbortSignal.timeout(3500))(replaySql,[version]);
   return { version, rows, at: Date.now() };
-}, ["replay-v1"], {revalidate:300});
+}, ["replay-v2"], {revalidate:300});
 
 export async function GET() {
   if(process.env.KEEL_RESEARCH_ENABLED!=="1") return Response.json({disabled:true});

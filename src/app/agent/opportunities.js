@@ -1,5 +1,5 @@
 import {useEffect,useState} from "react";
-import {replay,stats,recoveryReturn,sampledExit} from "../../lib/research/opportunities.mjs";
+import {replay,stats,recoveryReturn,sampledExit,snapshotInfo,sampleLabel} from "../../lib/research/opportunities.mjs";
 
 const pct = n => Number.isFinite(n) ? (100*n).toFixed(1)+"%" : "—";
 const money = n => Number.isFinite(n) ? "$"+n.toFixed(2) : "—";
@@ -11,6 +11,17 @@ function Metric({title,values,format=pct}) {
   const {n,mean,trimmed}=stats(values);
   return <p>{title} · {n} {n<20?"exploratory":""}<br/>
     <b>{format(mean)}</b> mean · {format(trimmed)} excluding top winner</p>;
+}
+
+function Snapshot({capture}) {
+  const info = snapshotInfo(capture);
+  if (!info) return <p>Pre-lock snapshot · Unavailable</p>;
+  return <p>Pre-lock snapshot · {info.kind} · {info.status}<br/>
+    {time(capture[0])} IST · {info.age} before lock {info.stale && <strong>· Stale (&gt;2h)</strong>}<br/>
+    {info.stale || info.status === "partial"
+      ? "Snapshot values withheld due to age or incomplete coverage."
+      : "5m buys / sells / volume · " + capture.slice(1,4).map(v=>v??"—").join(" / ")}
+  </p>;
 }
 
 export function Opportunities(){
@@ -31,7 +42,7 @@ export function Opportunities(){
   const closed=rows.filter(r=>r.episode.status==="Closed");
   return <section className="replay">
     <h2>Opportunities <small>{time(data.at)} IST</small></h2>
-    <p>{data.version} · Latest 100 tracked locks within 7 days. Select one Research book to avoid counting duplicates.</p>
+    <p>{data.version} · Showing {rows.length} locks with book {book} episodes out of {data.rows.length} tracked locks reviewed (latest 100 within 7 days).</p>
     <div className="groups">
       {["A","A0","C","I"].map(b=><button key={b} aria-pressed={b===book} onClick={()=>choose(b)}>{b}</button>)}
       <select aria-label="Time after rejection" value={minutes} onChange={e=>horizon(Number(e.target.value))}>
@@ -39,13 +50,14 @@ export function Opportunities(){
       </select>
     </div>
     <p>{rows.length} locks · {new Set(rows.map(r=>r.mint)).size} mints · {observed.length}/{rejected.length} rejections observed</p>
+    {!rows.length && <p>No versioned episodes for this book yet.</p>}
     <div className="replay-grid">
-      <b>{observed.filter(r=>r.result>=1).length} missed 2×</b>
-      <b>{observed.filter(r=>r.result<=-0.5).length} avoided −50%</b>
+      <b>{observed.filter(r=>r.result>=1).length} missed 2×<br/><small>{sampleLabel(observed.length)}</small></b>
+      <b>{observed.filter(r=>r.result<=-0.5).length} avoided −50%<br/><small>{sampleLabel(observed.length)}</small></b>
     </div>
     <small>Research book only · Gross price at {horizons[minutes]} after rejection. Peaks, intraperiod stops and executable fills remain unknown. Primary may have entered separately.</small>
     <Metric title="Rejection to horizon" values={observed.map(r=>r.result)}/>
-    <Metric title="Market recovery before rejection to same horizon" values={observed.map(recoveryReturn)}/>
+    <Metric title="Recovery to selected time after rejection (holding time varies)" values={observed.map(recoveryReturn)}/>
     {[false,true].map(s=><Metric key={String(s)} title={(s?"Synthetic":"Live quote")+" · closed net P&L per trade"} format={money}
       values={closed.filter(r=>r.episode.synthetic===s).map(r=>r.episode.pnl)}/>)}
     <p>Lock momentum · Gross outcome by score</p>
@@ -57,7 +69,7 @@ export function Opportunities(){
         Research {book} · {r.episode.reason || "—"} · {time(r.episode.rejected)} IST</p>
       <p>Lock · {time(r.locked_at)} · MC {money(Number(r.mc || NaN))}<br/>
         Momentum {r.momentum??"—"} · Safety {r.safety??"—"} · Confidence {r.confidence??"—"} · A+ {r.plus==null?"—":r.plus?"Yes":"No"}</p>
-      <p>Pre-lock snapshot · {r.capture ? time(r.capture[0])+" · 5m buys / sells / volume "+r.capture.slice(1).map(v=>v??"—").join(" / ") : "Unavailable"}</p>
+      <Snapshot capture={r.capture}/>
       {r.episode.status==="Rejected" && <p>Hypothetical entry at rejection · First sampled signal through 6h · {sampledExit(r,book,data.at)}. Trail arms at 1.4×. Intraperiod path unknown.</p>}
       <p>First observed market recovery · {time(r.clear?.[0])}<br/>
         Next decision delay · {r.next?delay(r.next[0]-Date.parse(r.clear[0])):"Unresolved"}</p>

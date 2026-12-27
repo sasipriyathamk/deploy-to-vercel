@@ -21,8 +21,9 @@ select c.mint,c.symbol,c.status,c.locked_at,c.baseline,c.mc,c.confidence,c.safet
  and a.kind='Open' and a.t::text=e.opened)))) trail,
  (select json_agg(json_build_array(observed_at,snapshot->'blocker',snapshot->'price',snapshot->'pair') order by observed_at)
  from keel_research_memory h where h.mint=c.mint and h.lock_id=c.lock_id and h.snapshot->>'policy_version'=$1) memory,
- (select json_build_array(completed_at,fields#>'{buys_m5,v}',fields#>'{sells_m5,v}',fields#>'{vol_m5,v}')
- from capture_snapshots s where s.mint=c.mint and completed_at<=c.locked_at order by completed_at desc limit 1) capture,
+ (select json_build_array(completed_at,fields#>'{buys_m5,v}',fields#>'{sells_m5,v}',fields#>'{vol_m5,v}',
+   s.kind,s.status,extract(epoch from c.locked_at-completed_at))
+ from capture_snapshots s where s.mint=c.mint and completed_at<=c.locked_at order by completed_at desc,s.id desc limit 1) capture,
  (select json_object_agg(e.portfolio,json_build_object('status',e.status,'reason',e.reason,'pnl',e.pnl,
  'synthetic',e.is_synthetic_quote,'rejected',d.rejected_at,'anchor',d.anchor,'pool',d.pool,'marks',d.outcomes))
  from keel_research_episodes e left join keel_research_delayed d using(mint,lock_id,portfolio,policy_version)
@@ -46,7 +47,7 @@ export function replay(row, book, minutes, now) {
     mark.received-mark.observed<=120000 && mark.price>0 && Number.isFinite(mark.return) &&
     Math.abs(mark.price/episode.anchor-1-mark.return)<1e-6;
   const result = valid ? mark.return : null;
-  const state = valid ? "Observed" : mark?.status==="observed" ? "Invalid" :
+  const state = !episode ? "No episode" : valid ? "Observed" : mark?.status==="observed" ? "Invalid" :
     mark?.status || (!Number.isFinite(target) ? "No anchor" : now>deadline ? "Unresolved" : "Pending");
   // Recovery is a market observation only. Never infer safety or entry from it.
   const memory = (row.memory || []).filter(m=>Date.parse(m[0])>=locked && Date.parse(m[0])<=Math.min(now,entry?.[0]??now));
@@ -73,12 +74,26 @@ export function recoveryReturn({clear,episode,result}) {
 export function sampledExit(row, book, now) {
   let high = 1;
   for (const minutes of [15,60,360]) {
-    const {result}=replay(row,book,minutes,now);
-    if(result===null) return "Unresolved";
+    const {result,state}=replay(row,book,minutes,now);
+    if(result===null) return state==="Pending" || state==="No episode" ? state : "Unresolved";
     const ratio=1+result;
     high=Math.max(high,ratio);
     const signal=ratio<=0.8?"−20% stop":ratio>=2?"2× target":
       high>=1.4 && ratio<=high*0.75?"0.75× trail":minutes===360?"6h TTL":null;
     if(signal) return signal+" at "+minutes+"m sample";
   }
+}
+
+export function sampleLabel(n) {
+  return "n = " + n + (n < 20 ? " · Exploratory" : "");
+}
+
+export function snapshotInfo(capture) {
+  if (!capture) return null;
+  const [, , , , kind, status, seconds] = capture;
+  if (!Number.isFinite(seconds) || seconds < 0 || !kind || !status) return null;
+  const age = seconds >= 86400 ? (seconds / 86400).toFixed(1) + "d" :
+    seconds >= 3600 ? (seconds / 3600).toFixed(1) + "h" :
+    seconds >= 60 ? Math.floor(seconds / 60) + "m" : Math.floor(seconds) + "s";
+  return { kind, status, age, stale: seconds > 7200 };
 }

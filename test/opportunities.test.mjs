@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { replay, stats, recoveryReturn, replaySql, sampledExit } from '../src/lib/research/opportunities.mjs';
+import { replay, stats, recoveryReturn, replaySql, sampledExit, snapshotInfo, sampleLabel } from '../src/lib/research/opportunities.mjs';
 
 const date = ms=>new Date(ms).toISOString();
 function fixture(){
@@ -61,4 +61,24 @@ test('sampled exit never bridges missing horizons',()=>{
  assert.match(sampledExit(row,'A',1100000),/target/);
  row.books.A.marks[15]={status:'missing_quote'};
  assert.equal(sampledExit(row,'A',1100000),'Unresolved');
+});
+
+test('headline sample badge uses the observed count',()=>{
+  for (const n of [0,5,19]) assert.equal(sampleLabel(n), "n = "+n+" · Exploratory");
+  assert.equal(sampleLabel(20),"n = 20");
+});
+test('snapshot provenance and strict two-hour boundary',()=>{
+  const snapshot = seconds => snapshotInfo([date(0),0,0,null,"f360","partial",seconds]);
+  assert.equal(snapshotInfo(null),null);
+  assert.equal(snapshot(-1),null);
+  assert.equal(snapshot(7200).stale,false);
+  assert.equal(snapshot(7200.001).stale,true);
+  assert.deepEqual(snapshot(388800),{kind:"f360",status:"partial",age:"4.5d",stale:true});
+});
+test('pending exit sample differs from overdue and absent episodes',()=>{
+  const row=fixture();
+  row.books.A.marks={};
+  assert.equal(sampledExit(row,"A",1000),"Pending");
+  assert.equal(sampledExit(row,"A",1100000),"Unresolved");
+  assert.equal(sampledExit(row,"C",1000),"No episode");
 });
