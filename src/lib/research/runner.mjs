@@ -165,13 +165,17 @@ with recent as materialized (
 )
 select r.mint,r.symbol,r.lock_id::text id,r.signal_at,r.evidence,r.evidence->>'provenance' as source,
  r.signals::int,r.entries::int,r.wins::int,r.missing::int,r.filled,r.entry,r.evidence->>'fill_source' fill_source,
- r.closed,r.exit_price,coalesce(r.evidence->>'exit_source',m.provider) mark_source,
- coalesce(r.closed,m.observed_at) marked,coalesce(r.exit_price,m.price) latest,
+ r.closed,r.exit_price,m.provider mark_source,
+ m.observed_at marked,m.price latest,p.after_count,p.after_peak,p.peak_at,
+ (m.observed_at is null or m.observed_at<now()-interval '10 minutes') stale,
  greatest(p.peak,r.entry,r.exit_price) peak,least(p.trough,r.entry,r.exit_price) trough
 from recent r left join lateral (
- select * from (${prices}) d where r.closed is null and d.observed_at between r.filled and now()
+ select * from (${prices}) d where d.observed_at between r.filled and now()
  and price>0 and price<'Infinity'::float8 order by observed_at desc,provider limit 1
 ) m on true left join lateral (
- select max(price) peak,min(price) trough from (${prices}) d
- where d.observed_at between r.filled and coalesce(r.closed,now()) and price>0 and price<'Infinity'::float8
+ select max(price) peak,min(price) trough,
+ (array_agg(observed_at order by price desc,observed_at))[1] peak_at,
+ count(distinct observed_at) filter(where observed_at>r.closed)::int after_count,
+ max(price) filter(where observed_at>r.closed) after_peak from (${prices}) d
+ where d.observed_at between r.filled and now() and price>0 and price<'Infinity'::float8
 ) p on true order by r.signal_at desc`;

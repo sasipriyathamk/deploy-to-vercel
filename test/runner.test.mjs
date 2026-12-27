@@ -79,7 +79,10 @@ test("previous locks can trigger once, sources separated and only subsequent mar
  await query(settleRunners); await query(settleRunners);
  const results=await query(runnerReport);
  const win=results.find(x=>x.mint==='a');
- assert.equal(win.exit_price,4.5); assert.equal(win.latest,4.5);
+ assert.equal(win.exit_price,4.5); assert.equal(win.latest,1);
+ assert.equal(win.after_count,1);assert.equal(win.peak,4.5);
+ const runner=results.find(x=>x.mint==='old');
+ assert.equal(runner.peak,8);assert.equal(runner.after_peak,8);assert.equal(runner.latest,8);
  assert.equal(win.wins,2);assert.equal(win.entries,2);
  assert.equal(results.find(x=>x.mint==='old').exit_price,4);
  assert.equal(results.find(x=>x.mint==='sniper').wins,0);
