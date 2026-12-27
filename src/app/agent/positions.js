@@ -1,73 +1,92 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Avatar } from "./avatar";
+import { runnerCounts, runnerStatus, alignedLastMc } from "../../lib/research/runner-view.mjs";
 
 const cap = new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",notation:"compact",maximumFractionDigits:1});
 const usd = n => n>0 ? cap.format(n) : "—";
 const pct = n => Number.isFinite(n) ? (n>=1?"+":"")+((n-1)*100).toFixed(1)+"%" : "—";
 const time = t => t ? new Date(t).toLocaleString("en-GB",{timeZone:"Asia/Kolkata",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"})+" IST" : "—";
+const price = n => n>0 ? "$"+Number(n).toPrecision(5) : "—";
 
 export function PositionMetrics({entry,latest,mc,lastMc,peak,stale,primary}) {
   const ratio = latest>0 && entry>0 ? latest/entry : null;
+  // Both books show Last MC on the entry supply basis, so Last MC / Entry MC matches Last gain.
+  const last = alignedLastMc(mc, entry, latest, primary ? null : lastMc);
   return <div className="position-metrics">
     <span>Entry MC<b>{usd(mc)}</b></span>
-    <span>{primary?"Est. last MC":"Last MC"}<b>{usd(primary ? mc*ratio : lastMc)}</b></span>
+    <span>{primary?"Est. last MC":"Last MC"}<b>{usd(last)}</b></span>
     <span>Peak gain<b>{pct(peak>0 && entry>0 ? peak/entry : null)}</b></span>
     <span>{stale?"Stale gain":"Last gain"}<b className={stale || !ratio?"":ratio>=1?"up":"down"}>{pct(ratio)}</b></span>
   </div>;
 }
 
 const books = {Primary:null, Runner:"tracked", Sniper:"sniper_source"};
+const labels = {open:"Open · 2× target", closed:"Closed", pending:"Pending fill", missing:"Missing fill"};
+
 export function Positions({open,children}) {
   const [book,select]=useState("Primary");
   const [rows,setRows]=useState();
   const [error,setError]=useState(false);
+  const [loadedAt,setLoadedAt]=useState(0);
+  const [now,setNow]=useState(()=>Date.now());
+  const busy=useRef(false);
+  const reload=useRef(()=>{});
   useEffect(()=>{
     const controller=new AbortController();
     async function load(){
-      if (document.hidden) return;
+      if (document.hidden || busy.current) return;
+      busy.current=true;
       try {
         const res=await fetch("/api/agent/opportunities?view=positions",{signal:controller.signal,cache:"no-store"});
         const data=await res.json();
         if(!res.ok || !Array.isArray(data.study)) throw Error();
         setRows(data.study);
+        setLoadedAt(Date.now());
+        setNow(Date.now());
         setError(false);
       } catch { if(!controller.signal.aborted) setError(true); }
+      finally { busy.current=false; }
     }
+    reload.current=load;
     load();
-    const timer=setInterval(load,60000);
+    const timer=setInterval(load,30000);
     document.addEventListener("visibilitychange",load);
     return ()=>{controller.abort();clearInterval(timer);document.removeEventListener("visibilitychange",load)};
   },[]);
-  const list=rows?.filter(x=>x.source===books[book]) ?? [];
-  const {entries=0,wins=0,signals=0,missing=0}=list[0]??{};
+  const list=(rows?.filter(x=>x.source===books[book] && x.mint!=="9Dhqtqn6CbMobNBcEZVDD6MUNJjsxdx4RNrtKWAUSoLC") ?? [])
+    .slice().sort((a,b)=>Date.parse(b.signal_at)-Date.parse(a.signal_at));
+  const c=runnerCounts(list, now);
   return <>
     <div className="groups position-books" role="group" aria-label="Paper positions">
       {Object.entries(books).map(([name,source])=>{
-        const totals=rows?.find(x=>x.source===source);
-        const count=!source ? open : rows ? totals ? totals.entries-totals.wins : 0 : "—";
+        const bookRows=rows?.filter(x=>x.source===source && x.mint!=="9Dhqtqn6CbMobNBcEZVDD6MUNJjsxdx4RNrtKWAUSoLC") ?? [];
+        const count=!source ? open : rows ? runnerCounts(bookRows, now).listed : "—";
         return <button key={name} aria-pressed={name===book} onClick={()=>select(name)}>{name} · {count}</button>;
       })}
     </div>
-    {book==="Primary" ? <><p>Primary paper trades · Tab counts show open positions. Estimated MC assumes unchanged supply.</p>{children}</> :
+    {book==="Primary" ? <><p className="position-note">Primary paper trades · $25 each. Tab counts: Primary open positions, Runner and Sniper signals shown.</p>{children}</> :
     <>
       {error && <p role="alert">Study data unavailable. {rows && "Showing the last loaded snapshot."}</p>}
       {!rows && !error && <p role="status">Loading paper entries…</p>}
       {rows && <>
-        <h2>{book} paper entries <small>7 days · Synthetic</small></h2>
-        <p>{entries-wins} open · {wins}/{entries} hit 2× · {signals-entries-missing} pending · {missing} missing fills</p>
-        <p>Latest 40 signals · Gross price changes before costs. The first 2× close is fixed while peaks keep updating.</p>
+        <h2>{book} paper entries <small>7 days · Synthetic{loadedAt ? " · updated "+time(loadedAt) : ""}</small>
+          <button type="button" className="text-action" onClick={()=>reload.current()}>Refresh</button></h2>
+        <p>{c.capped ? "Showing "+c.listed+" of "+c.signals+" signals" : c.listed+" signals"} · {c.open} open · {c.closed} closed (hit 2×) · {c.pending} pending · {c.missing} missing fills
+          {c.filled ? " · "+c.closed+"/"+c.filled+" filled hit 2×" : ""}</p>
         {!list.length && <p>No {book} signals in the past seven days.</p>}
-        {list.map(r=><article className="study-position" key={r.mint+":"+r.id}>
+        {list.map(r=>{
+          const status=runnerStatus(r, now);
+          return <article className="study-position" key={r.mint+":"+r.id}>
           <div className="study-title"><a href={"/tokens/"+r.mint}><Avatar token={r} compact/>{r.symbol||r.mint.slice(0,6)}</a>
-            <b>{r.closed ? "Closed "+(r.exit_price/r.entry).toFixed(2)+"×" : r.entry ? "Open · 2× target" : "Awaiting or missing fill"}</b>
+            <b>{status==="closed" && r.entry>0 ? "Closed "+(r.exit_price/r.entry).toFixed(2)+"×" : labels[status]}</b>
           </div>
-          <p>{r.evidence.reasons.join(" + ")} · {time(r.filled||r.signal_at)}</p>
+          <p>{(r.evidence?.reasons||[]).join(" + ")} · {r.evidence?.source ?? "—"} · {time(r.filled||r.signal_at)}</p>
           {r.entry>0 && <>
             <PositionMetrics entry={r.entry} latest={r.latest} mc={r.entry_mc} lastMc={r.latest_mc} peak={r.peak} stale={r.stale}/>
-            <p>Entry ${r.entry.toPrecision(5)} · {r.fill_source} · Last mark {time(r.marked)}</p>
-            {r.closed && <p>Closed {time(r.closed)} · {r.after_count} later snapshots</p>}
+            <p>Entry {price(r.entry)} · Last {price(r.latest)} · {r.fill_source} · Last mark {time(r.marked)}{r.stale ? " · Stale" : ""}</p>
+            {r.closed && <p>Closed {time(r.closed)} at {price(r.exit_price)} · {r.after_count} later snapshots</p>}
           </>}
-        </article>)}
+        </article>})}
       </>}
     </>}
   </>;

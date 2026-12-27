@@ -1,0 +1,63 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { runnerCounts, runnerStatus, alignedLastMc, reconcilePortfolio } from "../src/lib/research/runner-view.mjs";
+import { portfolioTruth } from "../src/lib/research/portfolio-truth.mjs";
+
+const now = Date.parse("2026-12-27T16:30:00Z");
+const ago = m => new Date(now - m * 60000).toISOString();
+
+test("runner status splits open, closed, pending and missing on the 10 minute fill window", () => {
+  assert.equal(runnerStatus({ entry: 1, closed: ago(5) }, now), "closed");
+  assert.equal(runnerStatus({ entry: 1 }, now), "open");
+  assert.equal(runnerStatus({ signal_at: ago(3) }, now), "pending");
+  assert.equal(runnerStatus({ signal_at: ago(11) }, now), "missing");
+});
+
+test("runner counts add up to the rendered rows", () => {
+  const rows = [
+    { mint: "a", signals: 12, entry: 1, signal_at: ago(40) },
+    { mint: "b", signals: 12, entry: 1, closed: ago(20), signal_at: ago(50) },
+    { mint: "c", signals: 12, signal_at: ago(4) },
+    ...Array.from({ length: 9 }, (_, i) => ({ mint: "m" + i, signals: 12, signal_at: ago(30 + i) })),
+  ];
+  const c = runnerCounts(rows, now);
+  assert.equal(c.listed, 12);
+  assert.equal(c.open, 1);
+  assert.equal(c.closed, 1);
+  assert.equal(c.pending, 1);
+  assert.equal(c.missing, 9);
+  assert.equal(c.open + c.closed + c.pending + c.missing, c.listed);
+  assert.equal(c.filled, 2);
+  assert.equal(c.capped, false);
+});
+
+test("runner counts flag a capped list and drop the smoke mint", () => {
+  const rows = Array.from({ length: 40 }, (_, i) => ({ mint: "m" + i, signals: 57, entry: 1, signal_at: ago(60) }));
+  rows.push({ mint: "9Dhqtqn6CbMobNBcEZVDD6MUNJjsxdx4RNrtKWAUSoLC", signals: 57, entry: 1, signal_at: ago(60) });
+  const c = runnerCounts(rows, now);
+  assert.equal(c.listed, 40);
+  assert.equal(c.signals, 57);
+  assert.equal(c.capped, true);
+  assert.equal(runnerCounts([], now).listed, 0);
+});
+
+test("last MC stays on the entry supply basis so MC move equals price move", () => {
+  // JELLYT: rank entry, diamond mark; diamond supply is ~4% higher.
+  const entry = 0.000129636, entryMc = 124446, latest = 0.0001466, sampledMc = 146517;
+  const last = alignedLastMc(entryMc, entry, latest, sampledMc);
+  assert.ok(Math.abs(last / entryMc - latest / entry) < 1e-12);
+  assert.ok(Math.abs(sampledMc / entryMc - latest / entry) > 0.03);
+  assert.equal(alignedLastMc(null, entry, latest, sampledMc), sampledMc);
+  assert.equal(alignedLastMc(null, entry, null, null), null);
+});
+
+test("portfolio marked total equals realized plus the sum of open position P&L", () => {
+  const state = { at: now, net: -45.3, open: [{ pnl: -7.28, checked: now }, { pnl: 2.98, checked: now }], postTrack: [] };
+  const p = portfolioTruth(state, now + 1000);
+  const r = reconcilePortfolio(state.net, state.open.map(x => x.pnl));
+  assert.equal(p.open, state.open.length);
+  assert.ok(Math.abs(p.unrealized - r.unrealized) < 1e-12);
+  assert.ok(Math.abs(p.marked - r.marked) < 1e-12);
+  assert.ok(Math.abs(p.marked - (p.realized + p.unrealized)) < 1e-12);
+  assert.equal(p.committed, 50);
+});

@@ -7,7 +7,7 @@ const Opportunities = dynamic(() => import("./opportunities").then(m => m.Opport
 });
 import { Trajectories } from "./trajectory";
 import { Scan, Checks } from "./scan";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { policy as p, scoreCard, counterfactuals } from "../../lib/rules.mjs";
 const IST_OFFSET_MS = 330 * 60 * 1000;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -234,7 +234,40 @@ function Mint({ mint }) {
     </a>
   ) : null;
 }
-export default function Desk({ images = {}, data: s, message, initialHistory, initialExits }) {
+export default function Desk({ images = {}, data: initialData, message: initialMessage, initialHistory, initialExits }) {
+  // Live snapshot: starts from the server render, then polls /api/agent/state every 30s
+  // while the tab is visible, and immediately when the tab becomes visible again.
+  const [s, setLive] = useState(initialData);
+  const [message, setMessage] = useState(initialMessage);
+  const [liveError, setLiveError] = useState(false);
+  const liveBusy = useRef(false);
+  const refreshLive = useCallback(async () => {
+    if (liveBusy.current || (typeof document !== "undefined" && document.hidden)) return;
+    liveBusy.current = true;
+    try {
+      const r = await fetch("/api/agent/state", { cache: "no-store" });
+      const body = await r.json();
+      if (!r.ok || !body?.state) throw Error();
+      setLive((prev) => (body.state.at && prev.at && body.state.at < prev.at ? prev : body.state));
+      setMessage(body.message || "");
+      setLiveError(false);
+    } catch {
+      setLiveError(true);
+    } finally {
+      liveBusy.current = false;
+    }
+  }, []);
+  useEffect(() => {
+    const id = setInterval(refreshLive, 30000);
+    const onVisible = () => { if (!document.hidden) refreshLive(); };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
+    };
+  }, [refreshLive]);
   const [tab, setTab] = useState("Watch"),
     [now, tick] = useState(s.at || 0),
     [filter, choose] = useState("All");
@@ -253,6 +286,33 @@ export default function Desk({ images = {}, data: s, message, initialHistory, in
       : { items: [], total: (s.closed || []).length, hasMore: false },
   );
   const [loadingExits, setLoadingExits] = useState(false);
+
+  // Keep the journal and exit history current when a newer cycle lands, without
+  // discarding pages the user loaded with "Load more".
+  const seenCycle = useRef(initialData.at || 0);
+  useEffect(() => {
+    if (!hasDbHistory || !s.at || s.at === seenCycle.current) return;
+    seenCycle.current = s.at;
+    let cancelled = false;
+    (async () => {
+      try {
+        const [j, x] = await Promise.all([
+          fetch("/api/agent/history?type=events&kind=" + encodeURIComponent(filter) + "&limit=50&offset=0", { cache: "no-store" }),
+          fetch("/api/agent/history?type=exits&limit=50&offset=0", { cache: "no-store" }),
+        ]);
+        if (cancelled) return;
+        if (j.ok) {
+          const next = await j.json();
+          setJournal((prev) => (prev.items.length > 50 ? { ...prev, total: next.total ?? prev.total } : next));
+        }
+        if (x.ok) {
+          const next = await x.json();
+          setExitsHistory((prev) => (prev.items.length > 50 ? { ...prev, total: next.total ?? prev.total } : next));
+        }
+      } catch {}
+    })();
+    return () => { cancelled = true; };
+  }, [s.at, filter, hasDbHistory]);
 
   useEffect(() => {
     tick(Date.now());
@@ -358,10 +418,10 @@ export default function Desk({ images = {}, data: s, message, initialHistory, in
             <ShieldCheck size={15} />
             Paper trading
           </span>
-          <small>{s.at ? "Updated " + time(s.at) : "No snapshot"}</small>
+          <small>{s.at ? "Updated " + time(s.at) + (now > s.at ? " · " + Math.max(0, Math.round((now - s.at) / 60000)) + "m ago" : "") : "No snapshot"}{liveError ? " · refresh failed" : ""}</small>
           <button
             className="agent-refresh"
-            onClick={() => location.reload()}
+            onClick={() => refreshLive()}
             aria-label="Refresh snapshot"
           >
             <RefreshCw size={17} />

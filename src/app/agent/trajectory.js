@@ -91,13 +91,15 @@ export function Trajectories({ now, s, navigate, events }) {
     async function refresh() {
       if (document.hidden) return;
       try {
-        const response = await fetch("/api/agent/trajectory", { signal: controller.signal });
+        const response = await fetch("/api/agent/trajectory", { signal: controller.signal, cache: "no-store" });
         setRows(response.ok ? await response.json() : null);
       } catch { if (!controller.signal.aborted) setRows(null); }
     }
     refresh();
     const timer = setInterval(refresh, 60000);
-    return () => { clearInterval(timer); controller.abort(); };
+    const onVisible = () => { if (!document.hidden) refresh(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => { clearInterval(timer); controller.abort(); document.removeEventListener("visibilitychange", onVisible); };
   }, []);
   if (rows === undefined) return <p role="status">Loading candidate memory…</p>;
   if (!rows?.length) return <><p>{rows ? "No tracked locks in the past day." : "Observation feed unavailable. Showing the last scan."}</p><Scan s={s} now={now}/></>;

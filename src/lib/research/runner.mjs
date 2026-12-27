@@ -228,6 +228,7 @@ with recent as materialized (
    count(evidence->'exit') over cohort as wins,
    count(*) filter(where not evidence ? 'entry' and signal_at<=now()-interval '10 minutes') over cohort as missing
    from public.keel_runner_shadow where signal_at>=now()-interval '7 days'
+   and mint<>'9Dhqtqn6CbMobNBcEZVDD6MUNJjsxdx4RNrtKWAUSoLC'
    window cohort as (partition by evidence->>'provenance')
  ) ranked where n<=40
 )

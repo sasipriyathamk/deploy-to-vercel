@@ -11,7 +11,7 @@ export async function GET(req) {
   const offset = Number(searchParams.get("offset") || 0);
   try {
     const data = await loadHistory(db(), { type, kind, limit, offset });
-    return Response.json(data);
+    return Response.json(data, { headers: { "Cache-Control": "private, no-store" } });
   } catch (e) {
     console.error("Agent history query failed", e?.code || "db");
     return Response.json({ error: "History unavailable" }, { status: 503 });
