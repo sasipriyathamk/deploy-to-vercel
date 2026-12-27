@@ -1,3 +1,4 @@
+import { Trajectories } from "./trajectory";
 import { ChevronDown, Radar } from "lucide-react";
 import { marketChecks, scoreCard } from "../../lib/rules.mjs";
 import { useState } from "react";
@@ -86,7 +87,7 @@ function DecisionPath({ entry }) {
     </div>
   );
 }
-export function Scan({ s }) {
+export function Scan({ s, now }) {
   const [group, set] = useState("All");
   const list = s.scan || [];
   const groups = {
@@ -97,6 +98,7 @@ export function Scan({ s }) {
   };
   return (
     <>
+      <Trajectories now={now} />
       <h2>
         Entry checks <small>{s.discovery ? clock(s.discovery) : "Pending"}</small>
       </h2>
