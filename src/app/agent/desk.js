@@ -448,7 +448,7 @@ export default function Desk({ images = {}, data: initialData, message: initialM
               {tab === "Scan" && <Scan s={s} now={now} />}
               {tab === "Opportunities" && <Opportunities />}
               {tab === "Positions" && (
-                <Positions book={book} select={selectBook} open={s.open.length}>
+                <Positions primary={s} book={book} select={selectBook} open={s.open.length}>
                   <h2>
                     Open positions <small>$25 each</small>
                   </h2>
