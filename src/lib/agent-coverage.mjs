@@ -40,16 +40,19 @@ export async function candidateQuotes(list, quotes, diagnostics, api, now) {
     if (c.source === "sniper_source" || c.status === "Review") continue;
     if (
       (!dex && ["NO_PAIR", "RATE_LIMIT", "TIMEOUT", "NETWORK_ERROR", "HTTP_429"].includes(code)) ||
-      (dex && !finite(q.change))
+      (dex && (!finite(q.change) || !finite(q.age)))
     ) {
-      q.initial_quote_code = dex ? "MISSING_CHANGE" : code;
+      q.initial_quote_code = !dex ? code : !finite(q.change) ? "MISSING_CHANGE" : "MISSING_AGE";
       needed.push(q);
     }
   }
   function fill(q, row, source, age) {
     if (!row || row.mint !== q.mint || (q.pair && row.pair && q.pair !== row.pair)) return;
     for (const k of missing(q)) {
+      // A mint can migrate between pools. A mint-only timestamp cannot age a live pair.
+      if (k === "age" && (!row.pair || (q.pair && row.pair !== q.pair))) continue;
       const raw = row[k];
+      if (k === "age" && +raw < 0) continue;
       if (typeof raw !== "number" && !(typeof raw === "string" && raw.trim())) continue;
       if (!finite(+raw)) continue;
       q[k] = +raw;
@@ -87,6 +90,22 @@ export async function candidateQuotes(list, quotes, diagnostics, api, now) {
       }
     } catch {
       for (const mint of ids) result.get(mint).cache_error = "UNAVAILABLE";
+    }
+  }
+  const pools = needed.filter(q => q.pair && !finite(q.age));
+  if (pools.length && api.poolAges) {
+    try {
+      for (const row of await api.poolAges(pools, now)) {
+        const q = result.get(row.mint);
+        const ms = Number(row.created);
+        const observed = Number(row.observed);
+        if (!q?.pair || row.pair !== q.pair || !finite(ms) || ms <= 0 ||
+            !finite(observed) || observed < ms || observed > now) continue;
+        fill(q, { mint: q.mint, pair: q.pair, age: Math.floor((now - ms) / 60000) },
+          "fresh_lifecycle_quotes", (now - Number(row.observed)) / 1000);
+      }
+    } catch {
+      for (const q of pools) q.cache_error = "POOL_AGE_UNAVAILABLE";
     }
   }
   for (const q of result.values()) q.missing_fields = missing(q);

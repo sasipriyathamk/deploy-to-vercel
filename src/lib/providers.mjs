@@ -166,17 +166,20 @@ const PLACEHOLDER_RE =
   /^(invalidation|risk|none|n\/?a|na|unknown|tbd|placeholder|short thesis|reason|null|undefined)\.?$/i;
 
 export function parseReviewResponse(rawContent) {
+  if (Array.isArray(rawContent)) {
+    if (!rawContent.every(p => p?.type === "text" && typeof p.text === "string"))
+      throw Error("Empty model output");
+    rawContent = rawContent.map(p => p.text).join("");
+  } else if (rawContent && typeof rawContent === "object") {
+    rawContent = JSON.stringify(rawContent);
+  }
   if (typeof rawContent !== "string" || !rawContent.trim()) {
     throw Error("Empty model output");
   }
   let cleaned = rawContent.trim();
   const fence = cleaned.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
   if (fence) cleaned = fence[1].trim();
-  const firstBrace = cleaned.indexOf("{");
-  const lastBrace = cleaned.lastIndexOf("}");
-  if (firstBrace >= 0 && lastBrace > firstBrace) {
-    cleaned = cleaned.slice(firstBrace, lastBrace + 1);
-  }
+  // Never promote embedded examples, refusals or partially truncated envelopes.
   const result = JSON.parse(cleaned);
   if (!["SUPPORT","WAIT","VETO"].includes(result?.action) || Object.keys(result).length !== 3) throw Error("Invalid review action");
   const reason = typeof result.reason === "string" ? result.reason.trim() : "";
@@ -268,6 +271,16 @@ export function providers(warn, onAiUsage = null, query = null) {
       };
     },
     cached: query ? (mints, at) => query(cachedMarketsSql,[mints,at]) : null,
+    poolAges: query ? (pools, at) => query(`
+      select m.mint,m.pair,extract(epoch from f.pair_created_at)*1000 created,
+        extract(epoch from f.observed_at)*1000 observed
+      from unnest($1::text[],$2::text[]) m(mint,pair)
+      cross join lateral (
+        select pair_created_at,observed_at from public.fresh_lifecycle_quotes
+        where mint=m.mint and pool=m.pair and source='dex_check'
+          and observed_at<=to_timestamp($3::float8/1000) and pair_created_at<=observed_at
+        order by observed_at desc limit 1
+      ) f`, [pools.map(q=>q.mint), pools.map(q=>q.pair), at]) : null,
     async secondary(m, pair) {
       if (!valid(m)) return null;
       const {data} = await json("https://api.geckoterminal.com/api/v2/networks/solana/tokens/"+m+"/pools",{},1400);
@@ -352,6 +365,7 @@ export function providers(warn, onAiUsage = null, query = null) {
         "Units: mc, liq, volume (1h) are USD; buys/sells and change are 5m; hour is 1h % change; age is minutes; rug is RugCheck normalised score (0-100, lower is safer).",
         "Rules: Base your reason and risk strictly on the numeric facts below — never contradict them (e.g., do not claim thin liquidity when liq >= $20K). Veto only on genuine numeric weaknesses (e.g., overextended 1h pump, weak buy/sell ratio, elevated rug score, or liq/mc imbalance).",
         'Return ONLY valid JSON: {"action": "SUPPORT" | "WAIT" | "VETO", "reason": "concise metric-backed thesis or veto reason (max 160 chars)", "risk": "specific numeric invalidation trigger (e.g. Liq < $15K or 5m sells > buys) — NEVER write literal placeholder words like invalidation or risk"}.',
+        "Use 8–160 characters for reason and 8–140 for risk. Write complete statements, no placeholders, no reasoning transcript. Respond immediately with the three JSON fields.",
         "Facts: " + JSON.stringify(facts),
       ].join("\n");
 
@@ -381,7 +395,7 @@ export function providers(warn, onAiUsage = null, query = null) {
               properties:{action:{type:"string",enum:["SUPPORT","WAIT","VETO"]},reason:{type:"string"},risk:{type:"string"}}
             }}};
           }
-          if (name === "Groq") {
+          if (name === "Groq" || name === "Gateway") {
             body.reasoning_effort = "low";
           }
           const data = await json(
@@ -400,8 +414,13 @@ export function providers(warn, onAiUsage = null, query = null) {
           completionTokens = data?.usage?.completion_tokens ?? null;
           usageCost = data?.usage?.cost ?? null;
 
-          if(data?.choices?.[0]?.finish_reason==="length")throw Error("Truncated review");
-          const parsed = parseReviewResponse(data?.choices?.[0]?.message?.content);
+          const choice = data?.choices?.[0];
+          const reasoning = data?.usage?.completion_tokens_details?.reasoning_tokens;
+          if (Number.isFinite(reasoning)) trace.reasoningTokens = reasoning;
+          if (choice?.finish_reason === "length") throw Error("Truncated review");
+          if (choice?.message?.refusal || (choice?.finish_reason && choice.finish_reason !== "stop"))
+            throw Error("Invalid review action");
+          const parsed = parseReviewResponse(choice?.message?.content ?? choice?.message?.parsed);
           const costUsd = estimateCostUsd(
             providerSlug,
             model,

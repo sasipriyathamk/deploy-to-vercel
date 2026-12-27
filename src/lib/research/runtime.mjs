@@ -9,8 +9,8 @@ const date = (ms) => new Date(ms).toISOString().slice(0, 10);
 // This meters application payloads plus headroom, not Neon's billing counters.
 const claim = `
 with claimed as (
- update public.keel_research_control set owner=$1,lease_until=now()+interval '70 seconds',last_cycle=$2
- where id=1 and not paused and last_cycle is distinct from $2
+ update public.keel_research_control set owner=$1,lease_until=now()+interval '70 seconds',last_cycle=coalesce($2,last_cycle)
+ where id=1 and not paused and ($2::uuid is null or last_cycle is distinct from $2)
    and (lease_until is null or lease_until < now()) returning id
 )
 insert into public.keel_research_daily as d(day,estimated_bytes)
@@ -23,13 +23,14 @@ insert into public.keel_research_daily as d(day,estimated_bytes)
 
 const finish = `
 with released as (
- update public.keel_research_control set owner=null,lease_until=null,last_run=now(),last_error=$3
+ update public.keel_research_control set owner=null,lease_until=null,last_run=case when $4 then last_run else now() end,
+   last_error=case when $4 then coalesce($3,last_error) else $3 end
  where id=1 and owner=$1 returning id
 )
-update public.keel_research_daily set estimated_bytes=estimated_bytes-$4+$5,
- write_bytes=write_bytes+$6,rows_written=rows_written+$7,
- http_200=http_200+$8,http_429=http_429+$9,synthetic=synthetic+$10,
- budget_paused=budget_paused or $11
+update public.keel_research_daily set estimated_bytes=estimated_bytes-$5+$6,
+ write_bytes=write_bytes+$7,rows_written=rows_written+$8,
+ http_200=http_200+$9,http_429=http_429+$10,synthetic=synthetic+$11,
+ budget_paused=budget_paused or $12
 where day=$2 and exists(select from released)`;
 
 export async function researchStatus(query, enabled, now = Date.now()) {
@@ -98,7 +99,7 @@ export async function guardedResearch({
       charge(size);
       const rows = await raw(sql, args);
       signal.throwIfAborted();
-      if (/^\s*(insert|update)/i.test(sql)) {
+      if (/^\s*(insert|update|with expired)/i.test(sql)) {
         metrics.writes += bytes(args);
         metrics.rows += rows.length;
         for (const r of rows) if (r.synthetic) metrics.synthetic++;
@@ -121,6 +122,7 @@ export async function guardedResearch({
         owner,
         day,
         error,
+        id === null,
         reserved,
         used,
         metrics.writes,

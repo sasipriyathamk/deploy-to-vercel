@@ -138,7 +138,7 @@ export function createResearchRunner({ query, observe = createObserver(), paused
     let entry;
     for (const portfolio of books) {
       const prior = rows.find((r) => r.portfolio === portfolio);
-      if (prior && (Date.parse(prior.checked_at) >= at || !["Wait", "Open"].includes(prior.status)))
+      if (prior && (new Date(prior.checked_at).getTime() >= at || !["Wait", "Open"].includes(prior.status)))
         continue;
       if (prior?.status === "Open") {
         if (held || entriesOnly) continue;

@@ -418,7 +418,7 @@ test("NO_PAIR, 429, freshest bounded cached row, true zero depth and old pools",
   const old = await checkQuote(
     null,
     async () => null,
-    async () => [{ mint, age: 1500, ms: at - 1000, origin: "tokens" }],
+    async () => [{ mint, pair:"verified", age: 1500, ms: at - 1000, origin: "tokens" }],
   );
   assert.equal(old.reason, "Outside 10m–24h window");
   assert.ok(old.facts.missing_fields.includes("change"));
@@ -455,9 +455,9 @@ test("batch SQL uses separate GMGN timestamp and latest Diamond sample", async (
   const api = { cached: providers(() => {}, null, query).cached };
   const read = async () => (await candidateQuotes([candidate], {}, {}, api, at)).get(mint);
   const result = await read();
-  assert.equal(result.age, 30);
+  assert.equal(result.age, undefined); // Mint-only DB age cannot verify a pool.
   assert.equal(result.liq, 0);
-  assert.deepEqual(result.missing_fields, ["change"]);
+  assert.deepEqual(result.missing_fields, ["age", "change"]);
   await query("update tokens set gmgn_at=$1", [new Date(at - 20000)]);
   assert.equal((await read()).change, 5);
 });

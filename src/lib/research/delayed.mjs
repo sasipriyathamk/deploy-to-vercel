@@ -1,8 +1,10 @@
 // Reuse the 6D.1 implementation and its exact same-pool/time-window rules.
 import { rejectedOutcomes } from "../../../scripts/agent-lab/outcomes.mjs";
 
+const millis = value => value instanceof Date ? value.getTime() : Date.parse(value);
+
 function outcomes(row, now, quote) {
-  const at = Date.parse(row.rejected_at);
+  const at = millis(row.rejected_at);
   const episode = {
     mint: row.mint,
     lockId: row.lock_id,
@@ -13,7 +15,7 @@ function outcomes(row, now, quote) {
       ? [{ mint: quote.mint, pool: quote.pair, price: quote.price, observed: now, received: now }]
       : [],
   };
-  const result = rejectedOutcomes({ episodes: [episode], asOf: now }).rows[0];
+  const result = rejectedOutcomes({ episodes: [episode], asOf: now, includeAllReasons: true }).rows[0];
   if (!result) return null;
   const merged = { ...row.outcomes };
   let next = null;
@@ -34,14 +36,17 @@ function outcomes(row, now, quote) {
 export async function queueRejections(query, episodes, q, at) {
   const records = [];
   for (const e of episodes) {
-    if (e.status !== "Rejected" || e.source !== "tracked" || Date.parse(e.rejection_at) !== at) continue;
+    const rejected = millis(e.rejection_at);
+    if (e.status !== "Rejected" || e.source !== "tracked" || rejected !== at) continue;
+    const livePrice = !q.used_cache || ["dexscreener","geckoterminal"].includes(q.field_sources?.price);
+    const validAnchor = q.mint === e.mint && q.pair && livePrice && Number.isFinite(q.price) && q.price > 0;
     const row = {
       mint: e.mint,
       lock_id: e.lock_id,
       portfolio: e.portfolio,
       reason: e.reason,
-      pool: q.pair ?? null,
-      anchor: q.price ?? null,
+      pool: validAnchor ? q.pair : null,
+      anchor: validAnchor ? q.price : null,
       rejected_at: e.rejection_at,
     };
     const result = outcomes(row, at);
@@ -54,6 +59,35 @@ export async function queueRejections(query, episodes, q, at) {
    on conflict do nothing returning 1`,
       [JSON.stringify(records)],
     );
+}
+
+// No contemporaneous quote exists for a timeout sweep. Record missing anchors explicitly.
+export async function expireWaiting(query) {
+  await query(`with expired as (
+    update public.keel_research_episodes set status='Rejected',reason='Expired',
+      checked_at=now(),rejection_at=now()
+    where status='Wait' and source='tracked' and locked_at<=now()-interval '1 hour'
+    returning mint,lock_id,portfolio,rejection_at,reason
+  )
+  insert into public.keel_research_delayed(mint,lock_id,portfolio,rejected_at,reason,outcomes)
+    select mint,lock_id,portfolio,rejection_at,reason,
+      (select jsonb_object_agg(h::text,jsonb_build_object('status','missing_anchor','return',null))
+       from unnest(array[15,60,360,1440,2880,4320,10080]) h)
+    from expired on conflict do nothing returning 1`);
+}
+
+export async function delayedCoverage(query) {
+  const [coverage] = await query(`select count(*)::int rejected,count(d.mint)::int queued,
+    count(*) filter(where d.mint is null)::int unqueued,
+    count(*) filter(where d.mint is not null and d.anchor is null)::int missing_anchor,
+    count(*) filter(where d.next_due<=now())::int due,
+    count(*) filter(where d.next_due is null and d.anchor is not null)::int settled
+    from public.keel_research_episodes e left join public.keel_research_delayed d
+    using(mint,lock_id,portfolio) where e.status='Rejected' and e.source='tracked'`);
+  const horizons = await query(`select k::int minutes,v->>'status' status,count(*)::int n
+    from public.keel_research_delayed cross join lateral jsonb_each(outcomes) o(k,v)
+    group by 1,2 order by 1,2`);
+  return { ...coverage, horizons };
 }
 
 export async function settleDelayed(query, api, now) {

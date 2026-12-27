@@ -71,6 +71,8 @@ export function createObserver({
       retried429: !!r.retried429,
       received: leg?.received ?? null,
       minimum_out: leg?.minimumOut ?? null,
+      sol_source: input.solSource ?? null,
+      sol_error: input.solError ?? null,
       sol_usd_micros: r.solUsdMicros ?? null,
       decimals: r.decimals ?? input.decimals ?? null,
     };
