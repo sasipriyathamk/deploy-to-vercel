@@ -350,7 +350,7 @@ export default function Desk({ data: s, message, initialHistory, initialExits })
               ))}
             </nav>
             <div className="agent-tab" key={tab}>
-              {tab === "Scan" && <Scan s={s} />}
+              {tab === "Scan" && <Scan s={s} now={now} />}
               {tab === "Positions" && (
                 <>
                   <h2>

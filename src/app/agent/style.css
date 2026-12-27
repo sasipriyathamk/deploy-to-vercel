@@ -850,3 +850,18 @@
     }
   }
 }
+
+.keel-track {
+  margin: 10px 0;
+  padding: 12px;
+  border: 1px solid #8398ad40;
+  border-radius: 14px;
+  background: linear-gradient(125deg,#33cda00c,transparent);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.keel-track summary { display:flex; justify-content:space-between; gap:8px; cursor:pointer }
+.keel-track summary span:last-child { text-align:right; flex:none }
+.keel-track small { display:block; margin-top:5px; line-height:1.45; color:var(--sub) }
+.keel-track ol { max-height:45vh; overflow:auto; padding:0 0 0 12px; list-style:none; border-left:2px solid #42c5a2 }
+.keel-track li { margin-bottom:14px; font-size:13px }
