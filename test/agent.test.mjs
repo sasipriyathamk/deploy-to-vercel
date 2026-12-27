@@ -805,3 +805,20 @@ test("quotes() chunks DexScreener /tokens/v1 requests at 30 addresses", async (t
   assert.ok(v1.every((u) => u.split("/tokens/v1/solana/")[1].split(",").length <= 30));
   assert.equal(ids.filter((m) => out[m]).length, 65);
 });
+
+test("uncapped Primary: a stale open position warns and stays open but does not block a new entry", async () => {
+  const gone = mkMint(41);
+  const state = { ...initial(), open: [held(gone, { symbol: "GONE" })] };
+  const r = await cycle(state, now, batch, () => ({
+    ...mock(),
+    // The held token has no quote; the new candidate quotes normally.
+    quotes: async (mints) => Object.fromEntries(mints.filter((m) => m !== gone).map((m) => [m, { ...q, mint: m }])),
+  }));
+  const stalePos = r.state.open.find((x) => x.mint === gone);
+  assert.ok(stalePos, "stale position stays open");
+  assert.equal(stalePos.stale, true);
+  assert.ok(!r.state.closed.some((x) => x.mint === gone), "stale position does not exit");
+  assert.ok(r.state.issues.some((x) => x.startsWith("Quote GONE")), "missing quote is still logged");
+  assert.ok(r.state.open.some((x) => x.mint === mint), "new candidate opens despite the stale position");
+  assert.ok(!r.log.some((x) => x.reason === "Missing position price"));
+});

@@ -158,7 +158,9 @@ export async function cycle(
       }
       if (
         (primaryObserve.capacity != null && s.open.length >= primaryObserve.capacity) ||
-        s.open.some((a) => a.stale) ||
+        // Uncapped observe-first: a held token whose quote vanished can stay stale forever
+        // (no TTL), so it must not block new entries. It still logs its Quote warning.
+        (primaryObserve.capacity != null && s.open.some((a) => a.stale)) ||
         log.some((x) => x.kind === "Exit")
       ) {
         event(
@@ -166,7 +168,7 @@ export async function cycle(
           q,
           primaryObserve.capacity != null && s.open.length >= primaryObserve.capacity
             ? "All positions filled"
-            : s.open.some((a) => a.stale)
+            : primaryObserve.capacity != null && s.open.some((a) => a.stale)
               ? "Missing position price"
               : "Exit this cycle",
         );
