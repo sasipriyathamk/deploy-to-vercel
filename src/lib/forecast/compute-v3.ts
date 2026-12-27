@@ -1,3 +1,4 @@
+import { opportunity } from "./opportunity.mjs";
 /** Server-side Keel v3 risk-first forecast engine (read-only, zero DB writes).
  *  Reconstructs lifecycle archetype strictly at t0 from pair_created_at (never live lifecycle labels).
  *  Excludes dex_paid completely. Fail-soft on missing inputs.
@@ -76,6 +77,7 @@ export interface DrawdownHorizon {
 }
 
 export interface TokenForecastV3 {
+  outlook?: ReturnType<typeof opportunity>;
   status: "ok" | "insufficient_data";
   mint: string;
   forecastAt: string | null;
@@ -150,7 +152,7 @@ function scoreLogistic(model: LogisticModel, x: (number | null)[]): number {
 
 function confFromN(n: number, missingCoreCount: number): ConfidenceLevel {
   if (n < 100 || missingCoreCount >= 4) return "low";
-  if (n >= 300 && missingCoreCount <= 2) return "high";
+  if (n >= 300 && missingCoreCount === 0) return "high";
   return "medium";
 }
 
@@ -224,7 +226,7 @@ function detectConfirmedDip(
   }
 
   if (!latestConfirmed) return null;
-  const after = pts.slice(latestConfirmed.confirmedIdx + 1);
+  const after = pts.slice(latestConfirmed.confirmedIdx);
   const recoveredAlready = after.some((p) => p.mc >= latestConfirmed!.priorHighMc);
   const tConfMin = Math.max(0, (latestConfirmed.confirmedAt - tStart) / 60_000);
   const dipFeat = [
@@ -324,7 +326,8 @@ export function computeTokenForecastV3(input: TokenForecastInput): TokenForecast
   }
 
   const mc0 = input.mcapUsd;
-  const liq0 = input.liqUsd != null && input.liqUsd >= 0 ? input.liqUsd : 0;
+  const liq0 = input.liqUsd != null && input.liqUsd >= 0 ? input.liqUsd : null;
+  if (liq0 == null) gaps.push("Liquidity unavailable, median imputed");
   const paMin = refT0 != null && input.pairCreatedAt != null && refT0 >= input.pairCreatedAt
     ? (refT0 - input.pairCreatedAt) / 60_000
     : null;
@@ -332,8 +335,8 @@ export function computeTokenForecastV3(input: TokenForecastInput): TokenForecast
 
   const features: (number | null)[] = [
     Math.log1p(mc0),
-    Math.log1p(liq0),
-    mc0 > 0 ? Math.min(liq0 / mc0, 5.0) : null,
+    liq0 == null ? null : Math.log1p(liq0),
+    liq0 != null && mc0 > 0 ? Math.min(liq0 / mc0, 5.0) : null,
     input.confidence,
     input.safety,
     input.momentum,
@@ -356,21 +359,22 @@ export function computeTokenForecastV3(input: TokenForecastInput): TokenForecast
     input.intelWalletsAtT0,
   ];
 
-  const missingCoreCount = [input.volMcap, input.bundlerRate, input.change1h, input.buyPressure, paMin].filter((v) => v == null).length;
+  const missingCoreCount = [input.volMcap, input.bundlerRate, input.change1h, input.buyPressure, paMin, liq0, input.safety, input.momentum, input.flow, input.holderCount, input.insiderRate, input.devHoldRate, input.top10Rate].filter((v) => v == null).length;
 
   const m1 = FORECAST_MODEL_V3.drop70_1h as unknown as LogisticModel;
   const m6 = FORECAST_MODEL_V3.drop70_6h as unknown as LogisticModel;
   const m24 = FORECAST_MODEL_V3.drop70_24h as unknown as LogisticModel;
 
-  const p1 = scoreLogistic(m1, features);
+  const raw1 = scoreLogistic(m1, features);
   const p6 = scoreLogistic(m6, features);
-  const p24 = scoreLogistic(m24, features);
+  const p1 = Math.min(raw1,p6);
+  const p24 = Math.max(p6,scoreLogistic(m24, features));
 
   const risk1h: HorizonRisk = { horizon: "1h", pDrop70: p1, pSurvival: 1 - p1, n: m1.n, confidence: confFromN(m1.n, missingCoreCount) };
   const risk6h: HorizonRisk = { horizon: "6h", pDrop70: p6, pSurvival: 1 - p6, n: m6.n, confidence: confFromN(m6.n, missingCoreCount) };
   const risk24h: HorizonRisk = { horizon: "24h", pDrop70: p24, pSurvival: 1 - p24, n: m24.n, confidence: "low", drifting: true };
 
-  const dipRecovery = detectConfirmedDip(input.chart, input.lockAt, input.confidence, Math.log1p(mc0), arch);
+  const dipRecovery = detectConfirmedDip(input.chart.filter(p => p.t <= input.observedAt!), input.lockAt, input.confidence, Math.log1p(mc0), arch);
 
   const drawdown = {
     h1: pickDrawdown("1h", arch, mcGe100k),
@@ -388,6 +392,7 @@ export function computeTokenForecastV3(input: TokenForecastInput): TokenForecast
   };
 
   return {
+    outlook: opportunity([mc0,liq0,input.momentum,input.buyPressure,input.volMcap,input.change1h,input.confidence], input.observedAt,input.lockAt,Date.now()),
     status: "ok",
     mint: input.mint,
     forecastAt: new Date(input.observedAt).toISOString(),
@@ -420,18 +425,18 @@ export async function loadTokenForecast(
              holder_count, bundler_rate, insider_rate, dev_hold_rate, top10_rate,
              buy_pressure, vol_mcap, change_1h
       FROM token_score_history
-      WHERE mint = ${mint} AND price_usd > 0 AND mcap_usd > 0
-      ORDER BY observed_at DESC
+      WHERE mint = ${mint} AND observed_at<=now() AND price_usd > 0 AND mcap_usd > 0
+      ORDER BY observed_at DESC,id DESC
       LIMIT 1
     ),
     cnt AS (
-      SELECT count(*)::int AS obs_count FROM token_score_history WHERE mint = ${mint} AND price_usd > 0
+      SELECT count(*)::int AS obs_count FROM token_score_history WHERE mint = ${mint} AND observed_at<=now() AND price_usd > 0
     ),
     mi AS (
       SELECT COALESCE(max(wallet_count), 0)::int AS intel_wallets
       FROM multi_intel
       WHERE mint = ${mint}
-        AND (${lockAt != null} = false OR reached_at <= to_timestamp(${(lockAt ?? 0) / 1000.0}))
+        AND reached_at <= least((select observed_at from latest),coalesce(to_timestamp(${lockAt == null ? null : lockAt / 1000.0}::float8),now()))
     )
     SELECT t.pair_created_at, cnt.obs_count, mi.intel_wallets, l.*
     FROM tokens t
