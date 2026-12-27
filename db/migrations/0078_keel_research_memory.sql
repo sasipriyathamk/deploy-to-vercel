@@ -1,4 +1,8 @@
--- Optional observation-only history. Existing paper trades and control rows are untouched.
+-- Nullable by design. Legacy evidence retains its original, unversioned provenance.
+ALTER TABLE public.keel_research_episodes ADD COLUMN IF NOT EXISTS policy_version text;
+ALTER TABLE public.keel_research_delayed ADD COLUMN IF NOT EXISTS policy_version text;
+
+-- Optional observation-only history. One sample per lock across portfolios.
 CREATE TABLE IF NOT EXISTS public.keel_research_memory (
   mint text NOT NULL,
   lock_id bigint NOT NULL,

@@ -62,8 +62,10 @@ before(async () => {
   const sql = readFileSync("db/migrations/0076_keel_research_episodes.sql", "utf8");
   await db.exec(sql);
   await db.exec(sql);
+  for (const file of ["0077_keel_research_runtime", "0078_keel_research_memory"])
+    await db.exec(readFileSync("db/migrations/" + file + ".sql", "utf8"));
 });
-beforeEach(async () => db.exec("truncate public.keel_research_episodes"));
+beforeEach(async () => db.exec("truncate public.keel_research_delayed,public.keel_research_episodes"));
 after(async () => db.close());
 
 test("migration and retry are idempotent, 4 rows, no Primary tables required", async () => {
@@ -86,6 +88,7 @@ test("migration and retry are idempotent, 4 rows, no Primary tables required", a
   assert.deepEqual(opens(rows), ["A", "A0", "C", "I"]);
   assert.deepEqual(input, snapshot);
   for (const row of rows) {
+    assert.equal(row.policy_version, "keel-research-6.1");
     assert.equal(row.regime, "Strong");
     assert.equal(row.data_degraded, true);
     assert.equal(row.score_card, 100);
@@ -420,7 +423,8 @@ test("NO_PAIR, 429, freshest bounded cached row, true zero depth and old pools",
     async () => null,
     async () => [{ mint, pair:"verified", age: 1500, ms: at - 1000, origin: "tokens" }],
   );
-  assert.equal(old.reason, "Outside 10m–24h window");
+  assert.equal(old.reason, "Incomplete quote");
+  assert.ok(old.facts.missing_fields.includes("age"));
   assert.ok(old.facts.missing_fields.includes("change"));
 });
 test("stale or mismatched cache and wrong live pool cannot repair missing change", async () => {

@@ -53,6 +53,7 @@ before(async () => {
     "0076_keel_research_episodes",
     "0077_keel_research_runtime",
     "0077_keel_research_runtime",
+    "0078_keel_research_memory",
   ])
     await db.exec(read(migration));
 });
@@ -246,7 +247,9 @@ test("6D.1 live delayed horizons use a matching pool and preserve missing observ
     mock({ ...q, liq: 100 }),
   );
   assert.equal(await tick({ ...frame, mode: "Discovery", at }, at), "ok");
-  assert.equal((await query("select * from keel_research_delayed")).length, 4);
+  const delayed = await query("select * from keel_research_delayed");
+  assert.equal(delayed.length, 4);
+  assert.ok(delayed.every(r => r.policy_version === "keel-research-6.1"));
   await settleDelayed(query, mock({ ...q, price: 2 })(), () => at + 900000);
   await settleDelayed(query, mock({ ...q, price: 100, pair: "other" })(), () => at + 3600000);
   await settleDelayed(query, mock()(), () => at + 3800000);

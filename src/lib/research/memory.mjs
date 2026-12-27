@@ -1,3 +1,4 @@
+import { RESEARCH_POLICY_VERSION } from "./version.mjs";
 import { lockSourceSql } from "../intake.mjs";
 import { marketChecks, policy, researchDepth } from "../rules.mjs";
 
@@ -63,7 +64,7 @@ export function observation(row, quote, at, failure) {
     depthDelta, volumeDelta, flowDelta:comparable && finite(flow) && finite(prev.flow)
       ? Math.round((flow-prev.flow)*100)/100 : null,
     drawdownPct:pct(q?.price,peak), improvingStreak:improving ? (prev?.improvingStreak ?? 0)+1 : 0,
-    primaryDepth:policy.depth, researchDepth, version:1,
+    primaryDepth:policy.depth, researchDepth, version:1, policy_version: RESEARCH_POLICY_VERSION,
   };
   return { mint:row.mint,lock_id:row.id,observed_at:new Date(at),next_due:due ? new Date(due) : null,
     sample_no:number,snapshot };

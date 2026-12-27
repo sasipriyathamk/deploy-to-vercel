@@ -11,7 +11,7 @@ with requested as (select unnest($1::text[]) mint, to_timestamp($2::float8/1000)
 select r.mint,'tokens' as origin, extract(epoch from t.last_checked_at)*1000 as ms,
  t.last_price_usd price,t.last_mcap_usd mc,t.last_liq_usd liq,t.last_vol_h1 volume,
  t.last_buys_m5 buys,t.last_sells_m5 sells,t.last_price_change_h1 as hour,
- floor(extract(epoch from (cutoff-t.pair_created_at))/60) age, null::text as change
+ null::float8 age, null::text as change
 from requested r join public.tokens t using(mint)
 where t.last_checked_at between cutoff-interval '120 seconds' and cutoff
 union all
@@ -50,7 +50,7 @@ export async function candidateQuotes(list, quotes, diagnostics, api, now) {
     if (!row || row.mint !== q.mint || (q.pair && row.pair && q.pair !== row.pair)) return;
     for (const k of missing(q)) {
       // A mint can migrate between pools. A mint-only timestamp cannot age a live pair.
-      if (k === "age" && (!row.pair || (q.pair && row.pair !== q.pair))) continue;
+      if (k === "age" && (age != null || !row.pair || (!q.pair && q.field_sources.price === "dexscreener"))) continue;
       const raw = row[k];
       if (k === "age" && +raw < 0) continue;
       if (typeof raw !== "number" && !(typeof raw === "string" && raw.trim())) continue;
@@ -72,14 +72,14 @@ export async function candidateQuotes(list, quotes, diagnostics, api, now) {
         while (queue.length) {
           const q = queue.shift();
           try {
-            fill(q, await api.secondary(q.mint, q.pair), "geckoterminal");
+            fill(q, await api.secondary(q.mint, q.pair, now), "geckoterminal");
           } catch (e) {
             q.secondary_error = e?.message === "HTTP 429" ? "RATE_LIMIT" : "UNAVAILABLE";
           }
         }
       }),
     );
-  const ids = needed.filter((q) => missing(q).length).map((q) => q.mint);
+  const ids = needed.filter((q) => missing(q).some(k => k !== "age")).map((q) => q.mint);
   if (ids.length && api.cached) {
     try {
       const rows = await api.cached(ids, now);
@@ -90,22 +90,6 @@ export async function candidateQuotes(list, quotes, diagnostics, api, now) {
       }
     } catch {
       for (const mint of ids) result.get(mint).cache_error = "UNAVAILABLE";
-    }
-  }
-  const pools = needed.filter(q => q.pair && !finite(q.age));
-  if (pools.length && api.poolAges) {
-    try {
-      for (const row of await api.poolAges(pools, now)) {
-        const q = result.get(row.mint);
-        const ms = Number(row.created);
-        const observed = Number(row.observed);
-        if (!q?.pair || row.pair !== q.pair || !finite(ms) || ms <= 0 ||
-            !finite(observed) || observed < ms || observed > now) continue;
-        fill(q, { mint: q.mint, pair: q.pair, age: Math.floor((now - ms) / 60000) },
-          "fresh_lifecycle_quotes", (now - Number(row.observed)) / 1000);
-      }
-    } catch {
-      for (const q of pools) q.cache_error = "POOL_AGE_UNAVAILABLE";
     }
   }
   for (const q of result.values()) q.missing_fields = missing(q);

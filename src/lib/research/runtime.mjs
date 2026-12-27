@@ -24,7 +24,7 @@ insert into public.keel_research_daily as d(day,estimated_bytes)
 const finish = `
 with released as (
  update public.keel_research_control set owner=null,lease_until=null,last_run=case when $4 then last_run else now() end,
-   last_error=case when $4 then coalesce($3,last_error) else $3 end
+   last_error=$3
  where id=1 and owner=$1 returning id
 )
 update public.keel_research_daily set estimated_bytes=estimated_bytes-$5+$6,

@@ -1,3 +1,4 @@
+import { RESEARCH_POLICY_VERSION } from "./version.mjs";
 // Reuse the 6D.1 implementation and its exact same-pool/time-window rules.
 import { rejectedOutcomes } from "../../../scripts/agent-lab/outcomes.mjs";
 
@@ -37,13 +38,14 @@ export async function queueRejections(query, episodes, q, at) {
   const records = [];
   for (const e of episodes) {
     const rejected = millis(e.rejection_at);
-    if (e.status !== "Rejected" || e.source !== "tracked" || rejected !== at) continue;
+    if (e.policy_version !== RESEARCH_POLICY_VERSION || e.status !== "Rejected" || e.source !== "tracked" || rejected !== at) continue;
     const livePrice = !q.used_cache || ["dexscreener","geckoterminal"].includes(q.field_sources?.price);
     const validAnchor = q.mint === e.mint && q.pair && livePrice && Number.isFinite(q.price) && q.price > 0;
     const row = {
       mint: e.mint,
       lock_id: e.lock_id,
       portfolio: e.portfolio,
+      policy_version: e.policy_version,
       reason: e.reason,
       pool: validAnchor ? q.pair : null,
       anchor: validAnchor ? q.price : null,
@@ -65,15 +67,15 @@ export async function queueRejections(query, episodes, q, at) {
 export async function expireWaiting(query) {
   await query(`with expired as (
     update public.keel_research_episodes set status='Rejected',reason='Expired',
-      checked_at=now(),rejection_at=now()
+      checked_at=now(),rejection_at=now(),policy_version=$1
     where status='Wait' and source='tracked' and locked_at<=now()-interval '1 hour'
-    returning mint,lock_id,portfolio,rejection_at,reason
+    returning mint,lock_id,portfolio,rejection_at,reason,policy_version
   )
-  insert into public.keel_research_delayed(mint,lock_id,portfolio,rejected_at,reason,outcomes)
-    select mint,lock_id,portfolio,rejection_at,reason,
+  insert into public.keel_research_delayed(mint,lock_id,portfolio,rejected_at,reason,policy_version,outcomes)
+    select mint,lock_id,portfolio,rejection_at,reason,policy_version,
       (select jsonb_object_agg(h::text,jsonb_build_object('status','missing_anchor','return',null))
        from unnest(array[15,60,360,1440,2880,4320,10080]) h)
-    from expired on conflict do nothing returning 1`);
+    from expired on conflict do nothing returning 1`, [RESEARCH_POLICY_VERSION]);
 }
 
 export async function delayedCoverage(query) {
@@ -83,11 +85,11 @@ export async function delayedCoverage(query) {
     count(*) filter(where d.next_due<=now())::int due,
     count(*) filter(where d.next_due is null and d.anchor is not null)::int settled
     from public.keel_research_episodes e left join public.keel_research_delayed d
-    using(mint,lock_id,portfolio) where e.status='Rejected' and e.source='tracked'`);
+    using(mint,lock_id,portfolio) where e.status='Rejected' and e.source='tracked' and e.policy_version=$1`, [RESEARCH_POLICY_VERSION]);
   const horizons = await query(`select k::int minutes,v->>'status' status,count(*)::int n
     from public.keel_research_delayed cross join lateral jsonb_each(outcomes) o(k,v)
-    group by 1,2 order by 1,2`);
-  return { ...coverage, horizons };
+    where policy_version=$1 group by 1,2 order by 1,2`, [RESEARCH_POLICY_VERSION]);
+  return { policy_version: RESEARCH_POLICY_VERSION, ...coverage, horizons };
 }
 
 export async function settleDelayed(query, api, now) {

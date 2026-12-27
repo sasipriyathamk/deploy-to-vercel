@@ -271,28 +271,24 @@ export function providers(warn, onAiUsage = null, query = null) {
       };
     },
     cached: query ? (mints, at) => query(cachedMarketsSql,[mints,at]) : null,
-    poolAges: query ? (pools, at) => query(`
-      select m.mint,m.pair,extract(epoch from f.pair_created_at)*1000 created,
-        extract(epoch from f.observed_at)*1000 observed
-      from unnest($1::text[],$2::text[]) m(mint,pair)
-      cross join lateral (
-        select pair_created_at,observed_at from public.fresh_lifecycle_quotes
-        where mint=m.mint and pool=m.pair and source='dex_check'
-          and observed_at<=to_timestamp($3::float8/1000) and pair_created_at<=observed_at
-        order by observed_at desc limit 1
-      ) f`, [pools.map(q=>q.mint), pools.map(q=>q.pair), at]) : null,
-    async secondary(m, pair) {
+    async secondary(m, pair, observedAt = Date.now()) {
       if (!valid(m)) return null;
-      const {data} = await json("https://api.geckoterminal.com/api/v2/networks/solana/tokens/"+m+"/pools",{},1400);
-      const p = data.filter(x => x.relationships?.base_token?.data?.id === "solana_"+m &&
+      const base = "https://api.geckoterminal.com/api/v2/networks/solana/";
+      // Query the actual pool directly. A token's highest-volume pool can change.
+      const path = pair ? "pools/" + encodeURIComponent(pair) : "tokens/" + m + "/pools";
+      const {data} = await json(base + path, {}, 1400);
+      const list = Array.isArray(data) ? data : [data];
+      const p = list.filter(x => x?.relationships?.base_token?.data?.id === "solana_"+m &&
         x.attributes?.address && (!pair || x.attributes.address === pair) &&
         !/^(pumpfun|pump-fun)$/.test(x.relationships?.dex?.data?.id))
         .sort((a,b)=>Number(b.attributes.reserve_in_usd)-Number(a.attributes.reserve_in_usd))[0]?.attributes;
       if (!p) return null;
+      const created = typeof p.pool_created_at === "string" ? Date.parse(p.pool_created_at) : NaN;
+      const age = created > 0 && created <= observedAt ? Math.floor((observedAt-created)/60000) : null;
       return {mint:m,pair:p.address,price:p.base_token_price_usd,mc:p.market_cap_usd,
         liq:p.reserve_in_usd,volume:p.volume_usd?.h1,buys:p.transactions?.m5?.buys,
         sells:p.transactions?.m5?.sells,change:p.price_change_percentage?.m5,
-        hour:p.price_change_percentage?.h1,age:Math.floor((Date.now()-Date.parse(p.pool_created_at))/60000)};
+        hour:p.price_change_percentage?.h1,age};
     },
     async safety(m) {
       const key = env.GMGN_API_KEY?.trim();
