@@ -42,6 +42,7 @@ export function ForecastCard({ forecast, verdict, social }: { forecast: TokenFor
 
   const r6 = forecast.risk6h;
   const r1 = forecast.risk1h;
+  const o = forecast.outlook;
   const r24 = forecast.risk24h;
   const riskTone = r6.pDrop70 >= 0.5 ? "high" : r6.pDrop70 >= 0.25 ? "med" : "low";
   const survCls = r6.pSurvival >= 0.75 ? "ok" : r6.pSurvival >= 0.5 ? "warn" : "risk";
@@ -65,6 +66,15 @@ export function ForecastCard({ forecast, verdict, social }: { forecast: TokenFor
         </div>
       </header>
 
+      {o && <div className="keel-fc-box">
+        <b>6h opportunity · Experimental</b>
+        {o.status==="ok" && o.first!=null && o.crash!=null && o.triple!=null && o.five!=null ?
+          <><p>2× before −50% <b>{pct(o.first)}</b> · Shadow crash estimate {pct(o.crash)}</p>
+          <p>Reach 3× {pct(o.triple)} · Reach 5× {pct(o.five)} · Sparse outcomes</p>
+          <p className="keel-fc-meta">{o.window} cohort · n={o.n} · Historical median time among winners {o.medianWinMinutes} min · MC paths before costs
+          {o.missing?.length ? " · Imputed "+o.missing.join(", ") : ""}</p></> :
+          <p>Unavailable · Requires a recent, sufficiently complete score within 75 minutes of lock.</p>}
+      </div>}
       <div className="keel-fc-grid">
         {/* 1. Headline: 6h Survival & Crash-70% Risk + 1h / 24h */}
         <div className="keel-fc-box headline" data-risk={riskTone}>
@@ -110,7 +120,7 @@ export function ForecastCard({ forecast, verdict, social }: { forecast: TokenFor
                   {pct(dip.pReturnPriorHigh)}
                 </span>{" "}
                 <span style={{ fontSize: "0.82rem", fontWeight: 500, color: "#9eb0c6" }}>
-                  of past dips this deep (−{dip.depthBucket}) returned to their prior high
+                  model estimate of returning to the prior high
                 </span>
               </div>
               <p className="keel-fc-meta">
@@ -167,7 +177,7 @@ export function ForecastCard({ forecast, verdict, social }: { forecast: TokenFor
             )}
           </p>
           <p className="keel-fc-meta" style={{ marginTop: 5 }}>
-            Static 2×/3× upside at lock is <b>not predictable</b> from our data (dropped after failing walk-forward validation).
+            Static lock-only upside failed earlier validation. The experimental outlook uses a subsequent score snapshot.
           </p>
           <p className="keel-fc-meta" style={{ marginTop: 6, paddingTop: 6, borderTop: "1px solid #1f2e42" }}>
             <b>Expected waves (Markov, low weight):</b> <b>{forecast.waves.expectedWaves.toFixed(2)}</b> for <i>{forecast.waves.archetype}</i> stage{" "}
