@@ -89,3 +89,92 @@ test("previous locks can trigger once, sources separated and only subsequent mar
  assert.equal(results.find(x=>x.mint==='sniper').wins,0);
  } finally {await pg.close()}
 });
+
+// Diamond follow-up fill quote.
+const D1='Dia1111111111111111111111111111111111111pump', D2='Dia2222222222222222222222222222222222222pump';
+async function followupDb() {
+  const pg=new PGlite();
+  await pg.exec(readFileSync("db/migrations/0079_runner_shadow.sql","utf8")+`
+   create table diamond_market_samples(mint text,bucket bigint not null,observed_at timestamptz not null,
+     mc float8 not null check(mc>0),price float8,liq float8,vol5 float8,vol60 float8,buys int,sells int,primary key(mint,bucket));
+   create table token_score_history(mint text,observed_at timestamptz,source text,id int,price_usd float8,mcap_usd float8,liq_usd float8);
+   create table keel_research_memory(mint text,lock_id bigint,snapshot jsonb,observed_at timestamptz,sample_no int);`);
+  return pg;
+}
+const addSignal=(pg,mint,id,age,source,extra={})=>pg.query(
+  `insert into keel_runner_shadow(mint,lock_id,symbol,signal_at,evidence) values ($1,$2,$1,now()-$3::interval,$4)`,
+  [mint,id,age,JSON.stringify({source,provenance:'tracked',...extra})]);
+const pair=(mint,price,mc,liq=20000)=>({chainId:'solana',dexId:'pumpswap',pairAddress:'p'+mint,
+  baseToken:{address:mint,symbol:'D'},priceUsd:String(price),marketCap:mc,liquidity:{usd:liq},volume:{h1:5000},txns:{m5:{buys:9,sells:3}}});
+const fakeDex=(list,calls)=>async(url)=>{ calls.push(url); return {ok:true,status:200,text:async()=>JSON.stringify(list)}; };
+
+test("diamond follow-up quote fills unfilled diamond signals inside the window, once",async()=>{
+ const pg=await followupDb();
+ try {
+  const query=async(sql,args)=>(await pg.query(sql,args)).rows;
+  const { runnerSql } = await import("../src/lib/research/runner.mjs");
+  await addSignal(pg,D1,11,'3 minutes','diamond');
+  await addSignal(pg,D2,12,'3 minutes','diamond');
+  // Existing live-writer sample in the current bucket must not block the follow-up.
+  await pg.exec(`insert into diamond_market_samples values ('${D1}',floor(extract(epoch from now())/300)::bigint,now()-interval '40 minutes',30000,1,20000,null,null,null,null)`);
+  const calls=[], args=[];
+  const q=async(sql,a)=>{ if(sql===runnerSql) return []; if(a) args.push(a); return query(sql,a); };
+  const dex=fakeDex([pair(D1,2,44000),pair(D2,5,90000)],calls);
+  await scanRunners(q, Date.now, dex);
+  assert.equal(calls.length,1);
+  assert.match(calls[0],/^https:\/\/api\.dexscreener\.com\/tokens\/v1\/solana\//);
+  assert.ok(calls[0].includes(D1) && calls[0].includes(D2));
+  const samples=await query("select mint,bucket,price,mc from diamond_market_samples where bucket<0 order by mint");
+  assert.deepEqual(samples.map(s=>[s.mint,s.price,s.mc]),[[D1,2,44000],[D2,5,90000]]);
+  assert.ok(args.some(a=>a.length===2 && a[1].includes('marketCap')),"fetched bytes passed for budget metering");
+  const report=await query(runnerReport);
+  for (const [mint,entry,mc] of [[D1,2,44000],[D2,5,90000]]) {
+    const r=report.find(x=>x.mint===mint);
+    assert.equal(r.entry,entry); assert.equal(r.entry_mc,mc); assert.equal(r.fill_source,'diamond');
+  }
+  const stamps=await query("select evidence->>'fillQuoteAttemptedAt' stamp from keel_runner_shadow");
+  assert.ok(stamps.every(s=>s.stamp));
+  // Second tick: no retry.
+  await scanRunners(q, Date.now, dex);
+  assert.equal(calls.length,1);
+  assert.equal((await query("select count(*)::int n from diamond_market_samples where bucket<0"))[0].n,2);
+ } finally { await pg.close(); }
+});
+
+test("diamond follow-up skips ineligible signals, respects the budget gate and never retries a failed attempt",async()=>{
+ const pg=await followupDb();
+ try {
+  const query=async(sql,args)=>(await pg.query(sql,args)).rows;
+  const { runnerSql } = await import("../src/lib/research/runner.mjs");
+  const q=async(sql,a)=> sql===runnerSql ? [] : query(sql,a);
+  const M=n=>`Skip${n}11111111111111111111111111111111111111pump`.slice(0,43);
+  await addSignal(pg,M(1),1,'20 seconds','diamond');
+  await addSignal(pg,M(2),2,'9 minutes 40 seconds','diamond');
+  await addSignal(pg,M(3),3,'3 minutes','rank');
+  await addSignal(pg,M(4),4,'3 minutes','memory');
+  await addSignal(pg,M(5),5,'3 minutes','diamond',{entry:1,filled:new Date().toISOString(),fill_source:'rank'});
+  const calls=[];
+  await scanRunners(q, Date.now, fakeDex([],calls));
+  assert.equal(calls.length,0);
+  assert.equal((await query("select count(*)::int n from keel_runner_shadow where evidence ? 'fillQuoteAttemptedAt'"))[0].n,0);
+
+  // Budget gate: shadowQuery returns [] without running, so nothing is claimed or fetched.
+  const B='Bud1111111111111111111111111111111111111pump';
+  await addSignal(pg,B,6,'3 minutes','diamond');
+  await scanRunners(async()=>[], Date.now, fakeDex([],calls));
+  assert.equal(calls.length,0);
+  const stamped=async()=>(await query("select evidence ? 'fillQuoteAttemptedAt' s from keel_runner_shadow where mint=$1",[B]))[0].s;
+  assert.equal(await stamped(),false);
+
+  // DexScreener error: attempt stamped, no sample, no retry next tick.
+  let errors=0;
+  const failing=async()=>{ errors++; throw Error('HTTP 429'); };
+  await scanRunners(q, Date.now, failing);
+  assert.equal(errors,1);
+  assert.equal(await stamped(),true);
+  await scanRunners(q, Date.now, failing);
+  assert.equal(errors,1);
+  assert.equal((await query("select count(*)::int n from diamond_market_samples"))[0].n,0);
+  assert.equal((await query("select evidence ? 'entry' e from keel_runner_shadow where mint=$1",[B]))[0].e,false);
+ } finally { await pg.close(); }
+});

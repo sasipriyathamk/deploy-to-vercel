@@ -1,4 +1,5 @@
 import { lockSourceSql } from "../intake.mjs";
+import { pairs } from "../providers.mjs";
 import { policy } from "../rules.mjs";
 
 const minute = 60000;
@@ -110,7 +111,68 @@ export const runnerSave = `insert into public.keel_runner_shadow as s(mint,lock_
  on conflict(mint,lock_id) do update set checked_at=now(),signal_at=excluded.signal_at,evidence=excluded.evidence
  where s.signal_at is null returning 1`;
 
-export async function scanRunners(query, now=Date.now) {
+
+// One targeted follow-up quote for an unfilled diamond-triggered Runner signal inside
+// the 10-minute fill window. Diamond samples older locks about hourly, so without this
+// the signal often expires as missing. At most one attempt per (mint, lock_id): the
+// attempt is stamped in evidence before the request, so errors or empty quotes never retry.
+// Free DexScreener /tokens/v1 only, in 30-mint chunks. Price and mc come from the same pair.
+export const diamondFillClaim = `update public.keel_runner_shadow s
+ set evidence=s.evidence||jsonb_build_object('fillQuoteAttemptedAt',now())
+ where s.signal_at is not null and not s.evidence ? 'entry'
+ and s.evidence->>'source'='diamond' and not s.evidence ? 'fillQuoteAttemptedAt'
+ and s.signal_at<=now()-interval '60 seconds'
+ and s.signal_at>now()-interval '9 minutes 30 seconds'
+ returning s.mint, s.lock_id::text id`;
+
+// Negative millisecond buckets never collide with the live writer's non-negative
+// period buckets (PK is mint,bucket), so an existing sample is never dropped or replaced.
+export const diamondFillSave = `insert into public.diamond_market_samples
+ (mint,bucket,observed_at,mc,price,liq,vol5,vol60,buys,sells)
+ select q.mint,-(extract(epoch from clock_timestamp())*1000)::bigint,clock_timestamp(),
+ q.mc,q.price,q.liq,null,q.vol60,q.buys,q.sells
+ from jsonb_to_recordset($1::jsonb) as q(mint text,mc float8,price float8,liq float8,vol60 float8,buys int,sells int)
+ where q.mc>0 and q.mc<'Infinity'::float8 and q.price>0 and q.price<'Infinity'::float8
+ and exists(select from public.keel_runner_shadow r where r.mint=q.mint
+   and r.signal_at>now()-interval '10 minutes' and not r.evidence ? 'entry')
+ and octet_length($2::text)>=0
+ on conflict do nothing returning mint`;
+
+export async function diamondFillQuotes(query, fetchImpl=fetch) {
+  const due = await query(diamondFillClaim);
+  const mints = [...new Set((due ?? []).map(r => r.mint).filter(m => typeof m === "string" && m.length))];
+  if (!mints.length) return 0;
+  let written = 0;
+  for (let i = 0; i < mints.length; i += 30) {
+    const chunk = mints.slice(i, i + 30);
+    let quotes = [], fetched = 0, text = "";
+    try {
+      const res = await fetchImpl("https://api.dexscreener.com/tokens/v1/solana/" + chunk.join(","), {
+        signal: AbortSignal.timeout(3000), cache: "no-store",
+      });
+      if (!res.ok) throw Error("HTTP " + res.status);
+      text = await res.text();
+      fetched = Buffer.byteLength(text);
+      const body = JSON.parse(text);
+      const best = pairs(Array.isArray(body) ? body : body?.pairs);
+      quotes = chunk.filter(m => best[m] && valid(best[m].price) && valid(best[m].mc))
+        .map(m => ({ mint: m, price: best[m].price, mc: best[m].mc, liq: Number.isFinite(best[m].liq) ? best[m].liq : null,
+          vol60: Number.isFinite(best[m].volume) ? best[m].volume : null,
+          buys: Number.isInteger(best[m].buys) ? best[m].buys : null,
+          sells: Number.isInteger(best[m].sells) ? best[m].sells : null }));
+    } catch {
+      quotes = [];
+    }
+    // The fetched payload rides along as an unused argument so the Research budget
+    // meters the bytes fetched even when nothing is written.
+    const rows = await query(diamondFillSave, [JSON.stringify(quotes), fetched > 200_000 ? "x".repeat(200_000) : text ?? ""]);
+    written += rows?.length ?? 0;
+  }
+  return written;
+}
+
+export async function scanRunners(query, now=Date.now, fetchImpl=fetch) {
+  await diamondFillQuotes(query, fetchImpl).catch(() => {});
   await query(settleRunners);
   const rows=await query(runnerSql);
   if (rows.length) await query(runnerSave,[JSON.stringify(rows.map(row=>scanRunner(row,now())))]);
