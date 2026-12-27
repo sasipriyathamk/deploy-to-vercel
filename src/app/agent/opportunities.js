@@ -85,15 +85,22 @@ export function Opportunities(){
 function RunnerStudy({rows}) {
   if (rows===undefined) return null;
   if (!rows) return <p>Runner study unavailable</p>;
+  return ["tracked","sniper_source"].map(source=>
+    <RunnerGroup key={source} source={source} rows={rows.filter(r=>r.source===source)}/>);
+}
+
+function RunnerGroup({rows,source}) {
+  const {signals=0,entries=0,wins=0,missing=0}=rows[0]??{};
   return <details>
-    <summary>Runner study · {rows.length} signals · {rows.filter(r=>r.entry>0).length} sampled entries</summary>
+    <summary>Runner study · {source==="tracked"?"Tracked":"Sniper source"} · {entries ? pct(wins/entries) : "—"} hit 2× · {wins}/{entries}</summary>
+    <p>7 days · {wins} closed · {entries-wins} open · {missing} missing entries · {signals-entries-missing} pending</p>
     <p>Latest 40 signals in 7 days · Synthetic only · No safety or AI approval implied.
-      First Diamond price within 10m after signal. Gross moves before costs, no automatic exits.</p>
+      First positive Diamond, rank or memory price within 10m after signal. Closes at the first observed 2× or higher. Gross moves before costs.</p>
     {rows.map(r=><details key={r.mint+r.id}>
-      <summary>{r.symbol || r.mint.slice(0,6)} · {r.evidence.reasons.join(" / ")} · {r.entry>0 ? pct(r.latest/r.entry-1) : "No sampled entry"}</summary>
-      <p>{time(r.signal_at)} IST · {r.evidence.source} · {r.evidence.waves} prior observed waves</p>
+      <summary>{r.symbol || r.mint.slice(0,6)} · {r.evidence.reasons.join(" / ")} · {r.entry>0 ? (r.closed?"Closed · ":"Open · ")+(r.latest>0?pct(r.latest/r.entry-1):"Mark unavailable") : "No sampled entry"}</summary>
+      <p>{time(r.signal_at)} IST · {r.evidence.historical ? "Previous lock" : "Agent lock"} · {r.evidence.source} · {r.evidence.waves} prior observed waves</p>
       <p>Momentum {r.evidence.momentum ?? "—"} · Buy share {pct(r.evidence.flow)} · Confidence {r.evidence.confidence ?? "—"}</p>
-      {r.entry>0 && <p>Sampled {time(r.filled)} IST · Peak {pct(r.peak/r.entry-1)} · Low {pct(r.trough/r.entry-1)} · Last mark {time(r.marked)} IST</p>}
+      {r.entry>0 && <p>Sampled via {r.fill_source} {time(r.filled)} IST · Peak {pct(r.peak/r.entry-1)} · Low {pct(r.trough/r.entry-1)} · {r.closed?"Closed":"Last mark"} via {r.mark_source} {time(r.marked)} IST</p>}
       <a href={"/tokens/"+r.mint}>Inspect token ↗</a>
     </details>)}
   </details>;

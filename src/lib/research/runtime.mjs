@@ -129,8 +129,8 @@ export async function guardedResearch({
         });
         const rows = await Promise.race([connect(isolated)(sql, args), limit]);
         metrics.bytes += bytes(rows) - allowance;
-        if (/^insert into public\.keel_runner_shadow/i.test(sql)) {
-          metrics.writes += bytes(args);
+        if (/^(insert into public\.keel_runner_shadow|with due as materialized)/i.test(sql)) {
+          metrics.writes += bytes(args) + rows.length * 512;
           metrics.rows += rows.length;
         }
         return rows;

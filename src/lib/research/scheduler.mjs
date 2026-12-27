@@ -194,7 +194,7 @@ export function scheduleResearch(frame, { defer, connect, enabled, timeoutMs, wo
             await providers(() => {}, null, ctx.shadowQuery).think(null, {shadowBatch:frame.log})
               .catch(() => console.warn("Shadow context unavailable"));
           }
-          if (process.env.KEEL_RUNNER_SHADOW === "1" && frame.mode === "Discovery" && !frame.watchOnly) {
+          if (process.env.KEEL_RUNNER_SHADOW === "1" && !frame.watchOnly) {
             await scanRunners(ctx.shadowQuery).catch(() => console.warn("Runner study unavailable"));
           }
         }
