@@ -1,4 +1,5 @@
 "use client";
+import { PortfolioTruth } from "./portfolio-truth";
 import { Opportunities } from "./opportunities";
 import { Trajectories } from "./trajectory";
 import { Scan, Checks } from "./scan";
@@ -364,6 +365,7 @@ export default function Desk({ data: s, message, initialHistory, initialExits })
             <RefreshCw size={17} />
           </button>
         </header>
+        <PortfolioTruth state={s} now={now} />
         <Trajectories now={now} />
         <Overview s={s} status={status} message={message} stale={stale} setTab={showSection} />
         <div className="agent-workspace">

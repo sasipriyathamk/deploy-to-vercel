@@ -1,3 +1,5 @@
+import { contexts } from "./research/decision-context.mjs";
+import { compact } from "./research/context-summary.mjs";
 import { policy, researchDepth } from "./rules.mjs";
 import { cachedMarketsSql } from "./agent-coverage.mjs";
 import { getVercelOidcToken } from "@vercel/oidc";
@@ -318,7 +320,13 @@ export function providers(warn, onAiUsage = null, query = null) {
         Number(gmgn.data?.code??0)===0 ? Number(info.stat?.top_10_holder_rate) : null;
       return {...report,gmgnTop10Rate:rate};
     },
-    async think(q, {routesLog=[],cooldowns={},researchKey=null}={}) {
+    async think(q, {routesLog=[],cooldowns={},researchKey=null,shadowBatch=null}={}) {
+      if (shadowBatch) {
+        const rows = await contexts(shadowBatch,query);
+        for (const row of rows) console.info("Keel shadow", JSON.stringify({row,
+          dryRunBytes:[200,350,500].map(n=>Buffer.byteLength(JSON.stringify(compact(row,n))))}));
+        return null;
+      }
       const deadline=Date.now()+29000;
       // Match src/lib/ai/usage-log.ts: Vercel OIDC first, then KEEL_AI_API_KEY.
       // Never use the stale AI_GATEWAY_API_KEY.

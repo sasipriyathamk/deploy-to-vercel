@@ -70,6 +70,7 @@ export async function guardedResearch({
   if (!enabled) return "disabled";
   const controller = new AbortController();
   const { signal } = controller;
+  const deadline = performance.now() + timeoutMs;
   let timer;
   const timeout = new Promise((resolve) => {
     timer = setTimeout(() => {
@@ -107,10 +108,36 @@ export async function guardedResearch({
       charge(bytes(rows));
       return rows;
     }
+    // Last, optional read. Leave time for lease release and keep the full
+    // allowance charged if the response is lost. Never abort the shared tick.
+    async function shadowQuery(sql, args = []) {
+      const remaining = Math.min(500, deadline - performance.now() - 1600);
+      const size = Buffer.byteLength(sql) + bytes(args) + 1024;
+      const allowance = 128_000;
+      if (remaining < 1 || signal.aborted || date(now()) !== day ||
+          metrics.bytes + size + allowance > reserve) return [];
+      metrics.bytes += size + allowance;
+      const child = new AbortController();
+      let alarm;
+      try {
+        const isolated = AbortSignal.any([signal, child.signal]);
+        const limit = new Promise((_, reject) => {
+          alarm = setTimeout(() => {
+            child.abort();
+            reject(Error("Shadow timeout"));
+          }, remaining);
+        });
+        const rows = await Promise.race([connect(isolated)(sql, args), limit]);
+        metrics.bytes += bytes(rows) - allowance;
+        return rows;
+      } finally {
+        clearTimeout(alarm);
+      }
+    }
     try {
       signal.throwIfAborted();
       if (!error) {
-        const result = await Promise.race([work({ query, signal, metrics }), timeout]);
+        const result = await Promise.race([work({ query, shadowQuery, signal, metrics }), timeout]);
         if (result === "timeout" || signal.aborted) error = "timeout";
       }
     } catch {
