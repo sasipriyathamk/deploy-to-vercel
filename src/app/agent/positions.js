@@ -81,6 +81,7 @@ export function Positions({open,children}) {
             <b>{status==="closed" && r.entry>0 ? "Closed "+(r.exit_price/r.entry).toFixed(2)+"×" : labels[status]}</b>
           </div>
           <p>{(r.evidence?.reasons||[]).join(" + ")} · {r.evidence?.source ?? "—"} · {time(r.filled||r.signal_at)}</p>
+          {r.evidence?.forecast?.status==="ok" && <p>Experimental 6h outlook at {time(r.evidence.forecast.at)} · 2× before −50% {Math.round(100*r.evidence.forecast.first)}% · −70% risk {Math.round(100*r.evidence.forecast.crash)}%{r.evidence.forecast.missing.length>0?" · Partial data":""}</p>}
           {r.entry>0 && <>
             <PositionMetrics entry={r.entry} latest={r.latest} mc={r.entry_mc} lastMc={r.latest_mc} peak={r.peak} stale={r.stale}/>
             <p>Entry {price(r.entry)} · Last {price(r.latest)} · {r.fill_source} · Last mark {time(r.marked)}{r.stale ? " · Stale" : ""}</p>
