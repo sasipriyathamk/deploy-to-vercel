@@ -61,3 +61,25 @@ test("portfolio marked total equals realized plus the sum of open position P&L",
   assert.ok(Math.abs(p.marked - (p.realized + p.unrealized)) < 1e-12);
   assert.equal(p.committed, 50);
 });
+
+import { signalTrail } from "../src/lib/research/runner-view.mjs";
+test("Diamond signal, follow-up, entry and post-close mark retain independent sources",()=>{
+  const t=Date.now(), at=i=>new Date(t+i*60000).toISOString();
+  const row={signal_at:at(0),evidence:{source:"diamond",fillQuoteAttemptedAt:at(1)}};
+  assert.equal(signalTrail(row,t).at(-1).label,"Fill deadline");
+  assert.equal(signalTrail(row,t+600000).at(-1).label,"No fill recorded by deadline");
+  const events=signalTrail({...row,entry:1,filled:at(2),fill_source:"rank",closed:at(4),marked:at(5),mark_source:"diamond"},t+600000);
+  assert.deepEqual(events.map(e=>e.label),["Signal","Follow-up requested","Paper entry","2× close","Latest observation"]);
+  assert.equal(events[2].source,"rank");
+});
+
+import { comparison } from "../src/lib/research/runner-view.mjs";
+test("portfolio comparison separates signal age, stale marks, and missing fills",()=>{
+  const now=Date.now(), time=new Date(now).toISOString();
+  const row={source:"tracked",entry:2,peak:4,latest:3,marked:time,signal_at:time,id:String((now-4500000)*1000)};
+  const result=comparison({open:[{price:1,last:2,checked:now,peak:2}],closed:[{peak:1}]},
+    [row,{...row,id:String((now-4500001)*1000),stale:true,peak:2},{...row,entry:null},{...row,source:"sniper_source",closed:time}],now);
+  assert.deepEqual(result.map(x=>[x.open,x.closed,x.hits,x.stale,x.mark]),[[1,1,1,0,2],[2,0,1,1,1.5],[1,0,1,0,1.5],[1,0,0,1,null],[0,1,1,0,null]]);
+  assert.equal(result[1].peak,1.5);
+  assert.equal(signalTrail({...row,filled:time},now).filter(e=>e.label==="Latest observation").length,0);
+});

@@ -235,7 +235,7 @@ with recent as materialized (
    from public.keel_runner_shadow where signal_at>=now()-interval '7 days'
    and mint<>'9Dhqtqn6CbMobNBcEZVDD6MUNJjsxdx4RNrtKWAUSoLC'
    window cohort as (partition by evidence->>'provenance')
- ) ranked where n<=40
+ ) ranked where n<=100
 )
 select r.mint,r.symbol,r.lock_id::text id,r.signal_at,r.evidence,r.evidence->>'provenance' as source,
  r.signals::int,r.entries::int,r.wins::int,r.missing::int,r.filled,r.entry,r.evidence->>'fill_source' fill_source,
@@ -255,3 +255,13 @@ from recent r left join lateral (
  max(price) filter(where observed_at>r.closed) after_peak from (${prices}) d
  where d.observed_at between r.filled and now() and price>0 and price<'Infinity'::float8
 ) p on true order by r.signal_at desc`;
+
+// The scanner overwrites waiting rows. These are current observations only.
+export const runnerWaits = `
+select mint, lock_id::text id, symbol, checked_at, evidence->>'provenance' as source,
+ evidence->>'source' as provider, evidence->>'wait' as reason
+from (
+ select *,row_number() over(partition by evidence->>'provenance' order by checked_at desc,mint,lock_id) as rn
+ from public.keel_runner_shadow where signal_at is null and checked_at >= now()-interval '1 hour'
+ and evidence ? 'wait' and mint<>'9Dhqtqn6CbMobNBcEZVDD6MUNJjsxdx4RNrtKWAUSoLC'
+) recent where rn<=25 order by checked_at desc`;

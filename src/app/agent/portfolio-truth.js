@@ -8,12 +8,12 @@ export function PortfolioTruth({state,now}) {
   if (!state.at) return <p>Portfolio snapshot unavailable</p>;
   return <section className="marked-portfolio" aria-label="Paper portfolio marks">
     <div>
-      <span>Total Marked P&amp;L</span>
+      <span>Primary · Total Marked P&amp;L</span>
       <strong className={p.marked < 0 ? "down" : p.marked > 0 ? "up" : ""}>{amount(p.marked)}</strong>
       <small>Realized {amount(p.realized)} · Unrealized {amount(p.unrealized)}</small>
     </div>
     <div>
-      <span>Capital Committed</span>
+      <span>Primary · Capital Committed</span>
       <strong>{amount(p.committed)}</strong>
       <small>{p.open} open · {p.following} tracked after 2×</small>
     </div>
