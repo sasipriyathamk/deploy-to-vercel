@@ -149,6 +149,6 @@ export function opportunity(x,at,lock,now){
    return {status:"incomplete",missing}
  const model=models[delay<30?0:1]
  const [first,crash,triple,five]=score(model,x.map(v=>Number.isFinite(v)?v:null))
- return {status:"ok",version:"rf-shadow-1",at,window:delay<30?"early":"later",missing,
+ return {status:"ok",version:"rf-shadow-1",at,mc:x[0],window:delay<30?"early":"later",missing,
    first,crash,triple,five:Math.min(triple,five),n:model.n,medianWinMinutes:model.medianWinMinutes}
 }
