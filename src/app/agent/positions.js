@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Avatar } from "./avatar";
-import { signalTrail, SMOKE_MINT, runnerCounts, runnerStatus, alignedLastMc } from "../../lib/research/runner-view.mjs";
+import { comparison, signalTrail, SMOKE_MINT, runnerCounts, runnerStatus, alignedLastMc } from "../../lib/research/runner-view.mjs";
 
 const cap = new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",notation:"compact",maximumFractionDigits:1});
 const usd = n => n>0 ? cap.format(n) : "—";
@@ -23,7 +23,7 @@ export function PositionMetrics({entry,latest,mc,lastMc,peak,stale,primary}) {
 const books = {Primary:null, Runner:"tracked", Sniper:"sniper_source"};
 const labels = {open:"Open · 2× target", closed:"Closed", pending:"Pending fill", missing:"Missing fill"};
 
-export function Positions({open,children,book,select,journal=false}) {
+export function Positions({primary,open,children,book,select,journal=false}) {
   const [waiting,setWaiting]=useState();
   const [rows,setRows]=useState();
   const [error,setError]=useState(false);
@@ -58,6 +58,8 @@ export function Positions({open,children,book,select,journal=false}) {
     .slice().sort((a,b)=>Date.parse(b.signal_at)-Date.parse(a.signal_at));
   const c=runnerCounts(list, now);
   return <>
+    {!journal && primary && <Comparison primary={primary} rows={rows} now={now}/>}
+    {book==="Primary" && error && <p role="alert">Study unavailable. Any study counts shown are from the last refresh.</p>}
     <div className="groups position-books" role="group" aria-label="Paper positions">
       {Object.entries(books).map(([name,source])=>{
         const bookRows=rows?.filter(x=>x.source===source && x.mint!==SMOKE_MINT) ?? [];
@@ -106,4 +108,23 @@ export function Positions({open,children,book,select,journal=false}) {
       </>}
     </>}
   </>;
+}
+
+function Comparison({primary,rows,now}) {
+  const multiple = x=>x==null?"—":x.toFixed(2)+"×";
+  return <section aria-label="Paper performance">
+    <h2>Paper performance</h2>
+    <div style={{overflowX:"auto"}}>
+      <table style={{width:"100%",fontSize:12,textAlign:"right",whiteSpace:"nowrap",borderSpacing:"8px 5px"}}>
+        <thead><tr><th style={{textAlign:"left"}}>Portfolio</th><th>Open</th><th>Closed</th><th>2× hits</th><th>Rate</th><th>Peak</th><th>Mark</th><th>Stale</th></tr></thead>
+        <tbody>{comparison(primary,rows,now).map(x=><tr key={x.name}>
+          <th scope="row" style={{textAlign:"left"}}>{/^(Fresh|Age)/.test(x.name)?"↳ ":""}{x.name}</th>
+          <td>{x.open}</td><td>{x.closed}</td><td>{x.hits}/{x.n}</td><td>{x.n?(100*x.hits/x.n).toFixed(1)+"%":"—"}</td>
+          <td>{multiple(x.peak)}</td><td>{multiple(x.mark)}</td><td>{x.stale}</td>
+        </tr>)}</tbody>
+      </table>
+    </div>
+    <p className="position-note">Primary includes {primary.closed?.length??0} recent exits. Runner and Sniper use fills from the latest 100 signals each over 7 days. Runner age is lock to signal.</p>
+    <p className="position-note">2× hits and median peak use recorded peaks. Median mark uses fresh open positions only. Stale includes missing marks.</p>
+  </section>;
 }
