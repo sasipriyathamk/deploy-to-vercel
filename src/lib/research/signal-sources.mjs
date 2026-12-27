@@ -7,7 +7,7 @@ with checks as (
  join conf80_locks l on l.mint=x.mint and (extract(epoch from l.locked_at)*1000000)::bigint=x.id::bigint
  where l.locked_at<=to_timestamp(x.ms/1000.0) limit 18
 )
-select c.*,s.completed_at,s.kind,s.status,s.signals,
+, shadow_rows as materialized (select c.*,s.completed_at,s.kind,s.status,s.signals,
  (select json_build_array(count(distinct thesis_id),count(distinct lower(nullif(evidence->>'handle',''))),
  max(received_at)) from keel_research_theses where mint=c.mint and received_at<=c.cutoff
  and published_at<=c.cutoff and received_at>c.cutoff-interval '15 minutes') discussion,
@@ -28,8 +28,13 @@ select c.*,s.completed_at,s.kind,s.status,s.signals,
  order by mint,exit_at,lock_id) e) prior
 from checks c left join lateral (
  select completed_at,kind,status,(select json_object_agg(k,json_build_array(v->>'s',v->>'st',
- case when k='website' then to_jsonb(length(trim(v->>'v'))>0) else v->'v' end))
- from jsonb_each(fields) t(k,v) where k in ('holder_count','top10_pct','bundler_pct','bot_degen_pct','website')) signals
- from capture_snapshots where mint=c.mint and completed_at between c.locked_at and c.cutoff
+ case when cs.fetched_at is null then null
+      when k='website' then to_jsonb(length(trim(v->>'v'))>0) else v->'v' end,cs.fetched_at))
+ from jsonb_each(snap.fields) t(k,v)
+ left join capture_sources cs on cs.snapshot_id=snap.id and cs.source=(v->>'s') and cs.fetched_at<=c.cutoff
+ where k in ('holder_count','top10_pct','bundler_pct','bot_degen_pct','website')) signals
+ from capture_snapshots snap where mint=c.mint and completed_at between c.locked_at and c.cutoff
  order by completed_at desc,id desc limit 1
-) s on true`;
+) s on true)
+-- At most 18 rows inside the shadow response allowance.
+select * from shadow_rows r where octet_length(row_to_json(r)::text)<=6000`;

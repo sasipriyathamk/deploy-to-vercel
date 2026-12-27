@@ -190,7 +190,7 @@ export function scheduleResearch(frame, { defer, connect, enabled, timeoutMs, wo
           await sample(ctx, providers(() => {}), Date.now, frame);
           if (frame.mode === "Discovery" && !frame.watchOnly && frame.log?.length) {
             // After commit and all existing book work. Dry run cannot emit a verdict.
-            await providers(() => {}, null, ctx.query).think(null, {shadowBatch:frame.log})
+            await providers(() => {}, null, ctx.shadowQuery).think(null, {shadowBatch:frame.log})
               .catch(() => console.warn("Shadow context unavailable"));
           }
         }
