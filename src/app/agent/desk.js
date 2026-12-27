@@ -1,10 +1,13 @@
 "use client";
 import { PortfolioTruth } from "./portfolio-truth";
-import { Opportunities } from "./opportunities";
+import dynamic from "next/dynamic";
+const Opportunities = dynamic(() => import("./opportunities").then(m => m.Opportunities), {
+  loading: () => <p role="status">Loading replay…</p>,
+});
 import { Trajectories } from "./trajectory";
 import { Scan, Checks } from "./scan";
 import { useState, useEffect } from "react";
-import { policy as p, primaryObserve, scoreCard, counterfactuals } from "../../lib/rules.mjs";
+import { policy as p, scoreCard, counterfactuals } from "../../lib/rules.mjs";
 const IST_OFFSET_MS = 330 * 60 * 1000;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const cash = (n) => (n < 0 ? "−" : n > 0 ? "+" : "") + "$" + Math.abs(n).toFixed(2);
@@ -34,7 +37,7 @@ import {
   History,
   ChevronRight,
   Radio,
-  CircleDollarSign,
+  Radar,
   ChartNoAxesCombined,
 } from "lucide-react";
 
@@ -63,7 +66,7 @@ function PostTarget({ x }) {
     </p>
   );
 }
-const tabs = { Scan: ScanLine, Opportunities: ChartNoAxesCombined, Positions: Layers, Journal: BookOpen, Health: Activity };
+const tabs = { Watch: Radar, Scan: ScanLine, Positions: Layers, Journal: BookOpen, Opportunities: ChartNoAxesCombined, Health: Activity };
 
 function Overview({ s, status, stale, message, setTab }) {
   const scan = s.scan || [];
@@ -81,7 +84,7 @@ function Overview({ s, status, stale, message, setTab }) {
           : waiting.length
             ? "Watching " + waiting.length + " setup" + (waiting.length === 1 ? "" : "s")
             : "Waiting for a setup";
-  const focus = waiting[0];
+  const focus = blocked || waiting[0];
   const q = focus?.facts;
   const dollars = (n) => "$" + Math.round(n).toLocaleString("en-US");
   const blocker =
@@ -112,11 +115,23 @@ function Overview({ s, status, stale, message, setTab }) {
             ? "Tracking price, liquidity and exit conditions every two minutes."
             : scan.length
               ? "No new entry cleared all checks in the last scan."
-              : "No eligible locks in the last scan. New locks are checked every ten minutes.";
+              : "No eligible locks in the last scan. New locks are checked every five minutes.";
   return (
     <>
       <section className="brain-panel" aria-label="Agent overview">
-        <div className="brain-art" aria-hidden="true" />
+        <svg className="orb" viewBox="-100 -100 200 200" aria-hidden="true">
+          <defs>
+            <linearGradient id="orbit" x2="1" y2="1">
+              <stop stopColor="#e1ffab"/><stop offset=".5" stopColor="#94febc"/><stop offset="1" stopColor="#41a9ff"/>
+            </linearGradient>
+          </defs>
+          <g fill="none" stroke="url(#orbit)">
+            {[80,94].map(r=><circle key={r} r={r} strokeDasharray="1 5" opacity=".45"/>)}
+            {Array.from({length:36},(_,i)=><ellipse key={i} rx="68" ry={22+10*Math.sin(i*Math.PI/9)}
+              transform={`rotate(${i*5})`} strokeWidth=".95" opacity=".76"/>)}
+          </g>
+          <circle r="9" fill="#c9ff94"/><circle cx="80" r="3" fill="#92edff"/>
+        </svg>
         <div className="agent-copy">
           <div className="eyebrow">
             <BrainCircuit size={17} /> Agent activity
@@ -132,22 +147,6 @@ function Overview({ s, status, stale, message, setTab }) {
             {s.at > 0 && <small>{time(s.at)}</small>}
           </div>
         </div>
-      </section>
-      <section className="agent-stats" aria-label="Paper portfolio">
-        {[
-          [ChartNoAxesCombined, "Realized P&L", cash(s.net), "Positions"],
-          [Layers, "Open positions", primaryObserve.capacity == null ? String(open) : open + " / " + primaryObserve.capacity, "Positions"],
-          [ScanLine, "Last scan", s.discovery ? s.scanned : "—", "Scan"],
-          [CircleDollarSign, "Closed trades", s.count, "Positions"],
-        ].map(([Icon, label, value, target], i) => (
-          <button key={label} onClick={() => setTab(target)}>
-            <span>
-              <Icon size={16} />
-              {label}
-            </span>
-            <b className={i === 0 && s.net !== 0 ? (s.net < 0 ? "down" : "up") : ""}>{value}</b>
-          </button>
-        ))}
       </section>
     </>
   );
@@ -174,7 +173,7 @@ function Memory({ s, setTab }) {
       <section>
         <h2>
           <History size={18} />
-          Agent memory
+          Decision feed
         </h2>
         {!events.length && <p>Decisions will appear here after the first token check.</p>}
         <ol>
@@ -234,7 +233,7 @@ function Mint({ mint }) {
   ) : null;
 }
 export default function Desk({ data: s, message, initialHistory, initialExits }) {
-  const [tab, setTab] = useState("Scan"),
+  const [tab, setTab] = useState("Watch"),
     [now, tick] = useState(s.at || 0),
     [filter, choose] = useState("All");
 
@@ -255,7 +254,7 @@ export default function Desk({ data: s, message, initialHistory, initialExits })
 
   useEffect(() => {
     tick(Date.now());
-    const id = setInterval(() => tick(Date.now()), 15000);
+    const id = setInterval(() => { if (!document.hidden) tick(Date.now()); }, 15000);
     return () => clearInterval(id);
   }, []);
 
@@ -318,7 +317,7 @@ export default function Desk({ data: s, message, initialHistory, initialExits })
 
   function showSection(name) {
     setTab(name);
-    document.querySelector(".agent-workspace")?.scrollIntoView({ block: "start" });
+    window.scrollTo(0,0);
   }
 
   const alerts = s.issues || [],
@@ -365,21 +364,23 @@ export default function Desk({ data: s, message, initialHistory, initialExits })
             <RefreshCw size={17} />
           </button>
         </header>
-        <PortfolioTruth state={s} now={now} />
-        <Trajectories now={now} />
-        <Overview s={s} status={status} message={message} stale={stale} setTab={showSection} />
-        <div className="agent-workspace">
-          <div className="agent-content">
             <nav aria-label="Agent sections">
               {Object.entries(tabs).map(([x, Icon]) => (
-                <button key={x} aria-pressed={tab === x} onClick={() => setTab(x)}>
+                <button key={x} aria-pressed={tab === x} onClick={() => showSection(x)}>
                   <Icon size={17} />
-                  {x}
+                  {x === "Opportunities" ? "Replay" : x}
                   {x === "Health" && alerts.length > 0 && <i className="amber" />}
                 </button>
               ))}
             </nav>
+        {tab==="Watch" && <div className="summary-band">
+          <Overview s={s} status={status} message={message} stale={stale} setTab={showSection} />
+          <PortfolioTruth state={s} now={now} />
+        </div>}
+        <div className="agent-workspace">
+          <div className="agent-content">
             <div className="agent-tab" key={tab}>
+              {tab === "Watch" && <Trajectories events={initialHistory?.items ?? s.events ?? []} now={now} s={s} navigate={showSection} />}
               {tab === "Scan" && <Scan s={s} now={now} />}
               {tab === "Opportunities" && <Opportunities />}
               {tab === "Positions" && (
@@ -559,6 +560,7 @@ export default function Desk({ data: s, message, initialHistory, initialExits })
               )}
               {tab === "Health" && (
                 <>
+                  {s.research?.last_error && <p className="down">Research · {s.research.last_error}</p>}
                   <h2>Cycle health</h2>
                   <article>
                     {[...alerts, ...(stale ? ["No cycle in five minutes"] : [])].map((a) => (

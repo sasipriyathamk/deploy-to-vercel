@@ -1,3 +1,6 @@
+import { ChevronDown, ArrowUpRight, Radar } from "lucide-react";
+import { lockTrail } from "./trail.mjs";
+import { Scan, DecisionPath } from "./scan";
 import { useEffect, useState } from "react";
 import { extension, observe, retryLabel } from "../../lib/research/trajectory.mjs";
 
@@ -10,32 +13,60 @@ const usd = v => v == null ? "—" : "$" + Number(v).toLocaleString("en-US", {
 const pct = (v, unit="%") => Number.isFinite(v)
   ? (v > 0 ? "+" : "") + v.toFixed(1) + unit : "—";
 
-function Card({ row, now }) {
+function Trend({ samples }) {
+  const points = samples.slice(0, 32).reverse();
+  if (points.length < 2 || points.some(h => !Number.isFinite(h.gain))) return null;
+  const values = points.map(h => h.gain);
+  const min = Math.min(...values), range = Math.max(...values)-min;
+  return <svg width="84" height="32" viewBox="0 0 84 32" role="img" aria-label="Price change by observation, oldest first">
+    <polyline fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round"
+      points={values.map((v,i) => [2+80*i/(values.length-1),range ? 29-26*(v-min)/range : 16].join(",")).join(" ")}/>
+  </svg>;
+}
+
+function Card({ row, now, events }) {
+  const [expanded, setExpanded] = useState(false);
+  const { checks, exit } = lockTrail(events, row);
+  const last = checks.at(-1);
   const history = (row.history || []).map(observe);
   const latest = history[0];
   const [at, price, mc, attempt] = row.decision || [];
   const retry = retryLabel(row, now);
-  return <details className="keel-track">
+  return <details className="keel-track" onToggle={e=>setExpanded(e.currentTarget.open)}>
     <summary>
-      <span><strong>{row.symbol || row.mint.slice(0,8)}</strong> · {row.status === "Open" ? "Entered" : row.status}
-        <small>Lock MC {usd(row.mc)} → Check {usd(mc)}</small>
-        <small>Decision · {time(at || row.ran_at)} IST · {row.last_reason || "Pending"}</small>
-        <small>Observation · {latest ? time(latest.at) + " IST · " + latest.blocker : "Unavailable"}</small>
-        {latest?.cleared && <small className="up">Cleared in observation · {latest.cleared}</small>}
-        {retry && <small>{retry}</small>}
+      <span className="identity">
+        <span className="token-icon" style={{"--hue":row.mint.charCodeAt(0)*17%360}}>{(row.symbol||row.mint).slice(0,2)}</span>
+        <span><strong>{row.symbol || row.mint.slice(0,8)}</strong>
+          <small>{row.mint.slice(0,4)}…{row.mint.slice(-4)}</small></span>
       </span>
-      <span><b className={latest?.gain > 0 ? "up" : latest?.gain < 0 ? "down" : ""}>{pct(latest?.gain)}</b>
-        <small>vs lock</small><small>Details ⌄</small></span>
-      {latest && <span className="memory-stats">
-        <span>Liquidity<b>{pct(latest.depth)}</b>vs lock</span>
-        <span>Volume<b>{pct(latest.volume)}</b>vs prior</span>
-        <span>Buy share<b>{latest.flow == null ? "—" : latest.flow+"%"}</b>{pct(latest.delta," pp")}</span>
-      </span>}
+      <span className="verdict"><b className="decision" data-state={row.status}>{exit ? "Closed" : row.status==="Open"?"Entered":row.status}</b>
+        <small>{exit?.reason || row.last_reason || "Pending"}</small>
+        {retry && <small className="retry">{retry}</small>}
+      </span>
+      <span className="movement" data-direction={Math.sign(latest?.gain || 0)}>
+        <Trend samples={history}/>
+        <span><b>{pct(latest?.gain)}</b><small>vs lock</small></span>
+      </span>
+      <ChevronDown size={16}/>
     </summary>
-    <p>Keel lock · {time(row.locked_at)} IST<br/>
-      MC {usd(row.mc)} · Price {usd(row.price)} · Liquidity {usd(row.liq)}</p>
-    <p>Last decision {attempt && "· Check " + attempt}<br/>
-      MC {usd(mc)} · Price {usd(price)} · {pct(extension(price,row.price))} vs lock</p>
+    {expanded && <div className="trace">
+    <p><b>Lock</b> · {time(row.locked_at)} IST</p>
+    <p>MC {usd(row.mc)} · Price {usd(row.price)} · Liquidity {usd(row.liq)}</p>
+    <p><b>Decision</b> · {time(at || row.ran_at)} IST · {row.last_reason || "Pending"}</p>
+    <p>{attempt && "Check "+attempt+" · "}MC {usd(mc)} · Price {usd(price)} · {pct(extension(price,row.price))} vs lock</p>
+    {checks.length>0 && <>
+      <p><b>Recent journal</b> · {checks.length} matching checks</p>
+      {checks.map(e=><p key={e.at}>{time(e.at)} IST · {e.kind} · {e.reason}</p>)}
+      {last.at===at && <DecisionPath entry={last}/>}
+      {exit && <p><b>Exit</b> · {time(exit.at)} IST · {exit.reason} · {usd(exit.pnl)}</p>}
+    </>}
+    <p><b>Observation</b> · {latest ? time(latest.at)+" IST · "+latest.blocker : "Unavailable"}</p>
+    {latest?.cleared && <p className="up">Cleared in observation · {latest.cleared}</p>}
+    {latest && <div className="memory-stats">
+      <span>Liquidity<b>{pct(latest.depth)}</b>vs lock</span>
+      <span>Volume<b>{pct(latest.volume)}</b>vs prior</span>
+      <span>Buy share<b>{latest.flow == null ? "—" : latest.flow+"%"}</b>{pct(latest.delta," pp")}</span>
+    </div>}
     <p>Observation only · Market recovery does not approve safety, score or AI review.</p>
     <ol aria-label="Recent observations, newest first">
       {history.map(h => <li key={h.at}>
@@ -44,12 +75,14 @@ function Card({ row, now }) {
         <small>Volume {usd(h.vol)} ({pct(h.volume)}) · Buy share {h.flow == null ? "—" : h.flow+"%"} ({pct(h.delta," pp")}) vs prior sample</small>
       </li>)}
     </ol>
-    <a href={"/tokens/"+row.mint}>Inspect {row.mint.slice(0,6)}…{row.mint.slice(-4)} ↗</a>
+    <a className="text-action" href={"/tokens/"+row.mint}>Token details <ArrowUpRight size={14}/></a>
+    </div>}
   </details>;
 }
 
-export function Trajectories({ now }) {
+export function Trajectories({ now, s, navigate, events }) {
   const [rows, setRows] = useState(undefined);
+  const [group, setGroup] = useState("All");
   const [expanded, expand] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
@@ -65,23 +98,25 @@ export function Trajectories({ now }) {
     return () => { clearInterval(timer); controller.abort(); };
   }, []);
   if (rows === undefined) return <p role="status">Loading candidate memory…</p>;
-  if (!rows) return <p>Trajectory feed unavailable. Last scan below.</p>;
-  if (!rows.length) return <p>Candidate memory · No recent tracked locks available.</p>;
-  const waiting = rows.filter(r => r.status === "Wait").length;
-  const observed = rows.filter(r => r.history?.length).length;
-  const visible = expanded ? rows : rows.slice(0, 3);
-  return <section id="memory" className="memory-board">
-    <h2>Candidate memory <small>Last 24h · IST</small></h2>
-    <div className="memory-counts">
-      <span><b>{waiting}</b> waiting</span>
-      <span><b>{observed}</b> observed</span>
-      <span><b>{rows.length}</b> recent locks</span>
+  if (!rows?.length) return <><p>{rows ? "No tracked locks in the past day." : "Observation feed unavailable. Showing the last scan."}</p><Scan s={s} now={now}/></>;
+  const groups = {
+    All: rows,
+    Waiting: rows.filter(r => r.status==="Wait"),
+    Entered: rows.filter(r => ["Open","Closed"].includes(r.status)),
+    Other: rows.filter(r => !["Wait","Open","Closed"].includes(r.status)),
+  };
+  const filtered = groups[group];
+  return <section className="watchlist">
+    <h2><Radar size={20}/>Candidate watch <small>Last 24h · IST</small></h2>
+    <div className="groups">
+      {Object.entries(groups).map(([name,list])=><button key={name} aria-pressed={group===name}
+        onClick={()=>{setGroup(name);expand(false)}}>{name} {list.length}</button>)}
     </div>
-    <div className="memory-grid">
-    {visible.map(row =>
-      <Card key={row.mint+":"+row.id} row={row} now={now}/>)}
-    </div>
-    {rows.length > 3 && <button className="memory-toggle" onClick={() => expand(!expanded)}
-      aria-expanded={expanded}>{expanded ? "Show fewer" : "View all "+rows.length+" locks"}</button>}
+    <div className="watch-head"><span>Token</span><span>Last decision</span><span>Observed move</span></div>
+    {(expanded ? filtered : filtered.slice(0,6)).map(row=><Card events={events} key={row.mint+":"+row.id} row={row} now={now}/>)}
+    {!filtered.length && <p>No candidates in this group.</p>}
+    {filtered.length>6 && <button className="memory-toggle" onClick={()=>expand(!expanded)} aria-expanded={expanded}>
+      {expanded ? "Show fewer" : "Show all "+filtered.length}</button>}
+    <button className="text-action" onClick={()=>navigate("Scan")}>Inspect latest entry checks <ArrowUpRight size={15}/></button>
   </section>;
 }

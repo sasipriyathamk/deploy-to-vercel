@@ -41,7 +41,7 @@ export function Checks({ q }) {
     </div>
   );
 }
-function DecisionPath({ entry }) {
+export function DecisionPath({ entry }) {
   const q = entry.facts;
   const checks = marketChecks(q);
   const passed = checks.filter((c) => c.pass).length;
