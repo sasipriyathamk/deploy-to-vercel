@@ -1,4 +1,5 @@
 "use client";
+import { Opportunities } from "./opportunities";
 import { Trajectories } from "./trajectory";
 import { Scan, Checks } from "./scan";
 import { useState, useEffect } from "react";
@@ -61,7 +62,7 @@ function PostTarget({ x }) {
     </p>
   );
 }
-const tabs = { Scan: ScanLine, Positions: Layers, Journal: BookOpen, Health: Activity };
+const tabs = { Scan: ScanLine, Opportunities: ChartNoAxesCombined, Positions: Layers, Journal: BookOpen, Health: Activity };
 
 function Overview({ s, status, stale, message, setTab }) {
   const scan = s.scan || [];
@@ -378,6 +379,7 @@ export default function Desk({ data: s, message, initialHistory, initialExits })
             </nav>
             <div className="agent-tab" key={tab}>
               {tab === "Scan" && <Scan s={s} now={now} />}
+              {tab === "Opportunities" && <Opportunities />}
               {tab === "Positions" && (
                 <>
                   <h2>

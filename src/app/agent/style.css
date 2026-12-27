@@ -894,3 +894,11 @@
 
 .agent-scope .agent-scenarios { display:flex; flex-wrap:wrap; gap:4px 14px; margin:6px 0; font-size:12px; color:#9fb0c3 }
 .agent-scope .agent-scenarios b { font-weight:600 }
+
+.agent-scope .agent-content nav { overflow-x:auto }
+.agent-scope .agent-content nav button { flex-shrink:0; padding-inline:8px }
+.replay .groups { flex-wrap:wrap }
+.replay select { color:inherit; background:#13222c; padding:8px; border-radius:8px }
+.replay-grid { display:grid; grid-template-columns:1fr 1fr; gap:8px }
+.replay-grid b { background:#132b31; color:var(--mint); border-radius:10px; padding:12px }
+.replay details { overflow-wrap:anywhere; padding-bottom:10px }
