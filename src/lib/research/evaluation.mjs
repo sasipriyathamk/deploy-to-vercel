@@ -32,7 +32,7 @@ select e.portfolio,
    or (d.outcomes->'360'->>'return')::float8<=-0.5)::int intake_signal,
  count(*) filter(where e.status='Rejected' and
    (e.reason like 'Score % below entry' or e.reason in
-   ('Below entry band','Above cap · log only','Thin liquidity','Outside 10m–24h window',
+   ('Below entry band','Above cap · log only','Thin liquidity','Outside 10m–24h window','Pool under 10m',
     'Unstable momentum','Unstable trend','Weak buy flow','Ownership risk or unknown',
     'Contract risk or unknown','Insider concentration','Insider supply unknown')))::int mechanical_filter,
  count(*) filter(where e.ai_verdict='VETO')::int ai_veto,

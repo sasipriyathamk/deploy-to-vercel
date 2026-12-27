@@ -49,7 +49,9 @@ function DecisionPath({ entry }) {
   const checked = q.safety === "Passed";
   const review =
     entry.kind === "Open"
-      ? "Support"
+      ? entry.facts?.aiStatus === "unavailable" || entry.aiStatus === "unavailable"
+        ? "Unavailable · fail-open"
+        : "Support"
       : entry.kind === "Veto"
         ? "Veto"
         : entry.reason === "Model unavailable"

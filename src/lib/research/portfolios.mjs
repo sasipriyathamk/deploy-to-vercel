@@ -150,7 +150,7 @@ export function createResearchRunner({ query, observe = createObserver(), paused
       let [status, reason, ai_status, ai_verdict] = held
         ? ["Review", "Provenance review", "not_requested", null]
         : decision(portfolio, check, review);
-      if (status === "Rejected" && reason === "Outside 10m–24h window" && q.age < 10) status = "Wait";
+      if (status === "Rejected" && reason === "Pool under 10m" && q.age < 10) status = "Wait";
       if (!held && (at - locked >= 3600000 || c.attempt > 4)) {
         status = "Rejected";
         reason = "Expired";
@@ -169,7 +169,7 @@ export function createResearchRunner({ query, observe = createObserver(), paused
       }
       if (
         status === "Wait" &&
-        (q.mc > policy.max || q.age > 1440 || c.attempt >= 4 || at + 300000 >= locked + 3600000)
+        (q.mc > policy.max || c.attempt >= 4 || at + 300000 >= locked + 3600000)
       )
         status = "Rejected";
       const row = {

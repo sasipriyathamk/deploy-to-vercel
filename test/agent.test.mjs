@@ -2,8 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { PGlite } from "@electric-sql/pglite";
 import { readFileSync } from "node:fs";
-import { cycle, seal } from "../src/lib/engine.mjs";
-import { gate, researchGate, mark, initial } from "../src/lib/rules.mjs";
+import { cycle, seal, aiFailOpen, failOpenReason } from "../src/lib/engine.mjs";
+import { gate, researchGate, mark, initial, marketChecks, scenarioPnl, counterfactuals, policy } from "../src/lib/rules.mjs";
+import { observation } from "../src/lib/research/memory.mjs";
 import {
   providers,
   pairs,
@@ -521,4 +522,139 @@ test("durable retries reach eight through the linked journal under the original 
     }
     assert.deepEqual(await query(dueSql),[]);
   } finally { await db.close(); }
+});
+
+// --- Quant review: pool age floor, AI fail-open, counterfactual P&L ---
+const ageCheck = (age) => marketChecks({ ...q, age }).find((c) => c.label === "Pool age");
+
+test("pool age gate is a minimum-only 10m floor with no 24h ceiling", async () => {
+  assert.equal(ageCheck(9.99).pass, false);
+  assert.equal(ageCheck(9.99).reason, "Pool under 10m");
+  for (const age of [10, 60, 1440, 1441, 10080]) {
+    assert.equal(ageCheck(age).pass, true, "age " + age);
+    assert.equal(gate({ ...q, age }, risk), 100, "gate age " + age);
+  }
+  assert.equal(ageCheck(10080).target, "≥ 10 min");
+  assert.equal(gate({ ...q, age: 5 }, risk), "Pool under 10m");
+
+  const withAge = (age, extra = {}) => () => ({
+    ...mock(),
+    quotes: async () => ({ [mint]: { ...q, age, ...extra } }),
+  });
+  const young = await cycle({}, now, batch, withAge(5));
+  assert.equal(young.log[0].kind, "Wait");
+  assert.equal(young.log[0].reason, "Pool under 10m");
+  assert.equal(young.log[0].retry, true);
+
+  for (const age of [10, 1440, 1441, 10080]) {
+    const r = await cycle({}, now, batch, withAge(age));
+    assert.equal(r.log[0].kind, "Open", "age " + age);
+    assert.equal(r.state.open.length, 1);
+  }
+  // A multi-day pool failing another market check waits instead of being skipped forever.
+  const oldThin = await cycle({}, now, batch, withAge(10080, { liq: 5000 }));
+  assert.equal(oldThin.log[0].kind, "Wait");
+  assert.equal(oldThin.log[0].reason, "Thin liquidity");
+});
+
+test("research memory keeps observing multi-day pools and still waits under 10m", () => {
+  const at = now;
+  const row = { mint, id: String(BigInt(at - 600000) * 1000n), symbol: "TEST", price: 1, liq: 25000 };
+  const quote = (age) => ({ ...q, age, mint, pair: "pair", used_cache: false });
+  assert.equal(observation(row, quote(10080), at).next_due != null, true);
+  assert.equal(observation(row, quote(5), at).next_due != null, true);
+  assert.equal(observation(row, quote(10080), at).snapshot.blocker, "Market checks passed");
+});
+
+test("KEEL_AI_FAIL_OPEN flag parsing", () => {
+  for (const v of [undefined, "", "0", "false", "yes", "TRUE"]) assert.equal(aiFailOpen({ KEEL_AI_FAIL_OPEN: v }), false, String(v));
+  assert.equal(aiFailOpen({}), false);
+  assert.equal(aiFailOpen({ KEEL_AI_FAIL_OPEN: "1" }), true);
+  assert.equal(aiFailOpen({ KEEL_AI_FAIL_OPEN: "true" }), true);
+});
+
+test("AI fail-open opens only when the model is unavailable and the flag is on", async () => {
+  const old = process.env.KEEL_AI_FAIL_OPEN;
+  const unavailable = [
+    async () => null,
+    async () => { throw new DOMException("secret", "TimeoutError"); },
+    async () => ({ action: "BUY" }),
+  ];
+  const verdict = (action) => async () => ({ action, reason: "Fixture verdict reason text", risk: "Fixture invalidation trigger", model: "fixture" });
+  try {
+    for (const flag of [undefined, "0"]) {
+      if (flag == null) delete process.env.KEEL_AI_FAIL_OPEN; else process.env.KEEL_AI_FAIL_OPEN = flag;
+      for (const think of unavailable) {
+        const r = await cycle({}, now, batch, () => ({ ...mock(), think }));
+        assert.equal(r.state.open.length, 0);
+        assert.equal(r.log[0].kind, "Wait");
+        assert.equal(r.log[0].reason, "Model unavailable");
+        assert.equal(r.log[0].facts.aiStatus, "unavailable");
+      }
+    }
+    for (const flag of ["1", "true"]) {
+      process.env.KEEL_AI_FAIL_OPEN = flag;
+      for (const think of unavailable) {
+        const r = await cycle({}, now, batch, () => ({ ...mock(), think }));
+        assert.equal(r.state.open.length, 1, flag);
+        const pos = r.state.open[0];
+        assert.equal(pos.aiStatus, "unavailable");
+        assert.equal(pos.reason, failOpenReason);
+        assert.equal(pos.action, "FAIL_OPEN");
+        assert.equal(pos.mint, mint);
+        assert.equal(pos.price, q.price);
+        assert.equal(r.log[0].kind, "Open");
+        assert.equal(r.log[0].reason, failOpenReason);
+        assert.equal(r.log[0].aiStatus, "unavailable");
+        assert.equal(JSON.parse(r.log[0].snapshot).aiStatus, "unavailable");
+        assert.equal(r.log[0].digest, seal(r.log[0].snapshot));
+        assert.equal(r.state.used, 0, "unavailable model does not burn the daily cap");
+      }
+      // Explicit WAIT / VETO are still respected.
+      const waited = await cycle({}, now, batch, () => ({ ...mock(), think: verdict("WAIT") }));
+      assert.equal(waited.state.open.length, 0);
+      assert.equal(waited.log[0].kind, "Wait");
+      const vetoed = await cycle({}, now, batch, () => ({ ...mock(), think: verdict("VETO") }));
+      assert.equal(vetoed.state.open.length, 0);
+      assert.equal(vetoed.log[0].kind, "Veto");
+      const supported = await cycle({}, now, batch, () => ({ ...mock(), think: verdict("SUPPORT") }));
+      assert.equal(supported.state.open.length, 1);
+      assert.equal(supported.state.open[0].action, "SUPPORT");
+      assert.notEqual(supported.state.open[0].aiStatus, "unavailable");
+
+      // Gates before the model still block: score floor, safety, market, capacity.
+      const weak = await cycle({}, now, batch, () => ({ ...mock(), think: async () => null,
+        quotes: async () => ({ [mint]: { ...q, liq: 14000, volume: 6000 } }) }));
+      assert.equal(weak.state.open.length, 0);
+      assert.match(weak.log[0].reason, /^Score \d+ below entry$/);
+      const rugged = await cycle({}, now, batch, () => ({ ...mock(), think: async () => null, safety: async () => ({ ...risk, rugged: true }) }));
+      assert.equal(rugged.state.open.length, 0);
+      const young = await cycle({}, now, batch, () => ({ ...mock(), think: async () => null, quotes: async () => ({ [mint]: { ...q, age: 5 } }) }));
+      assert.equal(young.state.open.length, 0);
+      const full = { ...initial(), open: [1, 2, 3].map((i) => ({ mint: "M" + i, symbol: "M" + i, price: 1, mc: 11000, peak: 1, at: now, checked: now, last: 1, pnl: 0 })) };
+      const capped = await cycle(full, now, batch, () => ({ ...mock(), think: async () => null, quotes: async (mints) => Object.fromEntries(mints.map((m) => [m, { ...q, mint: m }])) }));
+      assert.equal(capped.state.open.some((x) => x.mint === mint), false);
+    }
+  } finally {
+    if (old == null) delete process.env.KEEL_AI_FAIL_OPEN; else process.env.KEEL_AI_FAIL_OPEN = old;
+  }
+});
+
+test("counterfactual P&L uses Primary size and fees", () => {
+  assert.equal(policy.size, 25);
+  assert.equal(policy.fee, 0.01);
+  assert.equal(scenarioPnl(2).toFixed(2), "24.01");
+  assert.equal(scenarioPnl(policy.stop).toFixed(2), "-5.40");
+  assert.equal(scenarioPnl(1).toFixed(2), (-25 * (1 - 0.99 / 1.01)).toFixed(2));
+  for (const bad of [null, undefined, NaN, 0, -1, "abc"]) assert.equal(scenarioPnl(bad), null);
+  const c = counterfactuals({ peak: 1.5 });
+  assert.equal(c.target.toFixed(2), "24.01");
+  assert.equal(c.peak.toFixed(2), scenarioPnl(1.5).toFixed(2));
+  assert.equal(c.stop.toFixed(2), "-5.40");
+  assert.equal(counterfactuals({}).peak, null);
+  assert.equal(counterfactuals({ peak: null }).peak, null);
+  assert.equal(counterfactuals(undefined).peak, null);
+  // Matches the live mark() P&L for the same ratio.
+  const a = { price: 1, mc: 11000, peak: 1, at: now };
+  assert.equal(mark(a, { ...q, price: 1.5 }, now).pnl, scenarioPnl(1.5));
 });

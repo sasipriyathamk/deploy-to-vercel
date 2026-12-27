@@ -50,7 +50,7 @@ export function observation(row, quote, at, failure) {
   if (q && (q.liq < 5000 || q.mc < policy.min)) delay = number >= 2 ? null : 5;
   else if (missing) delay = misses === 1 ? 1 : 5;
   else if (age < 10) delay = Math.max(1,10-age);
-  else if (age > 1440 || q.mc > policy.max) delay = null;
+  else if (q.mc > policy.max) delay = null;
   else if (improving) delay = 1;
   else if (row.reason?.startsWith("Score ")) delay = 2;
   else if (number === 1) delay = 1; // Establish a second observation before estimating direction.

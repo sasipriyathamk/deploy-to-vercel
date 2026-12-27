@@ -47,9 +47,9 @@ export function marketChecks(q = {}, depth = policy.depth) {
     row(
       "Pool age",
       fmt(q.age) + " min",
-      "10–1,440 min",
-      q.age >= 10 && q.age <= 1440,
-      "Outside 10m–24h window",
+      "≥ 10 min",
+      q.age >= 10,
+      "Pool under 10m",
     ),
     row(
       "Change · 5m",
@@ -211,6 +211,22 @@ export function mark(a, q, now) {
     exit,
     hit2x: a.hit2x || (q.mc >= 2 * a.mc ? now : null),
     pnl: p.size * ((ratio * (1 - p.fee)) / (1 + p.fee) - 1),
+  };
+}
+// Counterfactual paper P&L for a price ratio, using Primary's $25 size and 1% fee each way.
+// Same formula as mark(): size * (ratio * (1 - fee) / (1 + fee) - 1).
+export function scenarioPnl(ratio) {
+  if (!Number.isFinite(ratio) || ratio <= 0) return null;
+  return policy.size * ((ratio * (1 - policy.fee)) / (1 + policy.fee) - 1);
+}
+// 2x target, observed peak and stop-out scenarios beside the actual outcome.
+// Peak is the stored peak multiple; missing or invalid peak yields null (shown as —).
+export function counterfactuals(x = {}) {
+  const peak = Number(x?.peak);
+  return {
+    target: scenarioPnl(policy.target),
+    peak: Number.isFinite(peak) && peak > 0 ? scenarioPnl(peak) : null,
+    stop: scenarioPnl(policy.stop),
   };
 }
 export function initial() {

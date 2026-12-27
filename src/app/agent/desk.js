@@ -2,7 +2,7 @@
 import { Trajectories } from "./trajectory";
 import { Scan, Checks } from "./scan";
 import { useState, useEffect } from "react";
-import { policy as p, scoreCard } from "../../lib/rules.mjs";
+import { policy as p, scoreCard, counterfactuals } from "../../lib/rules.mjs";
 const IST_OFFSET_MS = 330 * 60 * 1000;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const cash = (n) => (n < 0 ? "−" : n > 0 ? "+" : "") + "$" + Math.abs(n).toFixed(2);
@@ -36,6 +36,19 @@ import {
   ChartNoAxesCombined,
 } from "lucide-react";
 
+const scenario = (n) => (Number.isFinite(n) ? cash(n) : "—");
+// Counterfactual P&L beside the actual outcome: 2x target, observed peak, stop-out.
+function Scenarios({ x }) {
+  const c = counterfactuals(x);
+  return (
+    <p className="agent-scenarios" aria-label="Counterfactual P&L scenarios">
+      <span>Actual <b className={x.pnl < 0 ? "down" : "up"}>{Number.isFinite(x.pnl) ? cash(x.pnl) : "—"}</b></span>
+      <span>2x target <b className={c.target < 0 ? "down" : "up"}>{scenario(c.target)}</b></span>
+      <span>Peak <b className={c.peak == null ? "" : c.peak < 0 ? "down" : "up"}>{scenario(c.peak)}</b></span>
+      <span>Stop-out <b className={c.stop < 0 ? "down" : "up"}>{scenario(c.stop)}</b></span>
+    </p>
+  );
+}
 const tabs = { Scan: ScanLine, Positions: Layers, Journal: BookOpen, Health: Activity };
 
 function Overview({ s, status, stale, message, setTab }) {
@@ -386,6 +399,7 @@ export default function Desk({ data: s, message, initialHistory, initialExits })
                         Entry ${x.price.toPrecision(4)} · Last ${x.last.toPrecision(4)} · Peak{" "}
                         {x.peak.toFixed(2)}×
                       </p>
+                      <Scenarios x={x} />
                       <small>
                         {x.model} · {time(x.checked)}
                       </small>
@@ -408,6 +422,7 @@ export default function Desk({ data: s, message, initialHistory, initialExits })
                       <p>
                         {dateTime(x.at)} → {dateTime(x.checked)} · Peak {x.peak.toFixed(2)}×
                       </p>
+                      <Scenarios x={x} />
                       <p>{x.reason}</p>
                       <ProviderTrace routes={x.facts?.routesLog} />
                       <Checks q={x.facts || (x.origin ? x : null)} />
@@ -428,6 +443,7 @@ export default function Desk({ data: s, message, initialHistory, initialExits })
                         {dateTime(x.at)}
                         {Number.isFinite(x.peak) ? " · Peak " + x.peak.toFixed(2) + "×" : ""}
                       </p>
+                      <Scenarios x={x} />
                       <Mint mint={x.mint} />
                     </details>
                   ))}
@@ -471,6 +487,7 @@ export default function Desk({ data: s, message, initialHistory, initialExits })
                         <small>{dateTime(x.at)}</small>
                       </summary>
                       <p>{x.reason}</p>
+                      {x.kind === "Exit" && <Scenarios x={x} />}
                       <ProviderTrace routes={x.facts?.routesLog} />
                       <Checks q={x.facts || (x.origin ? x : null)} />
                       <Mint mint={x.mint} />

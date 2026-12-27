@@ -5,6 +5,10 @@ import { providers, providerCode } from "./providers.mjs";
 export function seal(snapshot) {
   return createHash("sha256").update(snapshot).digest("hex");
 }
+export const failOpenReason = "Model unavailable (fail-open)";
+export function aiFailOpen(env = process.env) {
+  return env.KEEL_AI_FAIL_OPEN === "1" || env.KEEL_AI_FAIL_OPEN === "true";
+}
 function waitLimit({ facts: q, reason }) {
   if (reason === "Below entry band") return 2;
   if (q.quoteCode || q.missing_fields.length ||
@@ -122,7 +126,7 @@ export async function cycle(
       if (knownFailure) delete q.quoteCode; // retain missing_fields separately
       const pre = knownFailure?.reason ?? gate(q);
       if (pre !== "Safety pending") {
-        event(q.age > 1440 || q.mc > policy.max ? "Skip" : "Wait", q, pre);
+        event(q.mc > policy.max ? "Skip" : "Wait", q, pre);
         continue;
       }
       if (
@@ -186,7 +190,40 @@ export async function cycle(
       if (!["SUPPORT","WAIT","VETO"].includes(thesis?.action)) {
         warn("No valid thesis");
         q.aiStatus="unavailable";
-        event("Wait", q, "Model unavailable");
+        // KEEL_AI_FAIL_OPEN mirrors Research portfolio I: a candidate that already
+        // passed every market, safety and 80/85 score gate opens mechanically when
+        // the model returns no valid verdict. An explicit WAIT or VETO is still respected.
+        if (!aiFailOpen()) {
+          event("Wait", q, "Model unavailable");
+          continue;
+        }
+        const snapshot = JSON.stringify({
+          policy,
+          at: now,
+          q,
+          score,
+          creator: risk.creator,
+          rug: risk.score_normalised,
+          thesis: thesis ?? null,
+          aiStatus: "unavailable",
+        });
+        const digest = seal(snapshot);
+        event("Open", q, failOpenReason, { digest, snapshot, aiStatus: "unavailable" });
+        s.open.push({
+          ...q,
+          at: now,
+          checked: now,
+          last: q.price,
+          peak: 1,
+          score,
+          digest,
+          action: "FAIL_OPEN",
+          reason: failOpenReason,
+          risk: "Mechanical entry · AI review unavailable",
+          model: thesis?.model ?? "unavailable",
+          aiStatus: "unavailable",
+          pnl: policy.size * ((1 - policy.fee) / (1 + policy.fee) - 1),
+        });
         continue;
       }
       // Increment daily AI review cap only after a valid model response.
