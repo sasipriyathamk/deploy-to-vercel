@@ -101,7 +101,7 @@ export function Scan({ s, now }) {
   return (
     <>
       <h2>
-        Entry checks <small>{s.discovery ? clock(s.discovery) : "Pending"}</small>
+        Primary entry checks <small>{s.discovery ? clock(s.discovery) : "Pending"}</small>
       </h2>
       <p>
         Keel locks only. Select a token to inspect its checks.

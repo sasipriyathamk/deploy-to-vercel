@@ -61,3 +61,14 @@ test("portfolio marked total equals realized plus the sum of open position P&L",
   assert.ok(Math.abs(p.marked - (p.realized + p.unrealized)) < 1e-12);
   assert.equal(p.committed, 50);
 });
+
+import { signalTrail } from "../src/lib/research/runner-view.mjs";
+test("Diamond signal, follow-up, entry and post-close mark retain independent sources",()=>{
+  const t=Date.now(), at=i=>new Date(t+i*60000).toISOString();
+  const row={signal_at:at(0),evidence:{source:"diamond",fillQuoteAttemptedAt:at(1)}};
+  assert.equal(signalTrail(row,t).at(-1).label,"Fill deadline");
+  assert.equal(signalTrail(row,t+600000).at(-1).label,"No fill recorded by deadline");
+  const events=signalTrail({...row,entry:1,filled:at(2),fill_source:"rank",closed:at(4),marked:at(5),mark_source:"diamond"},t+600000);
+  assert.deepEqual(events.map(e=>e.label),["Signal","Follow-up requested","Paper entry","2× close","Latest observation"]);
+  assert.equal(events[2].source,"rank");
+});

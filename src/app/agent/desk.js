@@ -193,7 +193,7 @@ function Memory({ s, setTab }) {
           ))}
         </ol>
         <button className="text-action" onClick={() => setTab("Journal")}>
-          View decision journal <ArrowRight size={15} />
+          View Primary decisions <ArrowRight size={15} />
         </button>
       </section>
       <section>
@@ -268,6 +268,7 @@ export default function Desk({ images = {}, data: initialData, message: initialM
       window.removeEventListener("focus", onVisible);
     };
   }, [refreshLive]);
+  const [book, selectBook] = useState("Primary");
   const [tab, setTab] = useState("Watch"),
     [now, tick] = useState(s.at || 0),
     [filter, choose] = useState("All");
@@ -447,7 +448,7 @@ export default function Desk({ images = {}, data: initialData, message: initialM
               {tab === "Scan" && <Scan s={s} now={now} />}
               {tab === "Opportunities" && <Opportunities />}
               {tab === "Positions" && (
-                <Positions open={s.open.length}>
+                <Positions book={book} select={selectBook} open={s.open.length}>
                   <h2>
                     Open positions <small>$25 each</small>
                   </h2>
@@ -568,9 +569,9 @@ export default function Desk({ images = {}, data: initialData, message: initialM
                 </Positions>
               )}
               {tab === "Journal" && (
-                <>
+                <Positions journal book={book} select={selectBook} open={s.open.length}>
                   <h2>
-                    Decisions{" "}
+                    Primary decisions{" "}
                     <small>
                       {list.length}
                       {hasDbHistory ? " / " + journal.total : ""}
@@ -620,7 +621,7 @@ export default function Desk({ images = {}, data: initialData, message: initialM
                         : "Load more (" + (journal.total - list.length) + " remaining)"}
                     </button>
                   )}
-                </>
+                </Positions>
               )}
               {tab === "Health" && (
                 <>
@@ -673,7 +674,7 @@ export default function Desk({ images = {}, data: initialData, message: initialM
               )}
             </div>
           </div>
-          <Memory s={s} setTab={showSection} />
+          <Memory s={s} setTab={name=>{selectBook("Primary");showSection(name)}} />
         </div>
         <footer>Paper only · No wallet signing · Simulated fills · Times in IST</footer>
       </main>

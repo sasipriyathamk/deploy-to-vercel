@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { PGlite } from "@electric-sql/pglite";
 import { readFileSync } from "node:fs";
-import { scanRunner, scanRunners, runnerSignal, runnerReport, settleRunners } from "../src/lib/research/runner.mjs";
+import { scanRunner, scanRunners, runnerSignal, runnerReport, runnerWaits, settleRunners } from "../src/lib/research/runner.mjs";
 
 const now=1800000000000;
 const q={at:now,price:11,liq:8500,mc:20000,source:"rank"};
@@ -46,16 +46,17 @@ test("previous locks can trigger once, sources separated and only subsequent mar
  insert into conf80_locks select mint,locked_at,symbol from keel_candidates;
  update keel_candidates set lock_id=(extract(epoch from locked_at)*1000000)::bigint;
  insert into token_score_history values ('a',now()-interval '1 minute','rank',1,1,50000,15000,85,85,null);
- insert into diamond_market_samples values ('a',now()-interval '2 minutes',100,50000,15000,1,1,2,12);`);
+ insert into diamond_market_samples values ('b',now()-interval '3 minutes',1,50000,15000,1,3,2,12),('a',now()-interval '2 minutes',100,50000,15000,1,1,2,12);`);
  const query=async(sql,args)=>(await pg.query(sql,args)).rows;
  await scanRunners(query); await scanRunners(query);
+ assert.deepEqual((await query(runnerWaits)).map(r=>[r.mint,r.source,r.reason]),[["b","sniper_source","No setup"]]);
  const rows=await query(runnerReport);
  assert.equal(rows.length,1);assert.equal(rows[0].entry,null);
- await pg.exec("update keel_runner_shadow set signal_at=now()-interval '30 seconds'; insert into diamond_market_samples(mint,observed_at,price,mc) values ('a',now()-interval '25 seconds',2,42000)");
+ await pg.exec("update keel_runner_shadow set signal_at=now()-interval '30 seconds' where mint='a'; insert into diamond_market_samples(mint,observed_at,price,mc) values ('a',now()-interval '25 seconds',2,42000)");
  await query(settleRunners);
  const [mark]=await query(runnerReport);
  assert.equal(mark.peak,2);assert.equal(mark.entry,2);
- assert.equal((await query("select * from keel_runner_shadow")).length,1);
+ assert.equal((await query("select * from keel_runner_shadow")).length,2);
  await pg.exec(`
  insert into wallets values ('w','normal',true,now()-interval '10 days'),('s','sniper_source',true,now()-interval '10 days');
  insert into conf80_locks select m,now()-interval '5 days',m from unnest(array['old','late','sniper','unknown']) m;
