@@ -215,6 +215,38 @@ export function mark(a, q, now) {
 }
 // Counterfactual paper P&L for a price ratio, using Primary's $25 size and 1% fee each way.
 // Same formula as mark(): size * (ratio * (1 - fee) / (1 + fee) - 1).
+// Observe-first Primary exits (testing phase): no -20% stop, no 6h time limit and no
+// 25% trailing stop. A Primary position closes only at the +100% (2x) target or on a
+// liquidity break below $8K. Research books keep using mark() with the original exits.
+export const primaryObserve = {
+  capacity: null, // uncapped open positions
+  postTrackMs: 7 * 86400000, // keep following a booked 2x winner for 7 days
+  postTrackMax: 24, // bounded list, same size as state.closed
+};
+export function primaryMark(a, q, now) {
+  const m = mark(a, q, now);
+  if (m.stale) return m;
+  const ratio = q.price / a.price;
+  // Same priority as mark(): liquidity break is checked before the target.
+  const exit = q.liq < 8000 ? "Liquidity break" : ratio >= policy.target ? "Target" : null;
+  return { ...m, exit };
+}
+// Post-2x observation for a closed Target position. Never changes the booked exit,
+// pnl, checked time or the pre-exit peak used by the counterfactual scenarios.
+export function trackPostTarget(x, q, now) {
+  if (!q || !(q.price > 0) || !(x.price > 0)) return x;
+  const ratio = q.price / x.price;
+  const prevPeak = Number.isFinite(x.postPeak) ? x.postPeak : Math.max(x.peak || 0, ratio);
+  const higher = ratio > prevPeak;
+  return {
+    ...x,
+    postPeak: higher ? ratio : prevPeak,
+    postPeakAt: higher || !x.postPeakAt ? now : x.postPeakAt,
+    postLast: q.price,
+    postLastRatio: ratio,
+    postChecked: now,
+  };
+}
 export function scenarioPnl(ratio) {
   if (!Number.isFinite(ratio) || ratio <= 0) return null;
   return policy.size * ((ratio * (1 - policy.fee)) / (1 + policy.fee) - 1);

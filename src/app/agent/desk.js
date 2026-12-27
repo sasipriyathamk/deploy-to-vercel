@@ -2,7 +2,7 @@
 import { Trajectories } from "./trajectory";
 import { Scan, Checks } from "./scan";
 import { useState, useEffect } from "react";
-import { policy as p, scoreCard, counterfactuals } from "../../lib/rules.mjs";
+import { policy as p, primaryObserve, scoreCard, counterfactuals } from "../../lib/rules.mjs";
 const IST_OFFSET_MS = 330 * 60 * 1000;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const cash = (n) => (n < 0 ? "−" : n > 0 ? "+" : "") + "$" + Math.abs(n).toFixed(2);
@@ -46,6 +46,18 @@ function Scenarios({ x }) {
       <span>2x target <b className={c.target < 0 ? "down" : "up"}>{scenario(c.target)}</b></span>
       <span>Peak <b className={c.peak == null ? "" : c.peak < 0 ? "down" : "up"}>{scenario(c.peak)}</b></span>
       <span>Stop-out <b className={c.stop < 0 ? "down" : "up"}>{scenario(c.stop)}</b></span>
+    </p>
+  );
+}
+const mult = (n) => (Number.isFinite(n) ? n.toFixed(2) + "×" : "—");
+// Post-2x observation recorded after a Target exit booked its profit.
+function PostTarget({ x }) {
+  if (!x || x.exit !== "Target" || !Number.isFinite(x.postPeak)) return null;
+  return (
+    <p className="agent-post-target">
+      After 2x · peak <b>{mult(x.postPeak)}</b>
+      {x.postPeakAt ? " at " + dateTime(x.postPeakAt) : ""} · last <b>{mult(x.postLastRatio)}</b>
+      {x.postChecked ? " · checked " + dateTime(x.postChecked) : ""}
     </p>
   );
 }
@@ -122,7 +134,7 @@ function Overview({ s, status, stale, message, setTab }) {
       <section className="agent-stats" aria-label="Paper portfolio">
         {[
           [ChartNoAxesCombined, "Realized P&L", cash(s.net), "Positions"],
-          [Layers, "Open positions", open + " / " + p.capacity, "Positions"],
+          [Layers, "Open positions", primaryObserve.capacity == null ? String(open) : open + " / " + primaryObserve.capacity, "Positions"],
           [ScanLine, "Last scan", s.discovery ? s.scanned : "—", "Scan"],
           [CircleDollarSign, "Closed trades", s.count, "Positions"],
         ].map(([Icon, label, value, target], i) => (
@@ -423,6 +435,7 @@ export default function Desk({ data: s, message, initialHistory, initialExits })
                         {dateTime(x.at)} → {dateTime(x.checked)} · Peak {x.peak.toFixed(2)}×
                       </p>
                       <Scenarios x={x} />
+                      <PostTarget x={x} />
                       <p>{x.reason}</p>
                       <ProviderTrace routes={x.facts?.routesLog} />
                       <Checks q={x.facts || (x.origin ? x : null)} />
@@ -447,6 +460,33 @@ export default function Desk({ data: s, message, initialHistory, initialExits })
                       <Mint mint={x.mint} />
                     </details>
                   ))}
+                  {(s.postTrack || []).some(
+                    (t) => !(s.closed || []).some((c) => (c.digest || c.mint + ":" + c.checked) === (t.digest || t.mint + ":" + t.checked)),
+                  ) && (
+                    <>
+                      <h2>
+                        After 2x <small>booked winners still tracked</small>
+                      </h2>
+                      {(s.postTrack || [])
+                        .filter(
+                          (t) => !(s.closed || []).some((c) => (c.digest || c.mint + ":" + c.checked) === (t.digest || t.mint + ":" + t.checked)),
+                        )
+                        .map((t) => (
+                          <details key={"post:" + (t.digest || t.mint + ":" + t.checked)}>
+                            <summary>
+                              <strong>{t.symbol}</strong>
+                              <small>Target · booked</small>
+                              <b className={t.pnl < 0 ? "down" : "up"}>{cash(t.pnl)}</b>
+                            </summary>
+                            <p>
+                              {dateTime(t.at)} → {dateTime(t.checked)} · Peak at exit {mult(t.peak)}
+                            </p>
+                            <PostTarget x={t} />
+                            <Mint mint={t.mint} />
+                          </details>
+                        ))}
+                    </>
+                  )}
                   {exitsHistory.hasMore && (
                     <button
                       onClick={loadMoreExits}
@@ -554,8 +594,9 @@ export default function Desk({ data: s, message, initialHistory, initialExits })
                     </p>
                     <b>Exit</b>
                     <p>
-                      Stop at −20%, take profit at +100%, or exit after six hours. Trail 25% from
-                      peak after +40%. Leave below $8K liquidity.
+                      Observe first: no −20% stop, no six-hour exit and no trailing stop. Book
+                      profit at +100% (2×), then keep tracking the price for up to 7 days. Leave
+                      below $8K liquidity. Open positions are uncapped.
                     </p>
                   </article>
                 </>

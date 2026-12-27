@@ -216,8 +216,23 @@ export function providers(warn, onAiUsage = null, query = null) {
     async quotes(ids, diagnostics = {}) {
       const uniqueIds = [...new Set((ids || []).filter(valid))];
       if (!uniqueIds.length) return {};
-      const v1Raw = await json(dex + "/tokens/v1/solana/" + uniqueIds.join(","));
-      const v1List = latestPairList(v1Raw);
+      // /tokens/v1/solana accepts up to 30 addresses per request. With uncapped Primary
+      // positions the open + post-2x list can exceed 30, so request in chunks of 30.
+      // A single chunk (<= 30 ids) behaves exactly as before, including throwing on failure.
+      const v1Chunks = [];
+      for (let i = 0; i < uniqueIds.length; i += 30) v1Chunks.push(uniqueIds.slice(i, i + 30));
+      const v1Results = await Promise.all(
+        v1Chunks.map((chunk) =>
+          json(dex + "/tokens/v1/solana/" + chunk.join(","))
+            .then(latestPairList)
+            .catch((error) => {
+              if (v1Chunks.length === 1) throw error;
+              for (const mint of chunk) diagnostics[mint] = providerCode(error);
+              return [];
+            }),
+        ),
+      );
+      const v1List = v1Results.flat();
       const initial = pairs(v1List);
 
       // Mints with no usable quote or only a pumpfun curve pair need /latest/dex/tokens fallback

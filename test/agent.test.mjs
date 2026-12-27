@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { PGlite } from "@electric-sql/pglite";
 import { readFileSync } from "node:fs";
 import { cycle, seal, aiFailOpen, failOpenReason } from "../src/lib/engine.mjs";
-import { gate, researchGate, mark, initial, marketChecks, scenarioPnl, counterfactuals, policy } from "../src/lib/rules.mjs";
+import { gate, researchGate, mark, primaryMark, initial, marketChecks, scoreCard, scenarioPnl, counterfactuals, policy, primaryObserve } from "../src/lib/rules.mjs";
 import { observation } from "../src/lib/research/memory.mjs";
 import {
   providers,
@@ -76,14 +76,16 @@ test("record before entry, skip duplicate, position-only check and exit", async 
   assert.equal(seal(log[0].snapshot), state.open[0].digest);
   const next = await cycle(state, now + 610000, batch, mock);
   assert.equal(next.state.open.length, 1);
-  const stop = await cycle(state, now + 120000, batch, () => ({
+  // Observe-first: a -30% move no longer stops Primary out.
+  const dip = await cycle(state, now + 120000, batch, () => ({
     ...mock(),
     quotes: async () => ({ [mint]: { ...q, price: 0.7 } }),
   }));
-  assert.equal(stop.state.closed[0].exit, "Stop loss");
-  assert.ok(stop.state.net < -7.5);
-  assert.equal(stop.state.open.length, 0);
-  assert.equal(stop.state.used, state.used);
+  assert.equal(dip.state.closed.length, 0);
+  assert.equal(dip.state.open.length, 1);
+  assert.equal(dip.state.used, state.used);
+  // Research mark() keeps the original stop.
+  assert.equal(mark(state.open[0], { ...q, price: 0.7 }, now + 120000).exit, "Stop loss");
   const a = state.open[0];
   assert.equal(mark(a, null, now).stale, true);
   assert.equal(mark({ ...a, peak: 1.6 }, q, now).exit, "Trailing stop");
@@ -631,9 +633,11 @@ test("AI fail-open opens only when the model is unavailable and the flag is on",
       assert.equal(rugged.state.open.length, 0);
       const young = await cycle({}, now, batch, () => ({ ...mock(), think: async () => null, quotes: async () => ({ [mint]: { ...q, age: 5 } }) }));
       assert.equal(young.state.open.length, 0);
+      // Observe-first: Primary open positions are uncapped, so three open no longer block a fourth.
       const full = { ...initial(), open: [1, 2, 3].map((i) => ({ mint: "M" + i, symbol: "M" + i, price: 1, mc: 11000, peak: 1, at: now, checked: now, last: 1, pnl: 0 })) };
-      const capped = await cycle(full, now, batch, () => ({ ...mock(), think: async () => null, quotes: async (mints) => Object.fromEntries(mints.map((m) => [m, { ...q, mint: m }])) }));
-      assert.equal(capped.state.open.some((x) => x.mint === mint), false);
+      const uncapped = await cycle(full, now, batch, () => ({ ...mock(), think: async () => null, quotes: async (mints) => Object.fromEntries(mints.map((m) => [m, { ...q, mint: m }])) }));
+      assert.equal(uncapped.state.open.some((x) => x.mint === mint), true);
+      assert.equal(uncapped.state.open.length, 4);
     }
   } finally {
     if (old == null) delete process.env.KEEL_AI_FAIL_OPEN; else process.env.KEEL_AI_FAIL_OPEN = old;
@@ -657,4 +661,147 @@ test("counterfactual P&L uses Primary size and fees", () => {
   // Matches the live mark() P&L for the same ratio.
   const a = { price: 1, mc: 11000, peak: 1, at: now };
   assert.equal(mark(a, { ...q, price: 1.5 }, now).pnl, scenarioPnl(1.5));
+});
+
+// --- Observe-first Primary exits ---
+const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+const mkMint = (i) => B58[i % 58] + B58[Math.floor(i / 58) % 58] + "m".repeat(42);
+const held = (m, extra = {}) => ({ ...q, mint: m, symbol: m.slice(0, 2), price: 1, at: now, checked: now, last: 1, peak: 1, pnl: 0, digest: "d-" + m, ...extra });
+const quoteAll = (over = {}) => async (mints) => Object.fromEntries(mints.map((m) => [m, { ...q, mint: m, ...(over[m] || {}) }]));
+
+test("Primary opens more than 3 positions with no capacity block", async () => {
+  assert.equal(primaryObserve.capacity, null);
+  assert.equal(policy.capacity, 3, "Research keeps its 3-position book capacity");
+  let state = { ...initial(), open: [1, 2, 3, 4].map((i) => held(mkMint(i))) };
+  // One AI review per discovery scan, so the 5th opens on a later scan.
+  for (let k = 0; k < 2 && state.open.length < 5; k++) {
+    const r = await cycle(state, now + k * 310000, batch, () => ({ ...mock(), quotes: quoteAll() }));
+    assert.ok(!r.log.some((x) => x.reason === "All positions filled"));
+    state = r.state;
+  }
+  assert.equal(state.open.length, 5);
+  assert.ok(state.open.some((x) => x.mint === mint));
+});
+
+test("Primary observe-first keeps -50%, 12h-old and 30%-off-peak positions open", async () => {
+  const a = mkMint(11), b = mkMint(12), c = mkMint(13);
+  const state = {
+    ...initial(),
+    open: [
+      held(a),
+      held(b, { at: now - 12 * 3600000 }),
+      held(c, { peak: 1.6 }),
+    ],
+  };
+  const r = await cycle(state, now + 60000, async () => ({ rows: [] }), () => ({
+    ...mock(),
+    quotes: quoteAll({ [a]: { price: 0.5 }, [b]: { price: 1.1 }, [c]: { price: 1.12 } }),
+  }));
+  assert.equal(r.state.open.length, 3);
+  assert.equal(r.state.closed.length, 0);
+  assert.ok(!r.log.some((x) => x.kind === "Exit"));
+  // Same inputs still exit under Research mark().
+  assert.equal(mark(state.open[0], { ...q, price: 0.5 }, now).exit, "Stop loss");
+  assert.equal(mark(state.open[1], { ...q, price: 1.1 }, now).exit, "Time limit");
+  assert.equal(mark(state.open[2], { ...q, price: 1.12 }, now).exit, "Trailing stop");
+  assert.equal(primaryMark(state.open[2], { ...q, price: 1.12 }, now).exit, null);
+});
+
+test("Primary books 2x as Target and keeps tracking post-2x upside", async () => {
+  const a = mkMint(21);
+  const state = { ...initial(), open: [held(a)] };
+  const hit = await cycle(state, now + 60000, async () => ({ rows: [] }), () => ({ ...mock(), quotes: quoteAll({ [a]: { price: 2.05, mc: 22550 } }) }));
+  assert.equal(hit.state.open.length, 0);
+  const closed = hit.state.closed[0];
+  assert.equal(closed.exit, "Target");
+  assert.equal(closed.pnl, scenarioPnl(2.05));
+  assert.equal(hit.state.net, closed.pnl);
+  assert.equal(hit.state.count, 1);
+  assert.equal(hit.state.postTrack.length, 1);
+  assert.equal(closed.postPeak, 2.05);
+
+  let asked = [];
+  const run = await cycle(hit.state, now + 180000, async () => ({ rows: [] }), () => ({
+    ...mock(),
+    quotes: async (mints) => { asked = mints; return quoteAll({ [a]: { price: 3.5, mc: 38500 } })(mints); },
+  }));
+  assert.ok(asked.includes(a), "booked winner is quoted again");
+  const t = run.state.postTrack[0];
+  assert.equal(t.postPeak, 3.5);
+  assert.equal(t.postPeakAt, now + 180000);
+  assert.equal(t.postLastRatio, 3.5);
+  assert.equal(t.pnl, closed.pnl, "booked profit unchanged");
+  assert.equal(t.checked, closed.checked, "exit time unchanged");
+  assert.equal(run.state.closed[0].postPeak, 3.5);
+  assert.equal(run.state.closed[0].peak, closed.peak, "pre-exit peak kept for counterfactuals");
+  assert.equal(run.state.net, closed.pnl);
+  assert.equal(run.state.count, 1);
+
+  // Pullback lowers last but not the post-2x peak.
+  const back = await cycle(run.state, now + 300000, async () => ({ rows: [] }), () => ({ ...mock(), quotes: quoteAll({ [a]: { price: 2.4 } }) }));
+  assert.equal(back.state.postTrack[0].postPeak, 3.5);
+  assert.equal(back.state.postTrack[0].postLastRatio, 2.4);
+
+  // Missing quote leaves the last observation intact.
+  const miss = await cycle(back.state, now + 420000, async () => ({ rows: [] }), () => ({ ...mock(), quotes: async () => ({}) }));
+  assert.equal(miss.state.postTrack[0].postPeak, 3.5);
+  assert.equal(miss.state.postTrack[0].postLastRatio, 2.4);
+
+  // After 7 days the winner is no longer quoted.
+  asked = [];
+  const old = await cycle(back.state, closed.checked + 7 * 86400000, async () => ({ rows: [] }), () => ({
+    ...mock(),
+    quotes: async (mints) => { asked = mints; return quoteAll({ [a]: { price: 9 } })(mints); },
+  }));
+  assert.ok(!asked.includes(a));
+  assert.equal(old.state.postTrack.length, 0);
+});
+
+test("Primary still exits below $8K liquidity", async () => {
+  const a = mkMint(31);
+  const state = { ...initial(), open: [held(a, { price: 0.6 })] };
+  const r = await cycle(state, now + 60000, async () => ({ rows: [] }), () => ({ ...mock(), quotes: quoteAll({ [a]: { price: 0.6, liq: 7999 } }) }));
+  assert.equal(r.state.open.length, 0);
+  assert.equal(r.state.closed[0].exit, "Liquidity break");
+  assert.equal((r.state.postTrack ?? []).length, 0);
+  // Liquidity break keeps priority over the target, as in mark().
+  assert.equal(primaryMark(held(a), { ...q, price: 2.5, liq: 7000 }, now).exit, "Liquidity break");
+});
+
+test("observe-first leaves 80/85 score floors and counterfactuals unchanged", () => {
+  const weak = { ...q, liq: 14000, volume: 6000 };
+  assert.equal(scoreCard({ ...weak, wallets: 2 }).threshold, 80);
+  assert.equal(scoreCard(weak).threshold, 85);
+  assert.equal(gate({ ...weak, wallets: 2 }, risk), 80);
+  assert.equal(typeof gate(weak, risk), "string");
+  const c = counterfactuals({ peak: 1.5 });
+  assert.equal(c.target.toFixed(2), "24.01");
+  assert.equal(c.stop.toFixed(2), "-5.40");
+  assert.equal(policy.stop, 0.8);
+  assert.equal(policy.target, 2);
+});
+
+test("quotes() chunks DexScreener /tokens/v1 requests at 30 addresses", async (t) => {
+  const ids = Array.from({ length: 65 }, (_, i) => mkMint(100 + i));
+  const calls = [];
+  const original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; });
+  globalThis.fetch = async (url) => {
+    calls.push(String(url));
+    const part = String(url).split("/tokens/v1/solana/")[1] ?? "";
+    const list = part ? part.split(",") : [];
+    return new Response(JSON.stringify(list.map((m) => ({
+      chainId: "solana", dexId: "raydium", pairAddress: "p" + m,
+      baseToken: { address: m, symbol: "T" }, quoteToken: { symbol: "SOL" },
+      priceUsd: "1", marketCap: 11000, liquidity: { usd: 25000 },
+      txns: { m5: { buys: 20, sells: 10 }, h1: { buys: 40, sells: 20 } },
+      volume: { h1: 19000 }, priceChange: { m5: 5, h1: 30 }, pairCreatedAt: now - 3600000,
+    }))), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  const api = providers(() => {});
+  const out = await api.quotes(ids);
+  const v1 = calls.filter((u) => u.includes("/tokens/v1/solana/"));
+  assert.equal(v1.length, 3);
+  assert.ok(v1.every((u) => u.split("/tokens/v1/solana/")[1].split(",").length <= 30));
+  assert.equal(ids.filter((m) => out[m]).length, 65);
 });

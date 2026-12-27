@@ -1,6 +1,6 @@
 import { candidateQuotes } from "./agent-coverage.mjs";
 import { createHash } from "node:crypto";
-import { gate, marketChecks, ownershipTop10, mark, policy, initial } from "./rules.mjs";
+import { gate, marketChecks, ownershipTop10, primaryMark, trackPostTarget, policy, primaryObserve, initial } from "./rules.mjs";
 import { providers, providerCode } from "./providers.mjs";
 export function seal(snapshot) {
   return createHash("sha256").update(snapshot).digest("hex");
@@ -49,10 +49,16 @@ export async function cycle(
   const full = !s.discovery || now - s.discovery >= 300000;
   s.mode = full ? "Discovery" : "Position check";
   // Prioritize management even on a broken discovery or model service.
-  const prices = await api.quotes(s.open.map((a) => a.mint)).catch((e) => {
-    warn("Positions", e);
-    return {};
-  });
+  // Booked 2x winners still inside the post-2x window share the same quote request.
+  const postTrack = (Array.isArray(s.postTrack) ? s.postTrack : []).filter(
+    (x) => now - x.checked < primaryObserve.postTrackMs,
+  );
+  const prices = await api
+    .quotes([...new Set([...s.open.map((a) => a.mint), ...postTrack.map((x) => x.mint)])])
+    .catch((e) => {
+      warn("Positions", e);
+      return {};
+    });
   if (api.backup)
     await Promise.all(
       s.open
@@ -65,14 +71,16 @@ export async function cycle(
           }
         }),
     );
+  const bookedTargets = [];
   s.open = s.open
-    .map((a) => mark(a, prices[a.mint], now))
+    .map((a) => primaryMark(a, prices[a.mint], now))
     .filter((a) => {
       if (a.stale) warn("Quote " + a.symbol);
       if (!a.exit) return true;
       s.closed = [a, ...s.closed].slice(0, 24);
       s.net += a.pnl;
       s.count++;
+      if (a.exit === "Target") bookedTargets.push(a);
       event("Exit", a, a.exit, {
         pnl: a.pnl,
         entry: a.digest,
@@ -83,6 +91,25 @@ export async function cycle(
       });
       return false;
     });
+  // Post-2x tracking: follow booked Target exits for up to 7 days (max 24 winners).
+  // Observation only: booked pnl, net and count are untouched.
+  const key = (x) => x.digest || x.mint + ":" + x.checked;
+  const followed = postTrack.map((x) => trackPostTarget(x, prices[x.mint], now));
+  const fresh = bookedTargets.map((a) =>
+    trackPostTarget(
+      { ...a, postPeak: a.peak, postPeakAt: now, postLast: a.last, postLastRatio: a.last / a.price, postChecked: now },
+      null,
+      now,
+    ),
+  );
+  s.postTrack = [...fresh, ...followed].slice(0, primaryObserve.postTrackMax);
+  const postByKey = new Map(s.postTrack.map((x) => [key(x), x]));
+  s.closed = s.closed.map((c) => {
+    const t = c.exit === "Target" ? postByKey.get(key(c)) : null;
+    return t
+      ? { ...c, postPeak: t.postPeak, postPeakAt: t.postPeakAt, postLast: t.postLast, postLastRatio: t.postLastRatio, postChecked: t.postChecked }
+      : c;
+  });
   if (full) {
     s.discovery = now;
     // Only a committed lock can enter. Ignore any legacy profile retry state.
@@ -130,14 +157,14 @@ export async function cycle(
         continue;
       }
       if (
-        s.open.length >= policy.capacity ||
+        (primaryObserve.capacity != null && s.open.length >= primaryObserve.capacity) ||
         s.open.some((a) => a.stale) ||
         log.some((x) => x.kind === "Exit")
       ) {
         event(
           "Wait",
           q,
-          s.open.length >= policy.capacity
+          primaryObserve.capacity != null && s.open.length >= primaryObserve.capacity
             ? "All positions filled"
             : s.open.some((a) => a.stale)
               ? "Missing position price"
