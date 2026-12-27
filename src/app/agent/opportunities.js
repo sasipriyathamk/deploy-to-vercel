@@ -1,3 +1,4 @@
+import { Avatar } from "./avatar";
 import {useEffect,useState} from "react";
 import {replay,stats,recoveryReturn,sampledExit,snapshotInfo,sampleLabel} from "../../lib/research/opportunities.mjs";
 
@@ -64,7 +65,7 @@ export function Opportunities(){
     {[true,false].map(high=><Metric key={String(high)} title={high?"≥ 80":"Below 80"}
       values={observed.filter(r=>r.momentum!=null && (r.momentum>=80)===high).map(r=>r.result)}/>)}
     {rows.map(r=><details key={r.mint+":"+r.id}>
-      <summary><strong>{r.symbol}</strong> · {r.episode.status} · {r.result===null?(r.episode.status==="Rejected"?r.state:money(r.episode.pnl)):pct(r.result)}</summary>
+      <summary><strong><Avatar token={r} compact/>{r.symbol}</strong> · {r.episode.status} · {r.result===null?(r.episode.status==="Rejected"?r.state:money(r.episode.pnl)):pct(r.result)}</summary>
       <p>Primary · {r.primary} · {r.checks.length} checks<br/>
         Research {book} · {r.episode.reason || "—"} · {time(r.episode.rejected)} IST</p>
       <p>Lock · {time(r.locked_at)} · MC {money(Number(r.mc || NaN))}<br/>

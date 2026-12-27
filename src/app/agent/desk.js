@@ -10,7 +10,8 @@ import { useState, useEffect } from "react";
 import { policy as p, scoreCard, counterfactuals } from "../../lib/rules.mjs";
 const IST_OFFSET_MS = 330 * 60 * 1000;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const cash = (n) => (n < 0 ? "−" : n > 0 ? "+" : "") + "$" + Math.abs(n).toFixed(2);
+import { cash } from "./metadata.mjs";
+import { Avatar, TokenImages } from "./avatar";
 const time = (t) => {
   if (!t) return "Pending";
   const d = new Date(Number(t) + IST_OFFSET_MS);
@@ -180,7 +181,7 @@ function Memory({ s, setTab }) {
           {events.slice(0, 5).map((x, i) => (
             <li key={i} data-state={x.kind}>
               <div>
-                <b>{x.symbol || x.mint?.slice(0, 6)}</b>
+                <b><Avatar token={x} compact/>{x.symbol || x.mint?.slice(0, 6)}</b>
                 <time title={dateTime(x.at)}>{time(x.at)}</time>
               </div>
               <p>
@@ -232,7 +233,7 @@ function Mint({ mint }) {
     </a>
   ) : null;
 }
-export default function Desk({ data: s, message, initialHistory, initialExits }) {
+export default function Desk({ images = {}, data: s, message, initialHistory, initialExits }) {
   const [tab, setTab] = useState("Watch"),
     [now, tick] = useState(s.at || 0),
     [filter, choose] = useState("All");
@@ -342,6 +343,7 @@ export default function Desk({ data: s, message, initialHistory, initialExits })
   const allExitsCount = Math.max(s.count || 0, exitsHistory.total || 0, (s.closed || []).length);
 
   return (
+    <TokenImages.Provider value={images}>
     <div className="agent-scope">
       <main>
         <header>
@@ -402,7 +404,7 @@ export default function Desk({ data: s, message, initialHistory, initialExits })
                   {s.open.map((x) => (
                     <details key={x.mint}>
                       <summary>
-                        <strong>{x.symbol}</strong>
+                        <strong><Avatar token={x} compact/>{x.symbol}</strong>
                         <small>{x.score} pts</small>
                         <b className={x.pnl < 0 ? "down" : "up"}>
                           {x.stale || stale ? "Stale" : cash(x.pnl)}
@@ -432,7 +434,7 @@ export default function Desk({ data: s, message, initialHistory, initialExits })
                   {s.closed.map((x) => (
                     <details key={x.digest || x.mint + ":" + x.checked}>
                       <summary>
-                        <strong>{x.symbol}</strong>
+                        <strong><Avatar token={x} compact/>{x.symbol}</strong>
                         <small>{x.exit}</small>
                         <b className={x.pnl < 0 ? "down" : "up"}>{cash(x.pnl)}</b>
                       </summary>
@@ -450,7 +452,7 @@ export default function Desk({ data: s, message, initialHistory, initialExits })
                   {extraExits.map((x, i) => (
                     <details key={(x.entry || x.mint) + ":" + x.at + ":" + i}>
                       <summary>
-                        <strong>{x.symbol}</strong>
+                        <strong><Avatar token={x} compact/>{x.symbol}</strong>
                         <small>{x.reason}</small>
                         <b className={x.pnl < 0 ? "down" : "up"}>
                           {Number.isFinite(x.pnl) ? cash(x.pnl) : "—"}
@@ -479,7 +481,7 @@ export default function Desk({ data: s, message, initialHistory, initialExits })
                         .map((t) => (
                           <details key={"post:" + (t.digest || t.mint + ":" + t.checked)}>
                             <summary>
-                              <strong>{t.symbol}</strong>
+                              <strong><Avatar token={t} compact/>{t.symbol}</strong>
                               <small>Target · booked</small>
                               <b className={t.pnl < 0 ? "down" : "up"}>{cash(t.pnl)}</b>
                             </summary>
@@ -527,7 +529,7 @@ export default function Desk({ data: s, message, initialHistory, initialExits })
                   {list.map((x, i) => (
                     <details key={filter + ":" + (x.digest || x.mint || i) + ":" + x.at + ":" + i}>
                       <summary>
-                        <strong>{x.symbol}</strong>
+                        <strong><Avatar token={x} compact/>{x.symbol}</strong>
                         <small>{x.kind}</small>
                         <small>{dateTime(x.at)}</small>
                       </summary>
@@ -614,5 +616,6 @@ export default function Desk({ data: s, message, initialHistory, initialExits })
         <footer>Paper only · No wallet signing · Simulated fills · Times in IST</footer>
       </main>
     </div>
+    </TokenImages.Provider>
   );
 }

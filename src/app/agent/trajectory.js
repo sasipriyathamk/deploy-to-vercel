@@ -1,3 +1,5 @@
+import { cash } from "./metadata.mjs";
+import { Avatar } from "./avatar";
 import { ChevronDown, ArrowUpRight, Radar } from "lucide-react";
 import { lockTrail } from "./trail.mjs";
 import { Scan, DecisionPath } from "./scan";
@@ -35,7 +37,7 @@ function Card({ row, now, events }) {
   return <details className="keel-track" onToggle={e=>setExpanded(e.currentTarget.open)}>
     <summary>
       <span className="identity">
-        <span className="token-icon" style={{"--hue":row.mint.charCodeAt(0)*17%360}}>{(row.symbol||row.mint).slice(0,2)}</span>
+        <Avatar token={row} />
         <span><strong>{row.symbol || row.mint.slice(0,8)}</strong>
           <small>{row.mint.slice(0,4)}…{row.mint.slice(-4)}</small></span>
       </span>
@@ -58,7 +60,7 @@ function Card({ row, now, events }) {
       <p><b>Recent journal</b> · {checks.length} matching checks</p>
       {checks.map(e=><p key={e.at}>{time(e.at)} IST · {e.kind} · {e.reason}</p>)}
       {last.at===at && <DecisionPath entry={last}/>}
-      {exit && <p><b>Exit</b> · {time(exit.at)} IST · {exit.reason} · {usd(exit.pnl)}</p>}
+      {exit && <p><b>Exit</b> · {time(exit.at)} IST · {exit.reason} · {cash(exit.pnl)}</p>}
     </>}
     <p><b>Observation</b> · {latest ? time(latest.at)+" IST · "+latest.blocker : "Unavailable"}</p>
     {latest?.cleared && <p className="up">Cleared in observation · {latest.cleared}</p>}

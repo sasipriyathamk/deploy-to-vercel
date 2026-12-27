@@ -1,3 +1,4 @@
+import { Avatar } from "./avatar";
 import { ChevronDown, Radar } from "lucide-react";
 import { marketChecks, scoreCard } from "../../lib/rules.mjs";
 import { useState } from "react";
@@ -126,12 +127,7 @@ export function Scan({ s, now }) {
       {groups[group].map((x) => (
         <details className="token-row" key={x.mint + ":" + x.facts.lockId}>
           <summary>
-            <span
-              className="token-icon"
-              style={{ "--hue": [169, 201, 255, 36, 322][(x.symbol || x.mint).charCodeAt(0) % 5] }}
-            >
-              {(x.symbol || x.mint).slice(0, 2).toUpperCase()}
-            </span>
+            <Avatar token={x} />
             <span className="token-name">
               <strong>{x.symbol || x.mint.slice(0, 6)}</strong>
               <small>{x.reason}</small>
