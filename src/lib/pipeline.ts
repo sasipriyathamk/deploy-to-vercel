@@ -1672,6 +1672,7 @@ export async function pollWallets(
   let skipped = 0;
   let pending = await countPendingParseRpc(db);
   let blocked = false;
+  const pollFailures: { address: string; message: string }[] = [];
   let gate = Promise.resolve();
   const locked = async <T,>(fn: () => Promise<T>): Promise<T> => {
     let release: () => void = () => {};
@@ -1725,9 +1726,36 @@ export async function pollWallets(
         if (error instanceof RateLimitError) blocked = true;
       });
       if (!(error instanceof RateLimitError)) {
-        console.warn(`[keel] poll failed for ${wallet.address}`, redactSecrets(error instanceof Error ? error.message : "poll failed"));
+        pollFailures.push({
+          address: wallet.address,
+          message: redactSecrets(error instanceof Error ? error.message : "poll failed"),
+        });
       }
     }
   });
+  if (pollFailures.length > 0) {
+    console.warn(summarizePollFailures(pollFailures, rows.length));
+  }
   return { wallets: rows.length, signatures, queued, throttled, skipped, blocked };
+}
+
+/** Collapse per-wallet poll errors into one summary warning per run. */
+export function summarizePollFailures(
+  failures: readonly { address: string; message: string }[],
+  totalWallets: number,
+): string {
+  const buckets = new Map<string, { count: number; wallets: string[] }>();
+  for (const f of failures) {
+    const key = f.message.replace(/\b[1-9A-HJ-NP-Za-km-z]{64,90}\b/g, "<sig>").slice(0, 140);
+    const entry = buckets.get(key) ?? { count: 0, wallets: [] };
+    entry.count += 1;
+    if (entry.wallets.length < 3) entry.wallets.push(f.address);
+    buckets.set(key, entry);
+  }
+  const top = [...buckets.entries()]
+    .sort((a, b) => b[1].count - a[1].count)
+    .slice(0, 3)
+    .map(([msg, info]) => `${info.count}x "${msg}" (e.g. ${info.wallets.join(", ")})`)
+    .join("; ");
+  return `[keel] poll summary: ${failures.length}/${totalWallets} wallets failed; ${top}`;
 }

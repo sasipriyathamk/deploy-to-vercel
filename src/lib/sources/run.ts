@@ -236,7 +236,7 @@ export async function runSources(db: AppDb, opts: { force?: boolean } = {}): Pro
     for (const c of picked) {
       const created = await insertTokenIfNew(db, { mint: c.mint, status: "seen", score: 50, firstSeenAt: now });
       if (!created) continue;
-      await db.execute(sql`UPDATE tokens SET discovery_source = ${c.sources[0]}, discovery_sources = ${`{${c.sources.join(",")}}`}::text[] WHERE mint = ${c.mint}`);
+      await db.execute(sql`UPDATE tokens SET discovery_source = ${c.sources[0]}, discovery_sources = ${`{${c.sources.join(",")}}`}::text[] WHERE mint = ${c.mint} AND (discovery_source IS DISTINCT FROM ${c.sources[0]} OR discovery_sources IS DISTINCT FROM ${`{${c.sources.join(",")}}`}::text[])`);
       if (c.gmgnRow) {
         // Pre-seed GMGN scores from the list row (same metricsFromRank the scoring step uses) so this mint does not join
         // the first-fetch enrichment backlog. gmgn_at = now(): the normal 10-min TTL refresh still applies once conf >= 70.

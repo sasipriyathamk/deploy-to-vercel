@@ -263,6 +263,19 @@ export async function syncConf80(db: AppDb): Promise<{ locked: number; updated: 
           entry_gmgn_at = CASE WHEN c.entry_safety IS NULL AND ${ENTRY_WINDOW_SQL} THEN to_timestamp((t.gmgn->>'at')::bigint / 1000.0) ELSE c.entry_gmgn_at END
         FROM tokens t
         WHERE t.mint = c.mint
+          AND (
+            COALESCE(t.symbol, c.symbol) IS DISTINCT FROM c.symbol
+            OR t.confidence IS DISTINCT FROM c.cur_confidence
+            OR t.last_price_usd IS DISTINCT FROM c.cur_price_usd
+            OR t.last_mcap_usd IS DISTINCT FROM c.cur_mcap_usd
+            OR (${GAIN_SQL}) IS DISTINCT FROM c.gain_pct
+            OR (t.last_price_usd IS NOT NULL AND (c.peak_price_usd IS NULL OR t.last_price_usd > c.peak_price_usd))
+            OR (t.last_mcap_usd IS NOT NULL AND (c.peak_mcap_usd IS NULL OR t.last_mcap_usd > c.peak_mcap_usd))
+            OR (${PEAK_GAIN_SQL}) IS DISTINCT FROM c.peak_gain_pct
+            OR (t.confidence IS NOT NULL AND (c.min_confidence IS NULL OR t.confidence < c.min_confidence))
+            OR (c.entry_safety IS NULL AND ${ENTRY_WINDOW_SQL})
+            OR (c.locked_at >= now() - interval '6 hours' AND t.price_at IS NOT NULL AND (c.last_updated_at IS NULL OR t.price_at > c.last_updated_at))
+          )
         RETURNING c.mint,c.locked_at,c.peak_mcap_usd,c.peak_price_usd,c.peak_at
       ), fresh AS (
         UPDATE fresh_lifecycle_entries f SET peak_mc=GREATEST(f.peak_mc,u.peak_mcap_usd),peak_price=GREATEST(f.peak_price,u.peak_price_usd),
@@ -345,6 +358,15 @@ export async function refreshLockStats(db: AppDb, mints: string[]): Promise<numb
         last_updated_at = now()
       FROM tokens t
       WHERE t.mint = c.mint AND c.mint IN (${list})
+        AND (
+          COALESCE(t.last_price_usd, c.cur_price_usd) IS DISTINCT FROM c.cur_price_usd
+          OR COALESCE(t.last_mcap_usd, c.cur_mcap_usd) IS DISTINCT FROM c.cur_mcap_usd
+          OR (${GAIN_SQL}) IS DISTINCT FROM c.gain_pct
+          OR (t.last_price_usd IS NOT NULL AND (c.peak_price_usd IS NULL OR t.last_price_usd > c.peak_price_usd))
+          OR (t.last_mcap_usd IS NOT NULL AND (c.peak_mcap_usd IS NULL OR t.last_mcap_usd > c.peak_mcap_usd))
+          OR (${PEAK_GAIN_SQL}) IS DISTINCT FROM c.peak_gain_pct
+          OR (c.locked_at >= now() - interval '6 hours' AND t.price_at IS NOT NULL AND (c.last_updated_at IS NULL OR t.price_at > c.last_updated_at))
+        )
       RETURNING c.mint,c.locked_at,c.peak_mcap_usd,c.peak_price_usd,c.peak_at
     ), fresh AS (
       UPDATE fresh_lifecycle_entries f SET peak_mc=GREATEST(f.peak_mc,u.peak_mcap_usd),peak_price=GREATEST(f.peak_price,u.peak_price_usd),

@@ -353,7 +353,7 @@ export async function stampEntryIfEmpty(
     gain_pct = CASE WHEN entry_at IS NULL THEN ${gain} ELSE gain_pct END,
     gain_basis = CASE WHEN entry_at IS NULL THEN ${basis} ELSE gain_basis END,
     entry_at = COALESCE(entry_at, ${quote.at})
-  WHERE mint = ${mint}`);
+  WHERE mint = ${mint} AND entry_at IS NULL`);
 }
 
 /**
@@ -1106,9 +1106,7 @@ export async function dataQualityCounts(db: AppDb) {
 }
 
 export async function pipelineStats(db: AppDb) {
-  const [queues, types, depths, tokenCounts, usage, throttles, ingest, runs, quality] = await Promise.all([
-    db.execute(sql`SELECT status, count(*)::int AS n FROM pipeline_jobs GROUP BY status`),
-    db.execute(sql`SELECT type, count(*)::int AS n FROM pipeline_jobs WHERE status = 'pending' GROUP BY type`),
+  const [depthsRes, tokenCounts, usage, throttles, ingest, runs, quality] = await Promise.all([
     db.execute(sql`SELECT type, status, count(*)::int AS n FROM pipeline_jobs GROUP BY type, status`),
     db.execute(sql`SELECT status, count(*)::int AS n FROM tokens GROUP BY status`),
     db.execute(sql`SELECT provider, count(*)::int AS n FROM provider_calls
@@ -1119,10 +1117,19 @@ export async function pipelineStats(db: AppDb) {
     db.execute(sql`SELECT route, started_at, finished_at FROM pipeline_runs ORDER BY route`),
     dataQualityCounts(db),
   ]);
+  const depths = asRows<{ type: string; status: string; n: number }>(depthsRes);
+  const queueTotals = new Map<string, number>();
+  const pendingTypes: { type: string; n: number }[] = [];
+  for (const row of depths) {
+    const n = Number(row.n) || 0;
+    queueTotals.set(row.status, (queueTotals.get(row.status) ?? 0) + n);
+    if (row.status === "pending") pendingTypes.push({ type: row.type, n });
+  }
+  const queues = [...queueTotals.entries()].map(([status, n]) => ({ status, n }));
   return {
-    queues: asRows<{ status: string; n: number }>(queues),
-    types: asRows<{ type: string; n: number }>(types),
-    depths: asRows<{ type: string; status: string; n: number }>(depths),
+    queues,
+    types: pendingTypes,
+    depths,
     tokenCounts: asRows<{ status: string; n: number }>(tokenCounts),
     usage: asRows<{ provider: string; n: number }>(usage),
     throttles: asRows<{ provider: string; at: string | Date | null }>(throttles),
@@ -1147,9 +1154,9 @@ export async function ingestBanner(db: AppDb) {
     WHERE provider IN ('helius', 'rpc', 'wf_helius')
       AND created_at >= now() - interval '30 minutes'`),
     db.execute(sql`SELECT
-      count(*) FILTER (WHERE status = 'pending')::int AS pending,
-      count(*) FILTER (WHERE status = 'pending' AND run_after <= now() - interval '20 minutes')::int AS overdue
-    FROM pipeline_jobs WHERE type = 'parse_rpc'`),
+      count(*)::int AS pending,
+      count(*) FILTER (WHERE run_after <= now() - interval '20 minutes')::int AS overdue
+    FROM pipeline_jobs WHERE status = 'pending' AND type = 'parse_rpc'`),
     db.execute(sql`SELECT max(last_polled_at) AS at FROM wallets`),
     db.execute(sql`SELECT max(ingested_at) AS at FROM raw_events`),
     db.execute(sql`SELECT max(first_seen_at) AS at FROM tokens`),

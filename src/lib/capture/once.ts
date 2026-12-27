@@ -370,6 +370,12 @@ export async function heliusBudget(db: AppDb): Promise<HeliusBudget> {
   return { ok: reason == null, reason, captureCredits, keyCredits, tokens };
 }
 
+/** Strip live credit/token counters so queued capture_once rows aren't rewritten every tick. */
+export function stableBudgetReason(reason: string | null): string {
+  if (!reason) return "budget: Helius guard active";
+  return reason.replace(/\s*\([^)]*\)\s*$/, "").trim() || "budget: Helius guard active";
+}
+
 /** Claim and run once-traces. Lock tokens first. Daily token cap protects the Helius plan. */
 export type OnceStep = { ran: number; done: number; errors: number; mints: string[]; note?: string };
 
@@ -379,7 +385,9 @@ export async function runOnceStep(db: AppDb, deadline: number, limit = 3, onlyMi
   const budget = await heliusBudget(db);
   if (!budget.ok) {
     // Record why waiting traces are not running; they stay queued and resume when budget frees up.
-    await db.execute(sql`UPDATE capture_once SET reason = ${budget.reason} WHERE status IN ('pending', 'error') AND (reason IS NULL OR reason LIKE 'budget:%')`);
+    // Use a stable reason string + IS DISTINCT FROM so fluctuating credit counters don't rewrite all ~14.5k rows every tick.
+    const rowReason = stableBudgetReason(budget.reason);
+    await db.execute(sql`UPDATE capture_once SET reason = ${rowReason} WHERE status IN ('pending', 'error') AND (reason IS NULL OR reason LIKE 'budget:%') AND reason IS DISTINCT FROM ${rowReason}`);
     return { ...out, note: budget.reason ?? "budget" };
   }
   const used = budget.tokens;

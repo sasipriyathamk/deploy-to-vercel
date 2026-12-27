@@ -278,7 +278,12 @@ async function pricePhase(
     if(identities.length) await db.execute(sql`UPDATE tokens t SET symbol=COALESCE(NULLIF(t.symbol,''),q.symbol),
       name=COALESCE(NULLIF(t.name,''),q.name),image_url=COALESCE(NULLIF(t.image_url,''),q.image)
       FROM jsonb_to_recordset(${JSON.stringify(identities)}::jsonb) AS q(mint text,symbol text,name text,image text)
-      WHERE t.mint=q.mint`);
+      WHERE t.mint=q.mint
+        AND (
+          COALESCE(NULLIF(t.symbol,''),q.symbol) IS DISTINCT FROM t.symbol
+          OR COALESCE(NULLIF(t.name,''),q.name) IS DISTINCT FROM t.name
+          OR COALESCE(NULLIF(t.image_url,''),q.image) IS DISTINCT FROM t.image_url
+        )`);
     // One Neon round trip per 30-token batch. A later quote always wins.
     if (updates.length) await db.execute(sql`
       UPDATE tokens t SET
@@ -295,7 +300,23 @@ async function pricePhase(
       FROM jsonb_to_recordset(${JSON.stringify(updates)}::jsonb)
         AS u(mint text,price float8,mc float8,liq float8,symbol text,name text,image text,observed timestamptz,gain float8,basis text,
              high float8,high_mc float8,high_at timestamptz,high_gain float8,dex text,pairs int)
-      WHERE t.mint=u.mint AND (t.price_at IS NULL OR t.price_at<=u.observed)`);
+      WHERE t.mint=u.mint AND (t.price_at IS NULL OR t.price_at<=u.observed)
+        AND (
+          t.price_at IS NULL
+          OR (t.status <> 'archived' AND u.observed > t.price_at + interval '2 minutes')
+          OR COALESCE(NULLIF(t.symbol,''),u.symbol) IS DISTINCT FROM t.symbol
+          OR COALESCE(NULLIF(t.name,''),u.name) IS DISTINCT FROM t.name
+          OR COALESCE(NULLIF(t.image_url,''),u.image) IS DISTINCT FROM t.image_url
+          OR u.price IS DISTINCT FROM t.last_price_usd
+          OR COALESCE(u.mc,t.last_mcap_usd) IS DISTINCT FROM t.last_mcap_usd
+          OR COALESCE(u.liq,t.last_liq_usd) IS DISTINCT FROM t.last_liq_usd
+          OR COALESCE(u.gain,t.gain_pct) IS DISTINCT FROM t.gain_pct
+          OR COALESCE(u.basis,t.gain_basis) IS DISTINCT FROM t.gain_basis
+          OR GREATEST(t.ath_price_usd,u.high) IS DISTINCT FROM t.ath_price_usd
+          OR GREATEST(t.ath_mcap_usd,u.high_mc) IS DISTINCT FROM t.ath_mcap_usd
+          OR COALESCE(u.dex, t.dex_id) IS DISTINCT FROM t.dex_id
+          OR COALESCE(u.pairs, t.pair_count) IS DISTINCT FROM t.pair_count
+        )`);
     if(researchReadings.length && process.env.VERCEL_ENV==="production") {
       try {
         await db.execute(sql`INSERT INTO bq_research_quotes(mint,observed_at,source,evidence)
