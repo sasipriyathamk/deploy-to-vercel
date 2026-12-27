@@ -51,7 +51,7 @@ test("previous locks can trigger once, sources separated and only subsequent mar
  await scanRunners(query); await scanRunners(query);
  const rows=await query(runnerReport);
  assert.equal(rows.length,1);assert.equal(rows[0].entry,null);
- await pg.exec("insert into diamond_market_samples(mint,observed_at,price) values ('a',now(),2)");
+ await pg.exec("update keel_runner_shadow set signal_at=now()-interval '30 seconds'; insert into diamond_market_samples(mint,observed_at,price) values ('a',now()-interval '25 seconds',2)");
  await query(settleRunners);
  const [mark]=await query(runnerReport);
  assert.equal(mark.peak,2);assert.equal(mark.entry,2);
@@ -70,11 +70,11 @@ test("previous locks can trigger once, sources separated and only subsequent mar
  assert.equal(legacy.find(x=>x.mint==='old').evidence.historical,true);
  const labels=Object.fromEntries((await query(runnerReport)).map(x=>[x.mint,x.source]));
  assert.deepEqual(labels,{a:'tracked',b:'sniper_source',old:'tracked',sniper:'sniper_source'});
- await pg.exec("insert into token_score_history values ('old',now(),'rank',3,2,50000,15000,85,85,null)");
+ await pg.exec("update keel_runner_shadow set signal_at=now()-interval '30 seconds' where mint='old'; insert into token_score_history values ('old',now()-interval '25 seconds','rank',3,2,50000,15000,85,85,null)");
  await query(settleRunners);
  assert.equal((await query(runnerReport)).find(x=>x.mint==='old').fill_source,'rank');
  assert.equal((await query('select * from keel_candidates')).length,2);
- await pg.exec("insert into diamond_market_samples(mint,observed_at,price) values ('a',now(),4.5),('old',now(),4)");
+ await pg.exec("insert into diamond_market_samples(mint,observed_at,price) values ('a',now()-interval '10 seconds',4.5),('old',now()-interval '10 seconds',4)");
  await pg.exec("insert into diamond_market_samples(mint,observed_at,price) values ('a',now(),1),('old',now(),8)");
  await query(settleRunners); await query(settleRunners);
  const results=await query(runnerReport);
