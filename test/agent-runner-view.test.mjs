@@ -72,3 +72,14 @@ test("Diamond signal, follow-up, entry and post-close mark retain independent so
   assert.deepEqual(events.map(e=>e.label),["Signal","Follow-up requested","Paper entry","2× close","Latest observation"]);
   assert.equal(events[2].source,"rank");
 });
+
+import { comparison } from "../src/lib/research/runner-view.mjs";
+test("portfolio comparison separates signal age, stale marks, and missing fills",()=>{
+  const now=Date.now(), time=new Date(now).toISOString();
+  const row={source:"tracked",entry:2,peak:4,latest:3,marked:time,signal_at:time,id:String((now-4500000)*1000)};
+  const result=comparison({open:[{price:1,last:2,checked:now,peak:2}],closed:[{peak:1}]},
+    [row,{...row,id:String((now-4500001)*1000),stale:true,peak:2},{...row,entry:null},{...row,source:"sniper_source",closed:time}],now);
+  assert.deepEqual(result.map(x=>[x.open,x.closed,x.hits,x.stale,x.mark]),[[1,1,1,0,2],[2,0,1,1,1.5],[1,0,1,0,1.5],[1,0,0,1,null],[0,1,1,0,null]]);
+  assert.equal(result[1].peak,1.5);
+  assert.equal(signalTrail({...row,filled:time},now).filter(e=>e.label==="Latest observation").length,0);
+});
