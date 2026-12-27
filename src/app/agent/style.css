@@ -865,3 +865,29 @@
 .keel-track small { display:block; margin-top:5px; line-height:1.45; color:var(--sub) }
 .keel-track ol { max-height:45vh; overflow:auto; padding:0 0 0 12px; list-style:none; border-left:2px solid #42c5a2 }
 .keel-track li { margin-bottom:14px; font-size:13px }
+
+.agent-scope .memory-board {
+  margin: 12px 0 20px;
+  padding: clamp(12px,2vw,20px);
+  background: linear-gradient(115deg,#102a30,#10181f 65%);
+  border: 1px solid #2d5057;
+  border-radius: 18px;
+  scroll-margin-top: 16px;
+}
+.memory-board .memory-counts { display:flex; flex-wrap:wrap; gap:4px 16px; font-size:12px; color:#b2c3cc }
+.memory-counts b { color:var(--mint); font-size:16px }
+.memory-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; align-items:start; margin-top:12px }
+.memory-grid .keel-track { margin:0; background:#0a151c; min-width:0 }
+.memory-grid .keel-track summary { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:start }
+.memory-grid .keel-track summary:after { display:none }
+.memory-grid summary > span:nth-child(2) { text-align:right; color:var(--mint) }
+.memory-grid summary .memory-stats { grid-column:1/-1; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); padding-top:10px; border-top:1px solid var(--edge); color:var(--sub); font-size:11px; text-align:left; margin:0 }
+.memory-stats b { display:block; font-size:14px; color:#edf6fb }
+.agent-scope .memory-toggle { width:100%; background:#19333b; color:var(--mint); margin-top:10px }
+@media(max-width:960px){
+  .memory-grid { grid-template-columns:1fr }
+  .memory-grid .keel-track:not([open]) summary > span:first-child small { white-space:normal; overflow-wrap:anywhere }
+}
+.agent-scope .memory-grid details.keel-track { padding:12px }
+.memory-grid summary > span:nth-child(2) b:not(.up) { color:#ebf1f8 }
+.memory-grid summary > span:nth-child(2) b.down { color:#ff9a99 }

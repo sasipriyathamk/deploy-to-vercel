@@ -18,13 +18,19 @@ function Card({ row, now }) {
   return <details className="keel-track">
     <summary>
       <span><strong>{row.symbol || row.mint.slice(0,8)}</strong> · {row.status === "Open" ? "Entered" : row.status}
+        <small>Lock MC {usd(row.mc)} → Check {usd(mc)}</small>
         <small>Decision · {time(at || row.ran_at)} IST · {row.last_reason || "Pending"}</small>
         <small>Observation · {latest ? time(latest.at) + " IST · " + latest.blocker : "Unavailable"}</small>
         {latest?.cleared && <small className="up">Cleared in observation · {latest.cleared}</small>}
         {retry && <small>{retry}</small>}
       </span>
-      <span><b className={latest?.gain > 0 ? "up" : ""}>{pct(latest?.gain)}</b>
-        <small>vs lock</small><small>History ⌄</small></span>
+      <span><b className={latest?.gain > 0 ? "up" : latest?.gain < 0 ? "down" : ""}>{pct(latest?.gain)}</b>
+        <small>vs lock</small><small>Details ⌄</small></span>
+      {latest && <span className="memory-stats">
+        <span>Liquidity<b>{pct(latest.depth)}</b>vs lock</span>
+        <span>Volume<b>{pct(latest.volume)}</b>vs prior</span>
+        <span>Buy share<b>{latest.flow == null ? "—" : latest.flow+"%"}</b>{pct(latest.delta," pp")}</span>
+      </span>}
     </summary>
     <p>Keel lock · {time(row.locked_at)} IST<br/>
       MC {usd(row.mc)} · Price {usd(row.price)} · Liquidity {usd(row.liq)}</p>
@@ -43,7 +49,7 @@ function Card({ row, now }) {
 }
 
 export function Trajectories({ now }) {
-  const [rows, setRows] = useState([]);
+  const [rows, setRows] = useState(undefined);
   const [expanded, expand] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
@@ -58,13 +64,24 @@ export function Trajectories({ now }) {
     const timer = setInterval(refresh, 60000);
     return () => { clearInterval(timer); controller.abort(); };
   }, []);
+  if (rows === undefined) return <p role="status">Loading candidate memory…</p>;
   if (!rows) return <p>Trajectory feed unavailable. Last scan below.</p>;
-  if (!rows.length) return null;
-  return <section>
-    <h2>Candidate memory <small>Recent 24h · IST</small></h2>
-    {rows.slice(0, expanded ? rows.length : 3).map(row =>
+  if (!rows.length) return <p>Candidate memory · No recent tracked locks available.</p>;
+  const waiting = rows.filter(r => r.status === "Wait").length;
+  const observed = rows.filter(r => r.history?.length).length;
+  const visible = expanded ? rows : rows.slice(0, 3);
+  return <section id="memory" className="memory-board">
+    <h2>Candidate memory <small>Last 24h · IST</small></h2>
+    <div className="memory-counts">
+      <span><b>{waiting}</b> waiting</span>
+      <span><b>{observed}</b> observed</span>
+      <span><b>{rows.length}</b> recent locks</span>
+    </div>
+    <div className="memory-grid">
+    {visible.map(row =>
       <Card key={row.mint+":"+row.id} row={row} now={now}/>)}
-    {rows.length > 3 && <button className="text-action" onClick={() => expand(!expanded)}
+    </div>
+    {rows.length > 3 && <button className="memory-toggle" onClick={() => expand(!expanded)}
       aria-expanded={expanded}>{expanded ? "Show fewer" : "View all "+rows.length+" locks"}</button>}
   </section>;
 }

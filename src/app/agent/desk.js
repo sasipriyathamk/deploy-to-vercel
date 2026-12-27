@@ -1,4 +1,5 @@
 "use client";
+import { Trajectories } from "./trajectory";
 import { Scan, Checks } from "./scan";
 import { useState, useEffect } from "react";
 import { policy as p, scoreCard } from "../../lib/rules.mjs";
@@ -337,6 +338,7 @@ export default function Desk({ data: s, message, initialHistory, initialExits })
             <RefreshCw size={17} />
           </button>
         </header>
+        <Trajectories now={now} />
         <Overview s={s} status={status} message={message} stale={stale} setTab={showSection} />
         <div className="agent-workspace">
           <div className="agent-content">

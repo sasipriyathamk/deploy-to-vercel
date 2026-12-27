@@ -1,4 +1,3 @@
-import { Trajectories } from "./trajectory";
 import { ChevronDown, Radar } from "lucide-react";
 import { marketChecks, scoreCard } from "../../lib/rules.mjs";
 import { useState } from "react";
@@ -98,7 +97,6 @@ export function Scan({ s, now }) {
   };
   return (
     <>
-      <Trajectories now={now} />
       <h2>
         Entry checks <small>{s.discovery ? clock(s.discovery) : "Pending"}</small>
       </h2>
