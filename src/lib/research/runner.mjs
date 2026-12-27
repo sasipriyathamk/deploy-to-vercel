@@ -1,3 +1,4 @@
+import { opportunity } from "../forecast/opportunity.mjs";
 import { lockSourceSql } from "../intake.mjs";
 import { pairs } from "../providers.mjs";
 import { policy } from "../rules.mjs";
@@ -67,7 +68,7 @@ with locks as (
 )
 select c.mint,c.lock_id::text id,c.symbol,c.historical,c.provenance,
  json_build_object('at',extract(epoch from r.observed_at)*1000,'conf',r.confidence,
- 'mom',r.momentum,'flow',r.buy_pressure,'price',r.price_usd,'mc',r.mcap_usd,
+ 'vm',to_jsonb(r)->'vol_mcap','change',to_jsonb(r)->'change_1h','mom',r.momentum,'flow',r.buy_pressure,'price',r.price_usd,'mc',r.mcap_usd,
  'liq',r.liq_usd,'source','rank') rank,
  (select json_build_object('at',extract(epoch from h.observed_at)*1000,
  'price',snapshot->'price','mc',snapshot->'mc','liq',snapshot->'liq',
@@ -99,8 +100,12 @@ export function scanRunner(row, now) {
     now-x.at<=10*minute && valid(x.price) && Number.isFinite(x.liq) && Number.isFinite(x.mc))
     .sort((a,b)=>b.at-a.at)[0];
   const signal=runnerSignal(q,row.rank,samples,now);
+  const r=row.rank;
+  const forecast=signal && r?.at && r.at<=q.at
+    ? opportunity([r.mc,r.liq,r.mom,r.flow,r.vm,r.change,r.conf],r.at,Number(row.id)/1000,now)
+    : undefined;
   return {mint:row.mint,id:row.id,symbol:row.symbol,triggered:!!signal,
-    evidence:{provenance:row.provenance,historical:row.historical, ...(signal ?? {source:q?.source,at:q?.at,wait:!q ? "No fresh market" :
+    evidence:{forecast,provenance:row.provenance,historical:row.historical, ...(signal ?? {source:q?.source,at:q?.at,wait:!q ? "No fresh market" :
       q.liq<policy.depth ? "Thin liquidity" : q.mc<policy.min || q.mc>policy.max ?
       "Outside entry band" : "No setup"})}};
 }
