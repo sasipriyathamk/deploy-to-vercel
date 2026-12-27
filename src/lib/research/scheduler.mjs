@@ -1,15 +1,16 @@
+import { watch } from "./memory.mjs";
 import { providers } from "../providers.mjs";
 import { researchGate as gate } from "../rules.mjs";
 import { createResearchRunner } from "./portfolios.mjs";
 import { createObserver } from "./observations.mjs";
 import { createJupiterQuotes } from "./jupiter-quote.mjs";
-import { queueRejections, settleDelayed } from "./delayed.mjs";
+import { expireWaiting, queueRejections, settleDelayed } from "./delayed.mjs";
 import { guardedResearch } from "./runtime.mjs";
 
 const SOL = "So11111111111111111111111111111111111111112";
 const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 
-async function solReference(signal, now) {
+async function dexReference(signal, now) {
   const observed = now();
   const res = await fetch("https://api.dexscreener.com/tokens/v1/solana/" + SOL, {
     signal: AbortSignal.any([signal, AbortSignal.timeout(2000)]),
@@ -26,7 +27,31 @@ async function solReference(signal, now) {
         p.liquidity?.usd > 0,
     )
     .sort((a, b) => b.liquidity.usd - a.liquidity.usd)[0];
-  return { solUsdMicros: Math.round(Number(pair?.priceUsd) * 1e6), solObservedAt: observed };
+  const age = Number(res.headers.get("age") ?? 0);
+  if (!Number.isFinite(age) || age < 0) return {};
+  return { solUsdMicros: Math.round(Number(pair?.priceUsd) * 1e6), solObservedAt: observed - Math.ceil(age * 1000) };
+}
+
+export async function solReference(signal, now) {
+  const dex = await dexReference(signal, now).catch(() => ({}));
+  signal.throwIfAborted();
+  if (Number.isSafeInteger(dex.solUsdMicros) && dex.solUsdMicros > 0 && now() - dex.solObservedAt <= 8000)
+    return { ...dex, solSource: "dexscreener" };
+  try {
+    const res = await fetch("https://api.exchange.coinbase.com/products/SOL-USD/ticker", {
+      signal: AbortSignal.any([signal, AbortSignal.timeout(1800)]), cache: "no-store",
+    });
+    if (!res.ok) return { solError: "ticker_http_" + res.status };
+    const { price, time } = await res.json();
+    const micros = Math.round(Number(price) * 1e6), observed = Date.parse(time);
+    const age = now() - observed;
+    if (!Number.isSafeInteger(micros) || micros <= 0) return { solError: "ticker_price" };
+    if (!Number.isFinite(age) || age < 0 || age > 8000) return { solError: "ticker_stale" };
+    return { solUsdMicros: micros, solObservedAt: observed, solSource: "coinbase" };
+  } catch {
+    signal.throwIfAborted();
+    return { solError: "ticker_unavailable" };
+  }
 }
 
 function observer({ signal, metrics, now, decimals }) {
@@ -44,8 +69,10 @@ function observer({ signal, metrics, now, decimals }) {
   let sol;
   return async (input) => {
     signal.throwIfAborted();
-    if (!sol || now() - sol.solObservedAt > 8000)
-      sol = await solReference(signal, now).catch(() => ({}));
+    // Coalesce outages for the rest of this tick. Never use a stale reference.
+    if (!sol || (sol.solObservedAt != null && now() - sol.solObservedAt > 8000))
+      sol = await solReference(signal, now);
+    signal.throwIfAborted();
     return observe({ ...input, ...sol, decimals: input.decimals ?? decimals.get(input.mint) });
   };
 }
@@ -145,19 +172,24 @@ export async function researchTick(frame, ctx, options = {}) {
    and not exists(select from public.keel_research_episodes e where e.mint=c.mint and e.lock_id=c.lock_id)
    order by c.locked_at limit 12`);
   for (const candidate of held) await run({ candidate, at: now() });
-  await query(`update public.keel_research_episodes set status='Rejected',reason='Expired',
-   checked_at=now(),rejection_at=now() where status='Wait' and locked_at<=now()-interval '1 hour' returning 1`);
+  await expireWaiting(query);
 }
 
-export function scheduleResearch(frame, { defer, connect, enabled, timeoutMs, worker = researchTick }) {
+export function scheduleResearch(frame, { defer, connect, enabled, timeoutMs, worker = researchTick, memory = false, sample = watch }) {
   if (!enabled) return;
   return defer(async () => {
     const result = await guardedResearch({
-      id: frame.id,
+      id: frame.watchOnly ? null : frame.id,
       connect,
       enabled,
       timeoutMs,
-      work: (ctx) => worker(frame, ctx),
+      work: async (ctx) => {
+        if (!frame.watchOnly) await worker(frame, ctx);
+        if (memory) {
+          ctx.signal.throwIfAborted();
+          await sample(ctx, providers(() => {}), Date.now, frame);
+        }
+      },
     });
     if (!["ok", "skipped"].includes(result)) console.warn("Research tick", result);
   });

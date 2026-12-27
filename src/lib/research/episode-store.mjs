@@ -1,13 +1,17 @@
+import { RESEARCH_POLICY_VERSION } from "./version.mjs";
 // query(sql, params) returns an array of rows, like the agent's Neon adapter.
 const table = "public.keel_research_episodes";
 const fields = `mint lock_id locked_at portfolio source status reason checked_at entry_at exit_at
  entry_price exit_price entry_mc peak pnl execution_class out_amount price_impact_pct
  round_trip_impact_pct quote_source is_synthetic_quote jupiter_http_status jupiter_error_code
  entry_evidence mark_evidence exit_evidence field_sources used_cache cache_age_sec missing_fields score_card
- ai_verdict ai_status regime data_degraded rejection_at`.split(/\s+/);
+ ai_verdict ai_status regime data_degraded rejection_at policy_version`.split(/\s+/);
 const update = fields
   .slice(5)
-  .map((k) => k + "=excluded." + k)
+  // Preserve entry provenance on later marks/exits, including legacy NULL.
+  .map((k) => k === "policy_version"
+    ? "policy_version=case when e.status='Open' then e.policy_version else excluded.policy_version end"
+    : k + "=excluded." + k)
   .join(",");
 const projection = "e.*, e.lock_id::text as lock_text,e.out_amount::text as raw_out";
 function normalize({ lock_text, raw_out, ...row }) {
@@ -38,7 +42,7 @@ export async function writeEpisodes(query, rows) {
       and (e.status='Wait' or (e.status='Open' and excluded.status in ('Open','Closed')
         and e.entry_at=excluded.entry_at and e.entry_price=excluded.entry_price))
     returning (e.is_synthetic_quote and (e.entry_at=e.checked_at or e.exit_at=e.checked_at)) as synthetic`,
-    [JSON.stringify(rows)],
+    [JSON.stringify(rows.map(row => ({ ...row, policy_version: RESEARCH_POLICY_VERSION })))],
   );
 }
 // Only quote-observed round trips are eligible for Phase 6F.

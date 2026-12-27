@@ -1,3 +1,13 @@
+export const lockSourceSql = `coalesce((
+    select case when bool_or(w.role is distinct from 'sniper_source') then 'tracked'
+             when count(*)>0 then 'sniper_source' end
+    from public.raw_events r join public.wallets w on w.address=r.wallet
+    where r.mint=u.mint and not r.err and r.side='buy'
+      and r.ingested_at<=u.locked_at and r.block_time<=u.locked_at
+      and w.enabled and w.created_at<=u.locked_at
+      and not exists (select from pipzo.selected_wallets s where s.address=r.wallet and not s.enabled)
+  ),'unverified')`;
+
 // All ingestion stays inside Postgres. Never round-trip cursor timestamps through JS.
 export const intakeSql = `
 with c as materialized (
@@ -33,15 +43,7 @@ with c as materialized (
       and k.lock_id=(extract(epoch from p.locked_at)*1000000)::bigint
   )
 ), tagged as (
-  select u.*,coalesce((
-    select case when bool_or(w.role is distinct from 'sniper_source') then 'tracked'
-             when count(*)>0 then 'sniper_source' end
-    from public.raw_events r join public.wallets w on w.address=r.wallet
-    where r.mint=u.mint and not r.err and r.side='buy'
-      and r.ingested_at<=u.locked_at and r.block_time<=u.locked_at
-      and w.enabled and w.created_at<=u.locked_at
-      and not exists (select from pipzo.selected_wallets s where s.address=r.wallet and not s.enabled)
-  ),'unverified') as source from unseen u
+  select u.*,${lockSourceSql} as source from unseen u
 ), added as (
   insert into keel_candidates(mint,lock_id,locked_at,symbol,source,status,next_check)
   select mint,lock_id,locked_at,symbol,source,

@@ -11,7 +11,7 @@ const reasons = [
 ];
 const price = (x) => Number.isFinite(x) && x > 0;
 const stamp = (x) => Number.isSafeInteger(x) && x > 0;
-export function rejectedOutcomes({ episodes, asOf = Date.now() }) {
+export function rejectedOutcomes({ episodes, asOf = Date.now(), includeAllReasons = false }) {
   if (!stamp(asOf)) throw new RangeError("Invalid outcome cutoff (UTC milliseconds)");
   const seen = new Set();
   const rows = [];
@@ -28,7 +28,7 @@ export function rejectedOutcomes({ episodes, asOf = Date.now() }) {
     const terminal =
       ["Expired", "Skip", "Veto", "Rejected"].includes(last.kind) ||
       (last.kind === "Wait" && last.retry === false);
-    if (!terminal || !reasons.includes(last.reason)) continue;
+    if (!terminal || (!includeAllReasons && !reasons.includes(last.reason))) continue;
     const pool = last.pair || e.pool;
     const marks = (e.marks ?? []).filter(
       (x) =>
