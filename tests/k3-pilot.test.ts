@@ -27,6 +27,12 @@ it("requires a fresh budget, stops at 72 hours and only permits tighter limits",
   expect(pilotConfig({...env,KEEL_K3_MAX_BYTES:"1535"},start)?.rows).toBe(1);
   expect(pilotConfig({...env,KEEL_K3_MAX_BYTES:"0"},start)).toBeNull();
 });
+it("lets KEEL_K3_BUDGET_CAP_USD raise the projected-month ceiling up to 150",()=>{
+  expect(pilotConfig({...env,KEEL_K3_PROJECTED_MONTH_USD:"96",KEEL_K3_BUDGET_CAP_USD:"120"},start)?.rows).toBe(8000);
+  expect(pilotConfig({...env,KEEL_K3_PROJECTED_MONTH_USD:"121",KEEL_K3_BUDGET_CAP_USD:"120"},start)).toBeNull();
+  expect(pilotConfig({...env,KEEL_K3_PROJECTED_MONTH_USD:"55",KEEL_K3_BUDGET_CAP_USD:"200"},start)).toBeNull();
+  expect(pilotConfig({...env,KEEL_K3_PROJECTED_MONTH_USD:"60.01"},start)).toBeNull();
+});
 
 it("executes the proposed append-only SQL against local Postgres",async()=>{
   const pg=new PGlite();

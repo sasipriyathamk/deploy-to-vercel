@@ -11,8 +11,10 @@ export function pilotConfig(env: Record<string,string|undefined>, now: number) {
   const start = Date.parse(env.KEEL_K3_START_UTC ?? "");
   const review = Date.parse(env.KEEL_K3_ATTESTED_AT ?? env.KEEL_K3_BUDGET_AS_OF ?? "");
   const cost = Number(env.KEEL_K3_PROJECTED_MONTH_USD);
+  const cap = Number(env.KEEL_K3_BUDGET_CAP_USD ?? 60);
   if (!(start>0 && start%DAY===0 && now>=start && now<start+3*DAY &&
-        review<=now && review>now-3*DAY && cost>0 && cost<=60)) return null;
+        review<=now && review>now-3*DAY && Number.isFinite(cap) && cap>0 && cap<=150 &&
+        cost>0 && cost<=cap)) return null;
   const rows = Math.min(8000,Number(env.KEEL_K3_MAX_ROWS ?? 8000),
     Math.floor(Math.min(7_000_000,Number(env.KEEL_K3_MAX_BYTES ?? 7_000_000))/ROW_BYTES));
   if (!Number.isSafeInteger(rows) || rows<1) return null;
