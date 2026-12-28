@@ -5,7 +5,9 @@
 ## Sampling contract
 
 - The population is all public.tokens first seen during a 72-hour window starting at UTC midnight. Include seen, held, rejected, unselected and locked tokens. A mint discovered late does not get a new clock. first_seen_at can be transaction time before ingestion, so T0 coverage can be poor. Preserve that denominator.
-- Only T0, +15, +60, +360 and +1440 minutes. The outcome window is [target, target + 120s]. The existing parse tick schedules an isolated callback after a successful queue drain. It considers targets aged 2–6 minutes, with overlapping retries for delayed commits. No token polling. Up to 64 candidates per horizon per pass, 128 due, 64 actual inserts. Clusters, slow ticks and missing quotes can leave gaps. No processing after 72 hours. The final day's 24h outcomes are censored.
+- The existing parse callback runs after a successful leased queue drain. Only missing slots are eligible. T0 opens at discovery for five minutes. The +15m, +60m, +6h and +24h windows last exactly 120 seconds. Endpoints are inclusive. Skips and slow drains lose coverage.
+- In open windows only, use free DexScreener Solana batches, up to 30 exact base mints per request, two sequential requests per UTC two-minute bucket, 3s timeout each. A unique claim survives cold starts. A 429 stops the batch and adds an append-only cooldown receipt for at least five minutes or longer if Retry-After requires it. No network wait inside a DB transaction. The quote clock is response receipt, not trade time. Recheck the window and quota before insert. Prefer the deepest valid pair at T0 and require the anchor pool when known. A positive marketCap takes precedence over FDV.
+- Only after close, retry missing slots from stored evidence for four minutes. No external calls for expired slots. Reads cap at 64 per horizon and 128 total per pass, with up to 60 live and 64 stored inserts subject to the same daily quota. No pending rows.
 - Take the earliest positive, origin-tagged price and cap. Sources are GMGN rank history (market_cap), K2 capture source rows, token checks and the Dex market cache, using the observation clock. Reject mixed timestamps, untagged or estimated supply caps and invalid amounts. GMGN info/watch uses price times supply and is excluded. Cap origin is stored as cap_origin alongside provider. A cache hit never implies a new observation. Only known pool matches may follow a known T0 pool. When T0 or its pool is absent, keep observations for coverage only. For return analysis require a T0, identical non-null pools and compatible cap definitions. Use price ratios for price returns. Do not score FDV as circulating cap.
 - status_at_read is operational context at collection. locked_by_observation uses the available current lock timestamp. Neither is a safe pre-entry model feature. Relocks can obscure earlier locks. Compare groups using immutable timestamps only.
 - No pending placeholder or historical UPDATE. A transaction-scoped advisory lock serializes pilot writers, with the quota query in a separate statement under READ COMMITTED. Unique (mint, first_seen_at, horizon_min) and ON CONFLICT DO NOTHING protect replay. A missed window is an absent row, never a zero return. Logs contain per-tick due, observed, inserted and capacity. Do not sum due across overlaps.
@@ -15,12 +17,13 @@
 | Quantity | UTC day | 72 hours |
 |---|---:|---:|
 | Existing 2-minute ticks, maximum scheduled | 720 | 2,160 |
-| Added scheduled invocations or provider requests | 0 | 0 |
+| Added scheduled invocations | 0 | 0 |
+| Dex requests at maximum | 1,440 | 4,320 |
 | Steady-state ceiling at 1,600 discoveries/day and 5 observations | 8,000 | 24,000 |
 | Hard writer admission using 768 B charged per insert | 6,144,000 B | 18,432,000 B |
-| Estimated DB response at 2,048 B per tick | 1,474,560 B | 4,423,680 B |
+| DB response scenario at 4 KiB per tick | 2,949,120 B | 8,847,360 B |
 | At 1 CU and 50 ms incremental query time per tick | 0.010 CU-h | 0.030 CU-h |
-| At 1 CU and 750 ms per checkpoint statement | 0.150 CU-h | 0.450 CU-h |
+| At 1 CU and three 750 ms sampling statements per tick | 0.450 CU-h | 1.350 CU-h |
 
 With exactly one discovery every 54s from the start, apply the horizon window and final cron timing before estimating achievable rows. For 1,600/day uniformly distributed, about 21,917 slots mature before the stop even before allowing for the 120s window, late arrivals and missing data. 24,000 is an upper bound. Each occupied row is charged the full 768 B against the smaller of 7,000,000 B and KEEL_K3_MAX_BYTES. KEEL_K3_MAX_ROWS can only lower the 8,000 cap. Zero disables. No other writer should have INSERT privileges. These are enforced logical budgets. WAL, physical allocation and Neon billing are separate measurements.
 
@@ -31,27 +34,21 @@ Neon project consumption Dec 25–27 UTC was 84,533 + 86,058 + 92,239 = 262,830 
 ## Activation gates and stop
 
 1. Review the proposed DDL, query plan, role grants, clock coverage, and actual Neon invoice forecast including existing workloads. Leave disabled if the $60 total is unverified. No auto-activation on merge.
-2. After separate approval only, provision the proposed objects, verify the index and inspect a small bounded query plan. Production requires KEEL_K3_ENABLED=1, KEEL_K3_START_UTC (ISO UTC midnight), KEEL_K3_PROJECTED_MONTH_USD (positive and <=60 including pilot costs) and KEEL_K3_BUDGET_AS_OF (ISO UTC reviewed within 24 hours). The forecast is a manual budget attestation, not an automated billing integration. Renew only after checking actual consumption. Expiry pauses work without extending the original 72 hours.
+2. After separate approval only, provision the proposed objects, verify the index and inspect a small bounded query plan. Production requires KEEL_K3_ENABLED=1, KEEL_K3_START_UTC (ISO UTC midnight), KEEL_K3_PROJECTED_MONTH_USD (positive and <=60 including pilot costs) and KEEL_K3_ATTESTED_AT (ISO UTC reviewed within 72 hours, legacy KEEL_K3_BUDGET_AS_OF accepted when absent). The forecast is a manual budget attestation, not an automated billing integration. Attest at start to cover the whole pilot. Check consumption daily. Expiry pauses work without extending the original 72 hours.
 3. The daily Research meter must exist, be unpaused for budget and show <=240 MB of the 250 MB allowance. K3 does not modify Research counters. It never claims the reserved margin is an atomic shared billing limit. Use the independent flag to stop if actual costs rise. The 750ms local statement timeout and failed lock acquisition skip the tick.
 4. Compare hourly compute_unit_seconds and public_network_transfer_bytes against matched pre-pilot hours. Monitor physical growth with pg_total_relation_size. Report denominator, missed, observed and censored by horizon with the read-only query below. Check pool linkage, source mix, latency and held coverage before any model comparison. No automatic promotion, extension, cleanup or deletions.
 
-~~~sql
--- Bind $1 to the original approved start, even after the pilot stops.
-WITH run AS (SELECT $1::timestamptz AS started),
-slots AS (
- SELECT t.mint,t.first_seen_at,h.minutes,
-   t.first_seen_at+h.minutes*interval '1 minute' AS target,
-   started+interval '72 hours' AS stopped
- FROM run JOIN tokens t ON t.first_seen_at>=started
-   AND t.first_seen_at<least(now(),started+interval '72 hours')
- CROSS JOIN (VALUES (0),(15),(60),(360),(1440)) h(minutes)
-)
-SELECT minutes,count(*) AS eligible,
- count(k.mint) AS observed,
- count(*) FILTER (WHERE k.mint IS NULL AND target+interval '6 minutes'<=least(now(),stopped)) AS missed,
- count(*) FILTER (WHERE k.mint IS NULL AND target+interval '6 minutes'>least(now(),stopped)) AS pending_or_censored,
- count(*) FILTER (WHERE k.pool=a.pool AND a.pool IS NOT NULL AND k.cap_origin=a.cap_origin) AS comparable
-FROM slots s LEFT JOIN k3_checkpoints k ON k.mint=s.mint AND k.first_seen_at=s.first_seen_at AND k.horizon_min=s.minutes
-LEFT JOIN k3_checkpoints a ON a.mint=s.mint AND a.first_seen_at=s.first_seen_at AND a.horizon_min=0
-GROUP BY minutes ORDER BY minutes;
-~~~
+The proposal also permits at most 720 claim and 720 cooldown receipts per day. At an estimated 256 B each including indexes this adds up to 368,640 B/day, giving 6,512,640 B/day total estimated storage. Actual egress depends on batch size. Measure before accepting the budget. No claim that pausing Pipzo already saved money.
+
+## Acceptance and simulation
+
+Run [coverage](../db/proposals/k3-coverage.sql) after 72 hours. Require at least 60% of all fully elapsed slots and 50% of eligible seen tokens with comparable T0 and +60m. Both denominators must be positive. A return requires identical nonempty pools and matching cap definitions. Report censored slots separately. Status is the status at audit time, which may differ from discovery. Coverage alone does not establish predictive value.
+
+[Read-only simulation](../db/proposals/k3-simulation.sql), 26 Dec 09:14:17 to 27 Dec 09:14:17 UTC 2026, used 1,394 discoveries including 1,113 seen. Matched ingestion clocks on 1,282 buys. Assume immediate visibility on the other 112. With regular ticks and three seconds allowed for response and persistence, 1,148 T0 slots, 6,643/6,970 total slots (95.3%) and 912/1,113 seen pairs (81.9%) are reachable by time. Folding all horizons onto one steady-state day gives 720 first-attempt requests, busiest tick 28 mints.
+
+| Assumed valid quote probability per reachable slot | Overall | Seen comparable pairs at 90% pool and cap continuity |
+|---|---:|---:|
+| 80% | 76.2% | 47.2% |
+| 90% | 85.8% | 59.7% |
+
+These scenarios assume independent quote success at each endpoint. Neither success probability nor same-pool persistence was measured historically. The low case fails. No stored recovery credit, retries, parse drift, throttling or dropped ticks are modeled. Never accept projected results as observed coverage.

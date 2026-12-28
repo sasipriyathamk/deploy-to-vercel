@@ -18,7 +18,15 @@ CREATE TABLE IF NOT EXISTS public.k3_checkpoints (
   liq_usd float8 CHECK (liq_usd>=0 AND liq_usd<'Infinity'),
   PRIMARY KEY (mint,first_seen_at,horizon_min),
   CHECK (observed_at BETWEEN first_seen_at + horizon_min * interval '1 minute'
-                        AND first_seen_at + horizon_min * interval '1 minute' + interval '2 minutes'),
+                        AND first_seen_at + horizon_min * interval '1 minute' + CASE WHEN horizon_min=0 THEN interval '5 minutes' ELSE interval '2 minutes' END),
   CHECK (observed_at<=recorded_at)
 );
 CREATE INDEX IF NOT EXISTS k3_daily_clock ON public.k3_checkpoints(recorded_at);
+
+-- Per-pilot request claims and 429 receipts survive cold starts. Append only.
+CREATE TABLE IF NOT EXISTS public.k3_dex_ticks (
+  tick timestamptz NOT NULL,
+  kind text NOT NULL CHECK (kind IN ('claim','429')),
+  until_at timestamptz NOT NULL,
+  PRIMARY KEY (tick,kind)
+);
