@@ -757,7 +757,7 @@ async function runT15(db: AppDb, mint: string): Promise<void> {
     now,
     alreadyWatching: token.status === "watching" || token.entryAt != null,
   });
-  if (decision.promote) snap = await maybeFillEntryPrice(db, mint, snap);
+  if (decision.promote || (decision.needsPrice && decision.hits.length === 1 && token.firstSeenPriceUsd != null && token.status !== "watching" && !token.entryAt)) snap = await maybeFillEntryPrice(db, mint, snap);
   decision = decideT15({
     ...decision,
     liqUsd: snap.liqUsd,
@@ -792,7 +792,7 @@ async function runT15(db: AppDb, mint: string): Promise<void> {
     mint,
     stage: "t15",
     passed: decision.passed && !review.demote,
-    flags: { hits: decision.hits.join(","), promoted, demoted: review.demote },
+    flags: { hits: decision.hits.join(","), needsPrice: decision.needsPrice, promoted, demoted: review.demote },
     payload: { snap, score: patch.scoreBreakdown },
   });
 }

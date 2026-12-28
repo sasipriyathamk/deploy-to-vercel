@@ -1,3 +1,4 @@
+import { quarantinedPeak } from "@/lib/conf80/integrity";
 import { sql } from "drizzle-orm";
 import { getDb, type AppDb } from "@/lib/db";
 import { asRows, asDate, asJson, asNumber } from "@/lib/db/rows";
@@ -47,7 +48,7 @@ export async function readHistory(db: AppDb, now = Date.now()): Promise<HistoryR
         SELECT count(*) event_count,
           count(*) FILTER (WHERE archived) archive_event_count,
           count(*) FILTER (WHERE NOT archived) current_event_count
-        FROM distinct_events
+        FROM distinct_events p WHERE NOT ${sql.raw(quarantinedPeak("p"))}
       )
       SELECT p.origin,p.mint,p.symbol,p.locked_at,p.next_lock_at,p.entry_confidence,
         p.entry_mcap_usd,p.entry_price_usd,p.entry_liq_usd,p.peak_mcap_usd,p.peak_at,
@@ -76,7 +77,7 @@ export async function readHistory(db: AppDb, now = Date.now()): Promise<HistoryR
           ORDER BY h.observed_at, (h.price_usd>0) DESC NULLS LAST, h.id DESC
         ) s
       ) q ON true
-      WHERE p.n=1
+      WHERE p.n=1 AND NOT ${sql.raw(quarantinedPeak("p"))}
       ORDER BY p.locked_at DESC,p.mint
     `),
     db.execute(sql`

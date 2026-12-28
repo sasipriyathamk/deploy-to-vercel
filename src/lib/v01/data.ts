@@ -1,3 +1,4 @@
+import { atLockGMGN } from "@/lib/conf80/integrity";
 /**
  * Pipzo V0.1 data access layer.
  * - Reads existing Keel tables (public.*) strictly read-only.
@@ -287,7 +288,7 @@ export async function loadV01Feed(db: AppDb, opts: V01FeedOptions = {}): Promise
       p.locked_at, p.entry_confidence, p.entry_mcap_usd AS lock_entry,
       p.peak_mcap_usd AS lock_peak, p.last_mcap_usd AS lock_cur,
       p.hit_2x_at AS lock_hit2x, false AS lock_relock, c.pre_graduation,
-      p.entry_momentum, c.entry_safety, c.entry_flow,
+      p.entry_momentum, CASE WHEN ${sql.raw(atLockGMGN)} AND c.entry_gmgn_at BETWEEN p.locked_at - interval '15 minutes' AND p.locked_at THEN c.entry_safety END AS entry_safety, CASE WHEN ${sql.raw(atLockGMGN)} AND c.entry_gmgn_at BETWEEN p.locked_at - interval '15 minutes' AND p.locked_at THEN c.entry_flow END AS entry_flow,
       p.waited_lock,
       p.first_buy_at, p.first_buy_mcap_usd, p.ready_at, p.ready_reason,
       ie.entry_at AS intel_at, ie.entry_mcap_usd AS intel_entry, ie.entry_source AS intel_source,
@@ -644,9 +645,9 @@ export async function loadV01TokenDetail(db: AppDb, mint: string) {
       SELECT
         t.pair_created_at,
         t.gmgn,
-        COALESCE(p.entry_momentum, c.entry_momentum) AS entry_momentum,
-        c.entry_safety,
-        c.entry_flow,
+        COALESCE(p.entry_momentum, CASE WHEN ${sql.raw(atLockGMGN)} AND c.entry_gmgn_at BETWEEN p.locked_at - interval '15 minutes' AND p.locked_at THEN c.entry_momentum END) AS entry_momentum,
+        CASE WHEN ${sql.raw(atLockGMGN)} AND c.entry_gmgn_at BETWEEN p.locked_at - interval '15 minutes' AND p.locked_at THEN c.entry_safety END AS entry_safety,
+        CASE WHEN ${sql.raw(atLockGMGN)} AND c.entry_gmgn_at BETWEEN p.locked_at - interval '15 minutes' AND p.locked_at THEN c.entry_flow END AS entry_flow,
         COALESCE(p.waited_lock, false) AS waited_lock,
         p.mint AS pipzo_mint, p.first_buy_at, p.first_buy_mcap_usd, p.locked_at AS p_locked_at,
         p.entry_mcap_usd AS p_entry_mc, p.entry_confidence AS p_entry_conf, p.peak_mcap_usd AS p_peak_mc,
@@ -716,7 +717,7 @@ export async function loadV01TokenDetail(db: AppDb, mint: string) {
         : gmgnCreatedSec * 1000
       : null;
 
-  const entryMomentum = asNumber(extra.entry_momentum) ?? asNumber(gmgn?.momentum);
+  const entryMomentum = asNumber(extra.entry_momentum) ?? (pLockAt == null ? asNumber(gmgn?.momentum) : null);
   const intelWalletCount = asNumber(extra.intel_wallet_count) ?? 0;
   const waitedLock = bool(extra.waited_lock);
 

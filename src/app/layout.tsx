@@ -3,6 +3,7 @@ import "@fontsource-variable/inter/index.css";
 import "@fontsource-variable/manrope/index.css";
 import "./globals.css";
 import "./desk.css";
+import "./keel.css";
 import { AppNavigation } from "@/components/ui/app-navigation";
 
 export const viewport: Viewport = {

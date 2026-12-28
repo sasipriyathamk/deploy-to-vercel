@@ -212,10 +212,7 @@ export async function runAPlusStep(
       await upsertEval(db, String(row.mint), ev, now);
     }
 
-    // A+ at lock = the first evaluation at/after the lock (same tick as the lock). Later qualifiers stay "later A+".
-    await db.execute(sql`UPDATE conf80_locks c SET a_plus_at_lock = e.qualified
-      FROM a_plus_evals e WHERE e.mint = c.mint AND c.a_plus_at_lock IS NULL AND e.evaluated_at >= c.locked_at`);
-
+    // Later observations stay in a_plus_evals. The lock is immutable.
     if (!wasBackfilled) {
       result.backfilled = await markBackfilled(db);
       result.note = "backfilled historical A+ locks; no Telegram sent";
