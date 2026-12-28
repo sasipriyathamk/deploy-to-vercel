@@ -120,6 +120,15 @@ import {
 
 const HOUR = 60 * 60_000;
 
+// The clock travels with the observed price. Never stamp cached or missing prices with job time.
+export function observedPricePatch(snap: MarketSnapshot): TokenPatch {
+  const raw = snap.priceObservedAt === undefined ? snap.observedAt : snap.priceObservedAt;
+  if (!raw || !positive(snap.priceUsd)) return {};
+  const priceAt = new Date(raw);
+  if (!(priceAt.getTime() > 0 && priceAt.getTime() <= Date.now())) return {};
+  return {lastPriceUsd: snap.priceUsd, priceAt};
+}
+
 function defined<T extends Record<string, unknown>>(patch: T): TokenPatch {
   const next: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(patch)) {
@@ -311,7 +320,7 @@ function marketPatch(
     sniperBuyPriceUsd: token.sniperBuyPriceUsd ?? positive(snap.priceUsd),
     sniperBuyMcapUsd: token.sniperBuyMcapUsd ?? positive(snap.mcapUsd),
     weakSince: nextWeakSince(token.weakSince, snap.liqUsd ?? token.lastLiqUsd, snap.volH1 ?? token.lastVolH1, now),
-    lastPriceUsd: snap.priceUsd,
+    ...observedPricePatch(snap),
     lastMcapUsd: snap.mcapUsd,
     lastLiqUsd: snap.liqUsd,
     lastVolM5: snap.volM5,
@@ -730,7 +739,7 @@ async function maybeFillEntryPrice(db: AppDb, mint: string, snap: MarketSnapshot
     const prices = await getJupiterPrices(db, [mint]);
     const price = prices.get(mint);
     if (!price) return snap;
-    return { ...snap, priceUsd: price.priceUsd, liqUsd: snap.liqUsd ?? price.liquidity };
+    return { ...snap, priceObservedAt: price.observedAt ?? null, priceUsd: price.priceUsd, liqUsd: snap.liqUsd ?? price.liquidity };
   } catch (error) {
     if (error instanceof RateLimitError) throw error;
     return snap;
@@ -904,7 +913,7 @@ async function runTradeRecheck(db: AppDb, mint: string): Promise<void> {
     if (!shouldRevive(snap.volH1, snap.liqUsd)) {
       await updateToken(db, mint, {
         lastCheckedAt: now,
-        lastPriceUsd: snap.priceUsd,
+        ...observedPricePatch(snap),
         lastMcapUsd: snap.mcapUsd,
         lastLiqUsd: snap.liqUsd,
         lastVolH1: snap.volH1,
@@ -1507,7 +1516,7 @@ export async function runArchiveAndRevive(
         lastCheckedAt: new Date(),
         lastLiqUsd: snap.liqUsd,
         lastVolH1: snap.volH1,
-        lastPriceUsd: snap.priceUsd,
+        ...observedPricePatch(snap),
         ...missingMetadata(token, snap),
       });
       continue;
@@ -1518,7 +1527,7 @@ export async function runArchiveAndRevive(
       reviveCount: token.reviveCount + 1,
       revivedAt: now,
       lastCheckedAt: now,
-      lastPriceUsd: snap.priceUsd,
+      ...observedPricePatch(snap),
       lastMcapUsd: snap.mcapUsd,
       lastLiqUsd: snap.liqUsd,
       lastVolH1: snap.volH1,
@@ -1560,7 +1569,7 @@ export async function reviveToken(db: AppDb, mint: string): Promise<TokenRecord 
     if (!(error instanceof RateLimitError)) console.warn("[keel] revive market fetch failed", error);
   }
   const now = new Date();
-  const reviveSnap = snap.pairCount > 0 ? snap : { ...snap, priceUsd: token.lastPriceUsd, mcapUsd: token.lastMcapUsd, liqUsd: token.lastLiqUsd, volH1: token.lastVolH1, volM5: token.lastVolM5, buysM5: token.lastBuysM5, sellsM5: token.lastSellsM5, buysH1: token.lastBuysH1, sellsH1: token.lastSellsH1 };
+  const reviveSnap = snap.pairCount > 0 ? snap : { ...snap, priceObservedAt: null, priceUsd: token.lastPriceUsd, mcapUsd: token.lastMcapUsd, liqUsd: token.lastLiqUsd, volH1: token.lastVolH1, volM5: token.lastVolM5, buysM5: token.lastBuysM5, sellsM5: token.lastSellsM5, buysH1: token.lastBuysH1, sellsH1: token.lastSellsH1 };
   const alert = reviveFirstAlert(token, reviveSnap, now);
   const patch = marketPatch(token, reviveSnap, null, now, {
     keepPerformance: skipPerformance(token, alert),

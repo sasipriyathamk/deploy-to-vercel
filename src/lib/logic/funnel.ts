@@ -1,6 +1,9 @@
 import type { TokenSocials } from "@/lib/logic/quality";
 
 export type MarketSnapshot = {
+  capOrigin?: string;
+  /** Separate clock when a fallback replaces only part of the quote. */
+  priceObservedAt?: string | null;
   priceUsd: number | null;
   mcapUsd: number | null;
   liqUsd: number | null;

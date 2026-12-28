@@ -85,7 +85,8 @@ describe("capture worker scenarios", () => {
     expect(a.fields.organic_score.r).toMatch(/429/);
     // Jupiter's 429 backs off the shared lite-api gate, so the exit quote waits for the retry pass too.
     expect(a.fields.exit_impact_500).toMatchObject({ st: "source_error" });
-    expect(a.fields.smart_count).toMatchObject({ st: "source_error" });
+    // Missing key fails the live source, but the fallback cache answered without a value.
+    expect(a.fields.smart_count).toMatchObject({ st: "missing", v: null });
     expect(a.fields.smart_count.r).toMatch(/no GMGN key/);
     expect(a.fields.dex_paid).toMatchObject({ st: "landed", v: true });
     expect(a.fields.launch_slot.st).toBe("source_error");
@@ -99,6 +100,8 @@ describe("capture worker scenarios", () => {
     const src = asRows<{ source: string; status: string; http_status: number | null; latency_ms: number | null }>(
       await db.execute(sql`SELECT source, status, http_status, latency_ms FROM capture_sources WHERE snapshot_id = ${a.id} ORDER BY source`),
     );
+    expect(src.find((s) => s.source === "gmgn_info")).toMatchObject({status:"error"});
+    expect(src.find((s) => s.source === "gmgn_cache")).toMatchObject({status:"ok"});
     expect(src.find((s) => s.source === "jup")).toMatchObject({ status: "error", http_status: 429 });
     expect(src.find((s) => s.source === "rugcheck")).toMatchObject({ status: "ok", http_status: 200 });
   }, 60_000);

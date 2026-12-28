@@ -231,7 +231,7 @@ async function pricePhase(
       const mcap = positive(snap.mcapUsd);
       const observed = snap.observedAt ? new Date(snap.observedAt) : now;
       if (!Number.isFinite(observed.getTime()) || observed.getTime()>Date.now() || (t.lastPricedAt && observed<t.lastPricedAt)) continue;
-      researchReadings.push({mint:t.mint,observed_at:observed.toISOString(),source:snap.source,
+      researchReadings.push({mint:t.mint,observed_at:observed.toISOString(),source:snap.source,capOrigin:snap.capOrigin,
         price,mc:mcap,liq:snap.liqUsd,vol5:snap.volM5,vol60:snap.volH1,buys:snap.buysM5,sells:snap.sellsM5,
         dex:snap.dexId,pool:snap.poolAddress,pair_created_at:snap.pairCreatedAt??null});
       const gain = resolveGain({ lastPrice: price, entryPrice: t.anchorPrice, lastMcap: mcap, entryMcap: t.anchorMcap });
@@ -248,8 +248,10 @@ async function pricePhase(
         mcapUsd: mcap,
         observedAt: observed,
       });
-      updates.push({
-        mint: t.mint, price, mc: mcap, liq: positive(snap.liqUsd), symbol:snap.symbol,name:snap.name,image:snap.imageUrl, observed: observed.toISOString(),
+      // Keep the snapshot clock for analytics. Only the token price uses the price source clock.
+      const priceTime = snap.priceObservedAt === null ? null : new Date(snap.priceObservedAt ?? snap.observedAt);
+      if (priceTime && priceTime.getTime()>0 && priceTime.getTime()<=Date.now()) updates.push({
+        mint: t.mint, price, mc: mcap, liq: positive(snap.liqUsd), symbol:snap.symbol,name:snap.name,image:snap.imageUrl, observed: priceTime.toISOString(),
         gain: gainPct, basis: gainBasis, high: ath.athPriceUsd, high_mc: ath.athMcapUsd,
         high_at: ath.athAt?.toISOString() ?? null, high_gain: ath.athGainPct,
         dex: snap.dexId && !PSEUDO_DEX.has(snap.dexId) ? snap.dexId : null, pairs: snap.pairCount || null,
