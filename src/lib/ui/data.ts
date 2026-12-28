@@ -39,6 +39,7 @@ export type TokenItem = {
   createdAt: number | null;
   mcap: number | null;
   priceAt: number | null;
+  priceTimeUnknown?: boolean;
   confidence: number | null;
   status: string;
   graduated: boolean;
@@ -128,6 +129,7 @@ export function itemFromRow(r: Record<string, unknown>): TokenItem {
     createdAt: gc ? gc * 1000 : ms(r.pair_created_at),
     mcap: now.mc,
     priceAt: now.at,
+    priceTimeUnknown: bool(r.price_time_unknown),
     confidence: asNumber(r.confidence),
     status: String(r.status ?? "seen"),
     graduated: bool(r.graduated),
@@ -300,6 +302,7 @@ export type TokenDetail = Awaited<ReturnType<typeof ownership>> & {
 export async function loadTokenDetail(db: AppDb, mint: string, showLowMarketCap = false, enrichOwnership = true): Promise<TokenDetail | null> {
   const r = asRows<Record<string, unknown>>(await db.execute(sql.raw(`
     SELECT ${ITEM_SELECT}, t.last_liq_usd, t.last_vol_h1, t.last_vol_h24, t.gmgn,t.gmgn_at,
+      (t.last_price_usd IS NOT NULL AND t.price_at IS NULL) AS price_time_unknown,
       t.last_buys_h1, t.last_sells_h1, t.last_price_change_h1, t.ath_at, t.venue, t.sniper_wallet, w.label AS sniper_label,
       c.peak_at AS lock_peak_at, c.hit_2x_at AS lock_hit2x_at, c.pre_graduation
     ${ITEM_JOINS}

@@ -54,15 +54,18 @@ async function lightPrices(db: AppDb, mints: string[], deadline: number) {
     // CRY-224: /tokens/v1 can return only the dead pumpfun curve pair of a graduated token; use the real pool.
     pairs = (await preferGraduatedPools(db, batch, pairs)) as DexPairs;
     const at = new Date().toISOString();
-    const rows = batch
-      .map((mint) => ({ mint, snap: snapshotFromPairs(mint, pairs) }))
+    const quotes = batch.map((mint) => ({ mint, snap: snapshotFromPairs(mint, pairs) }));
+    const rows = quotes
       .filter((x) => (x.snap.priceUsd ?? 0) > 0)
       .map((x) => ({ mint: x.mint, price: x.snap.priceUsd, mcap: (x.snap.mcapUsd ?? 0) > 0 ? x.snap.mcapUsd : null, liq: (x.snap.liqUsd ?? 0) > 0 ? x.snap.liqUsd : null, at }));
-    for (const x of batch.map((mint) => ({ mint, snap: snapshotFromPairs(mint, pairs) }))) {
+    for (const x of quotes) {
       const dex = (x.snap.dexId ?? "").toLowerCase();
       if ((x.snap.liqUsd ?? 0) <= 0 && x.snap.poolAddress && (dex === "pumpfun" || dex === "pump.fun")) curve.push({ mint: x.mint, pool: x.snap.poolAddress });
     }
     if (!rows.length) continue;
+    const origins = quotes.filter(x => x.snap.capOrigin && (x.snap.priceUsd ?? 0)>0)
+      .map(({mint,snap}) => [mint,snap.mcapUsd,snap.capOrigin]);
+    if (origins.length) console.info("[omega:cap]", at, JSON.stringify(origins));
     await db.execute(sql`
       update tokens t set
         last_price_usd = v.price,

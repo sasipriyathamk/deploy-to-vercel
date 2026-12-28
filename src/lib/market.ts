@@ -268,14 +268,15 @@ function num(value: unknown): number | null {
 const PUMP_SUPPLY = 1_000_000_000;
 
 /** MC of the chosen pair, else the MC another pair of the token reports, else price x 1B for a pump.fun mint (pump.amm pairs often omit it). */
-function mcapOf(best: DexPair, pool: DexPair[], mint: string, price: number | null): number | null {
+function mcapOf(best: DexPair, pool: DexPair[], mint: string, price: number | null): Pick<MarketSnapshot,"mcapUsd"|"capOrigin"> {
   const own = num(best.marketCap) ?? num(best.fdv);
-  if (own != null && own > 0) return own;
+  if (own != null && own > 0) return {mcapUsd:own, capOrigin:num(best.marketCap)==null?"dexscreener.fdv":"dexscreener.marketCap"};
   for (const p of pool) {
     const v = num(p.marketCap) ?? num(p.fdv);
-    if (v != null && v > 0) return v;
+    if (v != null && v > 0) return {mcapUsd:v, capOrigin:num(p.marketCap)==null?"dexscreener.fdv":"dexscreener.marketCap"};
   }
-  return price != null && price > 0 && mint.endsWith("pump") ? price * PUMP_SUPPLY : null;
+  return price != null && price > 0 && mint.endsWith("pump")
+    ? {mcapUsd:price * PUMP_SUPPLY, capOrigin:"dexscreener.estimatedSupply"} : {mcapUsd:null};
 }
 
 export function snapshotFromPairs(mint: string, pairs: DexPair[]): MarketSnapshot {
@@ -292,7 +293,7 @@ export function snapshotFromPairs(mint: string, pairs: DexPair[]): MarketSnapsho
   const price = best.baseToken?.address === mint ? num(best.priceUsd) : null;
   return {
     priceUsd: price,
-    mcapUsd: mcapOf(best, pool, mint, price),
+    ...mcapOf(best, pool, mint, price),
     liqUsd: num(best.liquidity?.usd),
     volM5: num(best.volume?.m5),
     volH1: num(best.volume?.h1),
@@ -772,6 +773,7 @@ export async function loadGecko(db: AppDb, mint: string): Promise<MarketSnapshot
   const volume = (attributes.volume_usd ?? {}) as Record<string, unknown>;
   const snap: MarketSnapshot = {
     priceUsd: num(attributes.price_usd),
+    capOrigin: num(attributes.market_cap_usd)!=null ? "geckoterminal.marketCap" : num(attributes.fdv_usd)!=null ? "geckoterminal.fdv" : undefined,
     mcapUsd: num(attributes.market_cap_usd) ?? num(attributes.fdv_usd),
     liqUsd: num(attributes.total_reserve_in_usd),
     volM5: num(volume.m5),
@@ -806,6 +808,7 @@ function applyPublicMeta(snap: MarketSnapshot, meta: PublicTokenMeta, allowPair:
   };
   if (allowPair && meta.observedAt && next.pairCount === 0 && (meta.priceUsd != null || meta.mcapUsd != null)) {
     next.priceUsd = next.priceUsd ?? meta.priceUsd;
+    if (next.mcapUsd == null) next.capOrigin = meta.capOrigin;
     next.mcapUsd = next.mcapUsd ?? meta.mcapUsd;
     next.pairCount = 1;
     next.dexId = next.dexId ?? meta.source;

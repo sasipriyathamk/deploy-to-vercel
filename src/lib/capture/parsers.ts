@@ -102,6 +102,7 @@ export function parseDex(mint: string, pairs: DexPair[]): Parsed {
   return clean({
     price_usd: isBase ? num(best.priceUsd) : null,
     mcap_usd: num(best.marketCap) ?? num(best.fdv),
+    cap_origin: num(best.marketCap) != null ? "dexscreener.marketCap" : num(best.fdv) != null ? "dexscreener.fdv" : undefined,
     liq_usd: num(rec(best.liquidity).usd),
     vol_m5: num(vol.m5),
     vol_h1: num(vol.h1),
@@ -157,6 +158,7 @@ export function parseGecko(mint: string, body: unknown): Parsed {
   return clean({
     price_usd: num(a.price_usd),
     mcap_usd: num(a.market_cap_usd) ?? num(a.fdv_usd),
+    cap_origin: num(a.market_cap_usd) != null ? "geckoterminal.marketCap" : num(a.fdv_usd) != null ? "geckoterminal.fdv" : undefined,
     liq_usd: num(a.total_reserve_in_usd),
     vol_m5: num(vol.m5) ?? num(pvol.m5),
     vol_h1: num(vol.h1) ?? num(pvol.h1),
@@ -202,6 +204,7 @@ export function parseJupToken(row: unknown): Parsed {
   return clean({
     price_usd: num(r.usdPrice),
     mcap_usd: num(r.mcap) ?? num(r.fdv),
+    cap_origin: num(r.mcap) != null ? "jupiter.marketCap" : num(r.fdv) != null ? "jupiter.fdv" : undefined,
     liq_usd: num(r.liquidity),
     chg_m5: Object.keys(s5m).length ? num(s5m.priceChange) ?? 0 : null,
     chg_h1: num(s1h.priceChange),

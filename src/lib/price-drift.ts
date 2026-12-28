@@ -16,7 +16,7 @@ export async function priceDriftCheck(db: AppDb) {
     SELECT mint, symbol, last_mcap_usd mc, dex_id FROM tokens
     WHERE graduated AND last_mcap_usd > 0 AND price_at > now() - interval '30 minutes'
     ORDER BY price_at DESC LIMIT ${SAMPLE}`));
-  const top = new Map<string, { mc: number; dex: string | null }>();
+  const top = new Map<string, { mc: number; origin: string; dex: string | null }>();
   let calls = 0, failed = 0;
   // /latest/dex/tokens returns at most 30 pairs in total, so ask for only 4 mints per call.
   for (let i = 0; i < rows.length; i += 4) {
@@ -31,7 +31,7 @@ export async function priceDriftCheck(db: AppDb) {
         const mc = Number(p.marketCap ?? p.fdv ?? 0);
         if (!(mc > 0)) continue;
         const cur = top.get(m);
-        if (!cur || (p.liquidity?.usd ?? 0) > ((cur as { liq?: number }).liq ?? 0)) top.set(m, Object.assign({ mc, dex: p.dexId ?? null }, { liq: p.liquidity?.usd ?? 0 }));
+        if (!cur || (p.liquidity?.usd ?? 0) > ((cur as { liq?: number }).liq ?? 0)) top.set(m, Object.assign({ mc, origin: p.marketCap==null ? "dexscreener.fdv" : "dexscreener.marketCap", dex: p.dexId ?? null }, { liq: p.liquidity?.usd ?? 0 }));
       }
     } catch {
       failed += 1;
@@ -41,7 +41,7 @@ export async function priceDriftCheck(db: AppDb) {
     const t = top.get(r.mint);
     if (!t) return [];
     const drift = Number(r.mc) / t.mc - 1;
-    return Math.abs(drift) > DRIFT_LIMIT ? [{ mint: r.mint, symbol: r.symbol, storedMc: Math.round(Number(r.mc)), poolMc: Math.round(t.mc), poolDex: t.dex, storedDexId: r.dex_id, driftPct: Math.round(drift * 100) }] : [];
+    return Math.abs(drift) > DRIFT_LIMIT ? [{ mint: r.mint, symbol: r.symbol, storedMc: Math.round(Number(r.mc)), poolMc: Math.round(t.mc), capOrigin: t.origin, poolDex: t.dex, storedDexId: r.dex_id, driftPct: Math.round(drift * 100) }] : [];
   });
   const compared = rows.filter((r) => top.has(r.mint)).length;
   return { alert: mismatches.length > 0, checked: rows.length, compared, dexCalls: calls, dexFailed: failed, mismatches: mismatches.slice(0, 20) };

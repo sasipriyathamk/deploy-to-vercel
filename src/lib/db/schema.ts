@@ -73,6 +73,7 @@ export const tokens = pgTable(
     status: text("status").notNull().default("seen"),
     score: integer("score").notNull().default(50),
     scoreBreakdown: jsonb("score_breakdown").$type<ScoreBreakdown>(),
+    priceAt: timestamp("price_at", { withTimezone: true, mode: "date" }),
     lastPriceUsd: doublePrecision("last_price_usd"),
     lastMcapUsd: doublePrecision("last_mcap_usd"),
     lastLiqUsd: doublePrecision("last_liq_usd"),

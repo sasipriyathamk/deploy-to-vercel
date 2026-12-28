@@ -40,6 +40,7 @@ export const PSEUDO_DEX = new Set(["geckoterminal", "jupiter", "jupiter_lite", "
 
 export type JupStats = { vol: number | null; buys: number | null; sells: number | null; chg: number | null };
 export type JupRow = {
+  capOrigin?: string;
   none?: boolean;
   mcap: number | null; price: number | null; liq: number | null;
   graduatedPool: string | null; firstPool: string | null; launchpad: string | null;
@@ -52,6 +53,10 @@ export type GmgnRow = {
 };
 export type TokenCtx = { gmgn: GmgnRow | null; prevSource: string | null; lastPrice?:number|null;lastMc?:number|null;lastAt?:number|null };
 
+function priceClock(base: MarketSnapshot) {
+  return base.priceObservedAt === undefined ? base.observedAt ?? null : base.priceObservedAt;
+}
+
 function stats(raw: unknown): JupStats {
   const s = (raw ?? {}) as Record<string, unknown>;
   const b = asNumber(s.buyVolume), se = asNumber(s.sellVolume);
@@ -60,6 +65,7 @@ function stats(raw: unknown): JupStats {
 
 export function jupRowFrom(raw: Record<string, unknown>, nowIso = new Date().toISOString()): JupRow {
   return {
+    capOrigin: pos(raw.mcap) ? "jupiter.marketCap" : pos(raw.fdv) ? "jupiter.fdv" : undefined,
     mcap: pos(raw.mcap) ?? pos(raw.fdv), price: pos(raw.usdPrice), liq: asNumber(raw.liquidity),
     graduatedPool: typeof raw.graduatedPool === "string" && raw.graduatedPool ? raw.graduatedPool : null,
     firstPool: typeof (raw.firstPool as { id?: unknown } | undefined)?.id === "string" ? String((raw.firstPool as { id: string }).id) : null,
@@ -141,6 +147,8 @@ export function planFallback(reason: NonNullable<ReturnType<typeof suspectReason
 function mergeFrom(base: MarketSnapshot, j: JupRow, source: string): MarketSnapshot {
   return {
     ...base,
+    priceObservedAt: j.price != null ? j.at : priceClock(base),
+    capOrigin: j.mcap != null ? j.capOrigin : base.capOrigin,
     priceUsd: j.price ?? base.priceUsd,
     mcapUsd: j.mcap ?? base.mcapUsd,
     liqUsd: j.liq ?? base.liqUsd,
@@ -173,6 +181,8 @@ export function snapshotFromGmgn(base: MarketSnapshot, g: GmgnRow): MarketSnapsh
   const migrated = !!g.exchange && !isCurveExchange(g.exchange);
   return {
     ...base,
+    priceObservedAt: g.price == null ? priceClock(base) : g.at == null ? null : new Date(g.at).toISOString(),
+    capOrigin: g.mcap != null ? "gmgn.marketCap" : base.capOrigin,
     priceUsd: g.price ?? base.priceUsd,
     mcapUsd: g.mcap ?? base.mcapUsd,
     liqUsd: g.liq ?? base.liqUsd,
@@ -310,6 +320,7 @@ async function fallbackQuoteFromFreeKeys(db: AppDb, mint: string, base: MarketSn
         if (price != null) {
           const snap: MarketSnapshot = {
             ...base,
+            priceObservedAt: nowIso,
             priceUsd: price,
             source: "jupiter",
             observedAt: nowIso,
@@ -356,8 +367,10 @@ async function fallbackQuoteFromFreeKeys(db: AppDb, mint: string, base: MarketSn
         if (price != null || mcap != null) {
           const snap: MarketSnapshot = {
             ...base,
+            priceObservedAt: price != null ? nowIso : priceClock(base),
             priceUsd: price ?? base.priceUsd,
             mcapUsd: mcap ?? base.mcapUsd,
+            capOrigin: !mcap ? base.capOrigin : pos(attr?.market_cap_usd) ? "coingecko.marketCap" : "coingecko.fdv",
             liqUsd: pos(attr?.total_reserve_in_usd) ?? base.liqUsd,
             volH24: pos(attr?.volume_usd?.h24) ?? base.volH24,
             symbol: typeof attr?.symbol === "string" && attr.symbol ? base.symbol ?? attr.symbol : base.symbol,
@@ -406,6 +419,7 @@ async function fallbackQuoteFromFreeKeys(db: AppDb, mint: string, base: MarketSn
         if (price != null || mcap != null) {
           const snap: MarketSnapshot = {
             ...base,
+            priceObservedAt: price != null ? nowIso : priceClock(base),
             priceUsd: price ?? base.priceUsd,
             mcapUsd: mcap ?? base.mcapUsd,
             liqUsd: pos(d?.liquidity) ?? base.liqUsd,
@@ -413,6 +427,7 @@ async function fallbackQuoteFromFreeKeys(db: AppDb, mint: string, base: MarketSn
             volH24: pos(d?.v24hUSD) ?? base.volH24,
             symbol: typeof d?.symbol === "string" && d.symbol ? base.symbol ?? d.symbol : base.symbol,
             name: typeof d?.name === "string" && d.name ? base.name ?? d.name : base.name,
+            capOrigin: !mcap ? base.capOrigin : pos(d?.mc) ? "birdeye.marketCap" : "birdeye.fdv",
             source: "birdeye",
             observedAt: nowIso,
           };

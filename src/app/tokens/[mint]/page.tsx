@@ -1,3 +1,4 @@
+import { recoveryJoin, recoveryProjection, type Recovery } from "@/lib/recovery";
 import { DetailAnchor } from "@/components/ui/detail-anchor";
 import { detailView, quoteState } from "@/lib/ui/reading";
 import {Ownership} from "@/components/ui/ownership";
@@ -64,7 +65,7 @@ export default async function TokenPage({params,searchParams}:{
   const view=detailView((await searchParams).view);
   const evidence=view==="evidence", timeline=view==="timeline", overview=view==="overview";
   const db=await getDb();
-  const [d,life,snaps,report,social,proAlert,quality,research,receipts,pump]=await Promise.all([
+  const [d,life,snaps,report,social,proAlert,quality,research,receipts,pump,recovered]=await Promise.all([
     loadTokenDetail(db,mint,true,evidence),
     loadLifecycle(db,mint).catch(()=>null),
     timeline ? loadSnapshots(db,mint).catch(()=>null) : [],
@@ -74,7 +75,11 @@ export default async function TokenPage({params,searchParams}:{
     evidence ? loadBuyerQuality(db,mint).catch(()=>null) : null,
     evidence ? readResearchEvidence(db,mint).catch(()=>[]) : [],
     evidence ? loadThesisReceipts(db,mint).catch(()=>null) : null,
-    evidence ? loadPumpTheses(db,mint).catch(()=>null) : null
+    evidence ? loadPumpTheses(db,mint).catch(()=>null) : null,
+    evidence ? db.execute(sql`SELECT ${sql.raw(recoveryProjection)}
+      FROM tokens t LEFT JOIN conf80_locks c ON c.mint=t.mint
+      ${sql.raw(recoveryJoin)} WHERE t.mint=${mint} AND recovered.field IS NOT NULL`)
+      .then(rows => asRows<Recovery>(rows)).catch(()=>null) : []
   ]);
   if (!d) notFound();
   const t = d.item;
@@ -91,7 +96,7 @@ export default async function TokenPage({params,searchParams}:{
   const lockMc = t.lock?.entry ?? lockSnap?.mcap ?? null;
   const lockMcDiff = t.lock?.entry != null && t.lock.entry > 0 && lockSnap?.mcap != null && Math.abs(lockSnap.mcap / t.lock.entry - 1) > 0.01;
   const milestones = (life?.milestones ?? []).slice(-14).reverse().map(m=>({...m,toNowPct:t.mcap!=null&&m.mcapUsd!=null&&m.mcapUsd>0?(t.mcap/m.mcapUsd-1)*100:null}));
-  const quote=quoteState(t.mcap,t.priceAt,now);
+  const quote=t.priceTimeUnknown ? "Price timestamp unknown" : quoteState(t.mcap,t.priceAt,now);
   const tokenPath="/tokens/"+mint;
   return (
     <Shell current={null}>
@@ -99,7 +104,7 @@ export default async function TokenPage({params,searchParams}:{
       {overview && <AutoRefresh seconds={60}/>}
       <div className="k-detail">
       <div className="k-path"><Link href="/">← Discover</Link>
-      <span data-good={quote==="Recent quote"}>{quote}{t.priceAt && t.priceAt<=now ? " · "+istDateTime(t.priceAt)+" IST":""}</span></div>
+      <span data-good={quote==="Recent quote"}>{quote}{!t.priceTimeUnknown && t.priceAt && t.priceAt<=now ? " · "+istDateTime(t.priceAt)+" IST":""}</span></div>
       <section className="card hero">
         <div className="hero-id">
           <Avatar src={t.image} label={t.symbol} size={64} />
@@ -224,6 +229,19 @@ export default async function TokenPage({params,searchParams}:{
       </> : <p role="status">Snapshots could not be loaded.</p>}
       </div>}
       {evidence && <>
+        {recovered == null ? <p role="status">Stored evidence unavailable.</p> : recovered.length > 0 && (
+          <section className="card pad">
+            <h2>Stored observations</h2>
+            <p className="dim">Only at_lock readings fall within the 15 minutes before or at lock. Later readings are context only. Historical caps may include FDV.</p>
+            {recovered.map(r => <p key={r.field}>
+              <strong>{label(r.field)}</strong>{" "}
+              {r.value == null ? "Missing" : <>
+                {r.field.endsWith("_usd") ? "$" : ""}{Number(r.value).toLocaleString("en-US",{maximumSignificantDigits:7})}
+                <br/><small className="dim">recovered ({r.source}, {istDateTime(Date.parse(r.observed_at!))} IST, {r.class ?? "no lock"})</small>
+              </>}
+            </p>)}
+          </section>
+        )}
         <section className="card pad"><h2>Ownership &amp; liquidity</h2><Ownership data={d}/></section>
         {receipts && workspace ? <>
       <TokenResearchBrief detail={d} workspace={workspace} research={research[0]??null} quality={quality} available={receipts.available} cacheAt={receipts.cache?.fetchedAt??null} life={life} now={now} aiOverride={supplementalAi} pumpSavedAt={pump?.savedAt}/>

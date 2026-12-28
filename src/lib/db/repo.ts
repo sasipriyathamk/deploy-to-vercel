@@ -219,6 +219,7 @@ export async function insertTokenIfNew(
 }
 
 export type TokenPatch = Partial<{
+  priceAt: Date | null;
   symbol: string | null;
   name: string | null;
   imageUrl: string | null;

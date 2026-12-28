@@ -9,6 +9,7 @@ export type ExternalTrade = {
 };
 
 export type PublicTokenMeta = {
+  capOrigin?: string;
   observedAt?: string;
   symbol: string | null;
   name: string | null;
@@ -121,7 +122,9 @@ function metaFromRecord(row: Record<string, unknown>, source: string): PublicTok
   const priceUsd = num(row.price_usd ?? row.priceUsd ?? row.usdPrice ?? row.price);
   const mcapUsd = num(row.usd_market_cap ?? row.market_cap ?? row.marketCap ?? row.fdv ?? row.usd_marketcap);
   if (!symbol && !name && !imageUrl && priceUsd == null && mcapUsd == null) return null;
-  return { symbol, name, imageUrl, priceUsd, mcapUsd, source };
+  const fdv = (row.usd_market_cap ?? row.market_cap ?? row.marketCap) == null && row.fdv != null;
+  const capOrigin = mcapUsd == null ? undefined : source + (fdv ? ".fdv" : ".marketCap");
+  return { symbol, name, imageUrl, priceUsd, mcapUsd, source, capOrigin };
 }
 
 export function parsePumpCoin(body: unknown): PublicTokenMeta | null {
@@ -153,6 +156,7 @@ export function mergeMeta(current: PublicTokenMeta | null, incoming: PublicToken
     imageUrl: current.imageUrl ?? incoming.imageUrl,
     priceUsd: quote.priceUsd,
     mcapUsd: quote.mcapUsd,
+    capOrigin: quote.capOrigin,
     source: quote.source,
     observedAt: quote.observedAt,
   };
