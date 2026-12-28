@@ -1,3 +1,4 @@
+import { quarantinedPeak } from "@/lib/conf80/integrity";
 import {current} from "../ui/ownership.mjs";
 import { isDnStatus } from "../ui/deepnets";
 import { sql } from "drizzle-orm";
@@ -42,6 +43,7 @@ export async function index(db: AppDb) {
  left join keel_deepnets_reviews dn using(mint)
  left join desk_manual_inputs d using(mint)
  left join lateral (select * from (values (t.last_mcap_usd,t.last_price_usd,t.price_at,1),(c.cur_mcap_usd,c.cur_price_usd,NULL::timestamptz,2)) v(mc,price,stamp,priority) where mc>0 order by stamp desc nulls last,priority limit 1) q on true
+ where not ${sql.raw(quarantinedPeak("c"))}
  order by locked desc,c.mint`),
   );
   return rows.map((r): Token => ({

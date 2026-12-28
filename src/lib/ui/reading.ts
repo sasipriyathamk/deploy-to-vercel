@@ -1,7 +1,7 @@
 export function quoteState(mc: number|null, at: number|null, now:number) {
   if (mc == null || !Number.isFinite(mc) || mc<=0) return "Missing quote";
   if (!at || !Number.isFinite(at) || at<0 || at>now) return "Time unverified";
-  return now-at>300_000 ? "Older quote" : "Recent quote";
+  return now-at<=900_000 ? "Recent quote" : now-at<=3_600_000 ? "Older quote" : "Stale quote";
 }
 export function detailView(view: unknown) {
   return view==="timeline" || view==="evidence" ? view : "overview";

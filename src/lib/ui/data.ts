@@ -1,3 +1,4 @@
+import { quarantinedPeak } from "@/lib/conf80/integrity";
 /**
  * Read-only data for the app screens. Single-token ownership may use bounded external reads. No writes or syncs.
  * Ingestion (crons, scoring, locks, Intel, lifecycle, gains) fills these tables; the UI just reads them.
@@ -64,7 +65,7 @@ const ITEM_SELECT = `
   t.mint, t.symbol, t.name, t.image_url, t.first_seen_at, t.first_seen_mcap_usd, t.confidence, t.status, t.graduated,
   t.ath_mcap_usd, t.pair_created_at, t.gmgn->>'createdAt' AS gmgn_created,
   t.last_mcap_usd AS tok_mcap, t.price_at AS tok_at,
-  c.locked_at, c.entry_confidence, c.entry_mcap_usd AS lock_entry, c.peak_mcap_usd AS lock_peak, c.cur_mcap_usd AS lock_cur,
+  c.locked_at, c.entry_confidence, c.entry_mcap_usd AS lock_entry, CASE WHEN ${quarantinedPeak("c")} THEN NULL ELSE c.peak_mcap_usd END AS lock_peak, c.cur_mcap_usd AS lock_cur,
    c.hit_2x_at AS lock_hit2x, c.relock AS lock_relock,
   ie.entry_at AS intel_at, ie.entry_mcap_usd AS intel_entry, ie.entry_source AS intel_source,
   l.mcap_usd AS live_mcap, l.price_at AS live_at, l.peak_mcap_usd AS intel_peak`;

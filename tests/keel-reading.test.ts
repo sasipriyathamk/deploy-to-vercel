@@ -3,13 +3,15 @@ import {quoteState,detailView} from "@/lib/ui/reading";
 
 describe("token display integrity",()=>{
   it("does not give an old, missing or future reading a fresh label",()=>{
-    const now=1_000_000;
+    const now=5_000_000;
     expect(quoteState(null,now,now)).toBe("Missing quote");
     expect(quoteState(0,now,now)).toBe("Missing quote");
     expect(quoteState(9,null,now)).toBe("Time unverified");
     expect(quoteState(9,now+1,now)).toBe("Time unverified");
-    expect(quoteState(9,now-300000,now)).toBe("Recent quote");
-    expect(quoteState(9,now-300001,now)).toBe("Older quote");
+    expect(quoteState(9,now-900000,now)).toBe("Recent quote");
+    expect(quoteState(9,now-900001,now)).toBe("Older quote");
+    expect(quoteState(9,now-3600000,now)).toBe("Older quote");
+    expect(quoteState(9,now-3600001,now)).toBe("Stale quote");
   });
   it("only requests optional panels for explicit valid sections",()=>{
     expect(detailView("timeline")).toBe("timeline");

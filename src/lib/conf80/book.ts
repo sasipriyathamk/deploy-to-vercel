@@ -1,3 +1,4 @@
+import { atLockGMGN, atLockPlus, backfillJoin, postLockBackfill, quarantinedPeak } from "./integrity";
 import { recordEvidence } from "../desk/evidence";
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
@@ -62,9 +63,8 @@ const PEAK_AT_SQL = `CASE
 END`;
 
 /** GMGN snapshot no older than 15 min (shadow sub-scores captured at lock). */
-const FRESH_SQL = `(t.gmgn ? 'safety' AND (t.gmgn->>'at')::bigint >= (extract(epoch from now()) * 1000 - 900000))`;
-/** First GMGN snapshot taken within 15 min of the lock, for locks made before data arrived. */
-const ENTRY_WINDOW_SQL = `(t.gmgn ? 'safety' AND to_timestamp((t.gmgn->>'at')::bigint / 1000.0) BETWEEN c.locked_at - interval '15 minutes' AND c.locked_at + interval '15 minutes')`;
+const FRESH_SQL = `(t.gmgn ? 'safety' AND (t.gmgn->>'at')::bigint BETWEEN (extract(epoch from now()) * 1000 - 900000) AND extract(epoch from now()) * 1000)`;
+
 
 
 /** First time a lock's after-entry peak hits 2× the frozen entry, stamp it. Never cleared. */
@@ -129,7 +129,7 @@ export async function syncConf80(db: AppDb): Promise<{ locked: number; updated: 
           mint, symbol, locked_at, entry_confidence, entry_price_usd, entry_mcap_usd, entry_liq_usd,
           cur_confidence, cur_price_usd, cur_mcap_usd, gain_pct,
           peak_price_usd, peak_mcap_usd, peak_gain_pct, peak_at, min_confidence, last_updated_at,
-          entry_safety, entry_momentum, entry_flow, entry_gmgn_at,
+          entry_safety, entry_momentum, entry_flow, entry_gmgn_at, a_plus_at_lock,
           ready_at, mcap_crossed_at, mcap_source,
           first_locked_at, first_entry_mcap_usd, relock, holders_unverified, pre_graduation
         )
@@ -141,6 +141,7 @@ export async function syncConf80(db: AppDb): Promise<{ locked: number; updated: 
           CASE WHEN ${FRESH_SQL} THEN (t.gmgn->>'momentum')::int END,
           CASE WHEN ${FRESH_SQL} THEN (t.gmgn->>'flow')::int END,
           CASE WHEN ${FRESH_SQL} THEN to_timestamp((t.gmgn->>'at')::bigint / 1000.0) END,
+          (SELECT e.qualified FROM a_plus_evals e WHERE e.mint=t.mint AND e.evaluated_at<=now()),
           r.ready_at, CASE WHEN r.mint IS NOT NULL THEN now() END,
           CASE WHEN cand.token_fresh THEN 'token' ELSE 'capture_snapshot' END,
           COALESCE(lg.first_locked_at, now()), COALESCE(lg.first_entry_mcap_usd, cand.eff_mcap), lg.mint IS NOT NULL,
@@ -256,11 +257,7 @@ export async function syncConf80(db: AppDb): Promise<{ locked: number; updated: 
             WHEN c.min_confidence IS NULL THEN t.confidence
             ELSE LEAST(c.min_confidence, t.confidence)
           END,
-          last_updated_at = now(),
-          entry_safety = CASE WHEN c.entry_safety IS NULL AND ${ENTRY_WINDOW_SQL} THEN (t.gmgn->>'safety')::int ELSE c.entry_safety END,
-          entry_momentum = CASE WHEN c.entry_safety IS NULL AND ${ENTRY_WINDOW_SQL} THEN (t.gmgn->>'momentum')::int ELSE c.entry_momentum END,
-          entry_flow = CASE WHEN c.entry_safety IS NULL AND ${ENTRY_WINDOW_SQL} THEN (t.gmgn->>'flow')::int ELSE c.entry_flow END,
-          entry_gmgn_at = CASE WHEN c.entry_safety IS NULL AND ${ENTRY_WINDOW_SQL} THEN to_timestamp((t.gmgn->>'at')::bigint / 1000.0) ELSE c.entry_gmgn_at END
+          last_updated_at = now()
         FROM tokens t
         WHERE t.mint = c.mint
           AND (
@@ -273,7 +270,6 @@ export async function syncConf80(db: AppDb): Promise<{ locked: number; updated: 
             OR (t.last_mcap_usd IS NOT NULL AND (c.peak_mcap_usd IS NULL OR t.last_mcap_usd > c.peak_mcap_usd))
             OR (${PEAK_GAIN_SQL}) IS DISTINCT FROM c.peak_gain_pct
             OR (t.confidence IS NOT NULL AND (c.min_confidence IS NULL OR t.confidence < c.min_confidence))
-            OR (c.entry_safety IS NULL AND ${ENTRY_WINDOW_SQL})
             OR (c.locked_at >= now() - interval '6 hours' AND t.price_at IS NOT NULL AND (c.last_updated_at IS NULL OR t.price_at > c.last_updated_at))
           )
         RETURNING c.mint,c.locked_at,c.peak_mcap_usd,c.peak_price_usd,c.peak_at
@@ -408,6 +404,7 @@ export type Conf80Row = {
   metrics: Partial<GmgnMetrics> | null;
   /** Locked before (see conf80_lock_ledger): listed, but excluded from the summary stats. */
   relock: boolean;
+  postLockBackfill?: unknown;
   aPlusAtLock: boolean | null;
 };
 
@@ -438,16 +435,20 @@ const HIT_LEVELS: { label: string; min: number }[] = [
 ];
 
 export async function conf80Summary(db: AppDb): Promise<Conf80Summary> {
-  await syncConf80(db);
   const raw = asRows<Record<string, unknown>>(
     await db.execute(sql.raw(`
       SELECT c.mint, COALESCE(c.symbol, t.symbol) AS symbol, t.name, t.image_url, c.locked_at,
              c.entry_confidence, c.cur_confidence, c.min_confidence, c.entry_price_usd,
              c.entry_mcap_usd, c.cur_mcap_usd, c.peak_mcap_usd, c.gain_pct, c.peak_gain_pct,
-             c.entry_safety, c.entry_momentum, c.entry_flow, t.venue, t.first_seen_at, t.gmgn_at,
-             t.gmgn - 'src' - 'at' AS gmgn, c.relock, c.a_plus_at_lock
+             CASE WHEN ${atLockGMGN} THEN c.entry_safety END entry_safety,
+             CASE WHEN ${atLockGMGN} THEN c.entry_momentum END entry_momentum,
+             CASE WHEN ${atLockGMGN} THEN c.entry_flow END entry_flow,
+             ${postLockBackfill} post_lock_backfill, t.venue, t.first_seen_at, t.gmgn_at,
+             t.gmgn - 'src' - 'at' AS gmgn, c.relock, ${atLockPlus} a_plus_at_lock
       FROM conf80_locks c
       LEFT JOIN tokens t ON t.mint = c.mint
+      ${backfillJoin}
+      WHERE NOT ${quarantinedPeak("c")}
       ORDER BY c.peak_gain_pct DESC NULLS LAST, c.gain_pct DESC NULLS LAST, c.locked_at DESC
     `)),
   );
@@ -485,6 +486,7 @@ export async function conf80Summary(db: AppDb): Promise<Conf80Summary> {
       gmgnAt: iso(row.gmgn_at),
       metrics: g,
       relock: row.relock === true || row.relock === "t",
+      postLockBackfill: row.post_lock_backfill,
       aPlusAtLock: row.a_plus_at_lock == null ? null : row.a_plus_at_lock === true || row.a_plus_at_lock === "t",
     };
   }).filter((r) => !exceedsMaxMcap(r.curMcapUsd, r.entryMcapUsd));

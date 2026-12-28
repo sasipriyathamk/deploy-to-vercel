@@ -1,3 +1,4 @@
+import { atLockGMGN } from "@/lib/conf80/integrity";
 import { sql, type SQL } from "drizzle-orm";
 import type { AppDb } from "@/lib/db";
 import { asRows } from "@/lib/db/rows";
@@ -48,7 +49,7 @@ export async function proEvidence(db: Pick<AppDb, "execute">) {
       FROM token_score_history h WHERE h.confidence BETWEEN ${PRO_MIN_CONFIDENCE} AND 100
       UNION ALL
       SELECT c.mint, c.locked_at, c.entry_confidence, 'lock', 2, 0, c.entry_mcap_usd,
-        jsonb_build_object('safety', c.entry_safety, 'momentum', c.entry_momentum, 'flow', c.entry_flow,
+        jsonb_build_object('safety', CASE WHEN ${sql.raw(atLockGMGN)} THEN c.entry_safety END, 'momentum', CASE WHEN ${sql.raw(atLockGMGN)} THEN c.entry_momentum END, 'flow', CASE WHEN ${sql.raw(atLockGMGN)} THEN c.entry_flow END,
           'liq', c.entry_liq_usd), c.symbol, NULL, false FROM conf80_locks c
       UNION ALL
       SELECT e.mint, e.entry_at, COALESCE(${jsonNumber(sql`e.snapshot->'conf'`)}, ${jsonNumber(sql`e.snapshot->'confidence'`)}),

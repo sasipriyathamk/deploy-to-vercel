@@ -100,7 +100,7 @@ export function isClearDeadMarket(input: {
   buysM5: number | null;
   sellsM5: number | null;
 }): boolean {
-  const crashed = priceCrashed(input.priceUsd, input.anchorPriceUsd) || priceCrashed(input.mcapUsd, input.anchorMcapUsd);
+  const crashed = priceCrashed(input.priceUsd, input.anchorPriceUsd) === true || priceCrashed(input.mcapUsd, input.anchorMcapUsd) === true;
   if (!crashed || input.buysM5 == null) return false;
   return !hasBuyPressure(input.buysM5, input.sellsM5);
 }

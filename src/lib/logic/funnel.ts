@@ -119,8 +119,9 @@ export function decideT5(input: {
   };
 }
 
-export function priceCrashed(priceUsd: number | null, firstSeenPrice: number | null): boolean {
-  if (priceUsd == null || firstSeenPrice == null || firstSeenPrice <= 0) return false;
+export function priceCrashed(priceUsd: number | null, firstSeenPrice: number | null): boolean | "unknown" {
+  if (priceUsd == null || !Number.isFinite(priceUsd) || priceUsd < 0 ||
+      firstSeenPrice == null || !Number.isFinite(firstSeenPrice) || firstSeenPrice <= 0) return "unknown";
   return (priceUsd - firstSeenPrice) / firstSeenPrice <= -0.95;
 }
 
@@ -141,7 +142,7 @@ export function t15Hits(input: {
     input.volM5 != null && input.t5VolM5 != null && input.volM5 > input.t5VolM5;
   if ((input.volH1 != null && input.volH1 >= 5_000) || rising) hits.push("volume");
   if ((input.buysM5 ?? 0) >= 10 || (input.buyersEstimate ?? 0) >= 10) hits.push("buys");
-  if (!priceCrashed(input.priceUsd, input.firstSeenPrice)) hits.push("alive");
+  if (priceCrashed(input.priceUsd, input.firstSeenPrice) === false) hits.push("alive");
   return hits;
 }
 
@@ -159,6 +160,7 @@ export function decideT15(input: {
   now: Date;
   alreadyWatching: boolean;
 }): {
+  needsPrice: boolean;
   promote: boolean;
   hits: string[];
   entryPriceUsd: number | null;
@@ -169,6 +171,7 @@ export function decideT15(input: {
   const hits = t15Hits(input);
   const promote = hits.length >= 2 && !input.alreadyWatching;
   return {
+    needsPrice: priceCrashed(input.priceUsd,input.firstSeenPrice) === "unknown",
     promote,
     hits,
     entryPriceUsd: input.priceUsd,

@@ -1,3 +1,4 @@
+import { quarantinedPeak, atLockGMGN } from "@/lib/conf80/integrity";
 import { sql } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { asRows } from "@/lib/db/rows";
@@ -23,12 +24,13 @@ function exportEvents() {
     const result = await db.execute(sql`
       SELECT DISTINCT ON (p.mint,p.locked_at) p.origin,p.mint,p.symbol,p.locked_at,
         p.entry_confidence,p.entry_price_usd,p.entry_mcap_usd,p.entry_liq_usd,
-        p.entry_safety,p.entry_momentum,p.entry_flow,
+        CASE WHEN ${sql.raw(atLockGMGN)} THEN c.entry_safety END AS entry_safety,CASE WHEN ${sql.raw(atLockGMGN)} THEN c.entry_momentum END AS entry_momentum,CASE WHEN ${sql.raw(atLockGMGN)} THEN c.entry_flow END AS entry_flow,
         CASE WHEN e.body IS NULL THEN true ELSE e.body ? 'hit_2x_at' END milestone_known,
         p.hit_2x_at,p.peak_mcap_usd,p.peak_at,p.last_updated_at
       FROM keel_archive.lock_proof p
       LEFT JOIN keel_archive.evidence e ON e.kind='conf80_locks' AND e.origin=p.origin AND e.mint=p.mint
-      WHERE p.locked_at <= now()
+      LEFT JOIN public.conf80_locks c ON c.mint=p.mint AND c.locked_at=p.locked_at
+      WHERE p.locked_at <= now() AND NOT ${sql.raw(quarantinedPeak("p"))}
       ORDER BY p.mint,p.locked_at,milestone_known DESC,p.last_updated_at DESC NULLS LAST,p.origin
     `);
     const rows = asRows<Record<string, unknown>>(result);
