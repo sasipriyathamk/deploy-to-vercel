@@ -1,3 +1,5 @@
+import { runK3 } from "@/lib/k3";
+import { after } from "next/server";
 import { sql } from "drizzle-orm";
 import { cronAuthorized, unauthorized, withDb } from "@/lib/http";
 import { processQueue } from "@/lib/pipeline";
@@ -27,6 +29,7 @@ export async function GET(request: Request) {
     if (!(await tryParseLease(db))) return { route: "parse", skipped: "another parse run is active" };
     try {
       const queue = await processQueue(db, 12, PARSE_RUN_BUDGET_MS);
+      if (process.env.KEEL_K3_ENABLED === "1") after(() => runK3(db));
       return { route: "parse", queue };
     } finally {
       await markPipelineRun(db, "parse", "finish");
