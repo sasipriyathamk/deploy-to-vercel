@@ -1,3 +1,4 @@
+import { quoteState } from "@/lib/ui/reading";
 import { DeepnetsCaptureButton } from "@/components/ui/deepnets-capture-button";
 import Link from "next/link";
 import { TokenSocialLinks } from "./token-social-links";
@@ -19,7 +20,7 @@ const BASIS: Record<NonNullable<TokenItem["basis"]>, string> = { lock: "since lo
 function Badges({ t }: { t: TokenItem }) {
   return (
     <span className="badges">
-      {t.lock ? <a href={`/tokens/${t.mint}#observations`} aria-label={`Model observations for ${t.symbol}`}><Tag kind="lock" title={`Locked ${istTime(t.lock.at)} IST at conf ${t.lock.conf}`}>Locked {t.lock.conf}</Tag></a> : null}
+      {t.lock ? <a href={`/tokens/${t.mint}?view=evidence#observations`} aria-label={`Model observations for ${t.symbol}`}><Tag kind="lock" title={`Locked ${istTime(t.lock.at)} IST at conf ${t.lock.conf}`}>Locked {t.lock.conf}</Tag></a> : null}
       {t.lock && !eligibleLockEntry(t.lock.entry, t.lock.relock) ? <Tag kind="muted">{t.lock.relock ? "re-lock" : (t.lock.entry ?? 0) > 600000 ? "log only" : "out of band"}</Tag> : null}
       {t.intel ? <Tag kind="intel" title={`Keel Intel ${istTime(t.intel.at)} IST`}>Intel</Tag> : null}
       {t.graduated ? <Tag kind="grad" title="Graduated from the bonding curve">Grad</Tag> : null}
@@ -43,7 +44,7 @@ function SocialSummary({ mint, summary, social }: { mint: string; summary?: Ment
   return (
     <div className="token-social-summary">
       <TokenSocialLinks social={social} />
-      <Link prefetch={false} className="mention-link" href={`/tokens/${mint}#socials`}>{label}</Link>
+      <Link prefetch={false} className="mention-link" href={`/tokens/${mint}?view=evidence#socials`}>{label}</Link>
     </div>
   );
 }
@@ -64,17 +65,24 @@ export function TokenCards({ items, now, reviews, socials, mentions, lockConfide
               {isLive(t) ? <LiveGain mint={t.mint} x={t.nowX} base={t.baseMcap} live /> : <GainPill x={t.nowX} />}
             </span>
           </Link>
+          <div className="k-signal">
+            <span>{t.basis ? BASIS[t.basis]+" · "+usd(t.baseMcap) : "No baseline"}</span>
+            <span>{t.priceAt && t.priceAt<=now && t.mcap!=null ? "Snapshot · "+ago(t.priceAt,now)+" ago" : quoteState(t.mcap,t.priceAt,now)}</span>
+          </div>
           <div className="tcard-meta">
             <ConfBadge conf={lockConfidence ? t.lock?.conf ?? null : t.confidence} title={lockConfidence ? "Confidence at lock" : "Current confidence"} />
             <Badges t={t} />
             {t.lock && !reviews?.[t.mint] && t.status === "watching" && (t.mcap ?? 0) >= 5000 && <DeepnetsCaptureButton mint={t.mint} symbol={t.symbol} confidence={t.confidence} mc={t.mcap} />}
             <span className="dim" title="Time since Keel first saw it">{ago(t.seenAt, now)} ago</span>
           </div>
+          <details className="k-more">
+            <summary>Sources &amp; history</summary>
           <div className="tcard-foot">
             <span className="dim">{t.basis ? <>{BASIS[t.basis]} · {usd(t.baseMcap)} · peak <XBadge x={t.peakX} /></> : "no entry MC"}</span>
             <ExtLinks mint={t.mint} review={reviews?.[t.mint]} />
           </div>
           <SocialSummary mint={t.mint} summary={mentions?.[t.mint]} social={socials?.get(t.mint)} />
+          </details>
         </article>
       ))}
     </div>

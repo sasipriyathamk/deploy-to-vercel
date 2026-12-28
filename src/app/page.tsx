@@ -38,7 +38,7 @@ import { LivePoller } from "@/components/ui/live";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
-export const metadata = { title: "Keel · Tokens" };
+export const metadata = { title: "Keel · Discover" };
 
 const TAB_LABEL: Record<Tab, string> = {
   all: "All tokens",
@@ -130,7 +130,7 @@ export default async function Home({
   const sp = await searchParams;
   const tab = tabOf(sp.tab);
   const conf = confOf(sp.conf);
-  const view = sp.view === "cards" ? "cards" : "table";
+  const view = sp.view === "table" ? "table" : "cards";
   const q = typeof sp.q === "string" ? sp.q.trim().slice(0, 100) : "";
   const page = Math.max(1, Math.min(100000, Math.floor(Number(sp.page) || 1)));
   const dn = dnFilterOf(sp.dn);
@@ -152,17 +152,23 @@ export default async function Home({
       ),
     });
   const pages = Math.ceil(total / LIST_LIMIT);
-  const liveMints = [...shown, ...performers]
+  const liveMints = [...new Set([...shown, ...performers]
     .filter((t) => t.lock && t.basis === "lock")
-    .map((t) => t.mint);
+    .map((t) => t.mint))];
   return (
-    <Shell current="tokens" updatedAt={`${istTime(now)} IST`}>
+    <Shell current="tokens">
       <AutoRefresh seconds={120} />
-      <LivePoller mints={liveMints} />
 
-      <div className="page-h intro">
-        <h1>Token discovery</h1>
-        <p>Tokens bought by the Solana wallets you track. Discovery hides tokens below $5K; Review retains their historical outcomes.</p>
+
+      <div className="k-discover">
+      <div className="k-heading">
+        <div><span className="k-eyebrow">Solana · <LivePoller mints={liveMints} /></span><h1>Discover</h1></div>
+        <div className="k-shortcuts">
+          <Link prefetch={false} href="/fresh">New arrivals</Link>
+          <Link prefetch={false} href="/diamond">Reawakening</Link>
+          <Link prefetch={false} href="/review">Review</Link>
+        </div>
+        <p>Tracked wallet buys · $5K+ market cap or unpriced</p>
       </div>
       {(now-Math.min(overviewAt,builtAt)>120_000||metadataDelayed)&&<p className="note" role="status">Stored dashboard snapshot {istTime(Math.min(overviewAt,builtAt))} IST. {now-Math.min(overviewAt,builtAt)>120_000?"Cached data delayed. ":""}{metadataDelayed?"Some optional metadata reads failed; missing fields are unknown.":""}</p>}
       <section className="overview" aria-label="Discovery overview">
@@ -175,13 +181,13 @@ export default async function Home({
         ).map(([key, Icon]) => (
           <Link
               prefetch={false}
-            href={href({ tab: key, conf: 0, dn: "any", mc: "any", q: "" })}
+            aria-current={tab===key?"page":undefined} href={href({ tab: key, conf: 0, dn: "any", mc: "any", q: "" })}
             className="metric"
             key={key}
           >
             <span>
               <Icon size={17} />
-              {TAB_LABEL[key]}{key === "locked" ? " · visible" : ""}
+              {TAB_LABEL[key]}
             </span>
             <b>{counts[key].toLocaleString("en-US")}</b>
           </Link>
@@ -241,13 +247,6 @@ export default async function Home({
       </details>
       <section className="list discovery">
         <div className="toolbar">
-          <div className="tabs">
-            {(["all", "locked", "intel"] as Tab[]).map((t) => (
-              <Chip key={t} href={href({ tab: t })} on={tab === t}>
-                {TAB_LABEL[t]}
-              </Chip>
-            ))}
-          </div>
           <form className="finder" key={q} action="/" role="search">
             {Object.entries({ tab, conf, view, dn, mc }).map(([k, v]) => (
               <input key={k} type="hidden" name={k} value={v} />
@@ -356,6 +355,7 @@ export default async function Home({
           </nav>
         )}
       </section>
+      </div>
     </Shell>
   );
 }

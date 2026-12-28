@@ -286,7 +286,7 @@ export function reviewStats(rows: ReviewRow[]): ReviewStats {
 }
 
 export type ChartPoint = { t: number; mc: number };
-import {current,ownership} from "./ownership.mjs";
+import {current,ownership,poolFacts} from "./ownership.mjs";
 export type TokenDetail = Awaited<ReturnType<typeof ownership>> & {
   item: TokenItem;
   liq: number | null; volH1: number | null; volH24: number | null; holders: number | null; holderSource:string|null; holderAt:number|null; top10: number | null;
@@ -296,7 +296,7 @@ export type TokenDetail = Awaited<ReturnType<typeof ownership>> & {
   chart: ChartPoint[];
 };
 
-export async function loadTokenDetail(db: AppDb, mint: string, showLowMarketCap = false): Promise<TokenDetail | null> {
+export async function loadTokenDetail(db: AppDb, mint: string, showLowMarketCap = false, enrichOwnership = true): Promise<TokenDetail | null> {
   const r = asRows<Record<string, unknown>>(await db.execute(sql.raw(`
     SELECT ${ITEM_SELECT}, t.last_liq_usd, t.last_vol_h1, t.last_vol_h24, t.gmgn,t.gmgn_at,
       t.last_buys_h1, t.last_sells_h1, t.last_price_change_h1, t.ath_at, t.venue, t.sniper_wallet, w.label AS sniper_label,
@@ -320,7 +320,7 @@ export async function loadTokenDetail(db: AppDb, mint: string, showLowMarketCap 
   return {
     item: itemFromRow(r),
     liq: asNumber(r.last_liq_usd), volH1: asNumber(r.last_vol_h1), volH24: asNumber(r.last_vol_h24),
-    ...await ownership(mint,current(r.gmgn,r.gmgn_at)),
+    ...(enrichOwnership ? await ownership(mint,current(r.gmgn,r.gmgn_at)) : {...current(r.gmgn,r.gmgn_at), ...poolFacts(mint,null,null)}),
     buysH1: asNumber(r.last_buys_h1), sellsH1: asNumber(r.last_sells_h1), chgH1: asNumber(r.last_price_change_h1),
     firstSeenMcap: asNumber(r.first_seen_mcap_usd), athMcap: asNumber(r.ath_mcap_usd), athAt: ms(r.ath_at),
     venue: str(r.venue), sniperWallet: str(r.sniper_wallet), sniperLabel: str(r.sniper_label),

@@ -6,11 +6,10 @@ import { Compass, Gem, Sprout, History, Wallet, ChartNoAxesCombined, Users, Flas
 import { Refresh } from "./refresh";
 
 const nav = [
-  ["/", "Tokens", Compass],
+  ["/", "Discover", Compass],
+  ["/fresh", "Fresh", Sprout],
+  ["/research/history", "Research", History],
   ["/agent", "Agent", Sailboat],
-  ["/v01", "Pipzo V0.1", Sparkles],
-  ["/fresh", "Fresh Tokens", Sprout],
-  ["/review", "Review", History],
   ["/wallets", "Wallets", Wallet],
   ["/desk", "Trader Desk", LayoutDashboard],
   ["/diamond", "Diamond Radar", Gem],
@@ -18,7 +17,13 @@ const nav = [
   ["/research/buyer-quality", "Buyer Quality", FlaskConical],
   ["/figures", "Public Figures", Users],
   ["/omega", "Omega Score", Gauge],
-  ["/research/history", "Historical Research", History],
+  ["/review", "Lock review", History],
+  ["/research/recoveries", "Recoveries", History],
+  ["/diamond/study", "Diamond study", Gem],
+  ["/degen", "Activity", Gauge],
+  ["/chankeel", "Token directory", Compass],
+  ["/v1", "V1 research", Sparkles],
+  ["/v01", "V0.1 archive", Sparkles],
   ["/pumpfomo", "PumpFomo", FlaskConical],
 ] as const;
 
@@ -43,7 +48,7 @@ export function AppNavigation() {
         <nav className="routes" aria-label="Main">
           {nav.slice(0, 5).map(n => item(n))}
           <details key={path} className="nav-more">
-            <summary data-active={nav.slice(5).some(([href]) => active(href))}>Research <ChevronDown size={14} aria-hidden /></summary>
+            <summary data-active={nav.slice(5).some(([href]) => active(href))}>More <ChevronDown size={14} aria-hidden /></summary>
             <div>{nav.slice(5).map(n => item(n))}</div>
           </details>
         </nav>

@@ -1,3 +1,5 @@
+import { DetailAnchor } from "@/components/ui/detail-anchor";
+import { detailView, quoteState } from "@/lib/ui/reading";
 import {Ownership} from "@/components/ui/ownership";
 import { TokenResearchBrief } from "@/components/ui/token-research-brief";
 import { PumpThesisCard } from "@/components/ui/pump-thesis-card";
@@ -7,7 +9,7 @@ import { TokenResearchWorkspace } from "@/components/ui/token-research-workspace
 import { buildQualitativeWorkspace,loadThesisReceipts } from "@/lib/research/qualitative";
 import { readResearchEvidence } from "@/lib/research/collection";
 import { AutoRefresh } from "@/components/ui/auto-refresh";
-import buyerQualityStyles from "@/components/ui/buyer-quality-card.module.css";
+
 import { BuyerQualityCard } from "@/components/ui/buyer-quality-card";
 import { loadBuyerQuality } from "@/lib/buyer-quality/read";
 import { loadProAlert } from "@/lib/pro-alerts/store";
@@ -52,32 +54,52 @@ export async function generateMetadata({ params }: { params: Promise<{ mint: str
   return { title: `Keel · ${short(mint)}` };
 }
 
-export default async function TokenPage({ params }: { params: Promise<{ mint: string }> }) {
-  const { mint } = await params;
+
+export default async function TokenPage({params,searchParams}:{
+  params: Promise<{mint:string}>;
+  searchParams: Promise<{view?:string}>;
+}) {
+  const {mint}=await params;
   if (!isSolanaAddress(mint)) notFound();
-  const db = await getDb();
-  const pro = loadProAlert(db, mint);
-  const [d, life, snaps, social, report, proAlert, quality, research, receipts, pump] = await Promise.all([loadTokenDetail(db, mint, true), loadLifecycle(db, mint), loadSnapshots(db, mint).catch(() => [] as SnapRow[]), loadSocial(db, mint), loadSocialReport(db, mint).catch(() => null), pro, loadBuyerQuality(db, mint).catch(() => null), readResearchEvidence(db,mint).catch(()=>[]),loadThesisReceipts(db,mint),loadPumpTheses(db,mint).catch(()=>({status:"unavailable",attemptedAt:null,savedAt:null,cost:null,items:[]}))]);
+  const view=detailView((await searchParams).view);
+  const evidence=view==="evidence", timeline=view==="timeline", overview=view==="overview";
+  const db=await getDb();
+  const [d,life,snaps,report,social,proAlert,quality,research,receipts,pump]=await Promise.all([
+    loadTokenDetail(db,mint,true,evidence),
+    loadLifecycle(db,mint).catch(()=>null),
+    timeline ? loadSnapshots(db,mint).catch(()=>null) : [],
+    timeline ? null : loadSocialReport(db,mint).catch(()=>null),
+    evidence ? loadSocial(db,mint).catch(()=>null) : null,
+    evidence ? loadProAlert(db,mint).catch(()=>null) : null,
+    evidence ? loadBuyerQuality(db,mint).catch(()=>null) : null,
+    evidence ? readResearchEvidence(db,mint).catch(()=>[]) : [],
+    evidence ? loadThesisReceipts(db,mint).catch(()=>null) : null,
+    evidence ? loadPumpTheses(db,mint).catch(()=>null) : null
+  ]);
   if (!d) notFound();
   const t = d.item;
   const [incidentsRes, forecast] = await Promise.all([
     db.execute(sql`SELECT observed_at,source,reason,price_usd,mcap_usd,baseline_mcap FROM market_quote_quarantine WHERE mint=${mint} ORDER BY observed_at DESC LIMIT 5`),
-    loadTokenForecast(db, mint, t.lock?.at ?? null, d.chart).catch(() => null),
+    overview ? loadTokenForecast(db, mint, t.lock?.at ?? null, d.chart).catch(() => null) : null,
   ]);
   const incidents=asRows<{observed_at:string;source:string;reason:string;price_usd:unknown;mcap_usd:unknown;baseline_mcap:unknown}>(incidentsRes);
   // eslint-disable-next-line react-hooks/purity
   const now = Date.now();
-  const supplementalAi=research[0]?.ai??(pump.savedAt?await readSupplementalAi(db,mint).catch(()=>null):null);
-  const workspace=buildQualitativeWorkspace(mint,receipts.items,social,report,t.lock?.at??null,now);
-  const lockSnap = snaps.find((x) => x.kind === "lock") ?? null;
+  const supplementalAi=research[0]?.ai??(pump?.savedAt?await readSupplementalAi(db,mint).catch(()=>null):null);
+  const workspace=receipts && buildQualitativeWorkspace(mint,receipts.items,social,report,t.lock?.at??null,now);
+  const lockSnap = snaps?.find((x) => x.kind === "lock") ?? null;
   const lockMc = t.lock?.entry ?? lockSnap?.mcap ?? null;
   const lockMcDiff = t.lock?.entry != null && t.lock.entry > 0 && lockSnap?.mcap != null && Math.abs(lockSnap.mcap / t.lock.entry - 1) > 0.01;
   const milestones = (life?.milestones ?? []).slice(-14).reverse().map(m=>({...m,toNowPct:t.mcap!=null&&m.mcapUsd!=null&&m.mcapUsd>0?(t.mcap/m.mcapUsd-1)*100:null}));
+  const quote=quoteState(t.mcap,t.priceAt,now);
+  const tokenPath="/tokens/"+mint;
   return (
-    <Shell current={null} updatedAt={`${istTime(now)} IST`}><AutoRefresh seconds={60}/>
-      <Link href="/" className="back">← Tokens</Link>
-      <Link href={`/research/history?mint=${encodeURIComponent(t.mint)}`} className="back">Historical evidence ↗</Link>
-      <Ownership data={d}/>
+    <Shell current={null}>
+      <DetailAnchor view={view}/>
+      {overview && <AutoRefresh seconds={60}/>}
+      <div className="k-detail">
+      <div className="k-path"><Link href="/">← Discover</Link>
+      <span data-good={quote==="Recent quote"}>{quote}{t.priceAt && t.priceAt<=now ? " · "+istDateTime(t.priceAt)+" IST":""}</span></div>
       <section className="card hero">
         <div className="hero-id">
           <Avatar src={t.image} label={t.symbol} size={64} />
@@ -99,36 +121,46 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
           <span className="hero-sub"><GainPill x={t.nowX} big /> <span className="dim">{t.basis === "lock" ? "since lock" : t.basis === "intel" ? "since Intel entry" : t.basis === "seen" ? "since first seen" : ""}</span></span>
         </div>
       </section>
+
+      <nav className="k-tabs" aria-label="Token sections">
+        {(["overview","timeline","evidence"] as const).map(key=><Link prefetch={false} aria-current={view===key?"page":undefined} key={key} href={key==="overview"?tokenPath:tokenPath+"?view="+key}>{key}</Link>)}
+      </nav>
       {incidents.length>0&&<section className="card pad" role="status" style={{border:"1px solid #eab308",background:"#eab3080c"}}><div className="sec-h"><h2>⚠ Market data integrity</h2><span className="dim">Rejected observations</span></div><p>One or more price readings could not be verified. These observations are retained for audit, not used as valid gains, peaks or milestones. Other readings may still be incomplete.</p><details><summary>View rejected readings ({incidents.length} recent)</summary>{incidents.map(r=><p key={r.observed_at+r.source}><b>{istDateTime(Date.parse(r.observed_at))} IST</b> · {r.source} · {r.reason.replaceAll("_"," ")} · reported MC {usd(asNumber(r.mcap_usd))} · prior MC {usd(asNumber(r.baseline_mcap))}</p>)}</details></section>}
-      <TokenResearchBrief detail={d} workspace={workspace} research={research[0]??null} quality={quality} available={receipts.available} cacheAt={receipts.cache?.fetchedAt??null} life={life} now={now} aiOverride={supplementalAi} pumpSavedAt={pump.savedAt}/>
-      <PumpThesisCard key={mint+":"+pump.attemptedAt+":"+pump.status} mint={mint} initial={pump} configured={Boolean(process.env.PUMPFOMO_API_KEY?.trim())}/>
-      <TokenResearchWorkspace workspace={workspace} research={research[0]??null} cacheAt={receipts.cache?.fetchedAt??null} available={receipts.available} lockAt={t.lock?.at??null} aiOverride={supplementalAi}/>
-      <section className="card pad" id="market-history" style={{scrollMarginTop:105}}>
-        <div className="sec-h"><h2>Market and lock history</h2><span className="dim">Separate from qualitative research</span></div>
-        <p className="dim">Existing market metrics, model replay and lock rules are unchanged. They are historical context, not inputs to the qualitative AI review.</p>
-        {t.lock&&<Link href={`/degen?mint=${encodeURIComponent(mint)}`} prefetch={false}>View previous market model replay ↗</Link>}
-      </section>
-      {forecast ? <ForecastCard forecast={forecast} verdict={<ForecastVerdictBanner forecast={forecast} />} social={report} /> : null}
-      {proAlert ? <ProAlertCard alert={proAlert} /> : null}
-      <section className="stats s8">
-        <Stat label="Lock MC" value={usd(t.lock?.entry)} sub={t.lock ? `${istDateTime(t.lock.at)} IST` : "not locked"} />
-        <Stat label="Peak since entry" value={xs(t.peakX)} sub={t.lock && d.lockPeakAt ? `at ${istTime(d.lockPeakAt)} IST` : usd(t.baseMcap && t.peakX ? t.baseMcap * t.peakX : null)} toneX={t.peakX} />
-        <Stat label="Now vs entry" value={xs(t.nowX)} sub={gainPct(t.nowX)} toneX={t.nowX} />
+
+      {overview && <>
+        <section className="k-metrics">
         <Stat label="Liquidity" value={usd(d.liq)} />
         <Stat label="Vol 1h" value={usd(d.volH1)} sub={d.buysH1 != null ? `${d.buysH1} buys · ${d.sellsH1 ?? "—"} sells` : undefined} />
-        <Stat label="Holders (last reported)" value={d.holders ?? "Unavailable"} sub={d.holderSource ? `${d.holderSource}${d.holderAt ? " · last check "+istDateTime(d.holderAt)+" IST" : " · time unavailable"}${d.top10!=null? " · GMGN top 10 "+d.top10.toFixed(1)+"%":""}` : undefined} />
-        <Stat label="First seen" value={usd(d.firstSeenMcap)} sub={`${ago(t.seenAt, now)} ago`} />
-        <Stat label="ATH MC" value={usd(d.athMcap)} sub={d.athAt ? `${istDateTime(d.athAt)} IST` : undefined} />
-      </section>
-
-      <div className={buyerQualityStyles.layout}>
+        <Stat label="Lock MC" value={usd(t.lock?.entry)} sub={t.lock ? `${istDateTime(t.lock.at)} IST` : "not locked"} />
+        <Stat label="Peak since entry" value={xs(t.peakX)} sub={t.lock && d.lockPeakAt ? `at ${istTime(d.lockPeakAt)} IST` : usd(t.baseMcap && t.peakX ? t.baseMcap * t.peakX : null)} toneX={t.peakX} />
+        </section>
+        <div className="k-over">
         <section className="card pad">
           <div className="sec-h"><h2>Market cap</h2><span className="dim">{d.chart.length} stored snapshots{d.chart.length ? ` · ${istTime(d.chart[0]!.t)}–${istTime(d.chart[d.chart.length - 1]!.t)} IST` : ""}</span></div>
           <McChart points={d.chart} lockAt={t.lock?.at ?? null} lockMc={t.lock?.entry ?? null} />
         </section>
-        <BuyerQualityCard data={quality} />
-      </div>
 
+        <aside className="card pad k-read">
+          <span className="k-eyebrow">Market context</span>
+          <h2>{life?.stageLabel ?? (t.lock?"Locked":t.intel?"Intel":"Under observation")}</h2>
+          <p>{quote!=="Recent quote"?"Check the quote time before comparing market moves.":d.liq==null?"Liquidity is unverified.":t.lock?"Performance uses the frozen lock market cap.":"No lock yet. The baseline is shown beside the market cap."}</p>
+          <dl className="kv">
+            <dt>First seen</dt><dd>{t.seenAt?ago(t.seenAt,now)+" ago":"Unknown"}</dd>
+            <dt>1h buys / sells</dt><dd>{d.buysH1??"—"} / {d.sellsH1??"—"}</dd>
+            <dt>Record MC</dt><dd>{usd(d.athMcap)}</dd>
+          </dl>
+          <Link href={tokenPath+"?view=evidence"} prefetch={false}>Inspect evidence →</Link>
+        </aside></div>
+        <details className="card pad k-fold">
+          <summary>Risk forecast <span>{forecast?.risk6h && forecast.forecastAt ? "As of "+istDateTime(Date.parse(forecast.forecastAt))+" IST":"Limited data"}</span></summary>
+      {forecast ? <ForecastCard forecast={forecast} verdict={<ForecastVerdictBanner forecast={forecast} />} social={report} /> : <p>Forecast unavailable for this snapshot.</p>}
+
+        </details>
+      </>}
+      {timeline && <div id="market-history">
+        <div className="k-path"><Link href={"/research/history?mint="+mint} prefetch={false}>Historical research ↗</Link>
+        {t.lock&&<Link href={`/degen?mint=${encodeURIComponent(mint)}`} prefetch={false}>View previous market model replay ↗</Link>}
+        </div>
       <div className="two">
         <section className="card pad">
           <div className="sec-h"><h2>Lock</h2></div>
@@ -166,6 +198,7 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
         </section>
       </div>
 
+      {snaps ? <>
       <section className="card pad">
         <div className="sec-h"><h2>Snapshots</h2><span className="dim">{snaps.length} stored · {lockSnap ? "lock row highlighted, later rows show change vs lock MC" : "no lock snapshot"}</span></div>
         {snaps.length ? (
@@ -188,7 +221,20 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
         <p className="snap-note dim">Values are exactly as stored at each capture. “—” means the field was not captured. Snapshot multiples use the frozen entry MC when available.</p>
         {lockMcDiff && <p className="snap-note dim" role="status">The stored lock snapshot MC ({usd(lockSnap?.mcap)}) differs from the frozen entry MC ({usd(t.lock?.entry)}). Both original observations are retained; this is not a new price or a revised lock.</p>}
       </section>
-
+      </> : <p role="status">Snapshots could not be loaded.</p>}
+      </div>}
+      {evidence && <>
+        <section className="card pad"><h2>Ownership &amp; liquidity</h2><Ownership data={d}/></section>
+        {receipts && workspace ? <>
+      <TokenResearchBrief detail={d} workspace={workspace} research={research[0]??null} quality={quality} available={receipts.available} cacheAt={receipts.cache?.fetchedAt??null} life={life} now={now} aiOverride={supplementalAi} pumpSavedAt={pump?.savedAt}/>
+      <TokenResearchWorkspace workspace={workspace} research={research[0]??null} cacheAt={receipts.cache?.fetchedAt??null} available={receipts.available} lockAt={t.lock?.at??null} aiOverride={supplementalAi}/>
+        </> : <p role="status">Research receipts unavailable.</p>}
+        <details className="card pad k-fold"><summary>Buyer quality &amp; alerts</summary>
+        <BuyerQualityCard data={quality} />
+      {proAlert ? <ProAlertCard alert={proAlert} /> : null}
+        </details>
+        {pump ? <>      <PumpThesisCard key={mint+":"+pump.attemptedAt+":"+pump.status} mint={mint} initial={pump} configured={Boolean(process.env.PUMPFOMO_API_KEY?.trim())}/>
+        </> : <p role="status">PumpFomo research unavailable.</p>}
       <section className="card pad">
         <div className="sec-h"><h2>Tracked wallet buys</h2><span className="dim">{d.walletBuys.length} wallet{d.walletBuys.length === 1 ? "" : "s"}</span></div>
         {d.walletBuys.length ? (
@@ -208,6 +254,8 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
           </div>
         ) : <p className="dim">No tracked-wallet buys recorded.</p>}
       </section>
+      </>}
+      </div>
     </Shell>
   );
 }
