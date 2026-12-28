@@ -141,7 +141,7 @@ export async function syncConf80(db: AppDb): Promise<{ locked: number; updated: 
           CASE WHEN ${FRESH_SQL} THEN (t.gmgn->>'momentum')::int END,
           CASE WHEN ${FRESH_SQL} THEN (t.gmgn->>'flow')::int END,
           CASE WHEN ${FRESH_SQL} THEN to_timestamp((t.gmgn->>'at')::bigint / 1000.0) END,
-          (SELECT e.qualified FROM a_plus_evals e WHERE e.mint=t.mint AND e.evaluated_at<=now()),
+          (SELECT e.qualified FROM a_plus_evals e WHERE e.mint=t.mint AND e.evaluated_at BETWEEN now() - interval '15 minutes' AND now()),
           r.ready_at, CASE WHEN r.mint IS NOT NULL THEN now() END,
           CASE WHEN cand.token_fresh THEN 'token' ELSE 'capture_snapshot' END,
           COALESCE(lg.first_locked_at, now()), COALESCE(lg.first_entry_mcap_usd, cand.eff_mcap), lg.mint IS NOT NULL,

@@ -31,7 +31,8 @@ export async function index(db: AppDb) {
  select c.mint,coalesce(t.symbol,c.symbol) symbol,t.name,t.image_url,
  coalesce(g.first_locked_at,c.first_locked_at,c.locked_at) locked,coalesce(g.first_entry_mcap_usd,c.first_entry_mcap_usd,case when not c.relock then c.entry_mcap_usd end) base,
  coalesce(g.first_entry_price_usd,case when not c.relock then c.entry_price_usd end) base_price,
- c.hit_2x_at,c.peak_mcap_usd,case when not c.relock then c.entry_liq_usd end lock_liq,case when not c.relock then c.entry_confidence end locked_score,
+ c.hit_2x_at,CASE WHEN ${sql.raw(quarantinedPeak("c"))} THEN NULL ELSE c.peak_mcap_usd END AS peak_mcap_usd,
+ case when not c.relock then c.entry_liq_usd end lock_liq,case when not c.relock then c.entry_confidence end locked_score,
  case when t.score_breakdown->>'total'=t.score::text then t.score end token_score,
  t.last_checked_at,t.score_pending,t.confidence_pending,t.confidence is null and c.cur_confidence is not null book_fallback,
  coalesce(t.confidence,c.cur_confidence) confidence,t.first_seen_at,t.last_liq_usd,t.gmgn_at,jsonb_build_object('at',t.gmgn->'at','holderCount',t.gmgn->'holderCount','insiderRate',t.gmgn->'insiderRate','top10Rate',t.gmgn->'top10Rate') as ownership,
@@ -43,7 +44,6 @@ export async function index(db: AppDb) {
  left join keel_deepnets_reviews dn using(mint)
  left join desk_manual_inputs d using(mint)
  left join lateral (select * from (values (t.last_mcap_usd,t.last_price_usd,t.price_at,1),(c.cur_mcap_usd,c.cur_price_usd,NULL::timestamptz,2)) v(mc,price,stamp,priority) where mc>0 order by stamp desc nulls last,priority limit 1) q on true
- where not ${sql.raw(quarantinedPeak("c"))}
  order by locked desc,c.mint`),
   );
   return rows.map((r): Token => ({

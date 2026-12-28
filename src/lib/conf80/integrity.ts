@@ -18,8 +18,8 @@ export const atLockGMGN = "c.entry_gmgn_at BETWEEN c.locked_at - interval '15 mi
 // A+ evaluations are upserted. Never infer a historical false from missing evidence.
 // Recover a prior positive only if its immutable first qualification is timestamped.
 export const atLockPlus = `CASE
-  WHEN e.evaluated_at <= c.locked_at THEN e.qualified
-  WHEN e.first_qualified_at <= c.locked_at AND c.a_plus_at_lock IS TRUE THEN true
+  WHEN e.evaluated_at BETWEEN c.locked_at - interval '15 minutes' AND c.locked_at THEN e.qualified
+  WHEN e.first_qualified_at BETWEEN c.locked_at - interval '15 minutes' AND c.locked_at AND c.a_plus_at_lock IS TRUE THEN true
 END`;
 
 // Use stored history for later facts, never update the lock to complete it.

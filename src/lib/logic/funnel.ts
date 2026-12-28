@@ -120,7 +120,7 @@ export function decideT5(input: {
 }
 
 export function priceCrashed(priceUsd: number | null, firstSeenPrice: number | null): boolean | "unknown" {
-  if (priceUsd == null || !Number.isFinite(priceUsd) || priceUsd < 0 ||
+  if (priceUsd == null || !Number.isFinite(priceUsd) || priceUsd <= 0 ||
       firstSeenPrice == null || !Number.isFinite(firstSeenPrice) || firstSeenPrice <= 0) return "unknown";
   return (priceUsd - firstSeenPrice) / firstSeenPrice <= -0.95;
 }

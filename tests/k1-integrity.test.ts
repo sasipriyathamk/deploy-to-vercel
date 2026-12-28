@@ -6,7 +6,8 @@ import { atLockPlus, atLockGMGN, backfillJoin, postLockBackfill, quarantinedPeak
 it("does not promote on liquidity and an unknown price", () => {
   for (const price of [null, NaN, Infinity, -1]) expect(priceCrashed(price, 1)).toBe("unknown");
   expect(priceCrashed(1, null)).toBe("unknown");
-  expect(priceCrashed(0, 1)).toBe(true);
+  expect(priceCrashed(0, 1)).toBe("unknown");
+  expect(priceCrashed(0.01, 1)).toBe(true);
   const result = decideT15({ liqUsd: 5000, volH1: null, volM5: null, t5VolM5: null,
     buysM5: null, buyersEstimate: null, priceUsd: null, mcapUsd: null, firstSeenPrice: 1,
     firstSeenAt: null, now: new Date(), alreadyWatching: false });
@@ -24,6 +25,8 @@ it("keeps later observations separate and quarantines only exact episodes", asyn
       insert into locks(mint,locked_at,entry_gmgn_at) values
         ('a','2020-01-01','2020-01-01'),('b','2020-01-01','2020-01-01 00:01'),('c','2020-01-01',null);
       insert into a_plus_evals select mint,entry_gmgn_at,entry_gmgn_at,true from locks where mint!='c';
+      insert into locks(mint,locked_at) values ('d','2020-01-01'),('e','2020-01-01');
+      insert into a_plus_evals values ('d','2019-12-30','2019-12-30',true),('e','2019-12-31 23:45','2019-12-31 23:45',true);
       insert into token_score_history values (1,'c','2020-01-01 00:02',70,50,60);
     `);
     const data = await db.query(`select case when ${atLockGMGN} then c.entry_safety end safety,
@@ -31,7 +34,8 @@ it("keeps later observations separate and quarantines only exact episodes", asyn
     expect(data.rows).toMatchObject([
       {safety:99,plus:true,post:{}},
       {safety:null,plus:null,post:{gmgn:{safety:99},a_plus:{qualified:true}}},
-      {safety:null,plus:null,post:{gmgn:{safety:70}}}
+      {safety:null,plus:null,post:{gmgn:{safety:70}}},
+      {plus:null}, {plus:true}
     ]);
     const episodes = await db.query(`select ${quarantinedPeak("c")} bad from
       (select '84YPVYZNgKvp5cKTLZK2nZPoptGQXQuvKkdqzXnHpump' mint,
