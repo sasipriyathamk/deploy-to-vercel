@@ -7,7 +7,7 @@ export function overlayRows(rows: TokenRow[], live: Map<string, LiveRow>): Token
   return rows.map((r) => {
     const l = live.get(r.mint);
     if (!l) return r;
-    const next: TokenRow = { ...r };
+    const next: TokenRow = { ...r, confidence: l.cf === undefined ? r.confidence : l.cf };
     if (l.p != null) next.priceUsd = l.p;
     if (l.c != null) next.mcapUsd = l.c;
     if (l.g != null) next.gainPct = l.g;
@@ -36,3 +36,4 @@ export function agoShort(at: number | null | undefined, now: number): string {
   if (m < 90) return `${m}m ago`;
   return `${Math.round(m / 60)}h ago`;
 }
+

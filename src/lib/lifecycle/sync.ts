@@ -107,7 +107,7 @@ async function historyObs(db: AppDb, mint: string, base: LifeObs): Promise<LifeO
   const rows = asRows<{ observed_at: unknown; confidence: unknown; mcap_usd: unknown }>(
     await db.execute(sql`SELECT observed_at, confidence, mcap_usd
       FROM token_score_history WHERE mint = ${mint} AND (confidence IS NOT NULL OR mcap_usd IS NOT NULL)
-      ORDER BY observed_at ASC LIMIT 400`),
+      ORDER BY observed_at ASC, id ASC`),
   );
   if (rows.length === 0) return [];
   return rows.map((r) => ({
@@ -320,3 +320,4 @@ export async function loadScoreContexts(db: AppDb): Promise<number> {
   }
   return scoreCtx.size;
 }
+

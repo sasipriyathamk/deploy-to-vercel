@@ -288,7 +288,25 @@ export type TokenPatch = Partial<{
 export async function updateToken(db: AppDb, mint: string, patch: TokenPatch): Promise<void> {
   patch = await keepConf80Waiting(db, mint, patch);
   if (Object.keys(patch).length === 0) return;
-  await db.update(tokens).set(patch).where(eq(tokens.mint, mint));
+  const update = (client: Pick<AppDb, "update">) => client.update(tokens).set(patch).where(eq(tokens.mint, mint));
+  if (patch.confidence == null || patch.confidence <= 85) {
+    await update(db);
+    return;
+  }
+  await db.transaction(async (tx) => {
+    await update(tx);
+    await recordConfidenceEntry(tx, mint, patch);
+  });
+}
+
+async function recordConfidenceEntry(client: Pick<AppDb, "execute">, mint: string, patch: TokenPatch, at = new Date()) {
+  if (patch.confidence == null || patch.confidence <= 85) return;
+  await client.execute(sql`INSERT INTO confidence_entries (
+      mint, observed_at, confidence, mcap_usd, price_usd, symbol, name
+    )
+    SELECT mint, ${at}, confidence, last_mcap_usd, last_price_usd, symbol, name
+    FROM tokens WHERE mint = ${mint} AND confidence > 85
+    ON CONFLICT (mint) DO NOTHING`);
 }
 
 /** "Ready, waiting for $11K" tokens are never aged out while they pass every other Conf80 check. */
@@ -389,6 +407,7 @@ export async function persistMarketCheck(db: AppDb, mint: string, patch: TokenPa
   patch = await keepConf80Waiting(db, mint, patch);
   await db.transaction(async tx => {
     await tx.update(tokens).set(patch).where(eq(tokens.mint,mint));
+    await recordConfidenceEntry(tx, mint, patch, row.checkedAt);
     const [check] = await tx.insert(tokenChecks).values({mint:row.mint,stage:row.stage,passed:row.passed,flags:row.flags,payload:row.payload,checkedAt:row.checkedAt ?? new Date()}).returning();
     if (alertsEnabled()) await recordCheckAlert(tx,check);
   });
@@ -1156,3 +1175,4 @@ export async function watchedAddressSet(db: AppDb): Promise<Set<string>> {
 }
 
 export { and, asc, desc, eq, wallets, tokens, rawEvents };
+

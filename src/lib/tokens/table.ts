@@ -1,3 +1,4 @@
+import { confidenceEntries } from "@/lib/tokens/confidence-entry";
 import { isSourceLabel, sourceLabelsOf } from "@/lib/sources/labels";
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
@@ -24,6 +25,7 @@ const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null);
 export function lockInfo(c: Conf80Row): LockInfo {
   return {
     lockedAt: c.lockedAt,
+    peakAt: c.peakAt,
     entryConfidence: c.entryConfidence,
     minConfidence: c.minConfidence,
     entryPriceUsd: c.entryPriceUsd,
@@ -142,7 +144,7 @@ async function readyMap(db: AppDb, mint?: string): Promise<Map<string, Conf80Rea
   }
 }
 
-/** Every scored token (plus any conf80 lock), read-only apart from the existing conf80 sync. */
+/** Every scored token (plus any conf80 lock), read-only. */
 export async function tokenTable(db: AppDb): Promise<TokenTable> {
   const summary = await conf80Summary(db);
   const locks = new Map(summary.rows.map((r) => [r.mint, r]));
@@ -154,8 +156,10 @@ export async function tokenTable(db: AppDb): Promise<TokenTable> {
   const rows = asRows<Record<string, unknown>>(raw).map((t) =>
     rowFromToken(t, locks.get(String(t.mint)) ?? null, ago.get(String(t.mint)) ?? null),
   ).filter((r) => !exceedsMaxMcap(r.mcapUsd, r.entryMcapUsd, r.lock?.entryMcapUsd));
-  const [life, ready, multi] = await Promise.all([loadLifecycleMap(db, rows.map((r) => r.mint)), readyMap(db), loadMultiMap(db)]);
+  const mints = rows.map((r) => r.mint);
+  const [life, ready, multi, entries] = await Promise.all([loadLifecycleMap(db, mints), readyMap(db), loadMultiMap(db), confidenceEntries(db, mints)]);
   for (const r of rows) {
+    r.confidenceEntry = entries.get(r.mint) ?? null;
     r.multi = multi.get(r.mint) ?? null;
     const full = life.get(r.mint);
     r.lifecycle = full ? stripMilestones(full) : null;
@@ -176,11 +180,10 @@ export async function tokenTable(db: AppDb): Promise<TokenTable> {
 export async function tokenFromDb(db: AppDb, mint: string): Promise<{ row: TokenRow; raw: Record<string, unknown> } | null> {
   const raw = asRows<Record<string, unknown>>(await db.execute(sql`SELECT ${sql.raw(TOKEN_COLUMNS)}, t.score, t.score_breakdown FROM tokens t WHERE t.mint = ${mint}`))[0];
   if (!raw) return null;
-  const lockRows = asRows<{ mint: string }>(await db.execute(sql`SELECT mint FROM conf80_locks WHERE mint = ${mint}`));
-  let lock: Conf80Row | null = null;
-  if (lockRows.length) lock = (await conf80Summary(db)).rows.find((r) => r.mint === mint) ?? null;
+  const lock = (await conf80Summary(db, mint)).rows[0] ?? null;
   const ago = await confidenceAgo(db, mint);
   const row = rowFromToken(raw, lock, ago.get(mint) ?? null);
+  row.confidenceEntry = (await confidenceEntries(db, [mint])).get(mint) ?? null;
   const life = await loadLifecycleMap(db, [mint]);
   row.lifecycle = life.get(mint) ?? null;
   row.ready = row.lock ? null : (await readyMap(db, mint)).get(mint) ?? null;

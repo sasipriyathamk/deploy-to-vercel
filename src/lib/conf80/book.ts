@@ -20,43 +20,20 @@ function median(values: number[]): number | null {
   return sorted.length % 2 === 1 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
 }
 
+// Conf80 outcomes use market cap from the frozen lock, consistent with the board and Intel.
 export const GAIN_SQL = `CASE
-  WHEN c.entry_price_usd IS NOT NULL AND c.entry_price_usd > 0 AND t.last_price_usd IS NOT NULL
-    THEN (t.last_price_usd / c.entry_price_usd - 1) * 100
-  WHEN c.entry_mcap_usd IS NOT NULL AND c.entry_mcap_usd > 0 AND t.last_mcap_usd IS NOT NULL
+  WHEN c.entry_mcap_usd > 0 AND t.last_mcap_usd IS NOT NULL
     THEN (t.last_mcap_usd / c.entry_mcap_usd - 1) * 100
-  ELSE c.gain_pct
 END`;
 
 export const PEAK_GAIN_SQL = `CASE
-  WHEN c.entry_price_usd IS NOT NULL AND c.entry_price_usd > 0 AND COALESCE(
-    CASE WHEN t.last_price_usd IS NOT NULL AND (c.peak_price_usd IS NULL OR t.last_price_usd > c.peak_price_usd) THEN t.last_price_usd ELSE c.peak_price_usd END,
-    t.last_price_usd
-  ) IS NOT NULL
-    THEN (COALESCE(
-      CASE WHEN t.last_price_usd IS NOT NULL AND (c.peak_price_usd IS NULL OR t.last_price_usd > c.peak_price_usd) THEN t.last_price_usd ELSE c.peak_price_usd END,
-      t.last_price_usd
-    ) / c.entry_price_usd - 1) * 100
-  WHEN c.entry_mcap_usd IS NOT NULL AND c.entry_mcap_usd > 0 AND COALESCE(
-    CASE WHEN t.last_mcap_usd IS NOT NULL AND (c.peak_mcap_usd IS NULL OR t.last_mcap_usd > c.peak_mcap_usd) THEN t.last_mcap_usd ELSE c.peak_mcap_usd END,
-    t.last_mcap_usd
-  ) IS NOT NULL
-    THEN (COALESCE(
-      CASE WHEN t.last_mcap_usd IS NOT NULL AND (c.peak_mcap_usd IS NULL OR t.last_mcap_usd > c.peak_mcap_usd) THEN t.last_mcap_usd ELSE c.peak_mcap_usd END,
-      t.last_mcap_usd
-    ) / c.entry_mcap_usd - 1) * 100
-  ELSE c.peak_gain_pct
+  WHEN c.entry_mcap_usd > 0
+    THEN (GREATEST(c.peak_mcap_usd, t.last_mcap_usd) / c.entry_mcap_usd - 1) * 100
 END`;
 
-/**
- * peak_at = when the peak price was observed: the sampled price's own timestamp (never before the lock).
- * Price is the primary peak; MC only decides when there is no price. Candle peaks write the candle time (live/step.ts).
- */
-const PEAK_AT_SQL = `CASE
-  WHEN t.last_price_usd IS NOT NULL AND (c.peak_price_usd IS NULL OR t.last_price_usd > c.peak_price_usd)
-    THEN GREATEST(c.locked_at, COALESCE(t.price_at, now()))
-  WHEN t.last_price_usd IS NULL AND t.last_mcap_usd IS NOT NULL AND (c.peak_mcap_usd IS NULL OR t.last_mcap_usd > c.peak_mcap_usd)
-    THEN GREATEST(c.locked_at, COALESCE(t.price_at, now()))
+export const PEAK_AT_SQL = `CASE
+  WHEN t.last_mcap_usd > 0 AND (c.peak_mcap_usd IS NULL OR t.last_mcap_usd > c.peak_mcap_usd)
+    THEN GREATEST(c.locked_at, t.price_at)
   ELSE c.peak_at
 END`;
 
@@ -75,8 +52,6 @@ async function stampConf80Hit2x(db: AppDb): Promise<void> {
       AND (
         (entry_mcap_usd IS NOT NULL AND entry_mcap_usd > 0
           AND GREATEST(COALESCE(peak_mcap_usd, 0), COALESCE(cur_mcap_usd, 0)) >= 2 * entry_mcap_usd)
-        OR (entry_price_usd IS NOT NULL AND entry_price_usd > 0
-          AND GREATEST(COALESCE(peak_price_usd, 0), COALESCE(cur_price_usd, 0)) >= 2 * entry_price_usd)
       )`);
 }
 
@@ -330,6 +305,7 @@ export type Conf80Row = {
   entryMcapUsd: number | null;
   curMcapUsd: number | null;
   peakMcapUsd: number | null;
+  peakAt: string | null;
   gainPct: number | null;
   peakGainPct: number | null;
   late: boolean;
@@ -377,19 +353,21 @@ const HIT_LEVELS: { label: string; min: number }[] = [
   { label: "10x", min: 900 },
 ];
 
-export async function conf80Summary(db: AppDb): Promise<Conf80Summary> {
-  await syncConf80(db);
+export async function conf80Summary(db: AppDb, mint?: string): Promise<Conf80Summary> {
   const raw = asRows<Record<string, unknown>>(
-    await db.execute(sql.raw(`
+    await db.execute(sql`
       SELECT c.mint, COALESCE(c.symbol, t.symbol) AS symbol, t.name, t.image_url, c.locked_at,
              c.entry_confidence, c.cur_confidence, c.min_confidence, c.entry_price_usd,
-             c.entry_mcap_usd, c.cur_mcap_usd, c.peak_mcap_usd, c.gain_pct, c.peak_gain_pct,
+             c.entry_mcap_usd, t.last_mcap_usd AS cur_mcap_usd,
+             GREATEST(c.peak_mcap_usd, t.last_mcap_usd) AS peak_mcap_usd,
+             ${sql.raw(PEAK_AT_SQL)} AS peak_at, ${sql.raw(GAIN_SQL)} AS gain_pct, ${sql.raw(PEAK_GAIN_SQL)} AS peak_gain_pct,
              c.entry_safety, c.entry_momentum, c.entry_flow, t.venue, t.first_seen_at, t.gmgn_at,
              t.gmgn - 'src' - 'at' AS gmgn, c.relock, c.a_plus_at_lock
       FROM conf80_locks c
       LEFT JOIN tokens t ON t.mint = c.mint
-      ORDER BY c.peak_gain_pct DESC NULLS LAST, c.gain_pct DESC NULLS LAST, c.locked_at DESC
-    `)),
+      ${mint ? sql`WHERE c.mint = ${mint}` : sql``}
+      ORDER BY peak_gain_pct DESC NULLS LAST, gain_pct DESC NULLS LAST, c.locked_at DESC
+    `),
   );
   const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null);
   const rows: Conf80Row[] = raw.map((row) => {
@@ -409,6 +387,7 @@ export async function conf80Summary(db: AppDb): Promise<Conf80Summary> {
       entryMcapUsd: entryMcap,
       curMcapUsd: num(row.cur_mcap_usd),
       peakMcapUsd: num(row.peak_mcap_usd),
+      peakAt: iso(row.peak_at),
       gainPct: num(row.gain_pct),
       peakGainPct: num(row.peak_gain_pct),
       late: mcapFlags(entryMcap).late,

@@ -34,7 +34,7 @@ const gmgn = (a: string) => `https://gmgn.ai/sol/address/${a}`;
 const labelsOf = (w: WalletRow) => (w.labels?.length ? w.labels : [w.source]);
 const LABEL_TITLE = { smart: "GMGN smart money (smart_degen)", kol: "GMGN KOL (renowned)", bc: "GMGN blue-chip owner (bluechip_owner)" } as const;
 
-export function WalletBoard() {
+export function WalletBoard({ showTrackedWallets = true }: { showTrackedWallets?: boolean }) {
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -203,7 +203,7 @@ export function WalletBoard() {
       </header>
       {error && <div className="k-note" role="alert">{error}</div>}
 
-      <TrackedWallets />
+      {showTrackedWallets && <TrackedWallets />}
 
       <h2 className="k-track-lead">Smart wallet leaderboard</h2>
       <p className="k-dim k-track-lead-sub">GMGN 7D and 30D stats for wallets seen on Keel tokens. Scanned hourly.{data && <> {data.total} wallets, {data.withStats} with stats{data.lastScan?.at ? `, last scan ${ago(data.lastScan.at)}` : ""}.</>}</p>
@@ -300,3 +300,4 @@ export function WalletBoard() {
     </div>
   );
 }
+

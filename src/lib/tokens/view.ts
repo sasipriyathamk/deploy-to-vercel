@@ -1,3 +1,4 @@
+import type { ConfidenceEntry } from "@/lib/tokens/confidence-entry";
 import type { SourceLabel } from "@/lib/sources/labels";
 /**
  * Client-safe row shape + filter/sort logic for the main token table and the lookup card.
@@ -13,6 +14,7 @@ export { LATE_MCAP_USD, CONVICTION_MIN_MCAP_USD, MAX_MCAP_USD, MCAP_BANDS, mcapB
 
 export type LockInfo = {
   lockedAt: string | null;
+  peakAt?: string | null;
   entryConfidence: number;
   minConfidence: number | null;
   entryPriceUsd: number | null;
@@ -44,6 +46,7 @@ export type TokenRow = {
   confidence: number | null;
   /** Confidence now minus the reading ~1h ago (null when no history). */
   confDelta: number | null;
+  confidenceEntry?: ConfidenceEntry | null;
   safety: number | null;
   momentum: number | null;
   flow: number | null;
@@ -414,7 +417,9 @@ export function lockOverviewOf(rows: TokenRow[]): LockOverview {
       bucket.hit2x += 1;
     }
     if (peakPct != null && Number.isFinite(peakPct)) peaks.push(peakPct);
-    const ttp = r.lifecycle?.timeToPeakMinutes;
+    const ttp = r.lock?.peakAt && r.lock.lockedAt
+      ? (Date.parse(r.lock.peakAt) - Date.parse(r.lock.lockedAt)) / 60_000
+      : r.lock?.peakAt === undefined ? r.lifecycle?.timeToPeakMinutes : null;
     if (ttp != null && Number.isFinite(ttp) && ttp >= 0) times.push(ttp);
   }
   const n = locked.length;

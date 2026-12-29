@@ -237,10 +237,11 @@ async function applyPeaks(db: AppDb, t: Target, high: number | null, highAt: Dat
   if (t.lockedAt && lockHigh != null && lockHighAt) {
     const mcap = supply != null ? lockHigh * supply : null;
     const rows = asRows<{ mint: string }>(await db.execute(sql`UPDATE conf80_locks SET
-        peak_price_usd = ${lockHigh},
-        peak_mcap_usd = GREATEST(peak_mcap_usd, ${mcap}::float8),
+        peak_price_usd = GREATEST(peak_price_usd, ${lockHigh}::float8),
+        peak_mcap_usd = ${mcap}::float8,
         peak_at = ${lockHighAt.toISOString()}::timestamptz
-      WHERE mint = ${t.mint} AND ${lockHigh}::float8 > COALESCE(peak_price_usd, 0)
+      WHERE mint = ${t.mint} AND ${mcap}::float8 > COALESCE(peak_mcap_usd, 0)
+        AND ${lockHighAt.toISOString()}::timestamptz >= locked_at
       RETURNING mint`));
     raised += rows.length;
   }
@@ -357,3 +358,4 @@ async function tracker(db: AppDb, mint: string): Promise<{ fail_count: number } 
   const rows = asRows<{ fail_count: unknown }>(await db.execute(sql`SELECT fail_count FROM price_tracker WHERE mint = ${mint}`));
   return rows[0] ? { fail_count: Number(rows[0].fail_count) || 0 } : null;
 }
+
