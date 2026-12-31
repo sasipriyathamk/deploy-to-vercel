@@ -1104,7 +1104,7 @@ async function runClaimed(
   return { done, released, failed, rpcBlocked, byType };
 }
 
-export async function processQueue(db: AppDb, limit = 12, budgetMs = 8_000): Promise<QueueRun> {
+export async function processQueue(db: AppDb, limit = 12, budgetMs = 8_000, options?: { types?: readonly string[]; maintenance?: boolean; flush?: boolean }): Promise<QueueRun> {
   if (budgetMs <= 0 || limit <= 0) return emptyQueueRun(db);
   const deadline = Date.now() + budgetMs;
   let claimed = 0;
@@ -1112,17 +1112,19 @@ export async function processQueue(db: AppDb, limit = 12, budgetMs = 8_000): Pro
   let released = 0;
   let failed = 0;
   const byType: Record<string, TypeTally> = {};
-  await sweepStaleJobs(db);
-  await requeueVersionedParseFailures(db);
-  await requeueStaleParseRpc(db, 40);
-  await backfillOrphanMints(db, 40);
-  await rescueStuckSeenTokens(db, 40);
+  if (options?.maintenance !== false) {
+    await sweepStaleJobs(db);
+    await requeueVersionedParseFailures(db);
+    await requeueStaleParseRpc(db, 40);
+    await backfillOrphanMints(db, 40);
+    await rescueStuckSeenTokens(db, 40);
+  }
   while (Date.now() + CLAIM_HEADROOM_MS < deadline) {
-    const jobs = await claimJobs(db, limit);
+    const jobs = await claimJobs(db, limit, options?.types);
     if (jobs.length === 0) break;
     claimed += jobs.length;
     const batch = await runClaimed(db, jobs, deadline);
-    await flushAlerts(db, deadline);
+    if (options?.flush !== false) await flushAlerts(db, deadline);
     done += batch.done;
     released += batch.released;
     failed += batch.failed;
@@ -1280,7 +1282,7 @@ export async function applyRefresh(db: AppDb, mint: string, snap: MarketSnapshot
 
 export async function refreshGains(
   db: AppDb,
-  options?: { limit?: number; deadline?: number; mints?: string[]; reserveMs?: number },
+  options?: { limit?: number; deadline?: number; mints?: string[]; reserveMs?: number; flush?: boolean },
 ): Promise<{ updated: number; requested?: number; attempted?: number; deferred?: number; failed?: number; error?: string }> {
   // Reserve time for the provider's inline wait + 8s request timeout and writes.
   const deadline = options?.deadline ?? Date.now() + 30_000;
@@ -1333,7 +1335,7 @@ export async function refreshGains(
       if (await applyRefresh(db, mint, snap, "gain_refresh")) updated += 1;
       else failed += 1;
     }
-    await flushAlerts(db, deadline);
+    if (options?.flush !== false) await flushAlerts(db, deadline);
     if (dexLimited) break;
   }
   return { updated, requested:mints.length, attempted, deferred:mints.length-attempted, failed };
@@ -1531,19 +1533,19 @@ async function walkSignatures(
   address: string,
   until: string | null,
   deadline?: number,
-): Promise<{ rows: SignatureRow[]; exhausted: boolean; newest: string | null; blocked: boolean }> {
+): Promise<{ rows: SignatureRow[]; exhausted: boolean; newest: string | null; blocked: boolean; attempted: boolean }> {
   if (deadline != null && Date.now() + 2_000 > deadline) {
-    return { rows: [], exhausted: false, newest: null, blocked: false };
+    return { rows: [], exhausted: false, newest: null, blocked: false, attempted: false };
   }
   let batch: SignatureRow[];
   try {
     batch = await getSignatures(db, address, until, null, signaturePageSize(until));
   } catch (error) {
-    if (error instanceof RateLimitError) return { rows: [], exhausted: false, newest: null, blocked: true };
+    if (error instanceof RateLimitError) return { rows: [], exhausted: false, newest: null, blocked: true, attempted: true };
     throw error;
   }
   const newest = batch[0]?.signature ?? null;
-  return { rows: batch, exhausted: batch.length < signaturePageSize(until), newest, blocked: false };
+  return { rows: batch, exhausted: batch.length < signaturePageSize(until), newest, blocked: false, attempted: true };
 }
 
 async function storePolledSignatures(
@@ -1589,7 +1591,7 @@ export async function pollWallets(
   db: AppDb,
   walletLimit = WALLET_POLL_LIMIT,
   options?: { deadline?: number; concurrency?: number; only?: string[] },
-): Promise<{ wallets: number; signatures: number; queued: number; throttled: number; skipped: number; blocked: boolean }> {
+) {
   const deadline = options?.deadline ?? Date.now() + POLL_WALLET_BUDGET_MS;
   const concurrency = Math.max(1, options?.concurrency ?? WALLET_POLL_CONCURRENCY);
   await dropStaleParseRpc(db, STALE_PARSE_RPC_MINUTES);
@@ -1603,6 +1605,8 @@ export async function pollWallets(
   let queued = 0;
   let throttled = 0;
   let skipped = 0;
+  // Telemetry only: preserve legacy polling, cursor/checkpoint and skip behavior.
+  let attempted=0, completed=0, timedOut=0, late=0, rateLimited=0, blockedBeforeStart=0, discarded=0;
   let pending = await countPendingParseRpc(db);
   let blocked = false;
   const pollFailures: { address: string; message: string }[] = [];
@@ -1622,12 +1626,16 @@ export async function pollWallets(
   await poolMap(rows, concurrency, async (wallet) => {
     if (blocked || !shouldStartWallet(Date.now(), deadline)) {
       skipped += 1;
+      if (blocked) blockedBeforeStart += 1; else timedOut += 1;
       return;
     }
+    attempted += 1;
     try {
       const until = wallet.last_signature;
       const tip = await walkSignatures(db, wallet.address, until, deadline);
+      if (!tip.attempted) { attempted -= 1; timedOut += 1; }
       if (tip.blocked) {
+        rateLimited += 1;
         await locked(async () => {
           await markWalletPolled(db, wallet.address, null, null);
           blocked = true;
@@ -1636,7 +1644,7 @@ export async function pollWallets(
         return;
       }
       await locked(async () => {
-        if (blocked) { skipped += 1; return; }
+        if (blocked) { skipped += 1; if (tip.attempted) discarded += 1; return; }
         const room = parseRpcRoom(pending, PARSE_RPC_CEILING);
         const stored = await storePolledSignatures(db, wallet.address, tip.rows, Math.max(0, room));
         signatures += stored.signatures;
@@ -1652,11 +1660,12 @@ export async function pollWallets(
         const burst = checkpoint.throttled || Boolean(wallet.resume_before);
         await markWalletPolled(db, wallet.address, checkpoint.lastSignature, null, burst);
         if (burst) throttled += 1;
+        if (tip.attempted) { completed += 1; if (Date.now() >= deadline) late += 1; }
       });
     } catch (error) {
       await locked(async () => {
         await markWalletPolled(db, wallet.address, null, null);
-        if (error instanceof RateLimitError) blocked = true;
+        if (error instanceof RateLimitError) { blocked = true; rateLimited += 1; }
       });
       if (!(error instanceof RateLimitError)) {
         pollFailures.push({
@@ -1669,7 +1678,10 @@ export async function pollWallets(
   if (pollFailures.length > 0) {
     console.warn(summarizePollFailures(pollFailures, rows.length));
   }
-  return { wallets: rows.length, signatures, queued, throttled, skipped, blocked };
+  const failed=pollFailures.length;
+  const partial=rows.length===0 || completed!==rows.length || failed>0 || timedOut>0 || late>0 || throttled>0 || blocked;
+  return { wallets: rows.length, signatures, queued, throttled, skipped, blocked,
+    attempted,completed,failed,timedOut,late,rateLimited,blockedBeforeStart,discarded,partial };
 }
 
 /** Collapse per-wallet poll errors into one summary warning per run. */
