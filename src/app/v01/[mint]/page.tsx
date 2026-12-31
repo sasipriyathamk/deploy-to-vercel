@@ -1,4 +1,5 @@
 import "../v01.css";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getDb } from "@/lib/db/index";
 import { isSolanaAddress } from "@/lib/logic/address";
@@ -51,7 +52,7 @@ export default async function PipzoV01TokenPage({ params }: { params: Promise<{ 
   const lockMc = t.lock?.entry ?? lockSnap?.mcap ?? null;
 
   return (
-    <div className="v01-root">
+    <div className="v01-root"><div className="terminal-archive-link"><Link href={"/tokens/"+mint} prefetch={false}>Unified token detail ↗</Link><span>V0.1 historical context</span></div>
       <V01DetailLiveClient
         mint={mint}
         symbol={t.symbol}

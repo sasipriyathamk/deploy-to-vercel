@@ -53,6 +53,7 @@ export default async function PipzoV1TokenPage({ params }: { params: Promise<{ m
           </div>
           <div className="v1-dactions">
             <span className="v1-muted">{historicalVerdict.state==="recorded"?"Historical STRONG · "+istDateTime(strongAt)+" IST":historicalVerdict.state==="unavailable"?"Legacy archive unavailable":"No dated legacy STRONG record"}</span>
+            <Link href={"/tokens/"+mint} prefetch={false} className="v1-btn">Unified token detail ↗</Link>
             <V1CopyMint mint={mint} />
             <a href={"https://dexscreener.com/solana/" + mint} target="_blank" rel="noreferrer" className="v1-btn">
               DexScreener

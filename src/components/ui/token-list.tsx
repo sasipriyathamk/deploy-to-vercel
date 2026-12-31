@@ -16,11 +16,11 @@ import { statusLabel } from "@/lib/ui/phase3";
 
 const BASIS: Record<NonNullable<TokenItem["basis"]>, string> = { lock: "since lock", intel: "since Intel", seen: "since first seen" };
 
-function Badges({ t }: { t: TokenItem }) {
+function Badges({ t, compact=false }: { t: TokenItem; compact?: boolean }) {
   return (
     <span className="badges">
       <Tag kind={t.status==="rejected_junk"?"loss":"muted"} title={statusLabel(t.status,t.lock).reason}>{statusLabel(t.status,t.lock).label}</Tag>
-      <small className="dim">{statusLabel(t.status,t.lock).reason}</small>
+      {!compact&&<small className="dim">{statusLabel(t.status,t.lock).reason}</small>}
       {t.lock ? <a href={`/tokens/${t.mint}?view=evidence#observations`} aria-label={`Model observations for ${t.symbol}`}><Tag kind="lock" title={`Locked ${istTime(t.lock.at)} IST at conf ${t.lock.conf}`}>Locked {t.lock.conf}</Tag></a> : null}
       {t.lock && !eligibleLockEntry(t.lock.entry, t.lock.relock) ? <Tag kind="muted">{t.lock.relock ? "re-lock" : (t.lock.entry ?? 0) > 600000 ? "log only" : "out of band"}</Tag> : null}
       {t.intel ? <Tag kind="intel" title={`Keel Intel ${istTime(t.intel.at)} IST`}>Intel</Tag> : null}
@@ -96,7 +96,7 @@ export function TokenCards({ items, now, reviews, socials, mentions, lockConfide
 
 export function TokenTable({ items, now, reviews, socials, mentions, lockConfidence, fomoByMint, provenanceByMint }: TokenListProps) {
   const cols: SortCol[] = [
-    { label: "Token", sort: "text" }, { label: "Age", sort: "num", title: "Time since Keel first saw it" }, { label: "MC", cls: "r", sort: "num" }, { label: "Conf", cls: "c", sort: "num", title: lockConfidence ? "Confidence at lock" : "Current confidence" },
+    { label: "Token", sort: "text" }, { label: "Age", sort: "num", title: "Time since Keel first saw it" }, { label: "MC", cls: "r", sort: "num", title:"Stored market cap; source clock shown below" }, { label: "Conf", cls: "c", sort: "num", title: lockConfidence ? "Confidence at lock" : "Current confidence" },
     { label: "Status", sort: "num", title: "Locked tokens first (by lock confidence), then Intel" }, { label: "Entry", cls: "r", sort: "num" }, { label: "Gain", cls: "r", sort: "num" }, { label: "Peak", cls: "r", sort: "num" }, { label: "Links", cls: "r" },
   ];
   const rows: SortRow[] = items.map((t) => ({
@@ -108,21 +108,21 @@ export function TokenTable({ items, now, reviews, socials, mentions, lockConfide
         <Avatar src={t.image} label={t.symbol} size={32} />
         <span><b>{t.symbol}</b><small>{t.name ?? ""}</small></span>
       </Link>,
-      ago(t.seenAt, now), usd(t.mcap), <ConfBadge key="c" conf={lockConfidence ? t.lock?.conf ?? null : t.confidence} title={lockConfidence ? "Confidence at lock" : "Current confidence"} />, <><Badges key="b" t={t} /><small className="basis">{provenanceByMint?.[t.mint]||"Source unavailable"}</small>{fomoByMint?.[t.mint]&&<small className="dim"> FOMO cached · {istTime(Date.parse(fomoByMint[t.mint]))} IST</small>}</>,
-      <>{usd(t.baseMcap)}<small className="basis">{t.basis ?? ""}</small></>, <GainPill key="g" x={t.nowX} />, <XBadge key="p" x={t.peakX} />, <div key="l"><ExtLinks mint={t.mint} review={reviews?.[t.mint]} />{t.lock && !reviews?.[t.mint] && t.status === "watching" && (t.mcap ?? 0) >= 5000 && <DeepnetsCaptureButton mint={t.mint} symbol={t.symbol} confidence={t.confidence} mc={t.mcap} />}<SocialSummary mint={t.mint} summary={mentions?.[t.mint]} social={socials?.get(t.mint)} /></div>,
+      ago(t.seenAt, now), <><span className="terminal-cap">{usd(t.mcap)}</span><small className="terminal-quote" data-state={quoteState(t.mcap,t.priceAt,now)}>{quoteState(t.mcap,t.priceAt,now)}{t.priceAt&&t.priceAt<=now?" · "+ago(t.priceAt,now):""}</small></>, <ConfBadge key="c" conf={lockConfidence ? t.lock?.conf ?? null : t.confidence} title={lockConfidence ? "Confidence at lock" : "Current confidence"} />, <><Badges key="b" t={t} compact /><details className="terminal-row-context"><summary>Source &amp; label</summary><small className="basis">{statusLabel(t.status,t.lock).reason} · {provenanceByMint?.[t.mint]||"Source unavailable"}</small>{fomoByMint?.[t.mint]&&<small className="dim"> FOMO cached · {istTime(Date.parse(fomoByMint[t.mint]))} IST</small>}</details></>,
+      <>{usd(t.baseMcap)}<small className="basis">{t.basis ?? ""}</small></>, <GainPill key="g" x={t.nowX} />, <XBadge key="p" x={t.peakX} />, <details key="l" className="terminal-row-links"><summary>Links &amp; research</summary><ExtLinks mint={t.mint} review={reviews?.[t.mint]} />{t.lock && !reviews?.[t.mint] && t.status === "watching" && (t.mcap ?? 0) >= 5000 && <DeepnetsCaptureButton mint={t.mint} symbol={t.symbol} confidence={t.confidence} mc={t.mcap} />}<SocialSummary mint={t.mint} summary={mentions?.[t.mint]} social={socials?.get(t.mint)} /></details>,
     ],
     // Age sorts by first-seen time: high to low is newest first.
     sv: [t.symbol, t.seenAt, t.mcap, lockConfidence ? t.lock?.conf ?? null : t.confidence, t.lock ? 100 + t.lock.conf : t.intel ? 1 : 0, t.baseMcap, t.nowX, t.peakX, null],
   }));
-  return <SortTable cols={cols} rows={rows} />;
+  return <SortTable cols={cols} rows={rows} className="tbl terminal-token-table" />;
 }
 
 export function Performers({ items, now, socials, mentions }: TokenListProps) {
   return (
     <section className="perf">
       <div className="sec-h">
-        <h2><span className="flame" aria-hidden>▲</span> Running now</h2>
-        <span className="dim">Locked tokens above their lock price, ranked by gain since lock</span>
+        <h2><span className="flame" aria-hidden>▲</span> Above stored lock</h2>
+        <span className="dim">Stored market cap above the frozen lock · ranked by stored ratio, not execution</span>
       </div>
       {items.length === 0 ? (
         <div className="card empty">No locked token is above its lock price right now.</div>

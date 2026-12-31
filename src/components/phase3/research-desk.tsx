@@ -18,10 +18,10 @@ export function ResearchOverview({data}:{data:ResearchItem|null}){
  return <section className="card pad research-overview" aria-labelledby="research-overview-title">
   <div className="sec-h"><div><span className="k-eyebrow">Research v0.1 · factual only</span><h2 id="research-overview-title">Condition at a glance</h2></div><Link href="/?lane=research" prefetch={false} className="back">Research desk →</Link></div>
   {!data?<p role="status">Observation evidence unavailable. No condition inferred.</p>:<>
-   <div className="research-lanes"><div><span>1 · Engine record</span><strong>{engine(data)}</strong><small>Current confidence {data.confidence??"Unknown"}{data.lockedAt!==null&&<> · locked at {data.lockConfidence??"Unknown"}</>}</small></div>
-    <div><span>2 · Observed condition</span><ObservationTag o={data.observation}/><small>{data.observation.reason}</small></div>
-    <div><span>3 · Evidence coverage</span><Evidence o={data.observation}/><small>{data.observation.quote?<>Observed <When at={data.observation.quote.observed}/></>:"Missing or conflicting source/time evidence"}{data.observation.quote?.liq==null?" · liquidity unknown":""}</small></div>
-   </div><Metrics o={data.observation}/><Lifecycle o={data.observation}/><EvidenceTimes o={data.observation}/>
+   <div className="research-lanes"><div><span>Engine record</span><strong>{engine(data)}</strong><small>Current confidence {data.confidence??"Unknown"}{data.lockedAt!==null&&<> · locked at {data.lockConfidence??"Unknown"}</>}</small></div>
+    <div><span>Observed condition</span><ObservationTag o={data.observation}/><small>{data.observation.reason}</small></div>
+    <div><span>Evidence coverage</span><Evidence o={data.observation}/><small>{data.observation.quote?<>Observed <When at={data.observation.quote.observed}/></>:"Missing or conflicting source/time evidence"}{data.observation.quote?.liq==null?" · liquidity unknown":""}</small></div>
+   </div><details className="terminal-research-details"><summary>Observed market metrics, lifecycle &amp; source clocks</summary><Metrics o={data.observation}/><Lifecycle o={data.observation}/><EvidenceTimes o={data.observation}/></details>
    <details><summary>What these labels mean</summary><p className="research-small">Descriptive only. A recent direct quote is not proof of complete collection or eligibility. Comparisons use up to {RESEARCH_CHECK_CAP} newest receipts in 72h, same pool and provider, no quarantined/mixed/FDV data. Peak/drawdown are sampled, not all-time or executable. Reclaim means a stored recovery event, not a guaranteed full reclaim. Failed means an actual dated adverse lifecycle record; missing/stale is Unverified. No new prediction or change to scoring.</p></details>
   </>}
  </section>
@@ -33,8 +33,8 @@ function ResearchCard({t}:{t:ResearchItem}){
   <div className="research-card-engine"><small>ENGINE RECORD</small><strong>{engine(t)}</strong><span>Confidence {t.confidence??"Unknown"}{t.lockedAt!==null?(" · lock "+(t.lockConfidence??"Unknown")):""}</span></div>
   <div className="research-card-state"><small>OBSERVED CONDITION</small><ObservationTag o={o}/><p>{o.reason}</p></div>
   <div className="research-card-evidence"><small>EVIDENCE COVERAGE</small><Evidence o={o}/><small>{o.quote?.liq==null?"Liquidity unknown":o.quote.liq<8500?"Stored liquidity below $8,500":"Stored liquidity at / above $8,500"}</small></div>
-  <Metrics o={o}/><Lifecycle o={o}/><EvidenceTimes o={o}/>
-  <details><summary>Receipt scope &amp; source</summary><p className="research-small">First seen <When at={t.firstSeenAt}/> · discovery source {t.source||"Unknown"}{t.held?" · historical hold":t.released?" · recorded release from hold":""}. {o.checkCount} retained check receipts in 72h{o.checkCapped?" (newest bounded sample)":""}. {o.quarantineCapped?"Quarantine sample capped; direct comparison withheld.":o.comparisonIssue||"Same-pool comparison available."}</p></details>
+  <Metrics o={o}/>
+  <details><summary>Receipt scope &amp; source</summary><Lifecycle o={o}/><EvidenceTimes o={o}/><p className="research-small">First seen <When at={t.firstSeenAt}/> · discovery source {t.source||"Unknown"}{t.held?" · historical hold":t.released?" · recorded release from hold":""}. {o.checkCount} retained check receipts in 72h{o.checkCapped?" (newest bounded sample)":""}. {o.quarantineCapped?"Quarantine sample capped; direct comparison withheld.":o.comparisonIssue||"Same-pool comparison available."}</p></details>
  </article>
 }
 type DeskData={items:ResearchItem[];capped:boolean;asOf:number};
@@ -54,7 +54,7 @@ export function ResearchDesk({data,filters,page:requestedPage}:{data:DeskData|nu
  <section className="p3-panel research-scope"><div><span className="p3-kicker">FILTER SCOPE</span><h2>{data.items.length} observed {data.items.length===1?"token":"tokens"}{data.capped?" · capped":""}</h2><p>Newest {RESEARCH_COHORT_CAP} first-seen tokens in 7 days{data.capped?"; more exist outside this sample":""}. Includes held and below-floor observations, not the Live eligible universe. Filters and sort apply only to this sample before pagination. Unknowns sort last.</p></div><small>As of <When at={data.asOf}/></small></section>
  <form key={JSON.stringify(filters)} action="/" className="p3-panel research-filters" aria-label="Research filters">
   <input type="hidden" name="lane" value="research"/>
-  <div className="research-filter-top"><h2>Filter observations</h2><Link href="/?lane=research" prefetch={false}>Clear all</Link></div>
+  <div className="research-filter-top"><h2>Filters <span className="terminal-filter-count">{active.length+(filters.q?1:0)} active</span></h2><Link href="/?lane=research" prefetch={false}>Clear all</Link></div>
   <label className="research-search">Search within sample<input name="q" type="search" maxLength={100} defaultValue={filters.q} placeholder="Symbol, name or mint"/></label>
   <div className="research-filter-grid">{quickKeys.map(field)}</div>
   <details className="research-advanced" open={advancedActive>0||undefined}><summary>Advanced filters &amp; sorting{advancedActive>0?" · "+advancedActive+" active":""}</summary><div className="research-filter-grid">{advancedKeys.map(field)}<label>Sort<select name="sort" aria-label="Sort" defaultValue={filters.sort}>{sortOptions.map(([v,n])=><option key={v} value={v}>{n}</option>)}</select></label></div></details>

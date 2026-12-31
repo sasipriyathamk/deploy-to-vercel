@@ -98,11 +98,11 @@ function Stat({ k, v, tone }: { k: string; v: string; tone?: string }) {
 function TokenCardV1({t,now}:{t:V1TokenCard;now:number}){
  const [open,setOpen]=useState(false),o=t.observation;
  return <article className={"v1-card"+(open?" v1-card-open":"")}>
-  <div className="v1-card-top"><Link prefetch={false} href={"/v1/"+t.mint} className="v1-id"><TokenAvatar t={t}/><span className="v1-id-text"><span className="v1-sym-row"><span className="v1-sym">{t.symbol}</span>{t.lock&&<span className="v1-tag v1-tag-lock">Legacy lock</span>}</span><span className="v1-sub">Keel observation · {conditionLabel(t)}</span></span></Link><span className="v1-muted">{recordLabel(t)}{t.historicalVerdict.at?" · "+istDateTime(t.historicalVerdict.at)+" IST":""}</span></div>
+  <div className="v1-card-top"><Link prefetch={false} href={"/tokens/"+t.mint} className="v1-id"><TokenAvatar t={t}/><span className="v1-id-text"><span className="v1-sym-row"><span className="v1-sym">{t.symbol}</span>{t.lock&&<span className="v1-tag v1-tag-lock">Legacy lock</span>}</span><span className="v1-sub">Keel observation · {conditionLabel(t)}</span></span></Link><span className="v1-muted">{recordLabel(t)}{t.historicalVerdict.at?" · "+istDateTime(t.historicalVerdict.at)+" IST":""}</span></div>
   <p className="v1-headline">{o?.reason??"Direct evidence read unavailable; current condition unknown."}</p>
   <div className="v1-stats" role="list"><Stat k="Pipzo stored cap" v={money(t.mcap)}/><Stat k="Legacy basis" v={money(entryMc(t))}/><Stat k="Direct observed cap" v={money(o?.quote?.mc)}/><Stat k="Direct liquidity" v={money(o?.quote?.liq)}/><Stat k="Buyer receipts" v={sourceLabel(t)}/></div>
   <p className="v1-muted">{o?.quote?`${o.quote.source} · ${o.quote.dex} · observed ${istDateTime(o.quote.observed)} IST · received ${istDateTime(o.quote.received)} IST` : "Direct source/time unavailable"} · {o?.evidence??"unknown"}. Stored legacy gain, running and wave unverified.</p>
-  <div className="v1-card-foot"><button type="button" className="v1-expand" aria-expanded={open} onClick={()=>setOpen(v=>!v)}>{open?"Hide details":"Details"}</button><Link prefetch={false} href={"/tokens/"+t.mint} className="v1-open">Canonical evidence →</Link></div>
+  <div className="v1-card-foot"><button type="button" className="v1-expand" aria-expanded={open} onClick={()=>setOpen(v=>!v)}>{open?"Hide details":"Details"}</button><Link prefetch={false} href={"/v1/"+t.mint} className="v1-open">V1 archive →</Link></div>
   {open&&<div className="v1-drawer"><div className="v1-factors"><Stat k="Confidence" v={num(t.confidence)}/><Stat k="Reported token age" v={ageLabel(t)}/><Stat k="Holders" v={num(t.holders)}/><Stat k="Sample peak cap" v={money(o?.sampledPeak)}/></div><p className="v1-muted">{o?.comparisonIssue??"Only direct comparable receipts support this observed condition; no live forecast."}</p><p className="v1-muted">Reported dev context: {t.dev.summary||"Unknown"}</p>{t.thesis&&<p className="v1-muted">Stored qualitative thesis ({istDateTime(t.thesis.createdAt)} IST): {t.thesis.reasoning}</p>}<CopyMint mint={t.mint}/></div>}
  </article>
 }
@@ -362,7 +362,7 @@ export function V1FeedClient({ initial }: { initial: V1FeedResponse }) {
                 {feed.items.map((t) => (
                   <tr key={t.mint}>
                     <td>
-                      <Link href={"/v1/" + t.mint} className="v1-table-link">{t.symbol}</Link>
+                      <Link href={"/tokens/" + t.mint} prefetch={false} className="v1-table-link">{t.symbol}</Link><br/><Link href={"/v1/" + t.mint} prefetch={false} className="v1-muted">Archive</Link>
                     </td>
                     <td>
                       <span className="v1-muted">{recordLabel(t)}{t.historicalVerdict.at?" · "+istDateTime(t.historicalVerdict.at)+" IST":""}</span>

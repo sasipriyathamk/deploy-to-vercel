@@ -158,7 +158,7 @@ export default async function Home({
   }
   const tab = tabOf(sp.tab);
   const conf = confOf(sp.conf);
-  const view = sp.view === "table" ? "table" : "cards";
+  const view = sp.view === "cards" ? "cards" : "table";
   const q = typeof sp.q === "string" ? sp.q.trim().slice(0, 100) : "";
   const page = listPageOf(sp.page);
   const dn = dnFilterOf(sp.dn);
@@ -181,6 +181,7 @@ export default async function Home({
       ),
     });
   const {pages,capped,accessible,outOfRange}=listScope(total,page);
+  const activeFilters=Number(!!q)+Number(conf!==0)+Number(dn!=="any")+Number(mc!=="any");
   const unverifiedQuotes=shown.filter(t=>{const state=quoteState(t.mcap,t.priceAt,now);return state==="Missing quote"||state==="Time unverified"||state==="Stale quote"}).length;
   const provenanceByMint=Object.fromEntries(provenance.map(r=>[r.mint,[r.discovery_source||"Unknown source",r.sniper_hold?"Historical hold":r.sniper_promoted_at?"Released from hold":"No recorded hold"].join(" · ")]));
   const fomoByMint=Object.fromEntries(fomo.map(r=>[r.mint,String(r.fetched_at)]));
@@ -189,21 +190,20 @@ export default async function Home({
 
 
 
-      <div className="k-discover">
+      <div className="k-discover keel-terminal">
       <div className="k-heading">
-        <div><span className="k-eyebrow">Solana · stored evidence · {istTime(builtAt)} IST</span><h1>Live feed</h1></div>
-        <div className="k-shortcuts">
+        <div className="terminal-heading"><span className="k-eyebrow">SOLANA / MARKET INTELLIGENCE</span><h1>Live feed</h1><span className="terminal-clock"><i aria-hidden/> Stored snapshot · {istTime(builtAt)} IST</span></div>
+        <nav className="k-shortcuts" aria-label="Research workspaces">
           <Link prefetch={false} href="/?lane=research">Research desk</Link>
           <Link prefetch={false} href="/?lane=held">Held backlog</Link>
           <Link prefetch={false} href="/?lane=fomo">FOMO receipts</Link>
           <Link prefetch={false} href="/performance">Performance</Link>
-        </div>
-        <p>New captures and locks · $5K+ market cap or unpriced · real money OFF. WATCH is observational; STRONG awaits validation.</p>
+        </nav>
+        <p>New captures and locks, $5K+ or unpriced. Evidence for research, not trade recommendations. Real money OFF.</p>
       </div>
       {(now-Math.min(overviewAt,builtAt)>120_000||metadataDelayed)&&<p className="note" role="status">Stored dashboard snapshot {istTime(Math.min(overviewAt,builtAt))} IST. {now-Math.min(overviewAt,builtAt)>120_000?"Cached data delayed. ":""}{metadataDelayed?"Some optional metadata reads failed; missing fields are unknown.":""}</p>}
       <Link className="k-coverage-link" prefetch={false} href="/system#coverage"><span>Evidence &amp; coverage</span><small>{shown.length} on this page · {unverifiedQuotes} missing/stale/unverified quotes</small><span aria-hidden>›</span></Link>
-      <details className="filters"><summary>Specialized views · retained during migration</summary><div className="tools">{[["/fresh","Fresh"],["/diamond","Diamond"],["/pumpfomo","FOMO"],["/omega","Omega"],["/agent","Agent"],["/desk","Trader desk"],["/degen","Activity"],["/chankeel","Directory"],["/v1","V1"],["/v01","V0.1 archive"]].map(([path,label])=><Chip key={path} href={path} on={false}>{label}</Chip>)}</div><p className="dim">These original views remain while their evidence is consolidated. They are not part of the new read-only render guarantee.</p></details>
-      <section className="overview" aria-label="Discovery overview">
+      <section className="overview terminal-overview" aria-label="Discovery overview">
         {(
           [
             ["all", Coins],
@@ -260,25 +260,8 @@ export default async function Home({
           <small className="dim">As of {istTime(overviewAt)} IST · ingestion time, not trade time; delayed receipts may be included.</small>
         </div>
       </section>
-      <details className="leaders">
-        <summary>
-          Running now{" "}
-          <span>
-            {performers.slice(0, 3).map((t) => (
-              <span key={t.mint}>
-                {t.symbol} <b>{t.nowX?.toFixed(2)}×</b>
-              </span>
-            ))}
-          </span>
-        </summary>
-        <Performers
-          items={performers}
-          now={now}
-          socials={socials}
-          mentions={mentions}
-        />
-      </details>
-      <section className="list discovery">
+      <section className="list discovery terminal-discovery" aria-label="Token results">
+        <div className="terminal-filterbar">
         <div className="toolbar">
           <form className="finder" key={q} action="/" role="search">
             {Object.entries({ tab, conf, view, dn, mc }).map(([k, v]) => (
@@ -303,9 +286,9 @@ export default async function Home({
             ))}
           </div>
         </div>
-        <details className="filters">
+        <details className="filters" open={activeFilters>0||undefined}>
           <summary>
-            <SlidersHorizontal size={15} /> Filters{" "}
+            <SlidersHorizontal size={15} /> Filters <span className="terminal-filter-count">{activeFilters} active</span>{" "}
             <span>
               {conf ? conf + "+ confidence" : "Any confidence"} ·{" "}
               {DN_FILTER_LABEL[dn]} Deepnets · {ENTRY_BANDS.find(b => b.key === mc)?.label}
@@ -329,12 +312,13 @@ export default async function Home({
           </div>
           <EntryBands value={mc} href={band => href({ mc: band })} />
         </details>
+        </div>
         <div className="result-line">
           <span>
-            {total.toLocaleString("en-US")} matches{capped&&` · first ${accessible.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} available across 100 pages`} ·{" "}
+            <strong>{total.toLocaleString("en-US")} matches</strong> · {shown.length} displayed{capped&&` · first ${accessible.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} available across 100 pages`} ·{" "}
             {tab === "locked"
               ? "Filtered by confidence at lock"
-              : "Current confidence"}
+              : "Current confidence"} · Sort applies to this page
           </span>
           {(q || dn !== "any" || mc !== "any" || conf !== 0) && (
             <Link prefetch={false} href={href({ q: "", dn: "any", mc: "any", conf: 0 })}>
@@ -385,6 +369,27 @@ export default async function Home({
           </nav>
         )}
       </section>
+      <div className="terminal-secondary">      <details className="leaders">
+        <summary>
+          Above stored lock{" "}
+          <span>
+            {performers.slice(0, 3).map((t) => (
+              <span key={t.mint}>
+                {t.symbol} <b>{t.nowX?.toFixed(2)}×</b>
+              </span>
+            ))}
+          </span>
+        </summary>
+        <Performers
+          items={performers}
+          now={now}
+          socials={socials}
+          mentions={mentions}
+        />
+      </details>
+      <details className="filters"><summary>Specialized views · retained during migration</summary><div className="tools">{[["/fresh","Fresh"],["/diamond","Diamond"],["/pumpfomo","FOMO"],["/omega","Omega"],["/agent","Agent"],["/desk","Trader desk"],["/degen","Activity"],["/chankeel","Directory"],["/v1","V1"],["/v01","V0.1 archive"]].map(([path,label])=><Chip key={path} href={path} on={false}>{label}</Chip>)}</div><p className="dim">These original views remain while their evidence is consolidated. They are not part of the new read-only render guarantee.</p></details>
+</div>
+      <p className="terminal-note">WATCH is an observation label. STRONG awaits validation. Stored gain and peak ratios are not executable returns.</p>
       </div>
     </Shell>
   );

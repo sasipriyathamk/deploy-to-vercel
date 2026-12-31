@@ -1,3 +1,4 @@
+import {isSolanaAddress} from "@/lib/logic/address";
 import Link from "next/link";
 import { getDb } from "@/lib/db/index";
 import { asDate } from "@/lib/db/rows";
@@ -57,10 +58,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<Par
     {data.items.length ? <div className="chankeel-table-wrap" role="region" aria-label="Token results" tabIndex={0}><table className="chankeel-directory-table">
       <thead><tr><th scope="col">Token</th>{fields.map((key) => <th key={key} scope="col">{COLUMNS[key]}{key === "latest_at" ? " (IST)" : ""}</th>)}</tr></thead>
       <tbody>{data.items.map((token) => <tr key={token.mint}>
-        <td><Link className="chankeel-token" href={`/chankeel/${encodeURIComponent(token.mint)}`} prefetch={false}>
+        <td><Link className="chankeel-token" href={isSolanaAddress(token.mint)?`/tokens/${encodeURIComponent(token.mint)}`:`/chankeel/${encodeURIComponent(token.mint)}`} prefetch={false}>
           <Avatar src={token.image_url} label={token.symbol ?? token.name ?? token.mint} size={34} />
           <span><strong>{token.name ?? token.symbol ?? short(token.mint)}</strong><small>{[token.symbol, short(token.mint)].filter(Boolean).join(" · ")}</small></span>
-        </Link></td>
+        </Link><Link className="chankeel-back" href={`/chankeel/${encodeURIComponent(token.mint)}`} prefetch={false}>Directory records</Link></td>
         {fields.map((key) => <td key={key}>{renderValue(token, key)}</td>)}
       </tr>)}</tbody>
     </table></div> : <p className="chankeel-panel">No tokens match these filters.</p>}
