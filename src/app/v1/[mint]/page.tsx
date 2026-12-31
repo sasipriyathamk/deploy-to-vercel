@@ -10,7 +10,7 @@ import { V1ResearchSnapshots } from "@/components/v1/v1-research-snapshots";
 import { listResearchSnapshots } from "@/lib/v1/research-snapshots";
 import { sql } from "drizzle-orm";
 import { asDate, asRows } from "@/lib/db/rows";
-import { ForecastCard } from "@/components/ui/forecast-card";
+import { ForecastAbstention } from "@/components/ui/forecast-abstention";
 import { ProAlertCard } from "@/components/ui/pro-alert-card";
 import { PumpThesisCard } from "@/components/ui/pump-thesis-card";
 import { McChart } from "@/components/ui/mc-chart";
@@ -31,7 +31,7 @@ export default async function PipzoV1TokenPage({ params }: { params: Promise<{ m
   if (!isSolanaAddress(mint)) notFound();
 
   const db = await getDb();
-  const data = await loadV1TokenDetail(db, mint, { readOnly: true });
+  const data = await loadV1TokenDetail(db, mint, { readOnly: true, publicPresentation:true });
   if (!data) notFound();
 
   const { v01, trueAge, dev, runState, thesis, combined, aiEstimate } = data;
@@ -226,7 +226,7 @@ export default async function PipzoV1TokenPage({ params }: { params: Promise<{ m
           ) : null}
 
           <div className="v1-layers-grid" style={{ marginBottom: 0 }}>
-            {v01.forecast ? <ForecastCard forecast={v01.forecast} /> : null}
+            <ForecastAbstention mint={mint}/>
             {v01.proAlert ? <ProAlertCard alert={v01.proAlert} /> : null}
             <PumpThesisCard
               mint={mint}

@@ -16,7 +16,7 @@ export async function GET(_request: Request, ctx: { params: Promise<{ mint: stri
     }
     const db = await getDb();
     const [data, aiEstimate] = await Promise.all([
-      loadV01TokenDetail(db, mint, { readOnly: true }),
+      loadV01TokenDetail(db, mint, { readOnly: true, publicPresentation:true }),
       getV01AiCostEstimate(db),
     ]);
     if (!data) {

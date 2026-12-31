@@ -5,8 +5,7 @@ import { isSolanaAddress } from "@/lib/logic/address";
 import { loadV01TokenDetail } from "@/lib/v01/data";
 import { getV01AiCostEstimate } from "@/lib/v01/ai-verdict";
 import { V01DetailLiveClient } from "@/components/v01/v01-detail-client";
-import { ForecastCard } from "@/components/ui/forecast-card";
-import { ForecastVerdictBanner } from "@/components/ui/forecast-verdict";
+import { ForecastAbstention } from "@/components/ui/forecast-abstention";
 import { ProAlertCard } from "@/components/ui/pro-alert-card";
 import { PumpThesisCard } from "@/components/ui/pump-thesis-card";
 import { McChart } from "@/components/ui/mc-chart";
@@ -41,12 +40,12 @@ export default async function PipzoV01TokenPage({ params }: { params: Promise<{ 
 
   const db = await getDb();
   const [data, aiEstimate] = await Promise.all([
-    loadV01TokenDetail(db, mint, { readOnly: true }),
+    loadV01TokenDetail(db, mint, { readOnly: true, publicPresentation:true }),
     getV01AiCostEstimate(db),
   ]);
   if (!data) notFound();
 
-  const { detail, life, allMilestones, snaps, proAlert, pumpTheses, socialReport, forecast, v01Signals, verdicts, quality, selectedBuyers } = data;
+  const { detail, life, allMilestones, snaps, proAlert, pumpTheses, verdicts, quality, selectedBuyers } = data;
   const t = detail.item;
   const lockSnap = snaps.find((x) => x.kind === "lock") ?? null;
   const lockMc = t.lock?.entry ?? lockSnap?.mcap ?? null;
@@ -100,61 +99,7 @@ export default async function PipzoV01TokenPage({ params }: { params: Promise<{ 
       />
 
       <div className="v01-wrap">
-        {/* V0.1 Calibrated Research Signals (V0.1 ONLY — forecast_v3 untouched) */}
-        <section className="v01-section v01-panel" aria-label="V0.1 Calibrated Research Signals">
-          <div className="v01-sec-head">
-            <h2>V0.1 Calibrated Forecast Signals (Single-Feature PIT)</h2>
-            <span className="v01-pill blue">conf80_locks · n = 1,034</span>
-          </div>
-          <p className="v01-muted" style={{ marginTop: 0, lineHeight: 1.5 }}>{v01Signals.calibrationNote}</p>
-          <div className="v01-stats" style={{ marginBottom: 12 }}>
-            <div className="v01-stat">
-              <div className="v01-stat-label">Calibrated Death Risk</div>
-              <div className="v01-stat-val" style={{ color: v01Signals.calibratedDeathPct != null && v01Signals.calibratedDeathPct >= 80 ? "var(--v01-red)" : v01Signals.calibratedDeathPct != null && v01Signals.calibratedDeathPct <= 40 ? "var(--v01-green)" : "var(--v01-amber)" }}>
-                {v01Signals.calibratedDeathPct != null ? v01Signals.calibratedDeathPct.toFixed(1) + "%" : "—"}
-              </div>
-              <div className="v01-stat-sub">Base 69.1% · ROC 0.851 (momentum)</div>
-            </div>
-            <div className="v01-stat">
-              <div className="v01-stat-label">Empirical 2x Rate</div>
-              <div className="v01-stat-val" style={{ color: "var(--v01-blue)" }}>
-                {v01Signals.calibrated2xPct != null ? v01Signals.calibrated2xPct.toFixed(1) + "%" : "25.8%"}
-              </div>
-              <div className="v01-stat-sub">Base 25.8% · ROC 0.715 (pair age)</div>
-            </div>
-            <div className="v01-stat">
-              <div className="v01-stat-label">Intel Wallets</div>
-              <div className="v01-stat-val">{v01Signals.intelWallets}</div>
-              <div className="v01-stat-sub">{v01Signals.intelWallets >= 3 ? ">=3 lift 1.28× (n=239)" : "Needs >=3 for lift"}</div>
-            </div>
-            <div className="v01-stat">
-              <div className="v01-stat-label">Waited Lock</div>
-              <div className="v01-stat-val">{v01Signals.waitedLock ? "Yes" : "No"}</div>
-              <div className="v01-stat-sub">{v01Signals.waitedLock ? "45.3% 2x (n=95, low conf)" : "Direct lock"}</div>
-            </div>
-          </div>
-          {v01Signals.signals.length > 0 ? (
-            <div style={{ display: "grid", gap: 8 }}>
-              {v01Signals.signals.map((s) => (
-                <div key={s.id} className="v01-signal-item">
-                  <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
-                    <strong style={{ fontSize: 13 }}>{s.label}</strong>
-                    <div className="v01-tags">
-                      <span className={"v01-tag " + (s.tone === "positive" ? "green" : s.tone === "risk" ? "red" : "")}>
-                        {s.metric}: {s.ratePct.toFixed(1)}% ({s.lift}) · n={s.n}
-                      </span>
-                      {s.confidence === "low" && <span className="v01-tag amber">Low conf (&lt;100)</span>}
-                    </div>
-                  </div>
-                  <div className="v01-muted">Value: <strong style={{ color: "var(--v01-text)" }}>{s.featureValue}</strong> — {s.note}</div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="v01-muted">Pre-lock momentum and pair age not yet captured for this token.</p>
-          )}
-          <p className="v01-muted" style={{ marginTop: 10, marginBottom: 0, fontSize: 11 }}>{v01Signals.modelNote} {v01Signals.cohortNote}</p>
-        </section>
+        <section className="v01-section"><ForecastAbstention mint={mint}/></section>
 
         {/* Existing Theses */}
         <section className="v01-section">
@@ -172,12 +117,7 @@ export default async function PipzoV01TokenPage({ params }: { params: Promise<{ 
           />
         </section>
 
-        {/* Existing Forecast Card (unmodified forecast_v3) & Pro Alert Card */}
-        {forecast && (
-          <section className="v01-section">
-            <ForecastCard forecast={forecast} verdict={<ForecastVerdictBanner forecast={forecast} />} social={socialReport} />
-          </section>
-        )}
+        {/* Stored Pro Alert evidence */}
         {proAlert && (
           <section className="v01-section">
             <ProAlertCard alert={proAlert} />

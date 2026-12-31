@@ -18,6 +18,8 @@ vi.mock("@/lib/pipeline",async(importOriginal)=>({...await importOriginal<typeof
 vi.mock("@/lib/alerts/telegram",async(importOriginal)=>({...await importOriginal<typeof import("@/lib/alerts/telegram")>(),flushAlerts:h.alerts}));
 vi.mock("next/server",async(importOriginal)=>({...await importOriginal<typeof import("next/server")>(),after:h.after}));
 import { POST as webhook } from "@/app/api/webhooks/helius/route";
+import { GET as publicV01Detail } from "@/app/api/v01/tokens/[mint]/route";
+import { GET as publicV1Detail } from "@/app/api/v1/tokens/[mint]/route";
 const mint="So11111111111111111111111111111111111111112";
 const other="11111111111111111111111111111111";
 const dialect=new PgDialect();
@@ -58,6 +60,16 @@ describe("narrow security and provider guards",()=>{
      const fetch=vi.fn(()=>Promise.reject(new Error("unexpected outbound HTTP")));vi.stubGlobal("fetch",fetch);
      const v01=await loadV01TokenDetail(db,mint);
      expect(v01?.detail.item.mint).toBe(mint);expect(v01?.detail.holders).toBeNull();
+     const forecastRead=()=>execute.mock.calls.some(([q])=>/WITH latest AS[\s\S]*token_score_history[\s\S]*obs_count/i.test(dialect.sqlToQuery(q).sql));
+     expect(forecastRead()).toBe(true); // internal/default historical computation remains callable
+     execute.mockClear();
+     h.getDb.mockResolvedValue(db);
+     const request=new Request("https://fixture.invalid/api/v01/tokens/"+mint),context={params:Promise.resolve({mint})};
+     const p01=await publicV01Detail(request,context);expect(p01.status).toBe(200);expect(forecastRead()).toBe(false);
+     const b01=await p01.json();expect(b01).not.toHaveProperty("forecast");expect(b01).not.toHaveProperty("v01Signals");
+     execute.mockClear();
+     const p1=await publicV1Detail(new Request("https://fixture.invalid/api/v1/tokens/"+mint),context);expect(p1.status).toBe(200);expect(forecastRead()).toBe(false);
+     expect((await p1.json()).v01).toMatchObject({forecast:null,v01Signals:null,forecastStatus:"withheld_unverified_anchor"});
      const v1=await loadV1TokenDetail(db,mint);expect(v1).not.toBeNull();
      const feed01=await loadV01Feed(db);expect(feed01.items.some(x=>x.mint===mint)).toBe(true);
      const feed1=await loadV1Feed(db);expect(feed1.items.some(x=>x.mint===mint)).toBe(true);
