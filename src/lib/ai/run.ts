@@ -114,7 +114,7 @@ export async function runShadowVerdictBatch(
   const scan = options.scan ?? VERDICT_SCAN_LIMIT;
   const deadlineMs = options.deadlineMs ?? Date.now() + 18_000;
   const config = options.config ?? loadVerdictConfig();
-  const readTheses = options.readTheses ?? ((mint: string) => readHolderTheses(mint, { deadlineMs }));
+  const readTheses = options.readTheses ?? ((mint: string) => readHolderTheses(mint, { db,deadlineMs }));
   const requestVerdict = options.requestVerdict ?? callVerdictModel;
   const result: VerdictBatchResult = { stored: 0, skipped: 0, attempted: 0, stopped: null };
 
@@ -299,7 +299,7 @@ async function judgeOne(input: {
       { role: "system", content: prompt.system },
       { role: "user", content: prompt.user },
     ],
-    { timeoutMs: Math.min(MODEL_CALL_TIMEOUT_MS, remainingMs), deadlineMs: input.deadlineMs },
+    { db:input.db,timeoutMs: Math.min(MODEL_CALL_TIMEOUT_MS, remainingMs), deadlineMs: input.deadlineMs },
   );
   const row = baseInsert(token, input.now, stage, decision.reason, held, fingerprint);
   if (!call.ok) {

@@ -1,3 +1,4 @@
+import {reserveAiModel,backoffAiModel} from "@/lib/ai/model-admission-db";
 import { callFreeLlmFallback } from "@/lib/ai/free-llm-fallback";
 /**
  * Pipzo V1 Market-Cap-Independent Thesis & Ceiling Reasoning.
@@ -148,9 +149,11 @@ export async function generateV1ThesisVerdict(
   let lastErr = "AI call failed";
 
   for (const model of models) {
+    if(!await reserveAiModel(db,"vercel-ai-gateway",model))continue;
     const t0 = Date.now();
     try {
       const res = await generateText({
+        maxRetries:0,
         model: client(model),
         system: SYSTEM_PROMPT,
         prompt: lines,
@@ -213,7 +216,7 @@ export async function generateV1ThesisVerdict(
     }
   }
   // Automatic free LLM fallback (Groq -> OpenRouter :free) if primary AI Gateway fails
-  const freeRes = await callFreeLlmFallback({
+  const freeRes = await callFreeLlmFallback({db,
     system: SYSTEM_PROMPT,
     prompt: lines,
     temperature: 0.25,

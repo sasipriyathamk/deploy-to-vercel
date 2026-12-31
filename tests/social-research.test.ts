@@ -8,7 +8,7 @@ import { asRows } from "@/lib/db/rows";
 import { hasScamLink, isScamHost, judgePosts, postWeight, stripUnknownLinks, textKey } from "@/lib/social-research/classify";
 import { crowdHeat, firstRealAt, fomoPoints, profilePenalty, spreadPoints, velocityPoints } from "@/lib/social-research/heat";
 import { crowdVerified, telegramChannel, tickerQuery } from "@/lib/social-research/links";
-import { telegramPostsCall, xSearchCall } from "@/lib/social-research/monid";
+import { telegramPostsCall, xSearchCall, xSearchFallbackCall } from "@/lib/social-research/monid";
 import { parsePosts, parseUserAbout, parseXProfile } from "@/lib/social-research/parse";
 import { loadSocialReport, reserveFetch, saveReport } from "@/lib/social-research/store";
 import type { JudgedPost, RawPost, SocialCounts, SocialSubscores } from "@/lib/social-research/types";
@@ -158,11 +158,12 @@ describe("crowd heat", () => {
 });
 
 describe("monid request shape", () => {
-  it("searches the mint and the ticker alone, on the cheap Latest route", () => {
-    expect(xSearchCall(mint).input).toEqual({ query: mint, queryType: "Latest", route: "giraffe", max_cost_usd: 0.0005 });
+  it("searches the mint and ticker through a free bounded route, with explicit capped paid fallback", () => {
+    expect(xSearchCall(mint)).toEqual({provider:"sft",endpoint:"/free/x/search",input:{query:mint,limit:10},maxCost:0,listPrice:0});
+    expect(xSearchFallbackCall(mint)).toMatchObject({provider:"anyapi",endpoint:"/twitter.search",input:{query:mint,queryType:"Latest",max_cost_usd:0.001},maxCost:0.001});
     expect(xSearchCall(tickerQuery("BONK")!).input.query).toBe("$BONK");
     expect(xSearchCall("$CAT").input.query).toBe("$CAT");
-    expect(Object.keys(xSearchCall(mint).input)).toEqual(["query", "queryType", "route", "max_cost_usd"]);
+    expect(Object.keys(xSearchCall(mint).input)).toEqual(["query", "limit"]);
     expect(telegramPostsCall("durov").input).toEqual({ channel: "durov", timeout: 20 });
     expect(tickerQuery("pump")).toBe("$pump");
     expect(crowdVerified(`bought ${mint} today`, project)).toBe(true);

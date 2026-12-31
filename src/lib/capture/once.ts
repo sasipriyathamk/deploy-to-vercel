@@ -358,7 +358,9 @@ export async function heliusBudget(db: AppDb): Promise<HeliusBudget> {
       (SELECT count(*)::int FROM provider_calls, w WHERE provider = 'rpc' AND created_at >= w.since) AS rpc,
       (SELECT updated_at > now() FROM capture_state WHERE k = 'helius_paused_until') AS paused,
       (SELECT v FROM capture_state WHERE k = 'helius_paused_until') AS pause_why`))[0];
-  const captureCredits = Number(r?.cap_credits ?? 0) || 0;
+  if(!r || [r.cap_credits,r.tokens,r.enhanced,r.rpc].some(v=>v==null||!Number.isSafeInteger(Number(v))||Number(v)<0))
+    return {ok:false,reason:"budget: missing or malformed Helius evidence",captureCredits:0,keyCredits:0,tokens:0};
+  const captureCredits = Number(r.cap_credits);
   const tokens = Number(r?.tokens ?? 0) || 0;
   // provider_calls already includes capture's rpc requests (counted at 1); add capture's estimate on top (over-count on purpose).
   const keyCredits = (Number(r?.enhanced ?? 0) || 0) * HELIUS_ENHANCED_CREDITS + (Number(r?.rpc ?? 0) || 0) + captureCredits;

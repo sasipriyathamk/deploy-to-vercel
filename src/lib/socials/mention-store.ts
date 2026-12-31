@@ -1,3 +1,4 @@
+import {guardedSocialFetch} from "@/lib/social-research/provider-admission";
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
 import { asJson, asRows } from "@/lib/db/rows";
@@ -64,7 +65,7 @@ export async function refreshMentions(db: AppDb, key: string, mint: string) {
   const previous = await reserveSearch(db, mint, platforms.length);
   const query = (token.name || token.symbol)?.trim().slice(0, 96);
   const results = await Promise.allSettled(platforms.map(async (platform) => {
-    const output = await searchMentions(key, platform, query ? `${query} Solana` : mint);
+    const output = await searchMentions(key, platform, query ? `${query} Solana` : mint, 5000,guardedSocialFetch(db));
     const checkedAt = new Date().toISOString();
     const items = normalizeMentions(output, platform, token, checkedAt);
     const earlier = new Map(previous[platform]?.items.map((item) => [item.url, item]));

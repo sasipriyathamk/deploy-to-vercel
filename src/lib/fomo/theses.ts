@@ -77,23 +77,23 @@ async function writeCache(db: Db, mint: string, log: ThesisLog): Promise<void> {
 
 const inflight = new Map<string, Promise<ThesisResult>>();
 
-async function fetchLog(mint: string, lockAt: number | null): Promise<{ ok: true; log: ThesisLog } | { ok: false; reason: FomoFail }> {
+async function fetchLog(db:Db,mint: string, lockAt: number | null): Promise<{ ok: true; log: ThesisLog } | { ok: false; reason: FomoFail }> {
   const deadline = Date.now() + 22_000;
   const base = { tokenAddress: mint, networkId: SOLANA_NETWORK_ID, limit: 40, threshold: 0 };
-  const newest = await fomoGet("/feed/token/thesis", base, deadline);
+  const newest = await fomoGet(db,"/feed/token/thesis", base, deadline);
   if (!newest.ok) return newest;
   const first = parseTheses(newest.json);
   const all = new Map<string, Thesis>(first.items.map((t) => [t.id, t]));
   let preLock: ThesisLog["preLock"] = null;
   if (lockAt != null) {
     // Around the lock: the 6h before it (the early voices) and the 2h after it. Both windows are best effort.
-    const pre = await fomoGet("/feed/token/sortedThesis", { ...base, afterTime: lockAt - 360 * MIN, beforeTime: lockAt }, deadline);
+    const pre = await fomoGet(db,"/feed/token/sortedThesis", { ...base, afterTime: lockAt - 360 * MIN, beforeTime: lockAt }, deadline);
     if (pre.ok) {
       const p = parseTheses(pre.json);
       for (const t of p.items) all.set(t.id, t);
       preLock = { fetched: p.items.length, more: p.hasNext };
     }
-    const post = await fomoGet("/feed/token/sortedThesis", { ...base, afterTime: lockAt, beforeTime: lockAt + 120 * MIN }, deadline);
+    const post = await fomoGet(db,"/feed/token/sortedThesis", { ...base, afterTime: lockAt, beforeTime: lockAt + 120 * MIN }, deadline);
     if (post.ok) for (const t of parseTheses(post.json).items) all.set(t.id, t);
   }
   const items = [...all.values()].sort((a, b) => b.at - a.at);
@@ -111,7 +111,7 @@ export function loadThesisLog(db: Db, mint: string, lockAt: number | null, force
   const p = (async (): Promise<ThesisResult> => {
     const cached = await readCache(db, mint).catch(() => null);
     if (cached && !force && Date.now() - cached.fetchedAt < THESIS_TTL_MS) return { ok: true, log: cached, stale: false, cached: true };
-    const fresh = await fetchLog(mint, lockAt).catch(() => ({ ok: false as const, reason: "http_error" as FomoFail }));
+    const fresh = await fetchLog(db,mint, lockAt).catch(() => ({ ok: false as const, reason: "http_error" as FomoFail }));
     if (fresh.ok) {
       await writeCache(db, mint, fresh.log).catch(() => undefined);
       return { ok: true, log: fresh.log, stale: false, cached: false };
@@ -126,10 +126,10 @@ export function loadThesisLog(db: Db, mint: string, lockAt: number | null, force
 /** One newest-page read for the automatic research queue. No sorted windows, paid calls or AI.
  * Preserve the manual cache's prior items and pre-lock window metadata.
  */
-export async function refreshResearchTheses(db: Db, mint: string): Promise<ThesisResult> {
+export async function refreshResearchTheses(db: Db, mint: string,deadline=Date.now()+15_000): Promise<ThesisResult> {
   const previous = await readCache(db,mint);
   if(previous && Date.now()-previous.fetchedAt<5*MIN) return {ok:true,log:previous,stale:false,cached:true};
-  const result=await fomoGet("/feed/token/thesis",{tokenAddress:mint,networkId:SOLANA_NETWORK_ID,limit:40,threshold:0},Date.now()+15_000);
+  const result=await fomoGet(db,"/feed/token/thesis",{tokenAddress:mint,networkId:SOLANA_NETWORK_ID,limit:40,threshold:0},deadline);
   if(!result.ok)return result;
   const root=rec(result.json), box=rec(root.responseObject??root.data??root);
   if(!Array.isArray(box.items))return {ok:false,reason:"bad_json"};

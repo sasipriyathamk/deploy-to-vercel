@@ -49,9 +49,13 @@ async function json(url, headers = {}) {
 export async function fallback(
   mint,
   read = json,
-  bird = process.env.BIRDEYE_API_KEY,
-  jup = process.env.JUPITER_API_KEY,
+  bird = undefined,
+  jup = undefined,
 ) {
+  // Production page reads never load provider keys or spend credits. Tests may
+  // inject a reader with explicit synthetic keys; authenticated refresh uses the
+  // DB-owned cap in v1/intel.ts instead.
+  if(read===json){bird=undefined;jup=undefined;}
   const candidates = [
     [
       "Birdeye",

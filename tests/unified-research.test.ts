@@ -10,6 +10,7 @@ it("captures distinct lock cohorts, immutable observations and bounded shared ev
   const client=new PGlite();
   const db=drizzle(client,{schema});
   vi.stubEnv("FOMO_PRIVY_REFRESH_TOKEN","test-only");
+  vi.stubEnv("FOMO_COLLECTION_ENABLED","1");vi.stubEnv("FOMO_PROVIDER_ENABLED","1");
   try {
     await applyMigrations(db);
     await client.exec(`INSERT INTO tokens(mint,confidence,first_seen_at,last_checked_at,price_at,last_mcap_usd,last_price_usd,insider_supply_pct)

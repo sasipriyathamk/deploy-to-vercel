@@ -168,12 +168,13 @@ test("one feed uses at most one chain, missing keys skipped, 429 backs off",asyn
  calls.push(new URL(url).hostname)
  return new Response("",{status:429,headers:{"retry-after":"60"}})
  }
+ // Even if a caller supplies keys, the actual public fetch can never attach them.
  const lookup=m=>fallback(m,undefined,"b","j")
  const page=Array.from({length:1000},(_,i)=>({mint:"many"+i}))
  await Promise.all([fillPage(page,lookup),fillPage(page,lookup)])
- assert.deepEqual(calls,["public-api.birdeye.so","api.jup.ag","api.geckoterminal.com"])
+ assert.deepEqual(calls,["api.geckoterminal.com"])
  await lookup("next")
- assert.equal(calls.length,3)
+ assert.equal(calls.length,1)
  const urls=[]
  await fallback("missing",async url=>{urls.push(url);throw Error("timeout")},"","")
  assert.equal(urls.length,1)

@@ -1,3 +1,5 @@
+import type {AppDb} from "@/lib/db";
+import {reserveAiModel,backoffAiModel} from "./model-admission-db";
 /**
  * Free LLM fallback chain (Groq -> OpenRouter :free) used only when the primary AI Gateway fails
  * (quota exhaustion, 429, or outage). Never prints or logs secret values.
@@ -52,7 +54,9 @@ async function callOpenAiCompatible(opts: {
   timeoutMs: number;
   extraHeaders?: Record<string, string>;
   fetchImpl: typeof fetch;
+  db?:AppDb;
 }): Promise<FreeLlmResult> {
+  if(opts.db&&!await reserveAiModel(opts.db,opts.providerPrefix,opts.model))return {ok:false,error:"Model cap or cooldown"};
   try {
     const res = await opts.fetchImpl(opts.url, {
       method: "POST",
@@ -73,6 +77,7 @@ async function callOpenAiCompatible(opts: {
     });
     const body = (await res.json().catch(() => null)) as OpenAiChatResp | null;
     if (!res.ok) {
+      if(opts.db)await backoffAiModel(opts.db,opts.providerPrefix,opts.model,res.status===429);
       return {
         ok: false,
         error: `${opts.providerPrefix}/${opts.model} HTTP ${res.status}${body?.error?.message ? ": " + body.error.message.slice(0, 100) : ""}`,
@@ -91,6 +96,7 @@ async function callOpenAiCompatible(opts: {
       costUsd: 0,
     };
   } catch (err) {
+    if(opts.db)await backoffAiModel(opts.db,opts.providerPrefix,opts.model);
     return { ok: false, error: `${opts.providerPrefix}/${opts.model}: ${safeErr(err)}` };
   }
 }
@@ -111,6 +117,8 @@ export async function callFreeLlmFallback(input: {
   maxOutputTokens?: number;
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
+  db?:AppDb;
+  deadlineMs?:number;
 }): Promise<FreeLlmResult> {
   const groqKey = process.env.GROQ_API_KEY?.trim();
   const openRouterKey = process.env.OPENROUTER_API_KEY?.trim();
@@ -127,12 +135,15 @@ export async function callFreeLlmFallback(input: {
 
   const temperature = input.temperature ?? 0.2;
   const maxOutputTokens = input.maxOutputTokens ?? 900;
-  const timeoutMs = Math.max(4_000, Math.min(input.timeoutMs ?? 15_000, 25_000));
+  const timeoutMs = Math.max(1, Math.min(input.timeoutMs ?? 15_000, 25_000));
+  const deadline=input.deadlineMs??Date.now()+timeoutMs;
+  if(!input.db&&!input.fetchImpl)return {ok:false,error:"Model admission DB unavailable"};
   const fetchImpl = input.fetchImpl ?? fetch;
   const errors: string[] = [];
 
   if (groqKey) {
     for (const model of GROQ_MODELS) {
+      if(Date.now()>=deadline)break;
       const res = await callOpenAiCompatible({
         url: "https://api.groq.com/openai/v1/chat/completions",
         apiKey: groqKey,
@@ -141,8 +152,8 @@ export async function callFreeLlmFallback(input: {
         messages,
         temperature,
         maxOutputTokens,
-        timeoutMs,
-        fetchImpl,
+        timeoutMs:Math.max(1,Math.min(timeoutMs,deadline-Date.now())),
+        db:input.db,fetchImpl,
       });
       if (res.ok) return res;
       errors.push(res.error);
@@ -151,6 +162,7 @@ export async function callFreeLlmFallback(input: {
 
   if (openRouterKey) {
     for (const model of OPENROUTER_FREE_MODELS) {
+      if(Date.now()>=deadline)break;
       const res = await callOpenAiCompatible({
         url: "https://openrouter.ai/api/v1/chat/completions",
         apiKey: openRouterKey,
@@ -159,8 +171,8 @@ export async function callFreeLlmFallback(input: {
         messages,
         temperature,
         maxOutputTokens,
-        timeoutMs,
-        extraHeaders: {
+        timeoutMs:Math.max(1,Math.min(timeoutMs,deadline-Date.now())),
+        db:input.db,extraHeaders: {
           "HTTP-Referer": "https://www.pipzo.app",
           "X-Title": "Pipzo V1",
         },

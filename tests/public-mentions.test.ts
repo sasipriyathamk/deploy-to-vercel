@@ -57,7 +57,7 @@ describe("mentions cache", () => {
       const endpoint = { provider: "free", endpoint: "/free/reddit/search", price: { amount: 0 } };
       if (url.endsWith("/discover")) return Response.json({ results: [endpoint] });
       if (url.endsWith("/inspect")) return Response.json({ ...endpoint, inputSchema: { properties: { query: { type: "string" } } } });
-      expect(input).toEqual({ provider: "free", endpoint: "/free/reddit/search", input: { query: "Ocean Cat Solana" } });
+      expect(input).toEqual({ provider: "free", endpoint: "/free/reddit/search", input: { query: "Ocean Cat Solana" }, maxCost: 0 });
       return Response.json({ status: "COMPLETED", providerResponse: { httpStatus: 200 }, output: sample });
     });
     vi.stubGlobal("fetch", fetchMock);

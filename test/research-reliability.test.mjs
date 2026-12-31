@@ -148,7 +148,7 @@ test("a length stop or refusal cannot authorize an otherwise valid review",async
   const parsed={action:"SUPPORT",reason:"Buying exceeds selling",risk:"Depth below $12K"};
   let choice;
   t.mock.method(globalThis,"fetch",async()=>Response.json({choices:[choice]}));
-  const think=()=>providers(()=>{}).think(market,{researchKey:"test"});
+  const think=()=>providers(()=>{},null,async sql=>sql.includes("INSERT INTO provider_daily_admissions")?[{admitted:1}]:[]).think(market,{researchKey:"test"});
   for(choice of [{finish_reason:"length",message:{parsed}},{message:{parsed,refusal:"no"}}])
     assert.equal(await think(),null);
   choice={finish_reason:"stop",message:{parsed}};

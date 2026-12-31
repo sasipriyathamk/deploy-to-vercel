@@ -60,7 +60,8 @@ function decode(body, request, missing, status) {
 export function createJupiterQuotes({
   fetchImpl = globalThis.fetch,
   now = Date.now,
-  apiKey = process.env.JUPITER_API_KEY,
+  apiKey = "",
+  reserveKeyed = null,
   timeoutMs = 3000,
   shortFirstBackoff = false,
 } = {}) {
@@ -82,11 +83,18 @@ export function createJupiterQuotes({
       }, timeoutMs);
     });
     async function read() {
+      // No implicit paid/keyed quote from a research observer. Only a caller
+      // with explicit DB-owned admission may attach a key; otherwise keyless.
+      let key="";
+      if(apiKey?.trim()&&reserveKeyed){
+        try{if(await reserveKeyed()===true)key=apiKey.trim();}catch{}
+      }
+      if(controller.signal.aborted)return unavailable("timeout",true);
       const res = await fetchImpl(url, {
         signal: controller.signal,
         cache: "no-store",
         redirect: "error",
-        headers: apiKey?.trim() ? { "x-api-key": apiKey.trim() } : {},
+        headers: key ? { "x-api-key": key } : {},
       });
       if (res.status === 429) {
         const wait = res.headers.get("retry-after")?.trim();

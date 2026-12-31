@@ -1,3 +1,4 @@
+import { guardedSocialFetch } from "./provider-admission";
 /**
  * One manual social-research fetch. Display only: it never writes confidence, locks, Intel or alerts.
  * Each source fails on its own. The report is saved either way, with the error on the card.
@@ -83,7 +84,7 @@ function blankProfile(kind: SocialProfileView["kind"], linkMatch: LinkMatch, ext
 }
 
 export async function fetchSocialResearch(db: AppDb, key: string, mint: string, options: FetchOpts = {}): Promise<SocialReportView> {
-  const fetchImpl = options.fetchImpl ?? fetch;
+  const fetchImpl = options.fetchImpl ?? guardedSocialFetch(db);
   const [token] = asRows<{ mint: string; name: string | null; symbol: string | null; locked_at: unknown }>(await db.execute(sql`
     SELECT t.mint, t.name, t.symbol, c.locked_at
     FROM tokens t LEFT JOIN conf80_locks c ON c.mint = t.mint
@@ -216,7 +217,7 @@ export async function fetchSocialResearch(db: AppDb, key: string, mint: string, 
   }).catch(() => note(notes, "FOMO", "error", "Theses could not be loaded."));
 
   const pumpKey = process.env.PUMPFOMO_API_KEY?.trim();
-  const pumpJob = options.includePump && pumpKey ? readPump(pumpKey,mint,"callouts",fetchImpl).then(result=>{
+  const pumpJob = options.includePump && pumpKey ? readPump(pumpKey,mint,"callouts",fetchImpl,true,options.fetchImpl?undefined:db).then(result=>{
     if(result.error){note(notes,"PumpFOMO callouts","error",result.error);return;}
     const envelope=result.data as {data?:{callouts?:unknown[];nextPageToken?:unknown}} | null;
     const rows=envelope?.data?.callouts;
@@ -289,7 +290,7 @@ export async function fetchSocialResearch(db: AppDb, key: string, mint: string, 
     symbol: token.symbol, name: token.name, mint, heat: scored.heat, subscores: scored.subscores,
     posts: judged.filter(post=>!post.tickerOnly), profiles: profiles.map((item) => `${item.kind}: ${item.linkMatch}${item.redFlags.length ? ` (${item.redFlags.join(" ")})` : ""}`),
     fomoLines: got.fomoLines, allowedUrls,
-  });
+  }, db);
 
   await logAiUsage(db, {
     feature: "social-story",

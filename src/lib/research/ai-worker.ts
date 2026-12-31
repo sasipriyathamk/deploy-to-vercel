@@ -1,3 +1,4 @@
+import {reserveAiModel, backoffAiModel} from "@/lib/ai/model-admission-db";
 import { createHash } from "node:crypto";
 import { z } from "zod/v4";
 import { sql } from "drizzle-orm";
@@ -43,9 +44,10 @@ export function pumpEvidence(pump:PumpThesisView|null,existing:string[]){
     .filter(t=>t.claim).slice(0,8);
 }
 export function boundedEvidence(input:Evidence[]){const out:Evidence[]=[];const omitted:string[]=[];let bytes=0;for(const row of input){const n=Buffer.byteLength(JSON.stringify(row));if(bytes+n>MAX_PROMPT_BYTES-500){omitted.push(row.id);continue;}out.push(row);bytes+=n;}if(omitted.length)out.push({id:"evidence_limits",data:{omitted,reason:"prompt size limit; omitted sources are unknown"}});return out;}
-export async function requestResearchAi(evidence:Evidence[],fetcher:typeof fetch=fetch):Promise<CallResult>{
+export async function requestResearchAi(evidence:Evidence[],fetcher:typeof fetch=fetch,db?:AppDb):Promise<CallResult>{
   const token=process.env.VERCEL_OIDC_TOKEN?.trim()||process.env.AI_GATEWAY_API_KEY?.trim();
   if(!token)return {status:"missing_auth"};
+  if(fetcher===fetch && (!db||!await reserveAiModel(db,"gateway",RESEARCH_AI_MODEL)))return {status:"admission_denied"};
   try{
     const allowed=evidence.filter(e=>e.id!=="evidence_limits"&&supported(e)).map(e=>e.id);
     const outputSchema=z.toJSONSchema(ResearchAiSchema);
@@ -61,6 +63,7 @@ export async function requestResearchAi(evidence:Evidence[],fetcher:typeof fetch
       signal:AbortSignal.timeout(18000),cache:"no-store"
     });
     if(!res.ok){
+      if(db)await backoffAiModel(db,"gateway",RESEARCH_AI_MODEL,res.status===429);
       const raw=res.headers.get("retry-after"),retry=raw?(Number.isFinite(Number(raw))?Date.now()+Number(raw)*1000:Date.parse(raw)):0;
       const status=res.status===402?"credits_or_budget":res.status===401||res.status===403?"auth_or_verification":res.status===429?"rate_limited":"gateway_error";
       const cooldown=status==="credits_or_budget"||status==="auth_or_verification"?6*3600000:status==="rate_limited"?3600000:0;
@@ -128,7 +131,7 @@ export async function runResearchAi(db:AppDb,call=requestResearchAi){
         VALUES(${mint},${asOf}::timestamptz,${hash},${RESEARCH_AI_MODEL},${JSON.stringify(evidence)}::jsonb,${!enough?"awaiting_evidence":unchanged?"unchanged":"pending"},${QUALITATIVE_REVISION}) RETURNING id::text`));
       if(!enough||unchanged)continue;
       attempted++;
-      const result=await call(evidence);
+      const result=await (call===requestResearchAi?requestResearchAi(evidence,fetch,db):call(evidence));
       statuses[result.status]=(statuses[result.status]??0)+1;
       await db.execute(sql`UPDATE keel_research_ai_runs SET status=${result.status},result=${JSON.stringify(result.result??null)}::jsonb,completed_at=clock_timestamp(),
         generation_id=${result.generationId??null},prompt_tokens=${result.promptTokens??null},completion_tokens=${result.completionTokens??null},cost_usd=${result.costUsd??null},

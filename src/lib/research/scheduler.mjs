@@ -82,7 +82,7 @@ export async function researchTick(frame, ctx, options = {}) {
   const { query, signal } = ctx;
   const {
     now = Date.now,
-    api = providers(() => {}),
+    api = providers(() => {},null,query),
     researchKey = process.env.KEEL_RESEARCH_GROQ_API_KEY,
   } = options;
   const discovery = frame.mode === "Discovery";

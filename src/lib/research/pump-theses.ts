@@ -59,7 +59,7 @@ export async function fetchPumpTheses(db:AppDb,mint:string,key:string,read=readP
   if(!reservation)return {limited:true,view:await loadPumpTheses(db,mint)};
   let status="provider_error",cost:string|null=null,items:PumpThesis[]=[]; let providerStatus:number|null=null; let balanceReported=false;
   try{
-    const result=await read(key,mint,"theses");
+    const result=read===readPump?await read(key,mint,"theses",fetch,true,db):await read(key,mint,"theses");
     providerStatus=result.providerStatus;
     balanceReported=result.left!==null && result.left.trim()!=="" && Number.isFinite(Number(result.left));
     cost=result.cost?.slice(0,32)??null;
@@ -82,15 +82,22 @@ export async function fetchPumpTheses(db:AppDb,mint:string,key:string,read=readP
 
 
 /** Only the immutable lock ledger enrolls automatic supplemental research. */
-export async function pumpLockCandidates(db:AppDb,limit=3){
+export async function pumpLockCandidates(db:AppDb,limit=3,onlyFallback=false){
+  // Only an explicitly requested fallback can depend on FOMO evidence. On
+  // older schemas, referencing the table inside a boolean OR still fails
+  // relation resolution. A true fallback with missing evidence must reject.
+  const fallbackFilter=onlyFallback?sql`AND EXISTS(SELECT 1 FROM keel_research_watch w
+    WHERE w.mint=c.mint AND w.last_attempt_at>=now()-interval '1 hour'
+      AND w.last_attempt_at<=now() AND w.status='ok' AND w.thesis_count=0)`:sql``;
   return asRows<{mint:string;locked_at:string}>(await db.execute(sql`
     SELECT c.mint,c.locked_at::text AS locked_at FROM conf80_locks c JOIN tokens t USING(mint)
     WHERE c.locked_at IS NOT NULL AND c.locked_at<=now()
+      ${fallbackFilter}
       AND NOT EXISTS (SELECT 1 FROM keel_pump_thesis_attempts a WHERE a.mint=c.mint
         AND (a.day=(now() AT TIME ZONE 'Asia/Kolkata')::date OR (a.status IN ('ok','empty','no_coverage') AND a.attempted_at>=c.locked_at) OR a.status='pending'))
     ORDER BY c.locked_at DESC,c.mint LIMIT ${limit}`));
 }
-export async function runPumpLockCollection(db:AppDb,read:typeof readPump=readPump){
+export async function runPumpLockCollection(db:AppDb,read:typeof readPump=readPump,onlyFallback=false){
   const key=process.env.PUMPFOMO_API_KEY?.trim();
   if(!key||process.env.PUMPFOMO_AUTO_DISABLED==="1")return {skipped:"not configured or disabled"};
   // Keep the existing lease/health route so old and new deploys cannot overlap.
@@ -113,7 +120,7 @@ export async function runPumpLockCollection(db:AppDb,read:typeof readPump=readPu
     const slots=Math.min(3,Math.max(0,PUMP_DAILY_LIMIT-Number(budget?.n??0)));
     if(!slots)return {skipped:"daily quota",expired};
     let attempted=0,saved=0;const statuses:Record<string,number>={};
-    for(const c of await pumpLockCandidates(db,slots)){
+    for(const c of await pumpLockCandidates(db,slots,onlyFallback)){
       const r=await fetchPumpTheses(db,c.mint,key,read,c.locked_at);
       if(r.limited)continue;
       attempted++;const status=r.view.status;statuses[status]=(statuses[status]??0)+1;
