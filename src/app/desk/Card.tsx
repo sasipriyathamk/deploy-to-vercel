@@ -22,7 +22,7 @@ import {
   type Token,
   type N,
 } from "@/lib/desk/model";
-import { periods, type Tick } from "./useLiveDexPrices";
+import { periods, storedQuoteAge } from "./useLiveDexPrices";
 import s from "./desk.module.css";
 export const tone = (v: N) =>
   v == null || v === 0 ? "" : v > 0 ? s.up : s.down;
@@ -83,13 +83,9 @@ export function grade(t: Token) {
         : "Clear",
   };
 }
-export function Panels({ t, tick }: { t: Token; tick?: Tick }) {
-  const p = tick?.pair,
-    b = p?.txns?.h1?.buys ?? t.latest.buys,
-    a = p?.txns?.h1?.sells ?? t.latest.sells;
-  const g = grade(t),
-    hour = p?.volume?.h1,
-    five = p?.volume?.m5;
+export function Panels({ t }: { t: Token }) {
+  const b = t.latest.buys, a = t.latest.sells;
+  const g = grade(t);
   const auth = (v: boolean | null) =>
     v == null ? fmt(null) : v ? "Revoked" : "Active";
   const share = (v: N) => (v == null ? fmt(null) : fmt(v) + "%");
@@ -133,15 +129,13 @@ export function Panels({ t, tick }: { t: Token; tick?: Tick }) {
         {periods.map((k, i) => (
           <span key={k}>
             {["5m", "1h", "6h", "24h"][i]} price
-            <b className={tone(p?.priceChange?.[k] ?? null)}>
-              {pct(p?.priceChange?.[k] ?? null)}
-            </b>
+            <b>Not retained</b>
           </span>
         ))}
         <span>
           5m vs 1h pace
           <b>
-            {pct(hour && five != null ? ((12 * five) / hour - 1) * 100 : null)}
+            Not retained
           </b>
         </span>
         <span>
@@ -169,36 +163,33 @@ export function Panels({ t, tick }: { t: Token; tick?: Tick }) {
 }
 export default function Card({
   t,
-  tick,
   now,
   open,
   focused,
 }: {
   t: Token;
-  tick?: Tick;
   now: number;
   open: (edit: boolean) => void;
   focused: boolean;
 }) {
   const [copy, set] = useState("Copy mint");
-  const p = tick?.pair,
-    buys = p?.txns?.h1?.buys ?? t.latest.buys,
-    sells = p?.txns?.h1?.sells ?? t.latest.sells,
-    mc = p?.marketCap ?? t.latest.mc,
+  const buys = t.latest.buys,
+    sells = t.latest.sells,
+    mc = t.latest.mc,
     { gain, deepnets } = score(t, mc),
     r = t.review,
     g = grade(t);
   const mins = Math.max(0, Math.floor((now - t.at) / 60000));
-  const image = p?.info?.imageUrl || t.image;
+  const image = t.image;
   const links = [
     ["Keel", "/tokens/" + t.mint + "#observations"],
     ["Dex", "https://dexscreener.com/solana/" + t.mint],
     ["Pump", "https://pump.fun/coin/" + t.mint],
-    ["X", t.x || p?.info?.socials?.find((a) => a.type === "twitter")?.url],
-    ["Web", t.site || p?.info?.websites?.[0]?.url],
+    ["X", t.x],
+    ["Web", t.site],
     [
       "TG",
-      t.telegram || p?.info?.socials?.find((a) => a.type === "telegram")?.url,
+      t.telegram,
     ],
   ];
   return (
@@ -274,7 +265,7 @@ export default function Card({
       <div className={s.row}>
         <div className={s.name}>
           <small>
-            {p?.marketCap != null ? "Live MC" : "Stored MC · fallback"}
+            Stored MC · {t.latest.source} · {storedQuoteAge(t.latest.at,now)} · legacy basis
           </small>
           <div className={s.mc}>{money(mc)}</div>
         </div>
@@ -283,31 +274,21 @@ export default function Card({
             (n): n is number => n != null,
           )}
         />
-        <strong className={tone(gain)}>
+        <strong className={tone(gain)} title="Stored legacy change; not validated return">
           {(t.lock ?? 0) > 600000 ? "Log only" : pct(gain)}
         </strong>
         {t.hitAt && <small>2× recorded</small>}
       </div>
       <div className={s.line}>
-        <span
-          key={tick?.at}
-          className={
-            tick?.dir === 1 ? s.flashUp : tick?.dir === -1 ? s.flashDown : ""
-          }
-        >
-          {tick?.price == null && t.latest.price == null
-            ? "Price unavailable"
-            : money(tick?.price ?? t.latest.price)}
-          {tick ? "" : t.latest.price != null ? " stored" : ""}
-        </span>
+        <span>{t.latest.price == null ? "Price unavailable" : money(t.latest.price) + " stored"} · {storedQuoteAge(t.latest.at,now)==="unknown"?"time unknown":clock(t.latest.at)+" IST"}</span>
         <span>Lock {money(t.lock)}</span>
       </div>
       <div className={s.metrics}>
         <span>
-          Liquidity<b>{money(p?.liquidity?.usd ?? t.latest.liq)}</b>
+          Stored liquidity<b>{money(t.latest.liq)}</b>
         </span>
         <span>
-          1h B / S
+          Stored market 1h B / S
           <b>
             {buys == null && sells == null ? (
               <small>Unavailable</small>
@@ -323,18 +304,7 @@ export default function Card({
           Holders<b>{fmt(t.latest.holders)}</b>
         </span>
       </div>
-      {periods.some((k) => p?.volume?.[k] != null) ? (
-        <div className={s.vol}>
-          {periods.map((k, i) => (
-            <span key={k}>
-              {["5m", "1h", "6h", "24h"][i]} vol
-              <b>{p?.volume?.[k] == null ? "N/A" : money(p.volume[k])}</b>
-            </span>
-          ))}
-        </div>
-      ) : (
-        <small>Volume unavailable · stored fallback</small>
-      )}
+      <small>Volume windows unavailable in stored Desk snapshot; fields may have different receipt clocks.</small>
       <div className={s.line}>
         <span
           className={
@@ -354,7 +324,7 @@ export default function Card({
         </span>
       </div>
       <Ratings t={t} mc={mc ?? undefined} />
-      <Coverage t={t} tick={tick} now={now} />
+      <Coverage t={t} now={now} />
       <div className={s.scores}>
         {[t.quality, deepnets, r.manual].map((v, i) => (
           <span key={i}>

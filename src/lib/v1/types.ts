@@ -1,5 +1,5 @@
 /** Shared types for Pipzo V1 (Combined Token Read). */
-import type { V01AiCostEstimate, V01AiVerdict, V01FeedQualitySummary, V01SelectedWallet, V01Stats, V01TokenCard } from "@/lib/v01/types";
+import type { V01AiCostEstimate, V01AiVerdict, V01FeedQualitySummary, V01SelectedWallet, V01Stats, V01TokenCard, LegacyCohortScope } from "@/lib/v01/types";
 
 export type V1RunPhase =
   | "early_first_leg"
@@ -120,6 +120,8 @@ export type V1FeedResponse = {
   running: V1TokenCard[];
   items: V1TokenCard[];
   totalMatching: number;
+  scope?:LegacyCohortScope;
+  evaluation?:{baseMatching:number;evaluated:number;cap:number;capped:boolean;displayed:number};
   tab: "active" | "locked" | "intel" | "below5k";
   verdictCounts: Record<V1VerdictTier, number>;
   aiEstimate: V01AiCostEstimate;

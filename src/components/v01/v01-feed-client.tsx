@@ -6,6 +6,8 @@ import Link from "next/link";
 import { RefreshCw, Wallet, LayoutGrid, Table2, Pause, Play, ArrowLeft, Plus, Trash2, Check, Flame } from "lucide-react";
 import { Avatar } from "@/components/ui/avatar";
 import { ago, deepnetsToken, gainPct, gmgnToken, istTime, short, tone, usd, xs } from "@/lib/ui/format";
+import {isSolanaAddress} from "@/lib/logic/address";
+import {legacySelectedBuyerLabel} from "@/lib/ui/legacy-feed-scope";
 import type { V01AvailableWallet, V01FeedResponse, V01TokenCard } from "@/lib/v01/types";
 
 const PASSCODE_KEY = "keel_write_passcode";
@@ -28,8 +30,12 @@ export function V01FeedClient({ initial }: { initial: V01FeedResponse }) {
   const [freshOnly, setFreshOnly] = useState<boolean>(false);
   const [polling, setPolling] = useState<boolean>(true);
   const [loading, setLoading] = useState<boolean>(false);
+  const [feedError,setFeedError]=useState<string|null>(null);
   const [walletDrawer, setWalletDrawer] = useState<boolean>(false);
   const [walletSearch, setWalletSearch] = useState<string>("");
+  const [walletSearchState, setWalletSearchState] = useState<{query:string;limit:number;capped:boolean;asOf:number}|null>(null);
+  const [walletSearchError, setWalletSearchError] = useState(false);
+  const walletRequestId = useRef(0);
   const [availableWallets, setAvailableWallets] = useState<V01AvailableWallet[]>([]);
   const [manualAddr, setManualAddr] = useState<string>("");
   const [manualLabel, setManualLabel] = useState<string>("");
@@ -65,13 +71,13 @@ export function V01FeedClient({ initial }: { initial: V01FeedResponse }) {
         limit: "80",
       });
       const res = await fetch("/api/v01/feed?" + params.toString(), { cache: "no-store" });
-      if (!res.ok) return;
+      if (!res.ok) throw Error("Feed unavailable");
       const next = (await res.json()) as V01FeedResponse;
-      if (mountedRef.current && id === requestId.current) setFeed(next);
+      if (mountedRef.current && id === requestId.current) {setFeed(next);setFeedError(null);}
     } catch {
-      // fail soft during background polling
+      if(mountedRef.current&&id===requestId.current)setFeedError("Unable to refresh filters. Showing the previous feed snapshot.");
     } finally {
-      if (mountedRef.current && !opts?.silent) setLoading(false);
+      if (mountedRef.current && id===requestId.current) setLoading(false);
     }
   }, [tab, q, minConf, freshOnly]);
 
@@ -94,12 +100,14 @@ export function V01FeedClient({ initial }: { initial: V01FeedResponse }) {
   }, [polling, fetchFeed]);
 
   const loadAvailableWallets = useCallback(async (search: string) => {
+    const id=++walletRequestId.current;
     try {
       const res = await fetch("/api/v01/wallets?q=" + encodeURIComponent(search), { cache: "no-store" });
-      if (!res.ok) return;
-      const data = (await res.json()) as { available: V01AvailableWallet[] };
-      if (mountedRef.current) setAvailableWallets(data.available ?? []);
-    } catch {}
+      if (!res.ok) throw new Error("directory unavailable");
+      const data = (await res.json()) as { available: V01AvailableWallet[];scope:{query:string;limit:number;capped:boolean;asOf:number} };
+      if (!Array.isArray(data.available)||!data.scope) throw new Error("directory unavailable");
+      if (mountedRef.current && id===walletRequestId.current) {setAvailableWallets(data.available);setWalletSearchState(data.scope);setWalletSearchError(false);}
+    } catch {if(mountedRef.current && id===walletRequestId.current)setWalletSearchError(true);}
   }, []);
 
   useEffect(() => {
@@ -156,14 +164,14 @@ export function V01FeedClient({ initial }: { initial: V01FeedResponse }) {
             </Link>
           </div>
           <div className="v01-top-actions">
-            <span className={"v01-pill " + feed.quality.level} title={"Live <=15m: " + feed.quality.fresh15m + "/" + feed.quality.totalActive + " active tokens"}>
+            <span className={"v01-pill " + feed.quality.level} title={"Dated stored quote <=15m: " + feed.quality.fresh15m + "/" + feed.quality.totalActive + " active tokens"}>
               <span className={"v01-dot " + feed.quality.level} />
-              Data {feed.quality.level === "green" ? "Green" : feed.quality.level === "amber" ? "Partial" : "Aging"} ({feed.quality.freshPct}%)
+              Stored freshness {feed.quality.level === "red" ? "Aging" : "Unverified basis"} ({feed.quality.freshPct}%)
             </span>
             <button type="button" className="v01-btn" onClick={() => setWalletDrawer((v) => !v)}>
               <Wallet size={14} /> {walletSummary}
             </button>
-            <button type="button" className="v01-btn ghost" onClick={() => setPolling((p) => !p)} title="Toggle 15s live polling">
+            <button type="button" className="v01-btn ghost" onClick={() => setPolling((p) => !p)} title="Toggle 15s stored snapshot refresh">
               {polling ? <Pause size={13} /> : <Play size={13} />}
               <span>{istTime(feed.generatedAt)}</span>
             </button>
@@ -175,11 +183,12 @@ export function V01FeedClient({ initial }: { initial: V01FeedResponse }) {
       </header>
 
       <div className="v01-wrap">
+        <p className="v01-muted" role="status">{feed.scope?`Legacy stored dashboard metrics are unvalidated, not verified returns. Totals cover ${feed.scope.sampled} newest selected-wallet token records (cap ${feed.scope.cap}${feed.scope.capped?", older records excluded":""}) · as of ${istTime(feed.scope.asOf)} IST.`:"Dashboard sample scope unavailable."} {loading?"Refreshing filters; previous snapshot remains visible.":feedError??""}</p>
         {walletDrawer && (
           <section className="v01-drawer" aria-label="Selected wallets manager">
             <div className="v01-sec-head">
               <h2>Selected Buy Wallets (Pipzo V0.1 only)</h2>
-              <span className="v01-muted">Only buys from enabled wallets below enter this feed. All-wallet Keel intel is still shown on each token.</span>
+              <span className="v01-muted">Current Pipzo selection only. Token source membership and dated receipt counts are separate; no wallet scoring or all-time buyer count is shown.</span>
             </div>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
               <input
@@ -200,7 +209,7 @@ export function V01FeedClient({ initial }: { initial: V01FeedResponse }) {
                   <div key={w.address} className="v01-wallet-row">
                     <div style={{ minWidth: 0 }}>
                       <div style={{ fontWeight: 600, fontSize: 13 }}>
-                        {w.label} <span className="v01-muted">({w.buyMintCount ?? 0} tokens)</span>
+                        {w.label}
                       </div>
                       <div className="v01-muted" style={{ fontFamily: "monospace", fontSize: 11 }}>{short(w.address)}</div>
                     </div>
@@ -232,10 +241,12 @@ export function V01FeedClient({ initial }: { initial: V01FeedResponse }) {
                 className="v01-input"
                 placeholder="Search Keel tracked wallets by label or address..."
                 value={walletSearch}
+                maxLength={100}
                 onChange={(e) => setWalletSearch(e.target.value)}
                 style={{ flex: "1 1 220px" }}
               />
             </div>
+            <p className="v01-muted" role="status">{walletSearchError?"Directory unavailable; the previous results, if any, are retained.":!walletSearchState?"Loading wallet directory…":walletSearchState.query!==walletSearch.trim().slice(0,100)?"Refreshing wallet search…":`${availableWallets.length} matching directory entries${walletSearchState.capped?` · first ${walletSearchState.limit}, refine search`:""} · as of ${istTime(walletSearchState.asOf)} IST.`}</p>
             <div className="v01-scroll-box" style={{ maxHeight: 180, display: "flex", flexDirection: "column", gap: 5, marginBottom: 12 }}>
               {availableWallets.map((aw) => (
                 <div key={aw.address} className="v01-wallet-row">
@@ -288,36 +299,36 @@ export function V01FeedClient({ initial }: { initial: V01FeedResponse }) {
         <section className="v01-section" aria-label="Pipzo V0.1 Stats">
           <div className="v01-stats">
             <div className="v01-stat">
-              <div className="v01-stat-label">V0.1 Win Rate</div>
+              <div className="v01-stat-label">Legacy outcome ratio (unvalidated)</div>
               <div className="v01-stat-val" style={{ color: feed.stats.winRatePct != null && feed.stats.winRatePct >= 50 ? "var(--v01-green)" : "var(--v01-text)" }}>
                 {feed.stats.winRatePct != null ? feed.stats.winRatePct.toFixed(1) + "%" : "—"}
               </div>
               <div className="v01-stat-sub">{feed.stats.winCount}W / {feed.stats.lossCount}L (2x vs &lt;$5K)</div>
             </div>
             <div className="v01-stat">
-              <div className="v01-stat-label">Running Now</div>
+              <div className="v01-stat-label">Stored above entry (legacy)</div>
               <div className="v01-stat-val" style={{ color: "var(--v01-green)" }}>{feed.stats.runningCount}</div>
               <div className="v01-stat-sub">&ge;$5K · fresh &le;2h · &gt;1x</div>
             </div>
             <div className="v01-stat">
-              <div className="v01-stat-label">Active (&ge;$5K)</div>
+              <div className="v01-stat-label">Stored MC (&ge;$5K)</div>
               <div className="v01-stat-val">{feed.stats.above5k}</div>
               <div className="v01-stat-sub">{feed.stats.lockedCount} locked · {feed.stats.intelCount} intel</div>
             </div>
             <div className="v01-stat">
-              <div className="v01-stat-label">Multiples</div>
+              <div className="v01-stat-label">Legacy multiples</div>
               <div className="v01-stat-val">{feed.stats.hit2xCount} <span className="v01-muted">2x</span></div>
               <div className="v01-stat-sub">{feed.stats.hit3xCount} hit 3x · {feed.stats.hit5xCount} hit 5x</div>
             </div>
             <div className="v01-stat">
-              <div className="v01-stat-label">Peak Multiple</div>
+              <div className="v01-stat-label">Legacy peak ratio</div>
               <div className="v01-stat-val">{xs(feed.stats.bestPeakX)}</div>
               <div className="v01-stat-sub">Median {xs(feed.stats.medianPeakX)}{feed.stats.bestSymbol ? " · " + feed.stats.bestSymbol : ""}</div>
             </div>
             <div className="v01-stat">
               <div className="v01-stat-label">Below $5K</div>
               <div className="v01-stat-val" style={{ color: "var(--v01-muted)" }}>{feed.stats.below5k}</div>
-              <div className="v01-stat-sub">Hidden from active · {feed.stats.totalTracked} total</div>
+              <div className="v01-stat-sub">Hidden from active · {feed.stats.totalTracked} sampled</div>
             </div>
           </div>
         </section>
@@ -326,13 +337,13 @@ export function V01FeedClient({ initial }: { initial: V01FeedResponse }) {
         <section className="v01-section" aria-label="Running tokens">
           <div className="v01-sec-head">
             <h2 style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              <Flame size={16} color="var(--v01-green)" /> Running ({feed.running.length})
+              <Flame size={16} color="var(--v01-green)" /> Stored above entry ({feed.running.length})
             </h2>
-            <span className="v01-muted">Fresh quote &le;2h, MC &ge;$5K, currently above entry/lock MC</span>
+            <span className="v01-muted">Sample top 24 independently of list filters · dated stored quote &le;2h, MC &ge;$5K, above entry/lock MC</span>
           </div>
           {feed.running.length === 0 ? (
             <div className="v01-panel v01-muted">
-              {enabledWallets.length === 0 ? "Enable at least one wallet to see running tokens." : "No selected-wallet tokens are currently above entry with a fresh quote."}
+              {enabledWallets.length === 0 ? "Enable at least one wallet to see running tokens." : "No sampled selected-wallet tokens are above entry in a dated stored quote."}
             </div>
           ) : (
             <div className="v01-running-grid">
@@ -385,7 +396,7 @@ export function V01FeedClient({ initial }: { initial: V01FeedResponse }) {
               ))}
             </div>
             <div className="v01-filters">
-              <input className="v01-input" placeholder="Search symbol or mint..." value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 165 }} />
+              <input className="v01-input" placeholder="Search within sample..." value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 165 }} />
               <select className="v01-input" value={minConf} onChange={(e) => setMinConf(Number(e.target.value))} aria-label="Minimum confidence">
                 <option value={0}>Conf: Any</option>
                 <option value={80}>Conf 80+</option>
@@ -409,14 +420,15 @@ export function V01FeedClient({ initial }: { initial: V01FeedResponse }) {
           </div>
 
           <div className="v01-sec-head" style={{ marginTop: 12 }}>
-            <span className="v01-muted">Showing {feed.items.length} of {feed.totalMatching} tokens</span>
+            <div className="v01-muted">Showing {feed.items.length} of {feed.totalMatching} matching sampled tokens.{feed.scope?<> Newest {feed.scope.sampled} selected-wallet token records (cap {feed.scope.cap}{feed.scope.capped?", older records outside sample":""}) · as of {istTime(feed.scope.asOf)} IST. </>:" Sample scope unavailable. "}Recent selected-wallet buy labels: dated retained receipts in 30d, up to 500 per displayed token; not lifetime counts or holdings.</div>
+            {isSolanaAddress(q.trim())&&<Link prefetch={false} href={"/tokens/"+q.trim()} className="v01-btn ghost">Open exact mint in Keel (outside feed scope) →</Link>}
           </div>
 
           {feed.items.length === 0 ? (
             <div className="v01-panel v01-muted">
               {enabledWallets.length === 0
                 ? "No wallets are currently enabled for Pipzo V0.1. Open the wallet selector above to enable Main or another wallet."
-                : "No tokens match the current filters."}
+                : "No tokens match within the displayed sample. Older records may exist; open an exact mint in Keel."}
             </div>
           ) : view === "cards" ? (
             <div className="v01-cards">
@@ -446,7 +458,7 @@ export function V01FeedClient({ initial }: { initial: V01FeedResponse }) {
                             <Avatar src={t.image} label={t.symbol} size={28} />
                             <div>
                               <div style={{ fontWeight: 700 }}>{t.symbol}</div>
-                              <div className="v01-muted" style={{ fontSize: 10 }}>{t.selectedBuyers.map((b) => b.label).join(", ")}</div>
+                              <div className="v01-muted" style={{ fontSize: 10 }}>{legacySelectedBuyerLabel(t)}</div>
                             </div>
                           </Link>
                         </td>
@@ -538,14 +550,14 @@ function TokenCard({ t, nowMs }: { t: V01TokenCard; nowMs: number }) {
         {t.lock?.waitedLock && <span className="v01-tag lock">Waited Lock</span>}
         {t.graduated ? <span className="v01-tag">Graduated</span> : t.preGrad ? <span className="v01-tag">Pre-grad</span> : null}
         {t.deepnetsVerdict && <span className="v01-tag">{t.deepnetsVerdict}</span>}
-        {t.below5k && <span className="v01-tag red">&lt;$5K Dead</span>}
+        {t.below5k && <span className="v01-tag red">Stored &lt;$5K</span>}
       </div>
 
       <div className="v01-card-foot">
         <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
           <span className={"v01-dot " + t.quality.level} title={t.quality.label + " (" + fmtAgeSec(t.quality.quoteAgeSec) + ")"} />
           <span className="v01-muted" style={{ fontSize: 11 }}>
-            {t.selectedBuyers.map((b) => b.label).join(", ")} · {t.priceAt ? ago(t.priceAt, nowMs) : "unpriced"}
+            {legacySelectedBuyerLabel(t)} · {t.priceAt ? ago(t.priceAt, nowMs) : "unpriced"}
           </span>
         </div>
         <div className="v01-links">

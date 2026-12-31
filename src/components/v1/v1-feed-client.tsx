@@ -2,8 +2,11 @@
 import { CodexLink } from "@/components/ui/codex-link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { ago, usd, xs } from "@/lib/ui/format";
-import type { V1FeedResponse, V1RunPhase, V1TokenCard, V1VerdictTier } from "@/lib/v1/types";
+import {isSolanaAddress} from "@/lib/logic/address";
+import {legacySelectedBuyerLabel} from "@/lib/ui/legacy-feed-scope";
+import { ago, usd, xs, istTime, istDateTime } from "@/lib/ui/format";
+import type {V1PublicFeedResponse as V1FeedResponse,V1PublicTokenCard as V1TokenCard,HistoricalFilter,PublicObservationFilter} from "@/lib/v1/public-observations";
+import {LABELS} from "@/lib/ui/observation-labels";
 
 const POLL_MS = 15_000;
 
@@ -14,7 +17,10 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "intel", label: "Intel" },
   { id: "below5k", label: "Below $5K" },
 ];
-const VERDICTS: (V1VerdictTier | "all")[] = ["all", "STRONG", "WATCH", "CAUTIOUS", "AVOID"];
+const VERDICTS:HistoricalFilter[]=["all","STRONG","not_recorded","unavailable"];
+const historicalLabel=(v:HistoricalFilter)=>v==="all"?"All archive states":v==="STRONG"?"Historical STRONG":v==="not_recorded"?"No archive record":"Archive unavailable";
+const recordLabel=(t:V1TokenCard)=>t.historicalVerdict.state==="recorded"?"Historical STRONG":historicalLabel(t.historicalVerdict.state);
+const conditionLabel=(t:V1TokenCard)=>t.observation?.label??"Unavailable";
 
 const na = "N/A";
 const ageLabel = (t: V1TokenCard) => (t.trueAge.label && t.trueAge.label !== "Unknown" ? t.trueAge.label : na);
@@ -42,11 +48,7 @@ function entryMc(t: V1TokenCard): number | null {
   return t.baseMcap ?? t.lock?.entry ?? t.intel?.entry ?? null;
 }
 
-function sourceLabel(t: V1TokenCard): string {
-  const labels = [...new Set(t.selectedBuyers.map((b) => b.label).filter(Boolean))];
-  if (!labels.length) return na;
-  return labels.map((l) => (/seed/i.test(l) ? "Sniper" : l)).join(" + ");
-}
+function sourceLabel(t: V1TokenCard): string {return legacySelectedBuyerLabel(t);}
 
 function TokenAvatar({ t }: { t: V1TokenCard }) {
   const [broken, setBroken] = useState(false);
@@ -93,155 +95,23 @@ function Stat({ k, v, tone }: { k: string; v: string; tone?: string }) {
   );
 }
 
-function TokenCardV1({ t, now }: { t: V1TokenCard; now: number }) {
-  const c = t.combined;
-  const [open, setOpen] = useState(false);
-  const devPending = !t.dev.devWallet && t.dev.summary === "Dev wallet not yet resolved";
-  const devText = devPending ? "Pending" : t.dev.summary || na;
-  const basis = basisLabel(t);
-  const entryAt = t.lock?.at ?? t.intel?.at ?? t.seenAt;
-
-  return (
-    <article className={"v1-card v1-card-" + c.verdict + (open ? " v1-card-open" : "")}>
-      <div className="v1-card-top">
-        <Link href={"/v1/" + t.mint} className="v1-id">
-          <TokenAvatar t={t} />
-          <span className="v1-id-text">
-            <span className="v1-sym-row">
-              <span className="v1-sym">{t.symbol || t.mint.slice(0, 6)}</span>
-              {t.lock ? <span className="v1-tag v1-tag-lock">Locked</span> : null}
-              {t.below5k ? <span className="v1-tag v1-tag-dead">&lt;$5K</span> : null}
-            </span>
-            <span className="v1-sub">
-              <span className={"v1-phase v1-p-" + t.runState.phase}>{t.runState.phaseLabel}</span>
-            </span>
-          </span>
-        </Link>
-        <div className="v1-right">
-          <span className={"v1-verdict v1-v-" + c.verdict}>
-            {c.verdict} <span className="v1-score">{c.score}</span>
-          </span>
-          <span className="v1-mults">
-            <span className={"v1-peak " + multTone(t.peakX)}>{mult(t.peakX)}</span>
-            <span className="v1-peak-k">peak</span>
-          </span>
-        </div>
-      </div>
-
-      <p className={"v1-headline v1-hl-" + c.verdict}>{c.headline}</p>
-
-      <div className="v1-stats" role="list">
-        <Stat k={basis === "Lock" ? "Entry MC" : "Base MC"} v={money(entryMc(t))} />
-        <Stat k="Now MC" v={money(t.mcap)} />
-        <Stat k="Now" v={mult(t.nowX)} tone={multTone(t.nowX)} />
-        <Stat k="Source" v={sourceLabel(t)} />
-        <Stat k="Age" v={ageLabel(t)} />
-      </div>
-
-      <div className="v1-card-foot">
-        <button
-          type="button"
-          className="v1-expand"
-          aria-expanded={open}
-          onClick={() => setOpen((o) => !o)}
-        >
-          <span>{open ? "Hide details" : "Details"}</span>
-          <svg className="v1-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="m6 9 6 6 6-6" />
-          </svg>
-        </button>
-        <Link href={"/v1/" + t.mint} className="v1-open">
-          Open read <span aria-hidden="true">→</span>
-        </Link>
-      </div>
-
-      {open ? (
-        <div className="v1-drawer">
-          <div className="v1-pillars">
-            <div className="v1-pillar">
-              <div className="v1-pillar-k">True age</div>
-              <div className="v1-pillar-v">
-                {ageLabel(t)}
-                {t.trueAge.ageGapHours != null && t.trueAge.ageGapHours >= 1 ? (
-                  <span className="v1-muted"> · seen +{t.trueAge.ageGapHours}h late</span>
-                ) : null}
-              </div>
-            </div>
-            <div className="v1-pillar">
-              <div className="v1-pillar-k">Run-state</div>
-              <div className="v1-pillar-v">
-                Leg {t.runState.legCount || na} ·{" "}
-                {t.runState.drawdownFromAthPct != null ? `-${Math.round(t.runState.drawdownFromAthPct)}% ATH` : na}
-              </div>
-            </div>
-            <div className="v1-pillar">
-              <div className="v1-pillar-k">Dev history</div>
-              <div className={"v1-pillar-v" + (devPending ? " v1-pending" : "")}>{devText}</div>
-            </div>
-            <div className="v1-pillar">
-              <div className="v1-pillar-k">Thesis (MC-indep.)</div>
-              <div className={"v1-pillar-v" + (t.thesis ? "" : " v1-pending")}>
-                {t.thesis
-                  ? `${t.thesis.thesisScore ?? na}/100 · ${t.thesis.ceilingLabel ?? t.thesis.verdict}`
-                  : "Not run yet"}
-              </div>
-            </div>
-          </div>
-
-          {t.thesis?.reasoning ? <p className="v1-thesis-text">{t.thesis.reasoning}</p> : null}
-
-          <div className="v1-factors">
-            <Stat k="Conf" v={num(t.confidence)} />
-            <Stat k="Smart" v={num(t.smartCount)} />
-            <Stat k="KOL" v={num(t.kolCount)} />
-            <Stat k="Holders" v={num(t.holders)} />
-            <Stat k="Liq" v={money(t.liqUsd)} />
-            <Stat k="OOS 2x" v={c.historicalBaseRate.oos2xPct != null ? c.historicalBaseRate.oos2xPct + "%" : na} />
-          </div>
-
-          {c.guardrailTriggered ? <div className="v1-guardrail">Risk guardrail: {c.guardrailTriggered}</div> : null}
-
-          <div className="v1-layers">
-            <div>
-              <div className="v1-pillar-k">Agreeing</div>
-              {c.agreements.length ? (
-                <ul className="v1-list v1-agree">{c.agreements.map((a, i) => <li key={i}>{a}</li>)}</ul>
-              ) : (
-                <p className="v1-muted">No strong positive alignment yet.</p>
-              )}
-            </div>
-            <div>
-              <div className="v1-pillar-k">Conflicts &amp; risks</div>
-              {c.conflicts.length ? (
-                <ul className="v1-list v1-conflict">{c.conflicts.map((a, i) => <li key={i}>{a}</li>)}</ul>
-              ) : (
-                <p className="v1-muted">No major layer conflicts flagged.</p>
-              )}
-            </div>
-          </div>
-
-          <div className="v1-drawer-foot">
-            <CopyMint mint={t.mint} />
-            <span className="v1-muted">
-              {basis}
-              {entryAt ? " · " + ago(entryAt, now) + " ago" : ""}
-            </span>
-            <span className="v1-links">
-              <a href={"https://dexscreener.com/solana/" + t.mint} target="_blank" rel="noreferrer">DexScreener</a>
-              <CodexLink mint={t.mint}/><a href={"https://gmgn.ai/sol/token/" + t.mint} target="_blank" rel="noreferrer">GMGN</a>
-            </span>
-          </div>
-        </div>
-      ) : null}
-    </article>
-  );
+function TokenCardV1({t,now}:{t:V1TokenCard;now:number}){
+ const [open,setOpen]=useState(false),o=t.observation;
+ return <article className={"v1-card"+(open?" v1-card-open":"")}>
+  <div className="v1-card-top"><Link prefetch={false} href={"/v1/"+t.mint} className="v1-id"><TokenAvatar t={t}/><span className="v1-id-text"><span className="v1-sym-row"><span className="v1-sym">{t.symbol}</span>{t.lock&&<span className="v1-tag v1-tag-lock">Legacy lock</span>}</span><span className="v1-sub">Keel observation · {conditionLabel(t)}</span></span></Link><span className="v1-muted">{recordLabel(t)}{t.historicalVerdict.at?" · "+istDateTime(t.historicalVerdict.at)+" IST":""}</span></div>
+  <p className="v1-headline">{o?.reason??"Direct evidence read unavailable; current condition unknown."}</p>
+  <div className="v1-stats" role="list"><Stat k="Pipzo stored cap" v={money(t.mcap)}/><Stat k="Legacy basis" v={money(entryMc(t))}/><Stat k="Direct observed cap" v={money(o?.quote?.mc)}/><Stat k="Direct liquidity" v={money(o?.quote?.liq)}/><Stat k="Buyer receipts" v={sourceLabel(t)}/></div>
+  <p className="v1-muted">{o?.quote?`${o.quote.source} · ${o.quote.dex} · observed ${istDateTime(o.quote.observed)} IST · received ${istDateTime(o.quote.received)} IST` : "Direct source/time unavailable"} · {o?.evidence??"unknown"}. Stored legacy gain, running and wave unverified.</p>
+  <div className="v1-card-foot"><button type="button" className="v1-expand" aria-expanded={open} onClick={()=>setOpen(v=>!v)}>{open?"Hide details":"Details"}</button><Link prefetch={false} href={"/tokens/"+t.mint} className="v1-open">Canonical evidence →</Link></div>
+  {open&&<div className="v1-drawer"><div className="v1-factors"><Stat k="Confidence" v={num(t.confidence)}/><Stat k="Reported token age" v={ageLabel(t)}/><Stat k="Holders" v={num(t.holders)}/><Stat k="Sample peak cap" v={money(o?.sampledPeak)}/></div><p className="v1-muted">{o?.comparisonIssue??"Only direct comparable receipts support this observed condition; no live forecast."}</p><p className="v1-muted">Reported dev context: {t.dev.summary||"Unknown"}</p>{t.thesis&&<p className="v1-muted">Stored qualitative thesis ({istDateTime(t.thesis.createdAt)} IST): {t.thesis.reasoning}</p>}<CopyMint mint={t.mint}/></div>}
+ </article>
 }
 
 export function V1FeedClient({ initial }: { initial: V1FeedResponse }) {
   const [feed, setFeed] = useState<V1FeedResponse>(initial);
   const [tab, setTab] = useState<Tab>(initial.tab);
-  const [verdict, setVerdict] = useState<V1VerdictTier | "all">("all");
-  const [phase, setPhase] = useState<V1RunPhase | "all">("all");
+  const [verdict, setVerdict] = useState<HistoricalFilter>("all");
+  const [phase, setPhase] = useState<PublicObservationFilter>("all");
   const [q, setQ] = useState("");
   const [view, setView] = useState<"cards" | "table">("cards");
   const [polling, setPolling] = useState(true);
@@ -257,14 +127,14 @@ export function V1FeedClient({ initial }: { initial: V1FeedResponse }) {
       const req = ++reqRef.current;
       if (!silent) setLoading(true);
       try {
-        const sp = new URLSearchParams({ tab, verdict, phase });
+        const sp = new URLSearchParams({ tab, historical:verdict, observation:phase });
         if (q.trim()) sp.set("q", q.trim());
         const res = await fetch("/api/v1/feed?" + sp.toString(), { cache: "no-store" });
         if (!res.ok) throw new Error("HTTP " + res.status);
         const json = (await res.json()) as V1FeedResponse;
         if (req !== reqRef.current) return;
         setFeed(json);
-        setUpdatedAt(Date.now());
+        setUpdatedAt(json.generatedAt);
         setError(null);
       } catch {
         if (req === reqRef.current) setError("Couldn't refresh the feed. Showing the last loaded data.");
@@ -302,7 +172,6 @@ export function V1FeedClient({ initial }: { initial: V1FeedResponse }) {
   const s = feed.stats;
   const tabLabel = TABS.find((t) => t.id === tab)?.label ?? "Active";
   const filtersOn = verdict !== "all" || phase !== "all" || q.trim() !== "";
-  const running = useMemo(() => feed.running ?? [], [feed.running]);
 
   return (
     <div className="v1-root">
@@ -312,7 +181,7 @@ export function V1FeedClient({ initial }: { initial: V1FeedResponse }) {
             <h1>
               Pipzo <span className="v1-badge-v1">V1</span>
             </h1>
-            <p className="v1-brand-sub">Combined read · True age · Dev · Run-state · Thesis</p>
+            <p className="v1-brand-sub">Direct evidence · Historical records · Reported age/dev</p>
           </div>
           <div className="v1-nav">
             <button
@@ -336,51 +205,34 @@ export function V1FeedClient({ initial }: { initial: V1FeedResponse }) {
           </div>
         </header>
 
+        <p className="v1-muted">{feed.scope?`Dashboard totals cover ${feed.scope.sampled} newest selected-wallet records (cap ${feed.scope.cap}${feed.scope.capped?", older records excluded":""}) · as of ${istTime(feed.scope.asOf)} IST.`:"Dashboard scope unavailable."} Historical archive counts use only the evaluated subset below.</p>
         <section className="v1-kpis" aria-label="Pipzo V1 summary">
           <div className="v1-kpi">
             <div className="v1-kpi-k">Locked</div>
             <div className="v1-kpi-v">{s.lockedCount}</div>
-            <div className="v1-kpi-s">{s.hit2xCount} hit 2x</div>
+            <div className="v1-kpi-s">Stored legacy locks in sample</div>
           </div>
           <div className="v1-kpi">
-            <div className="v1-kpi-k">Running</div>
-            <div className="v1-kpi-v v1-x-up">{s.runningCount}</div>
-            <div className="v1-kpi-s">&gt;1x · fresh</div>
+            <div className="v1-kpi-k">Direct recent</div>
+            <div className="v1-kpi-v">{feed.directRecent}</div>
+            <div className="v1-kpi-s">Within evaluated sample</div>
           </div>
           <div className="v1-kpi">
-            <div className="v1-kpi-k">STRONG</div>
-            <div className="v1-kpi-v v1-x-up2">{feed.verdictCounts.STRONG}</div>
-            <div className="v1-kpi-s">in {tabLabel}</div>
+            <div className="v1-kpi-k">Historical STRONG</div>
+            <div className="v1-kpi-v">{feed.historicalCounts.STRONG}</div>
+            <div className="v1-kpi-s">of evaluated {tabLabel} sample</div>
           </div>
           <div className="v1-kpi">
-            <div className="v1-kpi-k">Best</div>
-            <div className="v1-kpi-v">{mult(s.bestPeakX)}</div>
-            <div className="v1-kpi-s">{s.bestSymbol ?? na}</div>
+            <div className="v1-kpi-k">Evaluated</div>
+            <div className="v1-kpi-v">{feed.evaluation.evaluated}</div>
+            <div className="v1-kpi-s">Bounded observation reads</div>
           </div>
           <div className="v1-kpi">
-            <div className="v1-kpi-k">Data</div>
-            <div className={"v1-kpi-v v1-q-" + feed.quality.level}>{feed.quality.freshPct}%</div>
-            <div className="v1-kpi-s">{feed.quality.level}</div>
+            <div className="v1-kpi-k">Archive unavailable</div>
+            <div className="v1-kpi-v">{feed.historicalCounts.unavailable}</div>
+            <div className="v1-kpi-s">No verdict inferred</div>
           </div>
         </section>
-
-        {running.length > 0 && tab !== "below5k" ? (
-          <section className="v1-running" aria-label="Running now">
-            <div className="v1-running-h">
-              <span className="v1-running-title">Running now</span>
-              <span className="v1-muted">{running.length}</span>
-            </div>
-            <div className="v1-running-row">
-              {running.map((t) => (
-                <Link key={t.mint} href={"/v1/" + t.mint} className="v1-run-chip">
-                  <span className="v1-run-sym">{t.symbol}</span>
-                  <span className={"v1-run-x " + multTone(t.nowX)}>{mult(t.nowX)}</span>
-                  <span className={"v1-run-dot v1-dot-" + t.combined.verdict} title={t.combined.verdict} aria-label={t.combined.verdict} />
-                </Link>
-              ))}
-            </div>
-          </section>
-        ) : null}
 
         <div className="v1-stick">
           <div className="v1-tabs" role="tablist" aria-label="Token lists">
@@ -399,34 +251,25 @@ export function V1FeedClient({ initial }: { initial: V1FeedResponse }) {
           </div>
         </div>
         <div className="v1-controls">
-          <div className="v1-pills" role="group" aria-label="Verdict filter">
+          <div className="v1-pills" role="group" aria-label="Historical engine record filter">
             {VERDICTS.map((v) => (
               <button
                 key={v}
                 type="button"
                 aria-pressed={verdict === v}
-                className={"v1-pill " + (verdict === v ? "v1-pill-active" : "") + (v !== "all" ? " v1-pill-" + v : "")}
+                className={"v1-pill " + (verdict === v ? "v1-pill-active" : "")}
                 onClick={() => setVerdict(v)}
               >
-                {v === "all" ? "All verdicts" : v}
-                {v !== "all" ? <span className="v1-pill-n">{feed.verdictCounts[v]}</span> : null}
+                {historicalLabel(v)}
+                {v !== "all" ? <span className="v1-pill-n">{feed.historicalCounts[v]}</span> : null}
               </button>
             ))}
           </div>
           <div className="v1-tools">
             <select
               className="v1-select"
-              aria-label="Run-state phase"
-              value={phase}
-              onChange={(e) => setPhase(e.target.value as V1RunPhase | "all")}
-            >
-              <option value="all">All phases</option>
-              <option value="pullback_dip">Pullback / Dip</option>
-              <option value="reclaim">Reclaim</option>
-              <option value="new_high">New High</option>
-              <option value="early_first_leg">Early / 1st Leg</option>
-              <option value="distribution">Distribution</option>
-              <option value="dead_bleeding">Dead / Bleeding</option>
+              aria-label="Observed condition" value={phase} onChange={e=>setPhase(e.target.value as PublicObservationFilter)}>
+              <option value="all">All observed conditions</option>{[...LABELS,"Unavailable"].map(x=><option key={x} value={x}>{x}</option>)}
             </select>
             <label className="v1-search">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
@@ -435,10 +278,10 @@ export function V1FeedClient({ initial }: { initial: V1FeedResponse }) {
               </svg>
               <input
                 className="v1-input"
-                placeholder="Search symbol or mint"
+                placeholder="Search within sample"
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
-                aria-label="Search symbol or mint"
+                aria-label="Search within sample"
               />
             </label>
             <div className="v1-seg" role="group" aria-label="View">
@@ -448,13 +291,16 @@ export function V1FeedClient({ initial }: { initial: V1FeedResponse }) {
           </div>
           <div className="v1-meta">
             <span>
-              <b>{feed.totalMatching}</b> {tabLabel} token{feed.totalMatching === 1 ? "" : "s"}
-              {filtersOn ? " match filters" : ""}
+              <b>{feed.items.length} shown / {feed.totalMatching} matching evaluated tokens</b>
+              {feed.evaluation?<> · {feed.evaluation.evaluated} of {feed.evaluation.baseMatching} base-filter matches evaluated (cap {feed.evaluation.cap}{feed.evaluation.capped?", more not evaluated":""})</>:" · evaluation scope unavailable"}
+              {feed.scope?<> · newest {feed.scope.sampled} selected-wallet records (cap {feed.scope.cap}{feed.scope.capped?", older records outside sample":""}) · as of {istTime(feed.scope.asOf)} IST</>:" · cohort scope unavailable"}
             </span>
             <span className="v1-muted">
-              {loading ? "Updating…" : "Updated " + ago(updatedAt, now) + " ago"}
+              {loading ? "Updating · previous snapshot shown" : "Snapshot " + ago(updatedAt, now) + " ago"}
             </span>
           </div>
+          <p className="v1-muted">Historical archive counts are among evaluated base-filter matches before historical/observation filtering; not whole-history totals or live signals. Buyer labels are recent retained dated 30d receipts, capped at 500 per evaluated token, not wallet rankings.</p>
+          {isSolanaAddress(q.trim())&&<Link prefetch={false} href={"/tokens/"+q.trim()} className="v1-btn v1-btn-ghost">Open exact mint in Keel (outside feed scope) →</Link>}
         </div>
 
         {error ? (
@@ -472,7 +318,7 @@ export function V1FeedClient({ initial }: { initial: V1FeedResponse }) {
           <div className="v1-empty">
             <div className="v1-empty-title">No tokens here</div>
             <p className="v1-muted">
-              Nothing in {tabLabel} matches the current filters.
+              No matching tokens in the evaluated {tabLabel} sample. Others may not have been evaluated.
             </p>
             {filtersOn ? (
               <button
@@ -500,14 +346,14 @@ export function V1FeedClient({ initial }: { initial: V1FeedResponse }) {
               <thead>
                 <tr>
                   <th>Token</th>
-                  <th>Verdict</th>
-                  <th>Peak</th>
-                  <th>Now</th>
+                  <th>Historical record</th>
+                  <th>Direct cap</th>
+                  <th>Direct freshness</th>
                   <th>Entry MC</th>
-                  <th>Now MC</th>
+                  <th>Pipzo stored cap</th>
                   <th>Source</th>
                   <th>Age</th>
-                  <th>Phase / Leg</th>
+                  <th>Observed condition</th>
                   <th>Dev</th>
                   <th>Conf / Smart</th>
                 </tr>
@@ -519,20 +365,16 @@ export function V1FeedClient({ initial }: { initial: V1FeedResponse }) {
                       <Link href={"/v1/" + t.mint} className="v1-table-link">{t.symbol}</Link>
                     </td>
                     <td>
-                      <span className={"v1-verdict v1-v-" + t.combined.verdict}>
-                        {t.combined.verdict} {t.combined.score}
-                      </span>
+                      <span className="v1-muted">{recordLabel(t)}{t.historicalVerdict.at?" · "+istDateTime(t.historicalVerdict.at)+" IST":""}</span>
                     </td>
-                    <td className={multTone(t.peakX)}>{mult(t.peakX)}</td>
-                    <td className={multTone(t.nowX)}>{mult(t.nowX)}</td>
+                    <td>{money(t.observation?.quote?.mc)}</td>
+                    <td>{t.observation?.evidence??"Unavailable"}</td>
                     <td>{money(entryMc(t))}</td>
                     <td>{money(t.mcap)}</td>
                     <td>{sourceLabel(t)}</td>
                     <td>{ageLabel(t)}</td>
                     <td>
-                      <span className={"v1-phase v1-p-" + t.runState.phase}>
-                        L{t.runState.legCount || 0} {t.runState.phaseLabel}
-                      </span>
+                      <span className="v1-muted">{conditionLabel(t)}</span>
                     </td>
                     <td>{t.dev.summary === "Dev wallet not yet resolved" ? "Pending" : t.dev.summary}</td>
                     <td>{num(t.confidence)} / {num(t.smartCount)}</td>
@@ -544,7 +386,7 @@ export function V1FeedClient({ initial }: { initial: V1FeedResponse }) {
         )}
 
         <p className="v1-footnote">
-          Probabilities and historical base rates only (walk-forward OOS n=413, 24h purge; dex_paid excluded). Not financial advice.
+          Direct observations are descriptive only. Archived engine records are dated historical facts, not live predictions. Legacy mixed-source phases, waves and gains are withheld.
         </p>
       </div>
     </div>

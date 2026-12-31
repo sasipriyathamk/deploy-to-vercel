@@ -8,8 +8,10 @@ import type { AppDb } from "@/lib/db/index";
 import { applyMigrations } from "@/lib/db/migrate";
 import * as schema from "@/lib/db/schema";
 import { getJupiterPrices } from "@/lib/market";
-import { loadV01Feed, loadV01TokenDetail } from "@/lib/v01/data";
+import { computeDataQuality,loadV01Feed, loadV01TokenDetail } from "@/lib/v01/data";
+import { loadV1PublicFeed,publicTrueAge } from "@/lib/v1/public-observations";
 import { loadV1Feed, loadV1TokenDetail } from "@/lib/v1/data";
+import {getV01PublicAiCostEstimate} from "@/lib/v01/ai-verdict";
 import { ensureV1TokenIntel } from "@/lib/v1/intel";
 import { webhookAuthorized } from "@/lib/http";
 const h=vi.hoisted(()=>({getDb:vi.fn(),ingest:vi.fn(),queue:vi.fn(),alerts:vi.fn(),after:vi.fn()}));
@@ -48,12 +50,13 @@ describe("narrow security and provider guards",()=>{
      await pg.query("INSERT INTO public.tokens(mint,status,score,symbol,confidence,last_mcap_usd,price_at) VALUES ($1,'watching',70,'FIXTURE',70,20000,now())",[mint]);
      await pg.query("INSERT INTO pipzo.selected_wallets(address,label) VALUES ($1,'fixture')",[other]);
      await pg.query("INSERT INTO pipzo.tokens(mint,first_wallet,first_buy_at,first_buy_mcap_usd,last_mcap_usd,price_at) VALUES ($1,$2,now(),15000,20000,now())",[mint,other]);
+     await pg.query("INSERT INTO public.raw_events(signature,wallet,mint,side,err,block_time,ingested_at,sol_delta) VALUES ('good',$1,$2,'buy',false,now()-interval '3 minutes',now()-interval '2 minutes',-1),('old',$1,$2,'buy',false,now()-interval '50 days',now()-interval '49 days',-999),('sell',$1,$2,'sell',false,now()-interval '3 minutes',now()-interval '2 minutes',3),('clock',$1,$2,'buy',false,now()-interval '1 minute',now()-interval '2 minutes',-99)",[other,mint]);
      // The older V1 intel tables are absent from tracked DDL; emulate only their empty cache reads.
      // Every other read executes against real local migrations and seeded rows.
      const execute=vi.fn(async(q:SQL)=>{
        const statement=dialect.sqlToQuery(q).sql;
        expect(statement.trim()).toMatch(/^(SELECT|WITH)\b/i);
-       if(/\bpipzo\.(token_intel_v1|dev_profiles_v1)\b/.test(statement))return {rows:[]};
+       if(/\bpipzo\.(token_intel_v1|dev_profiles_v1)\b/.test(statement))return {rows:[] as Record<string,unknown>[]};
        return await local.execute(q);
      });
      const db={execute} as unknown as AppDb;
@@ -66,13 +69,26 @@ describe("narrow security and provider guards",()=>{
      h.getDb.mockResolvedValue(db);
      const request=new Request("https://fixture.invalid/api/v01/tokens/"+mint),context={params:Promise.resolve({mint})};
      const p01=await publicV01Detail(request,context);expect(p01.status).toBe(200);expect(forecastRead()).toBe(false);
-     const b01=await p01.json();expect(b01).not.toHaveProperty("forecast");expect(b01).not.toHaveProperty("v01Signals");
+     const b01=await p01.json();expect(b01).toMatchObject({selectedBuyers:[{wallet:other,sol:null}],selectedBuyerScope:{available:true,days:30,sampleN:1,capped:false},marketBasis:"stored_legacy_unverified",gainStatus:"legacy_unvalidated",quality:{level:"amber"}});expect(execute.mock.calls.some(([q])=>/sum\(abs\(r.sol_delta\)\)|SELECT t.sniper_wallet AS wallet/.test(dialect.sqlToQuery(q).sql))).toBe(false);expect(b01).not.toHaveProperty("forecast");expect(b01).not.toHaveProperty("v01Signals");
      execute.mockClear();
      const p1=await publicV1Detail(new Request("https://fixture.invalid/api/v1/tokens/"+mint),context);expect(p1.status).toBe(200);expect(forecastRead()).toBe(false);
-     expect((await p1.json()).v01).toMatchObject({forecast:null,v01Signals:null,forecastStatus:"withheld_unverified_anchor"});
+     const body=await p1.json();expect(body.v01).toMatchObject({selectedBuyerScope:{sampleN:1},selectedBuyers:[{sol:null}],detail:{walletBuys:[]}});expect(body.v01).toMatchObject({forecast:null,v01Signals:null,forecastStatus:"withheld_unverified_anchor",quality:null,detail:{chart:[],item:{nowX:null,peakX:null}}});expect(body).toMatchObject({combined:null,runState:null,running:null,runningStatus:"withheld_unverified_legacy_basis"});
      const v1=await loadV1TokenDetail(db,mint);expect(v1).not.toBeNull();
      const feed01=await loadV01Feed(db);expect(feed01.items.some(x=>x.mint===mint)).toBe(true);
      const feed1=await loadV1Feed(db);expect(feed1.items.some(x=>x.mint===mint)).toBe(true);
+     await pg.query("UPDATE pipzo.tokens SET price_at=now()+interval '1 hour' WHERE mint=$1",[mint]);
+     const future=(await (await publicV01Detail(request,context)).json());expect(future).toMatchObject({mcap:null,nowX:null,quality:{level:"red",quoteAgeSec:null,label:"Invalid future quote clock"}});
+     const futureFeed=await loadV01Feed(db,{freshOnly:true});expect(futureFeed.items).toEqual([]);
+     // Actual cache/detail adapters: source cache can contain future clocks. Public response must abstain, internal age behavior unchanged.
+     await pg.query("UPDATE public.tokens SET first_seen_at=now()+interval '1 hour' WHERE mint=$1",[mint]);
+     await pg.query("UPDATE pipzo.tokens SET price_at=now()-interval '1 minute' WHERE mint=$1",[mint]);
+     const dateFuture=new Date(Date.now()+3600000),datePast=new Date(Date.now()-3600000);
+     const originalExecute=execute.getMockImplementation()!;
+     execute.mockImplementation(async(q:SQL)=>{const statement=dialect.sqlToQuery(q).sql;if(/\bpipzo\.(token_intel_v1|dev_profiles_v1)\b/.test(statement))return {rows:[{mint,true_created_at:dateFuture,creation_source:"fixture_cache",first_seen_at:dateFuture}]};return originalExecute(q);});
+     const futureAge=await loadV1PublicFeed(db);expect(futureAge.items[0]?.trueAge).toMatchObject({trueCreatedAt:null,keelSeenAt:null,label:"Unknown",bucket:"unknown"});
+     const futureDetail=await (await publicV1Detail(request,context)).json();expect(futureDetail.trueAge).toMatchObject({trueCreatedAt:null,keelSeenAt:null,label:"Unknown",bucket:"unknown"});
+     execute.mockImplementation(async(q:SQL)=>{const statement=dialect.sqlToQuery(q).sql;if(/\bpipzo\.(token_intel_v1|dev_profiles_v1)\b/.test(statement))return {rows:[{mint,true_created_at:datePast,creation_source:"fixture_cache",first_seen_at:datePast}]};return originalExecute(q);});
+     const validAge=await loadV1PublicFeed(db);expect(validAge.items[0]?.trueAge).toMatchObject({trueCreatedAt:datePast.getTime(),creationSource:"fixture_cache",bucket:"young_1-6h"});
      expect(fetch).not.toHaveBeenCalled();
    }finally{await pg.close();}
  },120000);
@@ -116,3 +132,13 @@ describe("narrow security and provider guards",()=>{
    }finally{await pg.close();}
  },120000);
 });
+
+it("legacy public clock and usage display fail unknown, internal quality remains unchanged",async()=>{
+ const nowMs=Date.now(),base={mcap:20000,priceAt:nowMs-1,liqUsd:9000,confidence:80,hasGmgn:true,nowMs};
+ expect(computeDataQuality(base).level).toBe("green");expect(computeDataQuality({...base,publicRead:true})).toMatchObject({level:"amber",label:"Recent stored quote · unverified basis"});expect(computeDataQuality({...base,priceAt:nowMs+1,publicRead:true})).toMatchObject({level:"red",quoteAgeSec:null,label:"Invalid future quote clock"});
+ const unavailable=await getV01PublicAiCostEstimate({execute:async()=>{throw Error("fixture unavailable");}} as unknown as AppDb);expect(unavailable).toMatchObject({todayCalls:null,usageAvailable:false});
+ const missing=await getV01PublicAiCostEstimate({execute:async()=>({rows:[]})} as unknown as AppDb);expect(missing).toMatchObject({todayCalls:null,usageAvailable:false});
+ const zero=await getV01PublicAiCostEstimate({execute:async()=>({rows:[{n:0}]})} as unknown as AppDb);expect(zero).toMatchObject({todayCalls:0,usageAvailable:true});
+});
+
+it("public age sanitizes missing, future and impossible chronology without rewriting historical clocks",()=>{const now=Date.now();expect(publicTrueAge({trueCreatedAt:now+1,keelSeenAt:now+1,creationSource:"cache"},now)).toMatchObject({trueCreatedAt:null,keelSeenAt:null,creationSource:null,label:"Unknown",bucket:"unknown"});expect(publicTrueAge({trueCreatedAt:now-7200000,keelSeenAt:now-3600000,creationSource:"cache"},now)).toMatchObject({trueAgeHours:2,keelSeenAgeHours:1,ageGapHours:1,creationSource:"cache"});});

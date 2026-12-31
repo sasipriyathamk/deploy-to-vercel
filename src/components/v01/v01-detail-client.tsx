@@ -7,7 +7,9 @@ import Link from "next/link";
 import { ArrowLeft, Pause, Play, RefreshCw, Sparkles, ShieldAlert } from "lucide-react";
 import { Avatar } from "@/components/ui/avatar";
 import { deepnetsToken, gainPct, gmgnToken, istDateTime, istTime, pumpToken, short, tone, usd, xs } from "@/lib/ui/format";
-import type { V01AiCostEstimate, V01AiVerdict, V01DataQuality } from "@/lib/v01/types";
+import {legacySelectedBuyerLabel} from "@/lib/ui/legacy-feed-scope";
+import type {LegacyBuyerScope,LegacyFeedBuyer} from "@/lib/v01/feed-buy-evidence";
+import type { V01PublicAiCostEstimate, V01AiVerdict, V01DataQuality } from "@/lib/v01/types";
 
 const PASSCODE_KEY = "keel_write_passcode";
 const POLL_MS = 15_000;
@@ -25,11 +27,12 @@ export type V01LiveHeaderProps = {
   preGrad: boolean;
   waitedLock: boolean;
   deepnetsVerdict: string | null;
-  selectedBuyers: { wallet: string; label: string; at: number | null; sol: number | null }[];
   initialLive: Facts & {
     generatedAt: number;
     mcap: number | null;
     priceAt: number | null;
+    marketMetricClockAt:number|null;
+    selectedBuyers:LegacyFeedBuyer[];selectedBuyerScope?:LegacyBuyerScope;
     nowX: number | null;
     peakX: number | null;
     liq: number | null;
@@ -47,7 +50,7 @@ export type V01LiveHeaderProps = {
     snapshotCount: number;
   };
   initialVerdicts: V01AiVerdict[];
-  initialAiEstimate: V01AiCostEstimate;
+  initialAiEstimate: V01PublicAiCostEstimate;
 };
 
 function fmtAgeSec(sec: number | null): string {
@@ -68,9 +71,10 @@ function verdictTone(v: V01AiVerdict["verdict"]): string {
 export function V01DetailLiveClient(props: V01LiveHeaderProps) {
   const [live, setLive] = useState(props.initialLive);
   const [verdicts, setVerdicts] = useState<V01AiVerdict[]>(props.initialVerdicts);
-  const [aiEstimate, setAiEstimate] = useState<V01AiCostEstimate>(props.initialAiEstimate);
+  const [aiEstimate, setAiEstimate] = useState<V01PublicAiCostEstimate>(props.initialAiEstimate);
   const [polling, setPolling] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [refreshError,setRefreshError]=useState(false);
   const [aiBusy, setAiBusy] = useState(false);
   const [aiMsg, setAiMsg] = useState<string | null>(null);
   const [passcode, setPasscode] = useState("");
@@ -96,13 +100,16 @@ export function V01DetailLiveClient(props: V01LiveHeaderProps) {
     if (!silent) setRefreshing(true);
     try {
       const res = await fetch("/api/v01/tokens/" + encodeURIComponent(props.mint), { cache: "no-store" });
-      if (!res.ok) return;
+      if (!res.ok) throw Error("Unavailable");
       const data = await res.json();
       if (!mountedRef.current || id !== requestId.current) return;
+      setRefreshError(false);
       setLive({
         generatedAt: data.generatedAt,
         mcap: data.mcap,
         priceAt: data.priceAt,
+        marketMetricClockAt:data.marketMetricClockAt??null,
+        selectedBuyers:Array.isArray(data.selectedBuyers)?data.selectedBuyers:[],selectedBuyerScope:data.selectedBuyerScope,
         nowX: data.nowX,
         peakX: data.peakX,
         liq: data.liq,
@@ -130,7 +137,7 @@ export function V01DetailLiveClient(props: V01LiveHeaderProps) {
       if (Array.isArray(data.verdicts)) setVerdicts(data.verdicts);
       if (data.aiEstimate) setAiEstimate(data.aiEstimate);
     } catch {
-      // fail soft
+      if(mountedRef.current&&id===requestId.current)setRefreshError(true);
     } finally {
       if (mountedRef.current && !silent) setRefreshing(false);
     }
@@ -158,7 +165,8 @@ export function V01DetailLiveClient(props: V01LiveHeaderProps) {
         body: JSON.stringify({ trigger }),
       });
       const data = await res.json().catch(() => ({}));
-      if (data.estimate) setAiEstimate(data.estimate);
+      // The authenticated action result has its own legacy estimate. Refresh the strict public estimate instead.
+      void pollOnce(true);
       if (!res.ok) {
         setAiMsg(data.error || "Could not run verdict (" + res.status + ").");
         return;
@@ -189,7 +197,7 @@ export function V01DetailLiveClient(props: V01LiveHeaderProps) {
               <span className={"v01-dot " + live.quality.level} />
               {live.quality.label} ({fmtAgeSec(live.quality.quoteAgeSec)})
             </span>
-            <button type="button" className="v01-btn ghost" onClick={() => setPolling((p) => !p)} title="Toggle 15s live polling">
+            <button type="button" className="v01-btn ghost" onClick={() => setPolling((p) => !p)} title="Toggle 15s stored snapshot refresh">
               {polling ? <Pause size={13} /> : <Play size={13} />} {istTime(live.generatedAt)}
             </button>
             <button type="button" className="v01-btn ghost" onClick={() => void pollOnce(false)} disabled={refreshing} aria-label="Refresh">
@@ -200,6 +208,7 @@ export function V01DetailLiveClient(props: V01LiveHeaderProps) {
       </header>
 
       <div className="v01-wrap">
+        <p className="v01-muted" role="status">Stored Pipzo legacy MC · {live.priceAt!=null&&live.priceAt<=live.generatedAt?istDateTime(live.priceAt)+" IST":"quote clock unknown/invalid"} · not a live quote or verified return. {refreshError?"Refresh unavailable; showing previous stored snapshot.":""}</p>
         {/* Hero */}
         <section className="v01-section v01-panel">
           <div className="v01-card-top" style={{ flexWrap: "wrap" }}>
@@ -217,7 +226,7 @@ export function V01DetailLiveClient(props: V01LiveHeaderProps) {
                   {props.waitedLock && <span className="v01-tag lock">Waited Lock</span>}
                   {props.graduated ? <span className="v01-tag">Graduated</span> : props.preGrad ? <span className="v01-tag">Pre-grad</span> : null}
                   {props.deepnetsVerdict && <span className="v01-tag">Deepnets: {props.deepnetsVerdict}</span>}
-                  {live.below5k && <span className="v01-tag red">&lt;$5K Dead</span>}
+                  {live.below5k && <span className="v01-tag red">Stored &lt;$5K</span>}
                   <span className="v01-tag" style={{ fontFamily: "monospace" }}>{short(props.mint)}</span>
                 </div>
               </div>
@@ -225,7 +234,7 @@ export function V01DetailLiveClient(props: V01LiveHeaderProps) {
             <div className="v01-mc-col">
               <div style={{ fontSize: 26, fontWeight: 800, fontVariantNumeric: "tabular-nums" }}>{usd(live.mcap)}</div>
               <div className={"v01-mult " + multTone} style={{ fontSize: 14 }}>
-                {xs(live.nowX)} {live.nowX != null ? "(" + gainPct(live.nowX) + ")" : ""} <span className="v01-muted">{props.basis ? "vs " + props.basis : ""}</span>
+                {xs(live.nowX)} {live.nowX != null ? "(" + gainPct(live.nowX) + ")" : ""} <span className="v01-muted">{props.basis ? "legacy stored vs " + props.basis + " · unvalidated" : ""}</span>
               </div>
             </div>
           </div>
@@ -237,7 +246,7 @@ export function V01DetailLiveClient(props: V01LiveHeaderProps) {
               <div className="v01-stat-sub">Conf {props.lockConf != null ? Math.round(props.lockConf) : live.confidence != null ? Math.round(live.confidence) : "Pending"}</div>
             </div>
             <div className="v01-stat">
-              <div className="v01-stat-label">Peak Multiple</div>
+              <div className="v01-stat-label">Legacy peak ratio</div>
               <div className="v01-stat-val" style={{ color: "var(--v01-green)" }}>{xs(live.peakX)}</div>
               <div className="v01-stat-sub">Now {xs(live.nowX)}</div>
             </div>
@@ -247,17 +256,15 @@ export function V01DetailLiveClient(props: V01LiveHeaderProps) {
               <div className="v01-stat-sub">Holders {live.holders ?? "Unavailable"}</div>
             </div>
             <div className="v01-stat">
-              <div className="v01-stat-label">Vol 1h</div>
+              <div className="v01-stat-label">Stored market vol 1h</div>
               <div className="v01-stat-val">{usd(live.volH1)}</div>
-              <div className="v01-stat-sub">{live.buysH1 != null ? live.buysH1 + "B / " + (live.sellsH1 ?? 0) + "S" : "Live flow"}</div>
+              <div className="v01-stat-sub">{live.buysH1??"?"} B / {live.sellsH1??"?"} S · {live.marketMetricClockAt!=null&&live.marketMetricClockAt<=live.generatedAt?istDateTime(live.marketMetricClockAt)+" IST":"market clock unknown"}</div>
             </div>
           </div>
 
           <div className="v01-card-foot" style={{ marginTop: 12 }}>
             <div className="v01-muted">
-              {props.selectedBuyers.length > 0
-                ? "Selected wallet buys: " + props.selectedBuyers.map((b) => b.label + (b.sol ? " (" + b.sol.toFixed(2) + " SOL)" : "")).join(", ")
-                : "Not bought by currently selected wallets (viewing via direct link)."}
+              Selected-wallet retained receipts: {legacySelectedBuyerLabel(live)}{live.selectedBuyerScope?.available?` · ${live.selectedBuyerScope.sampleN??"?"}${live.selectedBuyerScope.capped?"+":""} buy receipts · as of ${istDateTime(live.selectedBuyerScope.asOf)} IST`:""}. Not lifetime counts or SOL spend; current selection only.
             </div>
             <div className="v01-links">
               <CodexLink mint={props.mint}/><a className="v01-ext" href={gmgnToken(props.mint)} target="_blank" rel="noreferrer">GMGN ↗</a>
@@ -275,8 +282,8 @@ export function V01DetailLiveClient(props: V01LiveHeaderProps) {
               <Sparkles size={16} color="var(--v01-blue)" /> AI Snapshot Judgement
             </h2>
             <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-              <span className={"v01-pill " + (aiEstimate.enabled ? "green" : "amber")}>
-                {aiEstimate.enabled ? "Gateway Active (" + aiEstimate.todayCalls + "/" + aiEstimate.dailyCap + " today)" : "Paused (Flag OFF)"}
+              <span className={"v01-pill " + (aiEstimate.enabled&&aiEstimate.usageAvailable ? "green" : "amber")}>
+                {!aiEstimate.usageAvailable?"Usage unavailable":aiEstimate.enabled ? "Gateway enabled (" + aiEstimate.todayCalls + "/" + aiEstimate.dailyCap + " today)" : "Paused (Flag OFF)"}
               </span>
               <input
                 type="password"
@@ -289,7 +296,7 @@ export function V01DetailLiveClient(props: V01LiveHeaderProps) {
               <button
                 type="button"
                 className="v01-btn primary"
-                disabled={aiBusy || !aiEstimate.enabled}
+                disabled={aiBusy || !aiEstimate.enabled || !aiEstimate.usageAvailable}
                 onClick={() => void triggerVerdict(latestVerdict ? "refresh" : "initial")}
                 title={aiEstimate.enabled ? "Run reasoning model over all snapshots + latest live data" : "Enable " + aiEstimate.envFlag + "=true first"}
               >
@@ -307,7 +314,7 @@ export function V01DetailLiveClient(props: V01LiveHeaderProps) {
               <div style={{ fontSize: 12, lineHeight: 1.5 }}>
                 <strong>AI Gateway calls are off by default pending approval.</strong>{" "}
                 Model: <code>{aiEstimate.model}</code> (fallback <code>{aiEstimate.fallbackModel}</code>) · est. ~{aiEstimate.estPromptTokens} in / {aiEstimate.estCompletionTokens} out tokens (~${aiEstimate.estCostPerCallUsd.toFixed(4)}/call) · daily cap {aiEstimate.dailyCap} calls/day (~${aiEstimate.estDailyCostAtCapUsd.toFixed(2)}/day max).{" "}
-                Set <code>{aiEstimate.envFlag}=true</code> in Vercel env vars to activate.
+                Activation requires separate operator approval.
               </div>
             </div>
           )}

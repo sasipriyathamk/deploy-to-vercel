@@ -29,6 +29,7 @@ afterEach(() => {
   invalidate();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
 });
 it("uses IST, explicit unknowns and independent review scoring", () => {
   expect(day(Date.parse("2026-12-12T18:30Z"))).toBe("2026-12-13");
@@ -84,6 +85,7 @@ it("uses actual lock membership, returns all captures, keeps edits private and r
       ctx = { params: Promise.resolve({ mint }) },
       bad = { params: Promise.resolve({ mint: other }) };
     const spy = vi.spyOn(db, "execute");
+    const providerFetch=vi.fn(async()=>{throw Error("unexpected outbound provider on public Desk");});vi.stubGlobal("fetch",providerFetch);
     const [res, duplicate] = await Promise.all([list(request), list(request)]);
     expect(spy.mock.calls.length).toBe(2);
     expect(duplicate.status).toBe(200);
@@ -105,6 +107,8 @@ it("uses actual lock membership, returns all captures, keeps edits private and r
     expect((await inspect(request, bad)).status).toBe(404);
     const d = await (await inspect(request, ctx)).json();
     expect(d.social).toEqual([]);
+    expect(d.ownership).toMatchObject({holders:null,primaryPool:null,primaryLpLockPct:null});
+    expect(providerFetch).not.toHaveBeenCalled();
     await client.exec(`
     insert into social_reports(mint,fetched_at,heat,subscores,counts,sources)
     select '${mint}',now()-i*interval '1 hour',1,'{}','{}','[{"source":"X search (mint)","state":"ok"}]' from generate_series(1,26) i;
@@ -114,6 +118,7 @@ it("uses actual lock membership, returns all captures, keeps edits private and r
     select id,'x','2','https://x.com.evil/status/2','test','ticker','shill',true from social_reports;
     `);
     const saved = (await (await inspect(request, ctx)).json()).social;
+    expect(providerFetch).not.toHaveBeenCalled();
     expect(saved).toMatchObject([
       {
         pre: false,

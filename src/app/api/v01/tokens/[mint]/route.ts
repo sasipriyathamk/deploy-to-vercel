@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db/index";
 import { isSolanaAddress } from "@/lib/logic/address";
 import { loadV01TokenDetail } from "@/lib/v01/data";
-import { getV01AiCostEstimate } from "@/lib/v01/ai-verdict";
+import { getV01PublicAiCostEstimate } from "@/lib/v01/ai-verdict";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -17,7 +17,7 @@ export async function GET(_request: Request, ctx: { params: Promise<{ mint: stri
     const db = await getDb();
     const [data, aiEstimate] = await Promise.all([
       loadV01TokenDetail(db, mint, { readOnly: true, publicPresentation:true }),
-      getV01AiCostEstimate(db),
+      getV01PublicAiCostEstimate(db),
     ]);
     if (!data) {
       return NextResponse.json({ error: "Token not found." }, { status: 404 });
@@ -30,6 +30,8 @@ export async function GET(_request: Request, ctx: { params: Promise<{ mint: stri
         mint,
         mcap: t.mcap,
         priceAt: t.priceAt,
+        marketMetricClockAt:data.detail.marketPriceClockAt??null,marketBasis:data.marketBasis,gainStatus:data.gainStatus,
+        selectedBuyers:data.selectedBuyers,selectedBuyerScope:data.selectedBuyerScope,
         nowX: t.nowX,
         peakX: t.peakX,
         liq: data.detail.liq,
@@ -51,7 +53,7 @@ export async function GET(_request: Request, ctx: { params: Promise<{ mint: stri
       { headers: { "Cache-Control": "no-store, max-age=0" } },
     );
   } catch (err) {
-    const msg = err instanceof Error ? err.message : "Failed to load token";
+    const msg = "Failed to load token";
     return NextResponse.json({ error: msg }, { status: 500 });
   }
 }

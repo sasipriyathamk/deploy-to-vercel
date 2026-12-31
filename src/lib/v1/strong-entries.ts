@@ -204,20 +204,32 @@ export type StrongEntryRow = {
   died: boolean | null;
   lastMcap: number | null;
   hoursToPeak: number | null;
-  snapshot: unknown;
+  outcomeUpdatedAt: number | null;
 };
 
-export async function listStrongEntries(db: AppDb, limit = 1000): Promise<StrongEntryRow[]> {
+/** Public archived scalar read only; never select the private full snapshot or claim verified performance. */
+export async function listStrongArchivePage(db: AppDb, requestedLimit = 500, asOf = Date.now()) {
+  const limit = Number.isFinite(requestedLimit) ? Math.max(1,Math.min(5000,Math.floor(requestedLimit))) : 500;
+  const clock = new Date(asOf).toISOString();
   const rows = asRows<Record<string, unknown>>(
     await db.execute(sql`
-      SELECT *, extract(epoch from (max_at - strong_at)) / 3600 AS hours_to_peak
+      SELECT id,mint,symbol,strong_at,lock_at,entry_mcap_usd,entry_liq_usd,combined_score,headline,
+        true_age_hours,true_age_source,run_phase,leg_count,drawdown_from_ath_pct,drawdown_from_swing_high_pct,hours_since_ath,
+        keel_confidence,smart_wallet_count,kol_count,keel_safety,keel_momentum,keel_flow,volume_1h_usd,holder_count,
+        dev_total_launches,dev_hold_pct,dev_rugged_flag,pushing_wallets,max_multiple_after,hit_1_5x,hit_2x,died,last_mcap_usd,
+        outcome_updated_at, extract(epoch from (max_at - strong_at)) / 3600 AS hours_to_peak
       FROM pipzo.strong_entries_v1
-      ORDER BY strong_at DESC
-      LIMIT ${limit}
+      WHERE strong_at <= ${clock}::timestamptz
+      ORDER BY strong_at DESC, id DESC
+      LIMIT ${limit+1}
     `),
   );
   const ms = (v: unknown) => asDate(v)?.getTime() ?? null;
-  return rows.map((r) => ({
+  const scope = { asOf, limit, capped: rows.length > limit, count: Math.min(rows.length,limit), basis: "historical_legacy_unvalidated" as const };
+  const entries: StrongEntryRow[] = rows.slice(0,limit).map((r) => {
+    const outcome = ms(r.outcome_updated_at);
+    const updated = outcome != null && outcome <= asOf && outcome >= (ms(r.strong_at) ?? Infinity) ? outcome : null;
+    return ({
     id: Number(r.id),
     mint: String(r.mint),
     symbol: r.symbol == null ? null : String(r.symbol),
@@ -246,12 +258,13 @@ export async function listStrongEntries(db: AppDb, limit = 1000): Promise<Strong
     devHoldPct: asNumber(r.dev_hold_pct),
     devRugged: r.dev_rugged_flag == null ? null : Boolean(r.dev_rugged_flag),
     pushingWallets: r.pushing_wallets == null ? null : String(r.pushing_wallets),
-    maxMultiple: asNumber(r.max_multiple_after),
-    hit15: r.hit_1_5x == null ? null : Boolean(r.hit_1_5x),
-    hit2: r.hit_2x == null ? null : Boolean(r.hit_2x),
-    died: r.died == null ? null : Boolean(r.died),
-    lastMcap: asNumber(r.last_mcap_usd),
-    hoursToPeak: asNumber(r.hours_to_peak),
-    snapshot: r.snapshot,
-  }));
+    maxMultiple: updated == null ? null : asNumber(r.max_multiple_after),
+    hit15: updated == null || r.hit_1_5x == null ? null : Boolean(r.hit_1_5x),
+    hit2: updated == null || r.hit_2x == null ? null : Boolean(r.hit_2x),
+    died: updated == null || r.died == null ? null : Boolean(r.died),
+    lastMcap: updated == null ? null : asNumber(r.last_mcap_usd),
+    hoursToPeak: updated == null ? null : asNumber(r.hours_to_peak),
+    outcomeUpdatedAt: updated,
+  });});
+  return {entries,scope};
 }

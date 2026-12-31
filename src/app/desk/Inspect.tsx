@@ -16,7 +16,6 @@ import {
 } from "@/lib/desk/model";
 import { Ownership } from "@/components/ui/ownership";
 import type { Detail } from "@/lib/desk/detail";
-import type { Tick } from "./useLiveDexPrices";
 import { Panels, grade } from "./Card";
 import Manual from "./Manual";
 import s from "./desk.module.css";
@@ -27,7 +26,6 @@ const Charts = dynamic(() => import("./Charts"), {
 export default function Inspect({
   t,
   initial,
-  tick,
   edit,
   close,
   saved,
@@ -36,7 +34,6 @@ export default function Inspect({
 }: {
   t: Token;
   initial?: Detail;
-  tick?: Tick;
   edit: boolean;
   close: () => void;
   saved: (r: Review) => void;
@@ -148,8 +145,8 @@ export default function Inspect({
       {backup.sources.length > 0 && (
         <small>Detail fallback · {backup.sources.join(" · ")}</small>
       )}
-      <Ratings t={v} data={data ?? undefined} mc={tick?.pair.marketCap} />
-      <Coverage t={v} now={now} tick={tick} />
+      <Ratings t={v} data={data ?? undefined} />
+      <Coverage t={v} now={now} />
       <details className={s.replay}>
         <summary>
           FOMO ·{" "}
@@ -315,7 +312,7 @@ export default function Inspect({
               <b>{v.latest.at ? clock(v.latest.at) : fmt(null)}</b>
             </span>
           </div>
-          <Panels t={v} tick={tick} />
+          <Panels t={v} />
           {data && (
             <>
               <div className={s.tabs}>
@@ -335,7 +332,7 @@ export default function Inspect({
                 </a>
               </div>
               <h2 className={s.section}>Evidence thesis</h2>
-              <small>Stored readings · live ticks excluded</small>
+              <small>Stored readings · no live provider queries</small>
               {Object.entries(data.thesis).map(([k, lines]) => (
                 <section key={k}>
                   <h3>{k}</h3>

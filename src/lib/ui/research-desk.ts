@@ -13,8 +13,8 @@ export function researchPagination(total:number,requested:number){
  const page=Math.min(pages,Math.max(1,Number.isFinite(requested)?Math.floor(requested):1));
  return {page,pages,start:(page-1)*RESEARCH_PAGE_SIZE,end:page*RESEARCH_PAGE_SIZE};
 }
-export const LABELS=["Building","Expansion observed","Reclaim watch","Reclaim observed","Holding","Cooling","Failed","Unverified"] as const;
-export type ObservationLabel=typeof LABELS[number];
+import {LABELS,type ObservationLabel} from "./observation-labels";
+export {LABELS,type ObservationLabel} from "./observation-labels";
 export type EvidenceState="recent"|"older"|"stale"|"unverified";
 type LifeReceipt={stage:string|null;updatedAt:unknown;currentMc:unknown;waves:unknown;recoveries:unknown;endedAt:unknown;recoveryAt:unknown;deadAt:unknown};
 type DeskRow={mint:string;symbol:string|null;name:string|null;image_url:string|null;first_seen_at:unknown;status:string|null;confidence:unknown;sniper_hold:boolean;sniper_promoted_at:unknown;discovery_source:string|null;locked_at:unknown;entry_confidence:unknown;entry_mcap_usd:unknown;
@@ -75,17 +75,18 @@ function rowItem(r:DeskRow,now:number):ResearchItem{
  return {mint:r.mint,symbol:r.symbol||r.mint.slice(0,6),name:r.name,image:r.image_url,firstSeenAt:anchors.seenAt,status:r.status,confidence:asNumber(r.confidence),held:r.sniper_hold===true,released:validDate(r.sniper_promoted_at,now)!==null,source:r.discovery_source,lockedAt:anchors.lockAt,lockConfidence:asNumber(r.entry_confidence),lockMc:anchors.lockMc,
  observation:describeResearchObservation(Array.isArray(asJson(r.checks))?asJson<RawCheck[]>(r.checks)!:[],Array.isArray(asJson(r.quarantines))?asJson<{observed_at:unknown}[]>(r.quarantines)!:[],life,anchors,now)};
 }
-async function loadResearchRows(db:AppDb,mint:string|null,now:number){
+async function loadResearchRows(db:AppDb,mint:string|null,now:number,requested?:readonly string[]){
  const at=new Date(now).toISOString(),cohortSince=new Date(now-7*86400000).toISOString(),checkSince=new Date(now-72*HOUR).toISOString();
  // Newest observed universe, separate from Live eligibility. Bound before all receipt joins.
- const cohort=mint?sql`WHERE t.mint=${mint} LIMIT 1`:sql`WHERE t.first_seen_at BETWEEN ${cohortSince}::timestamptz AND ${at}::timestamptz ORDER BY t.first_seen_at DESC,t.mint LIMIT ${RESEARCH_COHORT_CAP+1}`;
+ const cohort=requested?sql`WHERE t.mint IN (${sql.join(requested.map(m=>sql`${m}`),sql`,`)}) LIMIT ${requested.length}`:mint?sql`WHERE t.mint=${mint} LIMIT 1`:sql`WHERE t.first_seen_at BETWEEN ${cohortSince}::timestamptz AND ${at}::timestamptz ORDER BY t.first_seen_at DESC,t.mint LIMIT ${RESEARCH_COHORT_CAP+1}`;
+ const cap=requested?.length??(mint?1:RESEARCH_COHORT_CAP);
  const rows=asRows<DeskRow>(await db.execute(sql`
   WITH candidates AS MATERIALIZED (SELECT t.mint,t.symbol,t.name,t.image_url,t.first_seen_at,t.status,t.confidence,t.sniper_hold,t.sniper_promoted_at,t.discovery_source FROM tokens t ${cohort}),
-  sample AS MATERIALIZED (SELECT * FROM candidates ORDER BY first_seen_at DESC NULLS LAST,mint LIMIT ${mint?1:RESEARCH_COHORT_CAP})
+  sample AS MATERIALIZED (SELECT * FROM candidates ORDER BY first_seen_at DESC NULLS LAST,mint LIMIT ${cap})
   SELECT t.*,c.locked_at,c.entry_confidence,c.entry_mcap_usd,l.stage AS life_stage,l.updated_at AS life_updated_at,
    coalesce(l.memory->>'currentMcap',l.memory->'cursor'->>'lastMcap') AS life_current_mc,l.wave_count AS waves,l.dip_recoveries AS recoveries,l.ended_at,
    ml.recovery_at,ml.dead_at,checks.data AS checks,quarantine.data AS quarantines,
-   (SELECT count(*)>${RESEARCH_COHORT_CAP} FROM candidates) AS cohort_capped
+   (SELECT count(*)>${cap} FROM candidates) AS cohort_capped
   FROM sample t LEFT JOIN conf80_locks c ON c.mint=t.mint LEFT JOIN token_lifecycle l ON l.mint=t.mint
   LEFT JOIN LATERAL(
     SELECT max(value->>'at') FILTER(WHERE value->>'kind'='recovery') AS recovery_at,
@@ -102,11 +103,14 @@ async function loadResearchRows(db:AppDb,mint:string|null,now:number){
   LEFT JOIN LATERAL(SELECT coalesce(jsonb_agg(to_jsonb(q) ORDER BY observed_at DESC),'[]'::jsonb) data FROM (
     SELECT observed_at FROM market_quote_quarantine WHERE mint=t.mint AND observed_at BETWEEN ${checkSince}::timestamptz AND ${at}::timestamptz ORDER BY observed_at DESC,source LIMIT 101
   ) q) quarantine ON true
-  ORDER BY t.first_seen_at DESC NULLS LAST,t.mint LIMIT ${mint?1:RESEARCH_COHORT_CAP}`)) as (DeskRow&{cohort_capped:boolean})[];
+  ORDER BY t.first_seen_at DESC NULLS LAST,t.mint LIMIT ${cap}`)) as (DeskRow&{cohort_capped:boolean})[];
  return {items:rows.map(r=>rowItem(r,now)),capped:rows[0]?.cohort_capped===true,asOf:now};
 }
 export function loadResearchDesk(db:AppDb,now=Date.now()){return loadResearchRows(db,null,now)}
 export async function loadResearchToken(db:AppDb,mint:string,now=Date.now()){return (await loadResearchRows(db,mint,now)).items[0]??null}
+export async function loadResearchItemsForMints(db:AppDb,mints:readonly string[],now=Date.now()){
+ const unique=[...new Set(mints)];if(unique.length>224)throw Error("Research observation batch exceeds 224 exact mints");if(!unique.length)return new Map<string,ResearchItem>();const rows=await loadResearchRows(db,null,now,unique);return new Map(rows.items.map(r=>[r.mint,r]));
+}
 
 export const FILTERS={
  confidence:[["any","Any"],["80","80+"],["85","85+"],["90","90+"]],

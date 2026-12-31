@@ -1,17 +1,14 @@
 import { coverage, dnScore } from "@/lib/desk/quality";
 import { clock, fmt, type Token } from "@/lib/desk/model";
-import type { Tick } from "./useLiveDexPrices";
 import s from "./desk.module.css";
 export default function Coverage({
   t,
-  tick,
   now,
 }: {
   t: Token;
-  tick?: Tick;
   now: number;
 }) {
-  const q = coverage(t, now, tick?.pair);
+  const q = coverage(t, now);
   return (
     <details className={s.coverage}>
       <summary>

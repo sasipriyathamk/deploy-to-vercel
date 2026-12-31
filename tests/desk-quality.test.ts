@@ -1,6 +1,7 @@
 import { it, expect, vi, afterEach } from "vitest";
 import { coverage, dnScore } from "../src/lib/desk/quality";
 import { backups, jupiter, windowOf } from "../src/app/desk/backups";
+import { storedQuoteAge } from "../src/app/desk/useLiveDexPrices";
 import { score, blank, type Token } from "../src/lib/desk/model";
 import type { ThesisLog } from "../src/lib/fomo/theses";
 const t: Token = {
@@ -106,27 +107,19 @@ it("counts distinct FOMO authors in the pre-lock window only", () => {
   expect(windowOf(t, { ...log, lockAt: 1 })?.capped).toBe(true);
 });
 afterEach(() => vi.unstubAllGlobals());
-it("fails closed on unavailable sources and excludes unapproved orders", async () => {
+it("only reads same-origin retained FOMO cache; missing authority/order data remains unknown", async () => {
   vi.stubGlobal("location", { origin: "https://localhost" });
   vi.stubGlobal("document", { hidden: false });
   const request = vi.fn(async (url: string) => {
-    if (url.includes("orders"))
-      return Response.json({
-        orders: [
-          {
-            type: "tokenProfile",
-            status: "rejected",
-            paymentTimestamp: 1700000000000,
-          },
-        ],
-      });
+    expect(url).toBe("/api/token-fomo/"+t.mint);
     throw Error("offline");
   });
   vi.stubGlobal("fetch", request);
   const apply = vi.fn();
   await backups(t, apply);
   await backups(t, apply);
-  expect(request).toHaveBeenCalledTimes(3);
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(request.mock.calls.every(([url])=>url.startsWith("/api/token-fomo/"))).toBe(true);
   expect(apply).not.toHaveBeenCalled();
 });
 
@@ -169,4 +162,8 @@ it("separates confidence, score and review while flagging a breached floor", () 
     }).factors,
   ).toEqual([]);
   expect(explainRating(token, { ...row, confidence: 82 }).reasons).toEqual([]);
+});
+
+it("stored display uses record clock, never assigns freshness to missing/future clocks",()=>{
+ const now=Date.now();expect(storedQuoteAge(now-2000,now)).toBe("dated");expect(storedQuoteAge(now-1800001,now)).toBe("stale");for(const at of [null,undefined,0,NaN,now+1])expect(storedQuoteAge(at,now)).toBe("unknown");
 });

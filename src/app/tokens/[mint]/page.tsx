@@ -149,7 +149,7 @@ export default async function TokenPage({params,searchParams}:{
         <Stat label="Peak since entry" value={xs(t.peakX)} sub={t.lock && d.lockPeakAt ? `at ${istTime(d.lockPeakAt)} IST` : usd(t.baseMcap && t.peakX ? t.baseMcap * t.peakX : null)} toneX={t.peakX} />
         </section>
         <ResearchOverview data={researchObservation}/>
-        <MarketEvidenceCard token={t} research={researchObservation?.observation??null} now={now}/>
+        <MarketEvidenceCard token={t} research={researchObservation?.observation??null} now={now} stored={d.storedClockEvidence}/>
         <SmartObservationCard data={smartObservations}/>
         <div className="k-over">
         <section className="card pad">

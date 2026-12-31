@@ -4,18 +4,15 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getDb } from "@/lib/db/index";
 import { isSolanaAddress } from "@/lib/logic/address";
-import { loadV1TokenDetail } from "@/lib/v1/data";
+import { loadV1PublicDetail } from "@/lib/v1/public-observations";
 import { V1CopyMint, V1DetailActions } from "@/components/v1/v1-detail-client";
 import { V1ResearchSnapshots } from "@/components/v1/v1-research-snapshots";
 import { listResearchSnapshots } from "@/lib/v1/research-snapshots";
-import { sql } from "drizzle-orm";
-import { asDate, asRows } from "@/lib/db/rows";
 import { ForecastAbstention } from "@/components/ui/forecast-abstention";
 import { ProAlertCard } from "@/components/ui/pro-alert-card";
 import { PumpThesisCard } from "@/components/ui/pump-thesis-card";
-import { McChart } from "@/components/ui/mc-chart";
 import { SNAP_KIND_LABEL } from "@/lib/ui/snapshots";
-import { istDateTime, short, usd, xs } from "@/lib/ui/format";
+import { istDateTime, short, usd } from "@/lib/ui/format";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -31,18 +28,12 @@ export default async function PipzoV1TokenPage({ params }: { params: Promise<{ m
   if (!isSolanaAddress(mint)) notFound();
 
   const db = await getDb();
-  const data = await loadV1TokenDetail(db, mint, { readOnly: true, publicPresentation:true });
+  const data = await loadV1PublicDetail(db, mint);
   if (!data) notFound();
 
-  const { v01, trueAge, dev, runState, thesis, combined, aiEstimate } = data;
-  const [researchSnapshots, strongRow] = await Promise.all([
-    listResearchSnapshots(db, mint).catch(() => []),
-    db
-      .execute(sql`SELECT strong_at FROM pipzo.strong_entries_v1 WHERE mint = ${mint} AND entry_kind = 'first' LIMIT 1`)
-      .then((r) => asRows<{ strong_at: unknown }>(r)[0] ?? null)
-      .catch(() => null),
-  ]);
-  const strongAt = asDate(strongRow?.strong_at)?.getTime() ?? null;
+  const {v01,trueAge,dev,thesis,aiEstimate,observation,historicalVerdict}=data;
+  const research=await listResearchSnapshots(db,mint).then(items=>({items,available:true})).catch(()=>({items:[],available:false}));
+  const strongAt=historicalVerdict.at;
   const t = v01.detail.item;
   const lockSnap = v01.snaps.find((x) => x.kind === "lock") ?? null;
   const lockMc = t.lock?.entry ?? lockSnap?.mcap ?? null;
@@ -61,9 +52,7 @@ export default async function PipzoV1TokenPage({ params }: { params: Promise<{ m
             </div>
           </div>
           <div className="v1-dactions">
-            <span className={"v1-verdict v1-v-" + combined.verdict}>
-              {combined.verdict} · {combined.score}/100
-            </span>
+            <span className="v1-muted">{historicalVerdict.state==="recorded"?"Historical STRONG · "+istDateTime(strongAt)+" IST":historicalVerdict.state==="unavailable"?"Legacy archive unavailable":"No dated legacy STRONG record"}</span>
             <V1CopyMint mint={mint} />
             <a href={"https://dexscreener.com/solana/" + mint} target="_blank" rel="noreferrer" className="v1-btn">
               DexScreener
@@ -79,16 +68,16 @@ export default async function PipzoV1TokenPage({ params }: { params: Promise<{ m
               <div className="v1-stat-v">{usd(t.baseMcap ?? lockMc)}</div>
             </div>
             <div className="v1-dstat">
-              <div className="v1-stat-k">Now MC</div>
+              <div className="v1-stat-k">Pipzo stored cap</div>
               <div className="v1-stat-v">{usd(t.mcap)}</div>
             </div>
             <div className="v1-dstat">
-              <div className="v1-stat-k">Peak</div>
-              <div className="v1-stat-v">{xs(t.peakX)}</div>
+              <div className="v1-stat-k">Direct observed cap</div>
+              <div className="v1-stat-v">{usd(observation?.quote?.mc)}</div>
             </div>
             <div className="v1-dstat">
-              <div className="v1-stat-k">Now</div>
-              <div className="v1-stat-v">{xs(t.nowX)}</div>
+              <div className="v1-stat-k">Evidence</div>
+              <div className="v1-stat-v">{observation?.evidence??"Unavailable"}</div>
             </div>
             <div className="v1-dstat">
               <div className="v1-stat-k">True age</div>
@@ -102,57 +91,7 @@ export default async function PipzoV1TokenPage({ params }: { params: Promise<{ m
         </header>
       <Ownership data={v01.detail}/>
 
-        {/* ONE COMBINED READ */}
-        <section className="v1-panel">
-          <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 10, alignItems: "center" }}>
-            <h2 style={{ margin: 0 }}>Combined Read</h2>
-            <span className={"v1-phase v1-p-" + runState.phase}>{runState.summary}</span>
-          </div>
-
-          <div className={"v1-headline v1-hl-" + combined.verdict} style={{ marginTop: 10, fontSize: "0.96rem" }}>
-            {combined.headline}
-          </div>
-
-          {combined.guardrailTriggered ? (
-            <div className="v1-guardrail">
-              Risk Guardrail Active: {combined.guardrailTriggered} (safety override, separate from backtested score)
-            </div>
-          ) : null}
-
-          <div className="v1-layers-grid" style={{ marginTop: 12, marginBottom: 0 }}>
-            <div>
-              <div className="v1-pillar-k">Layers Agreeing</div>
-              {combined.agreements.length ? (
-                <ul className="v1-list v1-agree">
-                  {combined.agreements.map((a, i) => <li key={i}>{a}</li>)}
-                </ul>
-              ) : (
-                <p className="v1-muted">No strong positive alignment yet.</p>
-              )}
-            </div>
-            <div>
-              <div className="v1-pillar-k">Conflicts &amp; Risks</div>
-              {combined.conflicts.length ? (
-                <ul className="v1-list v1-conflict">
-                  {combined.conflicts.map((c, i) => <li key={i}>{c}</li>)}
-                </ul>
-              ) : (
-                <p className="v1-muted">No major layer conflicts flagged.</p>
-              )}
-            </div>
-          </div>
-
-          <div className="v1-raw-strip" style={{ marginTop: 12 }}>
-            <span>
-              Walk-Forward OOS Base Rate ({combined.historicalBaseRate.tier}, n={combined.historicalBaseRate.n}
-              {combined.historicalBaseRate.lowConf ? ", LOW CONF <100" : ""}):
-            </span>
-            <span>Fwd 2x: {combined.historicalBaseRate.oos2xPct}%</span>
-            <span>Fwd 1.5x: {combined.historicalBaseRate.oos15xPct}%</span>
-            <span>Fwd Death: {combined.historicalBaseRate.oosDeathPct}%</span>
-            <span>Probabilities only — not financial advice.</span>
-          </div>
-        </section>
+        <section className="v1-panel" aria-label="Canonical observation evidence"><div className="v1-section-head"><h2>Observed condition</h2><span className="v1-muted">{observation?.label??"Unavailable"} · descriptive only</span></div><p>{observation?.reason??"Independent direct receipt read unavailable; current state unknown."}</p><div className="v1-muted" style={{display:"grid",gap:6}}><div>{observation?.quote?<>Keel direct {observation.quote.source} · {observation.quote.dex} · marketCap · observed {istDateTime(observation.quote.observed)} IST · received {istDateTime(observation.quote.received)} IST</>:"No verified direct source/clock available."}</div><div>Direct cap {usd(observation?.quote?.mc)} · liquidity {usd(observation?.quote?.liq)} · sample peak {usd(observation?.sampledPeak)} · sample drawdown {observation?.sampledDrawdown==null?"Unknown":observation.sampledDrawdown.toFixed(1)+"%"}</div><div>{observation?.comparisonIssue??"Same-pool direct receipt context; not the provenance of the Pipzo stored headline."}</div><div>Old Pipzo/Keel history lacks comparable pool/cap-origin clocks. Legacy waves, ATH, running state and gain ratios withheld; absence of evidence is not a negative outcome.</div></div><Link prefetch={false} href={"/tokens/"+mint} className="v1-btn v1-btn-ghost">Canonical Token Intelligence →</Link></section>
 
         {/* TRUE AGE & RUN-STATE */}
         <div className="v1-layers-grid">
@@ -176,24 +115,7 @@ export default async function PipzoV1TokenPage({ params }: { params: Promise<{ m
             </div>
           </div>
 
-          <div className="v1-panel" style={{ marginBottom: 0 }}>
-            <h2>Run-State Model</h2>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
-              <span className={"v1-phase v1-p-" + runState.phase}>{runState.phaseLabel}</span>
-              <span style={{ fontWeight: 700 }}>Leg {runState.legCount || "N/A"}</span>
-            </div>
-            <div className="v1-muted" style={{ display: "grid", gap: 4 }}>
-              <div>Current MCap: {usd(runState.currentMcap ?? t.mcap)} · ATH: {usd(runState.athMcap)}</div>
-              <div>
-                Drawdown from ATH: {runState.drawdownFromAthPct != null ? `-${runState.drawdownFromAthPct}%` : "N/A"} ·
-                From Swing High: {runState.drawdownFromSwingHighPct != null ? `-${runState.drawdownFromSwingHighPct}%` : "N/A"}
-              </div>
-              <div>
-                Time Since ATH: {runState.hoursSinceAth != null ? `${runState.hoursSinceAth}h` : "N/A"} ·
-                Snapshots Analyzed: {runState.snapshotCount}
-              </div>
-            </div>
-          </div>
+          <div className="v1-panel" style={{marginBottom:0}}><h2>Historical engine record</h2><p>{historicalVerdict.state==="recorded"?"Stored STRONG archive entry · "+istDateTime(strongAt)+" IST":historicalVerdict.state==="unavailable"?"Archive read unavailable; no verdict inferred.":"No dated legacy STRONG entry retained."}</p><p className="v1-muted">Historical only; not a current verdict, outcome forecast or entry signal. Internal archive engine remains unchanged.</p></div>
         </div>
 
         {/* DEV HISTORY & MC-INDEPENDENT THESIS (INTERACTIVE CLIENT) */}
@@ -204,7 +126,7 @@ export default async function PipzoV1TokenPage({ params }: { params: Promise<{ m
           aiEstimate={aiEstimate}
         />
 
-        <V1ResearchSnapshots mint={mint} snapshots={researchSnapshots} strongAt={strongAt} />
+        <V1ResearchSnapshots mint={mint} snapshots={research.items} snapshotsAvailable={research.available} strongAt={strongAt} historicalStatus={historicalVerdict.state}/>
 
         {/* RAW LAYERS BENEATH */}
         <section className="v1-panel">
@@ -217,13 +139,9 @@ export default async function PipzoV1TokenPage({ params }: { params: Promise<{ m
             <div className="v1-stat"><div className="v1-stat-k">KOL</div><div className="v1-stat-v">{v01.kolCount ?? "N/A"}</div></div>
             <div className="v1-stat"><div className="v1-stat-k">Holders</div><div className="v1-stat-v">{v01.detail.holders ?? "Unavailable"}</div></div>
           </div>
-          <p className="v1-muted" style={{ margin: "-4px 0 12px" }}>Data quality: {v01.quality.label}</p>
+          <p className="v1-muted" style={{ margin: "-4px 0 12px" }}>Legacy token-clock summary: {v01.legacyQuality.label} (not verified individual market-field freshness)</p>
 
-          {v01.detail.chart.length > 0 ? (
-            <div style={{ marginBottom: 16 }}>
-              <McChart points={v01.detail.chart} lockAt={t.lock?.at ?? null} lockMc={lockMc} />
-            </div>
-          ) : null}
+          <p className="v1-muted">Pipzo stored cap and liquidity are contextual values with unverified individual receipt lineage. Mixed-source price chart not used for current phase, wave or gain. See canonical evidence for direct observations.</p>
 
           <div className="v1-layers-grid" style={{ marginBottom: 0 }}>
             <ForecastAbstention mint={mint}/>
@@ -238,7 +156,8 @@ export default async function PipzoV1TokenPage({ params }: { params: Promise<{ m
 
         {/* FULL SNAPSHOTS & MILESTONES */}
         <section className="v1-panel">
-          <h2>Snapshots ({v01.snaps.length}) &amp; Milestones ({v01.allMilestones.length})</h2>
+          <h2>Archived snapshots ({v01.snaps.length}) &amp; milestones ({v01.allMilestones.length})</h2>
+          <p className="v1-muted">Retained historical rows, not verified current chronology or comparable returns.</p>
           {v01.snaps.length > 0 ? (
             <div className="v1-table-wrap">
               <table className="v1-table">
