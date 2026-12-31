@@ -12,6 +12,7 @@
 .k-discover .metric{min-width:0;background:#11151a;border:1px solid var(--edge);border-radius:14px;box-shadow:none}
 .k-discover .metric[aria-current]{border-color:#388b72;background:linear-gradient(110deg,#163a31,#111c1d)}
 .k-discover .metric[aria-current] span{color:var(--mint)}
+.k-discover .pulse>span{flex-wrap:wrap;justify-content:flex-start}.k-discover .pulse small{display:block;margin-left:0;white-space:normal;line-height:1.35;overflow-wrap:anywhere;font-size:11px}.k-discover .pulse>span small{flex-basis:100%}.k-discover .pulse span:after{display:none}
 .k-discover .toolbar{display:flex;gap:10px;flex-wrap:wrap}
 .k-discover .finder{flex:1;min-width:min(100%,240px);max-width:none}
 .k-discover .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,315px),1fr));gap:12px;align-items:start}

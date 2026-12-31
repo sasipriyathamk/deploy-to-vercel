@@ -44,15 +44,15 @@ describe("token factual observations",()=>{
    CREATE TABLE market_quote_quarantine(mint text,observed_at timestamptz,source text);
    CREATE TABLE keel_research_theses(mint text,thesis_id text,published_at timestamptz,received_at timestamptz);
    CREATE TABLE wallets(address text);
-   CREATE TABLE raw_events(signature text,wallet text,mint text,side text,block_time timestamptz,ingested_at timestamptz,err boolean);
+   CREATE TABLE raw_events(signature text,wallet text,mint text,side text,block_time timestamptz,ingested_at timestamptz,err boolean,research_parsed_at timestamptz);
    INSERT INTO wallets VALUES ('w'),('v');
-   INSERT INTO raw_events VALUES ('1','w','m','buy','2026-12-31 09:15Z','2026-12-31 09:16Z',false),('2','v','m','sell','2026-12-31 08:30Z','2026-12-31 08:35Z',false),('3','untracked','m','buy','2026-12-31 09:40Z','2026-12-31 09:41Z',false);
+   INSERT INTO raw_events VALUES ('1','w','m','buy','2026-12-31 09:15Z','2026-12-31 09:16Z',false,NULL),('2','v','m','sell','2026-12-31 08:30Z','2026-12-31 08:35Z',false,'2026-12-31 08:36Z'),('3','untracked','m','buy','2026-12-31 09:40Z','2026-12-31 09:41Z',false,NULL),('4','v','m','sell','2026-12-31 09:35Z','2026-12-31 09:36Z',false,NULL),('5','v','m','buy','2026-12-31 09:40Z','2026-12-31 09:30Z',false,NULL),('6','v','m','buy','2026-12-31 09:40Z','2026-12-31 09:41Z',false,'2026-12-31 10:01Z');
    INSERT INTO keel_research_theses VALUES ('m','a','2026-12-31 09:00Z','2026-12-31 09:45Z');
    `);
    const snap=(r:RawCheck)=>JSON.stringify({source:r.source,observedAt:r.observed_at,capOrigin:r.cap_origin,poolAddress:r.pool,dexId:r.dex,priceUsd:r.price,mcapUsd:r.mc,liqUsd:r.liq,volH1:r.vol60,migrated:false});
    await client.query("INSERT INTO token_checks VALUES (1,'m','t15',$1,true,$2::jsonb),(2,'m','t0',$3,true,$4::jsonb)",[base.checked_at,JSON.stringify({snap:JSON.parse(snap(base))}),prior.checked_at,snap(prior)]);
    const output=await loadSmartObservations(drizzle(client,{schema}),"m",anchors,now);
-   expect(output).toMatchObject({checkCount:2,thesisReceipts:1,walletCounts:{n:2,buys:1,sells:0,wallets:1,previousSells:1,previousWallets:1},comparison:{mcChange:-50,drawdown:-50}});
+   expect(output).toMatchObject({checkCount:2,thesisReceipts:1,walletCounts:{n:3,buys:1,sells:1,wallets:2,buyers:1,previousBuyers:0,previousSells:1,previousWallets:1,parseClockUnknown:2},comparison:{mcChange:-50,drawdown:-50}});
   }finally{await client.close()}
  });
 });

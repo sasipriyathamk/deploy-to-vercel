@@ -3,6 +3,7 @@ import {PGlite} from "@electric-sql/pglite";
 import {drizzle} from "drizzle-orm/pglite";
 import * as schema from "@/lib/db/schema";
 import {loadWalletBuyHistory,walletHistoryDays,walletHistoryPage,BUY_RECEIPT_CAP} from "@/lib/ui/wallet-participation";
+import {briefWalletEvidence,buildBriefTimeline} from "@/lib/ui/research-brief";
 const now=Date.parse("2026-12-31T14:40Z"),mint="sample",from=new Date(now-7*86400000).toISOString(),at=new Date(now).toISOString();
 describe("bounded wallet buyer history",()=>{
  it("sanitizes window and page",()=>{
@@ -44,17 +45,23 @@ describe("bounded wallet buyer history",()=>{
   const one=await loadWalletBuyHistory(db,mint,7,1,now);
   expect(one).toMatchObject({totalWallets:25,totalBuyTx:29,intelSubset:23,disabledWallets:1,sniperWallets:1,unknownEvidence:7,parseAfterCutoff:1,parseClockUnknown:27,truncated:false,storedIntel:23});
   expect(one.rows).toHaveLength(20);
+  const brief=briefWalletEvidence(one,7);expect(brief).toMatchObject({distinct:"25",buys:"29",enabledNonSniper:"23",earliest:{at:Date.parse(from),days:7}});
+  expect(buildBriefTimeline({firstWallet:brief.earliest,lockAt:null,lockMc:null,hit2xAt:null,peakAt:null,peakMc:null,theses:[]})[0]).toMatchObject({label:"Earliest dated retained tracked-wallet buy",detail:"Event time · selected 7d window; not necessarily first on-chain buy"});
+  expect(briefWalletEvidence({...one,rows:[{...one.rows[0]!,firstBuyAt:now+1}]},7).earliest).toBeNull();
+  expect(briefWalletEvidence(null,90)).toMatchObject({distinct:"Unavailable",buys:"Unavailable",earliest:null});
   expect(one.rows[0]).toMatchObject({wallet:"w1",buyTxCount:5,solDelta:1,solKnown:4,rpcCount:1,transferCount:1,fallbackCount:1,parseUnknown:3,maxParseLagSeconds:120,lastParsedAt:Date.parse("2026-12-30T12:02Z"),firstBuyAt:Date.parse(from),lastBuyAt:now,lastIngestedAt:now});
   expect(one.rows.find(x=>x.wallet==="w2")).toMatchObject({role:"sniper_source",enabled:true});
   expect(one.rows.find(x=>x.wallet==="w3")).toMatchObject({enabled:false});
   const two=await loadWalletBuyHistory(db,mint,7,2,now);
+  expect(briefWalletEvidence(two,7)).toMatchObject({distinct:"25",buys:"29",earliest:null});
   expect(two.rows).toHaveLength(5);expect(two.totalWallets).toBe(25);
   expect(new Set([...one.rows,...two.rows].map(x=>x.wallet)).size).toBe(25);
   const empty=await loadWalletBuyHistory(db,mint,7,3,now);expect(empty.rows).toEqual([]);expect(empty.totalWallets).toBe(25);
-  const zero=await loadWalletBuyHistory(db,"empty",7,1,now);expect(zero).toMatchObject({totalWallets:0,totalBuyTx:0,unknownEvidence:0,storedIntel:null,rows:[]});
+  const zero=await loadWalletBuyHistory(db,"empty",7,1,now);expect(briefWalletEvidence(zero,7)).toMatchObject({distinct:"0",buys:"0",earliest:null});expect(zero).toMatchObject({totalWallets:0,totalBuyTx:0,unknownEvidence:0,storedIntel:null,rows:[]});
   const longer=await loadWalletBuyHistory(db,mint,30,1,now);expect(longer.totalWallets).toBe(26); // prior event now enters window
   await client.exec(`INSERT INTO raw_events SELECT 'cap'||i,'w1','cap','buy',false,'2026-12-30 10:00Z','2026-12-30 10:01Z',NULL,'{}' FROM generate_series(1,${BUY_RECEIPT_CAP+1}) i`);
   const capped=await loadWalletBuyHistory(db,"cap",7,1,now);expect(capped).toMatchObject({truncated:true,sampleN:BUY_RECEIPT_CAP,totalWallets:1,totalBuyTx:BUY_RECEIPT_CAP});
+  expect(briefWalletEvidence(capped,7)).toMatchObject({distinct:"≥1",buys:"≥10000",earliest:null});
   expect(capped.rows[0]).toMatchObject({solDelta:null,solKnown:0});
   }finally{await client.close()}
  });

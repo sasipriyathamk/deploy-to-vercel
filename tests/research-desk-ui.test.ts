@@ -2,7 +2,7 @@ import {describe,it,expect} from "vitest";
 import {PGlite} from "@electric-sql/pglite";
 import {drizzle} from "drizzle-orm/pglite";
 import * as schema from "@/lib/db/schema";
-import {describeResearchObservation,loadResearchDesk,loadResearchToken,researchFilters,selectResearch,RESEARCH_COHORT_CAP,RESEARCH_CHECK_CAP,type ResearchItem} from "@/lib/ui/research-desk";
+import {describeResearchObservation,loadResearchDesk,loadResearchToken,researchFilters,selectResearch,researchPagination,RESEARCH_COHORT_CAP,RESEARCH_CHECK_CAP,type ResearchItem} from "@/lib/ui/research-desk";
 import type {RawCheck} from "@/lib/ui/smart-observations";
 const now=Date.parse("2026-12-31T15:00Z"),t=(m:number)=>new Date(now-m*60000).toISOString(),pool="3".repeat(32);
 const anchors={seenAt:now-60*60000,lockAt:null,lockMc:null};
@@ -12,6 +12,12 @@ const obs=(checks:RawCheck[],l=life(null,null),q:{observed_at:unknown}[]=[])=>
  describeResearchObservation(checks,q,l,anchors,now);
 const item=(mint:string,confidence:number|null,observation:ReturnType<typeof obs>,seen=now):ResearchItem=>({mint,symbol:mint,name:null,image:null,firstSeenAt:seen,status:"seen",confidence,held:false,released:false,source:null,lockedAt:null,lockConfidence:null,lockMc:null,observation});
 describe("research desk factual observations",()=>{
+ it("clamps manually requested out-of-range pages, even when no records match",()=>{
+  expect(researchPagination(6,99)).toEqual({page:1,pages:1,start:0,end:20});
+  expect(researchPagination(25,99)).toEqual({page:2,pages:2,start:20,end:40});
+  expect(researchPagination(0,99)).toEqual({page:1,pages:1,start:0,end:20});
+  expect(researchPagination(25,NaN).page).toBe(1);
+ });
  it("separates fresh direct comparisons from missing/stale/future/quarantined/FDV evidence",()=>{
   const expansion=obs([check(2,24000),check(20,20000)]);
   expect(expansion).toMatchObject({label:"Expansion observed",evidence:"recent",sampledPeak:24000,comparisonCount:2});

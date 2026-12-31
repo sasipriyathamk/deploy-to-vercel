@@ -226,14 +226,14 @@ export default async function Home({
         <div className="metric pulse">
           <span>
             <Activity size={17} />
-            Wallet buys <small>Last hour</small>
+            Enabled-wallet buy receipts <small>Received · last hour</small>
           </span>
           <div>
             <b>{bars ? bars.reduce((a, b) => a + b, 0) : "—"}</b>
             {bars && (
               <div
                 className="bars"
-                aria-label="Buys received in five-minute intervals"
+                aria-label="Enabled-wallet buy receipts ingested in five-minute intervals"
               >
                 {bars.map((n, i) => (
                   <i
@@ -244,7 +244,7 @@ export default async function Home({
                       (11 - i) * 5 +
                       " min ago · " +
                       n +
-                      " buys"
+                      " buy receipts"
                     }
                     style={{
                       height:
@@ -256,6 +256,7 @@ export default async function Home({
               </div>
             )}
           </div>
+          <small className="dim">As of {istTime(overviewAt)} IST · ingestion time, not trade time; delayed receipts may be included.</small>
         </div>
       </section>
       <details className="leaders">

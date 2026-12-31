@@ -5,19 +5,21 @@ import type { TokenDetail } from "@/lib/ui/data";
 import type { loadBuyerQuality } from "@/lib/buyer-quality/read";
 import type { LifePublic } from "@/lib/logic/lifecycle";
 import { usd, xs, istDateTime } from "@/lib/ui/format";
-import { buildBriefTimeline, receiptTiming, reviewFreshness, lifecycleEvidence } from "@/lib/ui/research-brief";
+import type { WalletBuyHistory, WalletHistoryDays } from "@/lib/ui/wallet-participation";
+import { briefWalletEvidence, buildBriefTimeline, receiptTiming, reviewFreshness, lifecycleEvidence } from "@/lib/ui/research-brief";
 import s from "./token-research-brief.module.css";
 
 const stamp=(at:number|null|undefined)=>at?istDateTime(at)+" IST":"Not recorded";
 const pct=(v:number|null|undefined)=>v==null?"—":(v*100).toFixed(1)+"%";
-type Props={ detail:TokenDetail; workspace:QualitativeWorkspace; research:ResearchEvidence|null; quality:Awaited<ReturnType<typeof loadBuyerQuality>>|null; available:boolean; cacheAt:number|null; life:LifePublic|null; now:number;aiOverride?:ResearchAiView|null;pumpSavedAt?:number|null };
-export function TokenResearchBrief({detail:d,workspace:w,research,quality,available,cacheAt,life,now,aiOverride,pumpSavedAt}:Props){
+type Props={ detail:TokenDetail; workspace:QualitativeWorkspace; research:ResearchEvidence|null; quality:Awaited<ReturnType<typeof loadBuyerQuality>>|null; available:boolean; cacheAt:number|null; life:LifePublic|null; now:number;aiOverride?:ResearchAiView|null;pumpSavedAt?:number|null; walletHistory:WalletBuyHistory|null; walletDays:WalletHistoryDays };
+export function TokenResearchBrief({detail:d,workspace:w,research,quality,available,cacheAt,life,now,aiOverride,pumpSavedAt,walletHistory,walletDays}:Props){
   const t=d.item, q=quality?.latest, lock=t.lock, ai=aiOverride??research?.ai;
   const authors=new Set(w.theses.filter(x=>x.handle.toLowerCase()!=="unknown").map(x=>x.handle.toLowerCase())).size;
   const links=w.links.filter(l=>l.kind!=="explorer");
   const keywords=[...w.keywords].sort((a,b)=>b.authors-a.authors||b.posts-a.posts||a.keyword.localeCompare(b.keyword)).slice(0,6);
   const timing=receiptTiming(w.theses,lock?.at??null,d.lockHit2xAt);
-  const rows=buildBriefTimeline({wallets:d.walletBuys,lockAt:lock?.at??null,lockMc:lock?.entry??null,hit2xAt:d.lockHit2xAt,peakAt:d.lockPeakAt,peakMc:lock?.peak??null,theses:w.theses});
+  const buyers=briefWalletEvidence(walletHistory,walletDays);
+  const rows=buildBriefTimeline({firstWallet:buyers.earliest,lockAt:lock?.at??null,lockMc:lock?.entry??null,hit2xAt:d.lockHit2xAt,peakAt:d.lockPeakAt,peakMc:lock?.peak??null,theses:w.theses});
   const verified=links.filter(l=>l.status==="profile match"||l.status==="reference exists").length;
   const fomoKnown=available||w.theses.length>0;
   const review=reviewFreshness(ai?.asOf??null,ai?.result!=null,[w.metadataAt,w.reportAt,cacheAt,pumpSavedAt??null,...w.theses.map(t=>t.receivedAt),...links.map(l=>l.receivedAt)]);
@@ -106,11 +108,14 @@ export function TokenResearchBrief({detail:d,workspace:w,research,quality,availa
           <dt>Bot share</dt><dd>{pct(q?.current.bots)}</dd>
           <dt>Bundler share</dt><dd>{pct(q?.current.bundlers)}</dd>
           <dt>Rank top 10 share</dt><dd>{pct(q?.current.top10)}</dd>
-          <dt>Tracked wallets (retained)</dt><dd>{d.walletBuys.length}</dd>
+          <dt>Distinct tracked buyers · {buyers.days}d</dt><dd>{buyers.distinct}</dd>
+          <dt>Tracked buy receipts · {buyers.days}d</dt><dd>{buyers.buys}</dd>
+          <dt>Current enabled non-sniper buyers · {buyers.days}d</dt><dd>{buyers.enabledNonSniper}</dd>
         </dl>
         <p className={s.note}>Rank observation: {stamp(q?.at)}{q?.stale?" · Stale":""}. Amounts and holder counts may use different observation times.</p>
         {q?.warnings.length?<div className={s.timing}><b>Recorded warnings</b><p>{q.warnings.join(" · ")}</p></div>:null}
-        <a href="#market-history">Full market history ↓</a>
+        <p className={s.note}>Dated retained buy receipts, successful only, in the selected event-time window. As of {stamp(buyers.asOf)}. Not current holdings or all market trades. {walletHistory?.truncated?"Receipt sample capped; totals are lower bounds. ":""}{walletHistory?.unknownEvidence?`${walletHistory.unknownEvidence} sampled receipts excluded for missing or invalid dated evidence. `:""}{!buyers.available?"Buyer history unavailable; no count inferred. ":""}{buyers.available&&!buyers.earliest&&walletHistory?.totalWallets?"Earliest event not asserted on this page or capped sample.":""}</p>
+        <a href="#tracked-wallet-buys">Full tracked buyer evidence ↓</a>
       </div>
     </div>
   </section>

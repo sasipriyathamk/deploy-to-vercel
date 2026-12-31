@@ -9,7 +9,7 @@ describe("research brief timestamps",()=>{
     expect(t.milestoneMessage).toContain("2 published · 1 archived receipts");
   });
   it("sorts the timeline and excludes missing or pre-lock milestones",()=>{
-    const rows=buildBriefTimeline({wallets:[],lockAt:200,lockMc:12000,hit2xAt:100,peakAt:0,peakMc:90000,theses:[thesis(150,300,"archive")]});
+    const rows=buildBriefTimeline({firstWallet:null,lockAt:200,lockMc:12000,hit2xAt:100,peakAt:0,peakMc:90000,theses:[thesis(150,300,"archive")]});
     expect(rows.map(x=>x.id)).toEqual(["published","lock","receipt"]);
   });
   it("flags evidence newer than the AI cutoff, including cache updates",()=>{
