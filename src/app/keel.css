@@ -82,3 +82,6 @@
  .k-discover .toolbar .chip{font-size:11px;padding:8px 6px}
  .k-discover .filters summary{min-height:42px}
 }
+
+/* Wallet evidence table: horizontal scrolling is owned by the table, not the page. */
+.k-wallet-history{scroll-margin-top:80px}.k-wallet-history .tbl-wrap{margin-top:12px}.k-wallet-history .tbl{min-width:690px}.k-wallet-history .p3-tabs,.k-wallet-history .p3-pagination{margin:12px 0}
