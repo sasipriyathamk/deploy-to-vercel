@@ -37,6 +37,8 @@ import { loadSocials } from "@/lib/socials/store";
 
 import { sql } from "drizzle-orm";
 import { asRows } from "@/lib/db/rows";
+import {ResearchDesk} from "@/components/phase3/research-desk";
+import {loadResearchDesk,researchFilters} from "@/lib/ui/research-desk";
 import {loadHeld,loadFomoFeed,pageOf} from "@/lib/ui/phase3";
 import {Empty,Frame,Money,Pager,Stamp} from "@/components/phase3/workspace";
 
@@ -134,6 +136,10 @@ export default async function Home({
   searchParams: Promise<Record<string, string | undefined>>;
 }) {
   const sp = await searchParams;
+  if(sp.lane==="research"){
+    const filters=researchFilters(sp),data=await getDb().then(db=>loadResearchDesk(db)).catch(()=>null);
+    return <ResearchDesk data={data} filters={filters} page={pageOf(sp.page)}/>;
+  }
   if(sp.lane==="fomo"){
     const page=pageOf(sp.page),data=await getDb().then(db=>loadFomoFeed(db,page)).catch(()=>null);
     return <Frame title="FOMO evidence" eyebrow="Research" description="Two stored evidence datasets, not trade recommendations. A mint may appear in both; counts are separate page rows, never added as unique tokens. No provider request or eligibility change."><Link href="/" prefetch={false}>Back to Live feed</Link>{!data?<Empty>FOMO evidence unavailable.</Empty>:<>
@@ -186,6 +192,7 @@ export default async function Home({
       <div className="k-heading">
         <div><span className="k-eyebrow">Solana · stored evidence · {istTime(builtAt)} IST</span><h1>Live feed</h1></div>
         <div className="k-shortcuts">
+          <Link prefetch={false} href="/?lane=research">Research desk</Link>
           <Link prefetch={false} href="/?lane=held">Held backlog</Link>
           <Link prefetch={false} href="/?lane=fomo">FOMO receipts</Link>
           <Link prefetch={false} href="/performance">Performance</Link>
