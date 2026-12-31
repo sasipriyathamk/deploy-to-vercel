@@ -55,7 +55,7 @@ async function loadHeldAndScores(db: AppDb, mints: string[]) {
 }
 
 export async function captureStrongEntries(db: AppDb) {
-  const feed = await loadV1Feed(db, { tab: "active", uncapped: true });
+  const feed = await loadV1Feed(db, { tab: "active", uncapped: true, readOnly: false });
   const strong = feed.items.filter(
     (c) => c.combined.verdict === "STRONG" && c.mint !== STRONG_SMOKE_MINT && c.mcap != null && c.mcap > 0,
   );

@@ -66,6 +66,7 @@ export async function loadV1Feed(db: AppDb, opts: V1FeedOptions = {}): Promise<V
       minConf: opts.minConf,
       freshOnly: opts.freshOnly,
       limit: opts.uncapped ? 200 : (opts.limit ?? 80),
+      readOnly: opts.readOnly !== false,
     }),
     getV01AiCostEstimate(db),
   ]);

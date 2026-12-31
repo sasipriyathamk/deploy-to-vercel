@@ -41,7 +41,7 @@ export default async function PipzoV01TokenPage({ params }: { params: Promise<{ 
 
   const db = await getDb();
   const [data, aiEstimate] = await Promise.all([
-    loadV01TokenDetail(db, mint),
+    loadV01TokenDetail(db, mint, { readOnly: true }),
     getV01AiCostEstimate(db),
   ]);
   if (!data) notFound();

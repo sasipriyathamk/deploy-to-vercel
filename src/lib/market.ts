@@ -498,9 +498,10 @@ export async function getJupiterPrices(
   }
   if (missing.length === 0) return guardQuotes(db,out,"jupiter");
   const headers: Record<string, string> = {};
-  if (process.env.JUPITER_API_KEY) headers["x-api-key"] = process.env.JUPITER_API_KEY;
+  const apiKey = process.env.JUPITER_API_KEY?.trim();
+  if (apiKey) headers["x-api-key"] = apiKey;
   const response = await providerFetch(db, "jupiter", `https://api.jup.ag/price/v3?ids=${missing.join(",")}`, {
-    headers,deadline,
+    headers, deadline, keyedFallback: Boolean(apiKey),
   });
   if (!response.ok) throw new Error(`Jupiter HTTP ${response.status}`);
   const body = (await response.json()) as Record<string, JupiterPrice>;

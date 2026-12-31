@@ -144,7 +144,7 @@ async function fetchJupiterTokenV2(db:AppDb,mint: string): Promise<JupTokenV2Res
       if (!res.ok) continue;
       const arr = (await res.json()) as JupTokenV2Resp[];
       if (Array.isArray(arr)) {
-        const hit = arr.find((item) => item?.id === mint) ?? arr[0];
+        const hit = arr.find((item) => item?.id === mint);
         if (hit) return hit;
       }
     } catch {

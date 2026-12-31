@@ -31,7 +31,7 @@ export default async function PipzoV1TokenPage({ params }: { params: Promise<{ m
   if (!isSolanaAddress(mint)) notFound();
 
   const db = await getDb();
-  const data = await loadV1TokenDetail(db, mint);
+  const data = await loadV1TokenDetail(db, mint, { readOnly: true });
   if (!data) notFound();
 
   const { v01, trueAge, dev, runState, thesis, combined, aiEstimate } = data;

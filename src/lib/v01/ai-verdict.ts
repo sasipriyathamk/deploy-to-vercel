@@ -116,7 +116,7 @@ export async function generateV01AiVerdict(
     };
   }
 
-  const data = await loadV01TokenDetail(db, mint);
+  const data = await loadV01TokenDetail(db, mint, { readOnly: false });
   if (!data) {
     return { ok: false, status: 404, error: "Token not found.", estimate };
   }

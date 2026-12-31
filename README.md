@@ -69,7 +69,7 @@ Copy `.env.example`. Never commit real values.
 | `DATABASE_URL` | Production | Postgres connection string |
 | `DATABASE_URL_UNPOOLED` | No | Direct Neon Postgres connection for migrations |
 | `HELIUS_API_KEY` | No | Free Helius key. Webhooks are the preferred ingest path. When set, the RPC fallback uses Helius instead of the public mainnet endpoint |
-| `HELIUS_WEBHOOK_SECRET` | No | If set, `POST /api/webhooks/helius` requires `Authorization: Bearer <secret>` |
+| `HELIUS_WEBHOOK_SECRET` | Required for webhook | `POST /api/webhooks/helius` rejects requests unless configured and `Authorization: Bearer <secret>` matches |
 | `JUPITER_API_KEY` | No | Free Jupiter portal key. Without it, price calls stay at the keyless budget |
 | `PUBLIC_RPC_URL` | No | Default `https://api.mainnet-beta.solana.com` |
 | `CRON_SECRET` | Production | Authorizes `/api/cron/*` |
@@ -95,7 +95,7 @@ If the gateway, FOMO session, or model call fails, that candidate is marked unav
 2. Copy the API key into `HELIUS_API_KEY`.
 3. Create one enhanced webhook. Set the URL to `https://<your-app>/api/webhooks/helius`.
 4. Add every enabled wallet address (the seed wallet is the one to start with).
-5. If you set `HELIUS_WEBHOOK_SECRET`, configure the webhook auth header as `Authorization: Bearer <that secret>`.
+5. Set `HELIUS_WEBHOOK_SECRET` and configure the webhook auth header as `Authorization: Bearer <that secret>`. Missing secret or query-string auth alone is denied.
 
 Helius free tier is about 1M credits/month, 10 RPC requests/second, and 5 webhooks. A webhook delivery is 1 credit. At ~10k events/day that is ~300k credits/month, which fits if you parse the webhook payload and only call RPC when the mint or side is missing.
 
@@ -158,6 +158,7 @@ A local webhook check:
 
 ```bash
 curl -s -X POST http://127.0.0.1:43123/api/webhooks/helius \
+  -H "authorization: Bearer $HELIUS_WEBHOOK_SECRET" \
   -H 'content-type: application/json' \
   -d '[{"signature":"example","feePayer":"STorreSu8X6yPLmiEScNHSGDinqV7j84hWjmvH9SPwk","source":"PUMP_FUN","timestamp":1700000000,"instructions":[{"programId":"6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P"}],"accountData":[{"account":"STorreSu8X6yPLmiEScNHSGDinqV7j84hWjmvH9SPwk","nativeBalanceChange":-500000000,"tokenBalanceChanges":[{"mint":"YOUR_MINT","userAccount":"STorreSu8X6yPLmiEScNHSGDinqV7j84hWjmvH9SPwk","rawTokenAmount":{"tokenAmount":"1000000","decimals":6}}]}]}]'
 ```
