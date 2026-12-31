@@ -1,11 +1,11 @@
+import { localWorkerEnabled } from "@/lib/runtime-switches";
 import { getDatabase } from "@/lib/db/index";
 import { pollWallets, processQueue } from "@/lib/pipeline";
 
 const state = globalThis as typeof globalThis & { __keelWorker?: boolean };
 
 export async function boot(): Promise<void> {
-  const localWorker = process.env.NODE_ENV !== "production" || process.env.ENABLE_LOCAL_WORKER === "1";
-  if (!localWorker || state.__keelWorker) return;
+  if (!localWorkerEnabled() || state.__keelWorker) return;
   state.__keelWorker = true;
   setInterval(() => {
     getDatabase()
