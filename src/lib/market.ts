@@ -183,14 +183,14 @@ function releaseProvider(provider: ProviderName): void {
   inFlight.set(gate, Math.max(0, (inFlight.get(gate) ?? 1) - 1));
 }
 
-export type ProviderInit = RequestInit & { timeoutMs?: number; deadline?: number; keyedFallback?: boolean };
+export type ProviderInit = RequestInit & { timeoutMs?: number; deadline?: number; keyedFallback?: boolean; onHttpAttempt?: () => void };
 
 export async function providerFetch(db: AppDb, provider: ProviderName, url: string, init?: ProviderInit): Promise<Response> {
   const deadline=init?.deadline??Number.MAX_SAFE_INTEGER;
   if(!Number.isFinite(deadline)||deadline<=Date.now())throw new RateLimitError(provider,15_000,"pace");
   const timeoutMs = init?.timeoutMs ?? 8_000;
   const rest = { ...(init ?? {}) };
-  delete rest.timeoutMs;delete rest.deadline;delete rest.keyedFallback;
+  delete rest.timeoutMs;delete rest.deadline;delete rest.keyedFallback;delete rest.onHttpAttempt;
   await acquireProvider(db, provider,deadline);
   try {
     if(provider==="birdeye"||init?.keyedFallback){
@@ -211,6 +211,7 @@ export async function providerFetch(db: AppDb, provider: ProviderName, url: stri
     if(Date.now()>=deadline)throw new RateLimitError(provider,15_000,"pace");
     let response: Response;
     try {
+      init?.onHttpAttempt?.();
       response = await fetch(url, {
         ...rest,
         signal: AbortSignal.timeout(Math.max(1,Math.min(timeoutMs,deadline-Date.now()))),
@@ -939,17 +940,24 @@ export async function loadMarket(db: AppDb, mint: string, allowGecko: boolean,de
   return snap;
 }
 
-type RpcResponse<T> = { result?: T; error?: { message?: string } };
+type RpcResponse<T> = { result?: T; error?: { message?: string; code?: unknown } };
 
-async function rpc<T>(db: AppDb, method: string, params: unknown[],deadline=Date.now()+8_000): Promise<T> {
-  const response = await providerFetch(db, "rpc", rpcUrl(), {
-    method: "POST",deadline,
+export class RpcMethodError extends Error {
+  constructor(readonly method: string, readonly code: number | null, message: string) {
+    super(message);
+    this.name = "RpcMethodError";
+  }
+}
+
+async function rpc<T>(db: AppDb, method: string, params: unknown[],deadline=Date.now()+8_000, endpoint=rpcUrl(), onHttpAttempt?: () => void): Promise<T> {
+  const response = await providerFetch(db, "rpc", endpoint, {
+    method: "POST",deadline,onHttpAttempt,
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
   });
   if (!response.ok) throw new Error(`RPC HTTP ${response.status}`);
   const body = (await response.json()) as RpcResponse<T>;
-  if (body.error) throw new Error(body.error.message || "RPC error");
+  if (body.error) throw new RpcMethodError(method, typeof body.error.code === "number" && Number.isInteger(body.error.code) ? body.error.code : null, body.error.message || "RPC error");
   return body.result as T;
 }
 
@@ -972,12 +980,12 @@ export async function getSignatures(db: AppDb, address: string, until: string | 
   return result ?? [];
 }
 
-export async function getTransaction(db: AppDb, signature: string) {
-  return rpc<unknown>(db, "getTransaction", [signature, PARSED_TX_CONFIG]);
+export async function getTransaction(db: AppDb, signature: string, endpoint?: string, onHttpAttempt?: () => void) {
+  return rpc<unknown>(db, "getTransaction", [signature, PARSED_TX_CONFIG], undefined, endpoint, onHttpAttempt);
 }
 
-export async function getParsedTransaction(db: AppDb, signature: string) {
-  return rpc<unknown>(db, "getParsedTransaction", [signature, PARSED_TX_METHOD_CONFIG]);
+export async function getParsedTransaction(db: AppDb, signature: string, endpoint?: string, onHttpAttempt?: () => void) {
+  return rpc<unknown>(db, "getParsedTransaction", [signature, PARSED_TX_METHOD_CONFIG], undefined, endpoint, onHttpAttempt);
 }
 
 export async function findExternalTrade(db: AppDb, mint: string, signature: string, wallet: string): Promise<ExternalTrade | null> {

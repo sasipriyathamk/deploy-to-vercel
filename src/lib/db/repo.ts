@@ -1322,6 +1322,13 @@ export async function ingestBanner(db: AppDb) {
   };
 }
 
+/** Indexed live membership; do not cache across queue jobs. */
+export async function isWatchedAddress(db: AppDb, address: string): Promise<boolean> {
+  const rows = await db.select({ address: wallets.address }).from(wallets)
+    .where(and(eq(wallets.address, address), eq(wallets.enabled, true))).limit(1);
+  return rows.length > 0;
+}
+
 export async function watchedAddressSet(db: AppDb): Promise<Set<string>> {
   const rows = await db.select({ address: wallets.address }).from(wallets).where(eq(wallets.enabled, true));
   return new Set(rows.map((row) => row.address));
