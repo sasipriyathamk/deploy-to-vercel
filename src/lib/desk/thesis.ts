@@ -10,7 +10,7 @@ export function thesis(t: Token, pre: number, samples: number, e: Evidence) {
     Setup: [
       line(
         "before",
-        `${pre} recorded buys before lock · ${money(t.lock)} at ${clock(t.at)} IST.`,
+        `${pre} sampled buy receipts before lock · ${money(t.lock)} at ${clock(t.at)} IST.`,
       ),
     ],
     Evidence: [
@@ -21,15 +21,15 @@ export function thesis(t: Token, pre: number, samples: number, e: Evidence) {
       e
         ? line(
             "low",
-            `Lowest observed ${money(e.low.mc)} (${pct(change(e.low.mc, t.lock))}) at ${clock(e.low.at)}.`,
+            `Sampled low ${money(e.low.mc)} (${pct(change(e.low.mc, t.lock))}) at ${clock(e.low.at)}.`,
           )
         : line("count", `${samples} captures, 0 usable market paths.`),
       e?.reclaim
         ? line(
             "reclaim",
-            `Lock MC regained by ${clock(e.reclaim.at)} at ${money(e.reclaim.mc)}.`,
+            `Lock MC observed again at ${clock(e.reclaim.at)} at ${money(e.reclaim.mc)}.`,
           )
-        : line("after", `${t.tracked} recorded buys since lock.`),
+        : line("after", `${t.tracked} sampled buy receipts since lock.`),
       e?.prior && e.depth !== null
         ? line(
             "trend",
@@ -61,7 +61,7 @@ export function thesis(t: Token, pre: number, samples: number, e: Evidence) {
       line(
         "floor",
         floor
-          ? `Below $${Number(floor.toFixed(2))} (80% of lock) · ${e?.breach ? "breach seen " + clock(e.breach.at) : "no recorded breach"}.`
+          ? `Below $${Number(floor.toFixed(2))} (80% of lock) · ${e?.breach ? "breach seen " + clock(e.breach.at) : "no breach in retained sample"}.`
           : "80% floor unavailable · fallback.",
       ),
     ],

@@ -25,7 +25,7 @@ const link = (v: unknown) =>
   typeof v === "string" && /^https:\/\//i.test(v) ? v : null;
 
 // Keep lock metadata separate from the bounded, indexed snapshot reads.
-export async function index(db: AppDb) {
+export async function index(db: AppDb, mint?:string) {
   const rows = asRows<Row>(
     await db.execute(sql`
  select c.mint,coalesce(t.symbol,c.symbol) symbol,t.name,t.image_url,
@@ -44,7 +44,7 @@ export async function index(db: AppDb) {
  left join keel_deepnets_reviews dn using(mint)
  left join desk_manual_inputs d using(mint)
  left join lateral (select * from (values (t.last_mcap_usd,t.last_price_usd,t.price_at,1),(c.cur_mcap_usd,c.cur_price_usd,NULL::timestamptz,2)) v(mc,price,stamp,priority) where mc>0 order by stamp desc nulls last,priority limit 1) q on true
- order by locked desc,c.mint`),
+ ${mint?sql`WHERE c.mint=${mint}`:sql``} order by locked desc,c.mint ${mint?sql`LIMIT 1`:sql``}`),
   );
   return rows.map((r): Token => ({
     mint: String(r.mint),
@@ -118,11 +118,11 @@ export async function index(db: AppDb) {
   }));
 }
 
-export async function enrich(db: AppDb, items: Token[], now: number) {
+export async function enrich(db: AppDb, items: Token[], now: number, boundedDetail=false) {
   if (!items.length) return [];
   const rows = asRows<Row>(
     await db.execute(sql`
- select c.mint,fs.*,fc.fetched_at fomo_at,case when not c.relock then fc.body->'preLock' end window_info,(select jsonb_agg(jsonb_build_object('at',x->'at','handle',x->'handle')) from jsonb_array_elements(case when jsonb_typeof(fc.body->'items')='array' then fc.body->'items' else '[]'::jsonb end) x) cached_items,
+ select c.mint,fs.*,fc.fetched_at fomo_at,case when not c.relock then fc.body->'preLock' end window_info,${boundedDetail?sql`(select jsonb_agg(jsonb_build_object('at',x->'at','handle',x->'handle') order by ord) from (select x,ord from jsonb_array_elements(case when jsonb_typeof(fc.body->'items')='array' then fc.body->'items' else '[]'::jsonb end) with ordinality v(x,ord) order by ord LIMIT 501) bounded_items)`:sql`(select jsonb_agg(jsonb_build_object('at',x->'at','handle',x->'handle')) from jsonb_array_elements(case when jsonb_typeof(fc.body->'items')='array' then fc.body->'items' else '[]'::jsonb end) x)`} cached_items,
  sr.fetched_at x_at,ts.orders,ts.cto_at, snap.*,original.*,hist.series,flow.buys,flow.sol
  from conf80_locks c
  left join token_socials ts using(mint)
@@ -140,8 +140,8 @@ export async function enrich(db: AppDb, items: Token[], now: number) {
  select id,source,observed_at,holder_count,smart_degen_count,buy_pressure,metrics->>'swaps1h' swaps,metrics->>'botDegenRate' bots,
  bundler_rate,top10_rate,dev_hold_rate,safety,momentum,flow,mcap_usd from token_score_history
  where mint=c.mint and observed_at<=now() order by observed_at desc,id desc limit 32) h) hist on true
- left join lateral (select count(*)::int buys,case when count(*)=count(*) filter(where sol_delta<0) then coalesce(sum(-sol_delta),0) end sol from raw_events e join wallets w on w.address=e.wallet
- where e.mint=c.mint and not e.err and side='buy' and block_time between coalesce(c.first_locked_at,c.locked_at) and now()) flow on true
+ left join lateral (${boundedDetail?sql`select null::int buys,null::float8 sol`:sql`select count(*)::int buys,case when count(*)=count(*) filter(where sol_delta<0) then coalesce(sum(-sol_delta),0) end sol from raw_events e join wallets w on w.address=e.wallet
+ where e.mint=c.mint and not e.err and side='buy' and block_time between coalesce(c.first_locked_at,c.locked_at) and now()`}) flow on true
  where c.mint in (${sql.join(
    items.map((t) => sql`${t.mint}`),
    sql`,`,
@@ -183,7 +183,8 @@ export async function enrich(db: AppDb, items: Token[], now: number) {
     }
     latest.liq = latest.liq ?? n(r.liq);
     const window = asJson<Row>(r.window_info);
-    const early = (asJson<Row[]>(r.cached_items) ?? []).filter(
+    const cachedItems=asJson<Row[]>(r.cached_items) ?? [];
+    const early = (boundedDetail?cachedItems.slice(0,500):cachedItems).filter(
       (x) => Number(x.at) <= t.at && Number(x.at) > t.at - 21600000,
     );
     const authors = new Set(
@@ -220,6 +221,7 @@ export async function enrich(db: AppDb, items: Token[], now: number) {
                   posts: early.length || window ? early.length : null,
                   authors: authors.size,
                   capped:
+                    (boundedDetail && cachedItems.length>500) ||
                     !window ||
                     window.more === true ||
                     Number(window.fetched) > early.length,

@@ -1,6 +1,5 @@
 import { CodexLink } from "@/components/ui/codex-link";
 import Ratings from "./Ratings";
-import { backups } from "./backups";
 import Coverage from "./Coverage";
 import type { DN } from "@/lib/desk/quality";
 import { useEffect, useRef, useState } from "react";
@@ -64,33 +63,15 @@ export default function Inspect({
       });
     return () => c.abort();
   }, [t.mint, attempt, initial]);
-  const [backup, updateBackup] = useState<{
-    fields: Partial<Token>;
-    sources: string[];
-    posts?: { at: number; text: string }[];
-  }>({ fields: {}, sources: [] });
-  useEffect(() => {
-    if (!data) return;
-    let active = true;
-    void backups(data.t, (patch, source, posts) => {
-      if (active)
-        updateBackup((old) => ({
-          fields: { ...old.fields, ...patch },
-          sources: [...old.sources, source],
-          posts: posts ?? old.posts,
-        }));
-    });
-    return () => {
-      active = false;
-    };
-  }, [data]);
-  const v = { ...(data?.t ?? t), ...backup.fields, dn: t.dn ?? data?.t.dn };
-  const theses = backup.posts ?? data?.theses ?? [];
+  // The bounded exact-mint detail is authoritative for this view; a cache
+  // fallback must not bypass its timestamp/sample scope or overwrite totals.
+  const v = { ...(data?.t ?? t), dn: t.dn ?? data?.t.dn };
+  const theses = data?.theses ?? [];
   const e = data?.evidence;
   const metrics = {
     peak: ["Sampled peak", money(e?.high.mc ?? null)],
     low: ["Sampled low", money(e?.low.mc ?? null)],
-    reclaim: ["First reclaim", e?.reclaim ? clock(e.reclaim.at) : "Unobserved"],
+    reclaim: ["Sampled reclaim", e?.reclaim ? clock(e.reclaim.at) : "Unobserved"],
     trend: [
       "MC / liquidity",
       pct(e?.delta ?? null) + " / " + pct(e?.depth ?? null),
@@ -99,9 +80,9 @@ export default function Inspect({
       "LP · lock capture",
       v.lockLp != null ? fmt(v.lockLp) + "%" : fmt(null),
     ],
-    before: ["Pre-lock buys", data?.pre],
-    count: ["Captures", data?.snapshots.length],
-    after: ["Post-lock buys", v.tracked],
+    before: ["Sample pre-lock buys", data?.pre],
+    count: ["Retained captures", data?.snapshots.length],
+    after: ["Sample post-lock buys", data?.t.tracked],
     confidence: [
       "Confidence · lock → now",
       fmt(v.lockScore) + " → " + fmt(v.auto),
@@ -142,9 +123,6 @@ export default function Inspect({
           : "Unedited"}{" "}
         · {t.review.status}
       </p>
-      {backup.sources.length > 0 && (
-        <small>Detail fallback · {backup.sources.join(" · ")}</small>
-      )}
       <Ratings t={v} data={data ?? undefined} />
       <Coverage t={v} now={now} />
       <details className={s.replay}>
@@ -176,7 +154,7 @@ export default function Inspect({
           ))
         ) : (
           <p>
-            No saved thesis text. Counts and manual notes are shown separately.
+            No saved thesis text in the retained sample. Counts and manual notes are shown separately.
           </p>
         )}
       </details>
@@ -188,7 +166,7 @@ export default function Inspect({
               ? data.social.some((r) => r.pre)
                 ? "Pre-lock report saved"
                 : "Post-lock only"
-              : "No saved report"}
+              : "No saved report in window"}
           </summary>
           {data.social.map((r, i) => (
             <section key={i}>
@@ -199,9 +177,9 @@ export default function Inspect({
                 {r.searched
                   ? "Mint search completed"
                   : "Mint search unverified"}{" "}
-                · {r.exact} exact mint posts · {r.authors} authors · {r.flagged}{" "}
+                · {r.exact} sampled exact mint posts · {r.authors} sampled authors · {r.flagged}{" "}
                 flagged for spam or promotion · {r.ticker} ticker-only matches
-                excluded
+                excluded · {r.sampleN} retained posts{r.capped?" · capped at 200":""}
               </p>
               <div className={s.tabs}>
                 {r.links.map((url, j) => (
@@ -213,7 +191,7 @@ export default function Inspect({
             </section>
           ))}
           <small>
-            Saved reports only. Later findings stay out of earlier decisions. No
+            Newest saved report plus last available at lock, where retained. Later findings stay out of earlier decisions. No
             automatic API calls.
           </small>
           <a
@@ -236,7 +214,7 @@ export default function Inspect({
           {data ? (
             <>
               <div className={s.path}>
-                <strong>{e?.phase ?? "Insufficient data"}</strong> ·{" "}
+                <strong>{e?.phase ? `Sampled path · ${e.phase}` : "Insufficient data"}</strong> ·{" "}
                 {e
                   ? e.last.source + " · " + clock(e.last.at) + " IST"
                   : "No timed market readings"}
@@ -245,11 +223,11 @@ export default function Inspect({
                     80% floor<b>{money(v.lock ? v.lock * 0.8 : null)}</b>
                   </span>
                   <span>
-                    First breach
+                    Sampled breach
                     <b>{e?.breach ? clock(e.breach.at) : "Unobserved"}</b>
                   </span>
                   <span>
-                    First reclaim
+                    Sampled reclaim
                     <b>{e?.reclaim ? clock(e.reclaim.at) : "Unobserved"}</b>
                   </span>
                   <span>
@@ -281,9 +259,12 @@ export default function Inspect({
                     </p>
                   )}
                 <small>
+                  Retained sample {clock(Date.parse(data.scope.since))} → {clock(Date.parse(data.scope.asOf))} IST · up to 90d and at most 24h before lock. Captures {data.scope.captures.n}/{data.scope.captures.cap}{data.scope.captures.capped?" (capped)":""} · history {data.scope.history.n}/{data.scope.history.cap}{data.scope.history.capped?" (capped)":""} · trade receipts {data.scope.tradeReceipts.n}/{data.scope.tradeReceipts.cap}{data.scope.tradeReceipts.capped?" (capped)":""}. Not lifetime totals. SOL denotes retained native-balance decreases/increases, not swap spend/proceeds.
+                </small>
+                <small>
                   {e?.count ?? 0} timed readings · {e?.holes ?? 0} gaps over 30
                   min. Book peaks use separate updates. Capture times below show
-                  completion. Phases describe observations only.
+                  completion. Phases describe sampled, legacy mixed-source observations only; not validated returns or recommendations.
                 </small>
               </div>
               <Charts data={data} />
@@ -312,7 +293,7 @@ export default function Inspect({
               <b>{v.latest.at ? clock(v.latest.at) : fmt(null)}</b>
             </span>
           </div>
-          <Panels t={v} />
+          <Panels t={v} retainedSample={data!=null} />
           {data && (
             <>
               <div className={s.tabs}>

@@ -3,18 +3,22 @@ import { asDate, asJson } from "@/lib/db/rows";
 
 // Reuse the story query. Read the latest report and the last one actually
 // available at first lock. A post's publication time cannot establish that.
-export function researchSql(mint: string, start: string) {
+export function researchSql(mint: string, start: string, since: string, asOf: string) {
   return sql`with selected as (
- (select id,fetched_at,sources from social_reports where mint=${mint} and fetched_at<=now() order by fetched_at desc,id desc limit 1)
+ (select id,fetched_at,sources from social_reports where mint=${mint} and fetched_at between ${since}::timestamptz and ${asOf}::timestamptz order by fetched_at desc,id desc limit 1)
  union
- (select id,fetched_at,sources from social_reports where mint=${mint} and fetched_at<=${start}::timestamptz order by fetched_at desc,id desc limit 1)
+ (select id,fetched_at,sources from social_reports where mint=${mint} and fetched_at between ${since}::timestamptz and least(${start}::timestamptz,${asOf}::timestamptz) order by fetched_at desc,id desc limit 1)
  )
- select t.confidence,t.confidence_reasons,t.score_breakdown,(select body->'items' from fomo_cache where mint='thesis2:'||${mint} and body->>'v'='2' and fetched_at<=now()) theses,
- (select text from token_ai_story where mint=${mint} order by created_at desc limit 1) text,
+ select t.confidence,t.confidence_reasons,t.score_breakdown,
+ (select jsonb_agg(jsonb_build_object('at',x->'at','text',left(x->>'text',220)) order by ord) from fomo_cache f cross join lateral (
+ select x,ord from jsonb_array_elements(case when jsonb_typeof(f.body->'items')='array' then f.body->'items' else '[]'::jsonb end) with ordinality v(x,ord) limit 20
+ ) retained where f.mint='thesis2:'||${mint} and f.body->>'v'='2' and f.fetched_at between ${since}::timestamptz and ${asOf}::timestamptz) theses,
+ (select left(text,4000) from token_ai_story where mint=${mint} and created_at between ${since}::timestamptz and ${asOf}::timestamptz order by created_at desc limit 1) text,
  (select jsonb_agg(jsonb_build_object('at',r.fetched_at,
  'searched',exists(select 1 from jsonb_array_elements(r.sources) s where s->>'source'='X search (mint)' and s->>'state'='ok'),
- 'posts',(select jsonb_agg(jsonb_build_object('id',p.post_id,'url',p.url,'author',p.author,'class',p.class,'ticker',p.ticker_only,'exact',p.text ~ ('(^|[^1-9A-HJ-NP-Za-km-z])' || ${mint} || '($|[^1-9A-HJ-NP-Za-km-z])'))) from social_posts p where p.report_id=r.id and p.platform='x')
- ) order by r.fetched_at desc,r.id desc) from selected r) reports from (values (1)) seed(k) left join tokens t on t.mint=${mint}`;
+ 'posts',(select jsonb_agg(jsonb_build_object('id',p.post_id,'url',p.url,'author',p.author,'class',p.class,'ticker',p.ticker_only,'exact',p.text ~ ('(^|[^1-9A-HJ-NP-Za-km-z])' || ${mint} || '($|[^1-9A-HJ-NP-Za-km-z])')) order by p.id) from
+ (select id,post_id,url,author,class,ticker_only,text from social_posts where report_id=r.id and platform='x' order by id limit 201) p)
+ ) order by r.fetched_at desc,r.id desc) from selected r) reports from (values (1)) seed(k) left join tokens t on t.mint=${mint} LIMIT 1`;
 }
 type Post = {
   id: string | null;
@@ -36,7 +40,8 @@ export function socialEvidence(raw: unknown, lock: number) {
     let ticker = 0,
       flagged = 0,
       exact = 0;
-    for (const p of r.posts ?? []) {
+    const posts = r.posts ?? [];
+    for (const p of posts.slice(0,200)) {
       const status = p.url?.match(
         /^https:\/\/(?:www\.)?(?:x|twitter)\.com\/(?:[\w]+|i\/web)\/status\/(\d+)(?:[/?#]|$)/i,
       )?.[1];
@@ -59,6 +64,8 @@ export function socialEvidence(raw: unknown, lock: number) {
         at,
         pre: at <= lock,
         searched: r.searched,
+        sampleN: Math.min(posts.length,200),
+        capped: posts.length>200,
         exact,
         authors: authors.size,
         flagged,
