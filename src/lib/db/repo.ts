@@ -476,7 +476,7 @@ export async function listChecks(db: AppDb, mint: string, limit = 40) {
   }>(result);
 }
 
-export async function insertRawEvent(db: AppDb, event: NormalizedEvent): Promise<boolean> {
+export async function insertRawEvent(db: AppDb, event: NormalizedEvent, queueType?: "parse" | "parse_rpc"): Promise<boolean> {
   const persist = async (tx: Pick<AppDb,"insert"|"update"|"execute">) => {
   const inserted = await tx
     .insert(rawEvents)
@@ -498,13 +498,46 @@ export async function insertRawEvent(db: AppDb, event: NormalizedEvent): Promise
     .returning();
   if (inserted.length > 0) {
     await tx.update(wallets).set({ lastIngestAt: new Date() }).where(eq(wallets.address, event.wallet));
+    if (queueType && !event.err) await tx.insert(pipelineJobs).values({type:queueType,payload:{signature:event.signature},runAfter:new Date(),status:"pending",attempts:0}).onConflictDoNothing();
   }
   if (alertsEnabled() && inserted[0]?.mint) {
     await captureObservation(tx, inserted[0].mint, `raw:${event.signature}`, inserted[0].ingestedAt, "raw_event", inserted[0], null);
   }
   return inserted.length > 0;
   };
-  return alertsEnabled() ? db.transaction(persist) : persist(db);
+  return alertsEnabled() || queueType ? db.transaction(persist) : persist(db);
+}
+
+/** One poll page is one atomic SQL statement. Existing raw signatures,
+ * including terminal unknowns, are never automatically requeued. */
+export async function insertPolledPage(db: AppDb, wallet: string, rows: readonly {signature:string;slot?:number;blockTime?:number|null;err?:unknown}[]): Promise<{signatures:number;queued:number}> {
+  const valid=rows.filter(row=>row&&typeof row.signature==="string"&&Boolean(row.signature));
+  if (!valid.length) return {signatures:0,queued:0};
+  const data=valid.map(row=>({signature:row.signature,slot:row.slot??null,block_time:row.blockTime?new Date(row.blockTime*1000).toISOString():null,err:Boolean(row.err),raw_json:{polled:true,err:row.err??null}}));
+  const result=await db.execute(sql`
+    WITH input AS MATERIALIZED (
+      SELECT DISTINCT ON (x.value->>'signature') x.value->>'signature' signature,
+        (x.value->>'slot')::bigint slot,(x.value->>'block_time')::timestamptz block_time,
+        (x.value->>'err')::boolean err,x.value->'raw_json' raw_json,x.ord
+      FROM jsonb_array_elements(${JSON.stringify(data)}::jsonb) WITH ORDINALITY x(value,ord)
+      ORDER BY x.value->>'signature',x.ord
+    ), inserted AS (
+      INSERT INTO raw_events(signature,wallet,slot,block_time,err,programs,side,raw_json)
+      SELECT signature,${wallet},slot,block_time,err,ARRAY[]::text[],'unknown',raw_json
+      -- Deterministic raw-key acquisition avoids reverse-page overlap deadlocks.
+      FROM input ORDER BY signature ON CONFLICT(signature) DO NOTHING RETURNING signature,err
+    ), queued AS (
+      INSERT INTO pipeline_jobs(type,payload,status,attempts,run_after,created_at)
+      SELECT 'parse_rpc',jsonb_build_object('signature',r.signature),'pending',0,clock_timestamp(),clock_timestamp()
+      FROM inserted r JOIN input i USING(signature) WHERE NOT r.err ORDER BY i.ord
+      ON CONFLICT DO NOTHING RETURNING id
+    ), wallet_seen AS (
+      UPDATE wallets SET last_ingest_at=now() WHERE address=${wallet} AND EXISTS(SELECT 1 FROM inserted)
+      RETURNING address
+    )
+    SELECT (SELECT count(*)::int FROM inserted) signatures,(SELECT count(*)::int FROM queued) queued`);
+  const row=asRows<{signatures:number;queued:number}>(result)[0];
+  return {signatures:Number(row?.signatures??0),queued:Number(row?.queued??0)};
 }
 
 export async function updateRawFromRpc(db: AppDb, event: NormalizedEvent): Promise<void> {

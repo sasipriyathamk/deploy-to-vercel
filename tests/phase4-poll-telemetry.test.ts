@@ -1,9 +1,9 @@
 import { afterEach,beforeEach,describe,expect,it,vi } from 'vitest';
 import type { AppDb } from '@/lib/db';
-import { enabledWallets,markWalletPolled,dropStaleParseRpc,countPendingParseRpc,insertRawEvent,enqueueJob } from '@/lib/db/repo';
+import { enabledWallets,markWalletPolled,dropStaleParseRpc,countPendingParseRpc,insertPolledPage } from '@/lib/db/repo';
 import { getSignatures,RateLimitError } from '@/lib/market';
 import { pollWallets } from '@/lib/pipeline';
-vi.mock('@/lib/db/repo',async orig=>({...await orig<typeof import('@/lib/db/repo')>(),enabledWallets:vi.fn(),markWalletPolled:vi.fn(),dropStaleParseRpc:vi.fn(),countPendingParseRpc:vi.fn(),insertRawEvent:vi.fn(),enqueueJob:vi.fn()}));
+vi.mock('@/lib/db/repo',async orig=>({...await orig<typeof import('@/lib/db/repo')>(),enabledWallets:vi.fn(),markWalletPolled:vi.fn(),dropStaleParseRpc:vi.fn(),countPendingParseRpc:vi.fn(),insertPolledPage:vi.fn()}));
 vi.mock('@/lib/market',async orig=>({...await orig<typeof import('@/lib/market')>(),getSignatures:vi.fn()}));
 const db={} as AppDb;
 const now=1_000_000;
@@ -12,7 +12,7 @@ const fixture=(n:number)=>vi.mocked(enabledWallets).mockResolvedValue(wallets(n)
 beforeEach(()=>{
   vi.resetAllMocks();vi.spyOn(Date,'now').mockReturnValue(now);vi.spyOn(console,'warn').mockImplementation(()=>{});
   vi.mocked(dropStaleParseRpc).mockResolvedValue(0);vi.mocked(countPendingParseRpc).mockResolvedValue(0);
-  vi.mocked(insertRawEvent).mockResolvedValue(true);vi.mocked(getSignatures).mockResolvedValue([]);
+  vi.mocked(insertPolledPage).mockImplementation(async(_db,_wallet,rows)=>({signatures:rows.length,queued:rows.filter(row=>!row.err).length}));vi.mocked(getSignatures).mockResolvedValue([]);
 });
 afterEach(()=>vi.restoreAllMocks());
 describe('Phase4 additive wallet poll receipt coverage',()=>{
@@ -37,8 +37,25 @@ describe('Phase4 additive wallet poll receipt coverage',()=>{
     fixture(2);vi.mocked(getSignatures).mockImplementationOnce(async()=>{vi.mocked(Date.now).mockReturnValue(now+121_000);return [{signature:'new',slot:1,blockTime:1}];});
     const result=await pollWallets(db,2,{only:wallets(2).map(w=>w.address),concurrency:1,deadline:now+120_000});
     expect(result).toMatchObject({wallets:2,attempted:1,completed:1,late:1,timedOut:1,signatures:1,queued:1,skipped:1,partial:true});
-    expect(insertRawEvent).toHaveBeenCalledTimes(1);expect(enqueueJob).toHaveBeenCalledTimes(1);
+    expect(insertPolledPage).toHaveBeenCalledTimes(1);
+    expect(insertPolledPage).toHaveBeenCalledWith(db,'wallet0',[{signature:'new',slot:1,blockTime:1}]);
     expect(markWalletPolled).toHaveBeenCalledWith(db,'wallet0','new',null,false);
+  });
+  it('mixed malformed provider page persists valid rows but retains cursor and reports partial failure',async()=>{
+    vi.mocked(enabledWallets).mockResolvedValue([{address:'wallet0',label:'fixture',last_signature:'cursor',resume_before:'previous-resume'}]);
+    vi.mocked(getSignatures).mockResolvedValueOnce([{signature:'new'},{signature:''},{signature:null},null] as unknown as Awaited<ReturnType<typeof getSignatures>>);
+    const result=await pollWallets(db,1,{only:['wallet0'],concurrency:1,deadline:now+120_000});
+    expect(result).toMatchObject({wallets:1,attempted:1,completed:0,failed:1,partial:true,signatures:1,queued:1});
+    expect(insertPolledPage).toHaveBeenCalledWith(db,'wallet0',[{signature:'new'}]);
+    expect(markWalletPolled).toHaveBeenCalledWith(db,'wallet0',null,'previous-resume');
+    expect(getSignatures).toHaveBeenCalledTimes(1);
+  });
+  it('non-array response is a failed checkpoint, not a successful empty poll',async()=>{
+    vi.mocked(enabledWallets).mockResolvedValue([{address:'wallet0',label:'fixture',last_signature:'cursor',resume_before:'previous-resume'}]);
+    vi.mocked(getSignatures).mockResolvedValueOnce({unexpected:true} as unknown as Awaited<ReturnType<typeof getSignatures>>);
+    const result=await pollWallets(db,1,{only:['wallet0'],concurrency:1,deadline:now+120_000});
+    expect(result).toMatchObject({wallets:1,attempted:1,completed:0,failed:1,partial:true,signatures:0,queued:0});
+    expect(markWalletPolled).toHaveBeenCalledWith(db,'wallet0',null,'previous-resume');
   });
   it('clean, empty returned pages are successful checkpoints, not missing work',async()=>{
     fixture(2);const result=await pollWallets(db,2,{only:wallets(2).map(w=>w.address),concurrency:1,deadline:now+120_000});

@@ -21,6 +21,7 @@ import {
   insertCheck,
   persistMarketCheck,
   insertRawEvent,
+  insertPolledPage,
   insertTokenIfNew,
   markPipelineRun,
   markWalletPolled,
@@ -92,7 +93,6 @@ import {
 import { hasStoredSocials } from "@/lib/logic/quality";
 import { PARSE_RPC_CEILING, POLL_WALLET_BUDGET_MS, SIGS_PER_WALLET, STALE_PARSE_RPC_MINUTES, WALLET_POLL_CONCURRENCY, WALLET_POLL_LIMIT, parseRpcRoom, poolMap, signaturePageSize, planWalletPoll, shouldStartWallet } from "@/lib/logic/poll-guard";
 import { CRON_HARD_DEADLINE_MS, RECHECK_WORK_BUDGET_MS, recheckQueueBudgetMs } from "@/lib/logic/cron-deadline";
-import { newSignatures } from "@/lib/logic/dedupe";
 import { scoreLifeContext, loadScoreContexts } from "@/lib/lifecycle/sync";
 import { scoreToken, type ScoreBreakdown } from "@/lib/logic/score";
 import { missingMetadata } from "@/lib/logic/metadata";
@@ -560,13 +560,11 @@ export async function ingestHelius(db: AppDb, body: unknown): Promise<{ received
   for (const tx of txs) {
     const event = normalizeHelius(tx, watched);
     if (!event) continue;
-    const fresh = await insertRawEvent(db, event);
+    const needsParse=shouldDiscoverToken(event,watched);
+    const fresh = await insertRawEvent(db, event, needsParse ? "parse" : undefined);
     if (!fresh) continue;
     stored += 1;
-    if (shouldDiscoverToken(event, watched)) {
-      await enqueueJob(db, "parse", { signature: event.signature }, new Date());
-      queued += 1;
-    }
+    if (needsParse) queued += 1;
   }
   return { received: txs.length, stored, queued };
 }
@@ -1587,58 +1585,25 @@ async function walkSignatures(
   address: string,
   until: string | null,
   deadline?: number,
-): Promise<{ rows: SignatureRow[]; exhausted: boolean; newest: string | null; blocked: boolean; attempted: boolean }> {
+): Promise<{ rows: SignatureRow[]; exhausted: boolean; newest: string | null; blocked: boolean; attempted: boolean; malformed: boolean }> {
   if (deadline != null && Date.now() + 2_000 > deadline) {
-    return { rows: [], exhausted: false, newest: null, blocked: false, attempted: false };
+    return { rows: [], exhausted: false, newest: null, blocked: false, attempted: false, malformed:false };
   }
   let batch: SignatureRow[];
   try {
     batch = await getSignatures(db, address, until, null, signaturePageSize(until));
   } catch (error) {
-    if (error instanceof RateLimitError) return { rows: [], exhausted: false, newest: null, blocked: true, attempted: true };
+    if (error instanceof RateLimitError) return { rows: [], exhausted: false, newest: null, blocked: true, attempted: true, malformed:false };
     throw error;
   }
-  const newest = batch[0]?.signature ?? null;
-  return { rows: batch, exhausted: batch.length < signaturePageSize(until), newest, blocked: false, attempted: true };
+  const rows=Array.isArray(batch)?batch.filter(row=>row&&typeof row.signature==="string"&&Boolean(row.signature)):[];
+  const malformed=!Array.isArray(batch)||rows.length!==batch.length;
+  const newest = malformed ? null : (rows[0]?.signature ?? null);
+  return { rows, exhausted: !malformed && batch.length < signaturePageSize(until), newest, blocked: false, attempted: true, malformed };
 }
 
-async function storePolledSignatures(
-  db: AppDb,
-  wallet: string,
-  rows: SignatureRow[],
-  _room: number,
-): Promise<{ signatures: number; queued: number }> {
-  let signatures = 0;
-  let queued = 0;
-  const fresh = newSignatures([], rows.map((row) => row.signature));
-  for (const row of rows) {
-    if (!fresh.includes(row.signature)) continue;
-    const err = Boolean(row.err);
-    const inserted = await insertRawEvent(db, {
-      signature: row.signature,
-      slot: row.slot ?? null,
-      blockTime: row.blockTime ? new Date(row.blockTime * 1000) : null,
-      err,
-      programs: [],
-      source: null,
-      wallet,
-      mint: null,
-      side: "unknown",
-      solDelta: null,
-      tokenDelta: null,
-      decimals: null,
-      venue: { venue: null, graduated: false },
-      raw: { polled: true, err: row.err ?? null },
-    });
-    if (!inserted) continue;
-    signatures += 1;
-    // Never drop a polled signature: every fresh, non-error signature gets a parse job (newest first, rows arrive newest first).
-    if (!err) {
-      await enqueueJob(db, "parse_rpc", { signature: row.signature }, new Date());
-      queued += 1;
-    }
-  }
-  return { signatures, queued };
+async function storePolledSignatures(db:AppDb,wallet:string,rows:SignatureRow[],_room:number):Promise<{signatures:number;queued:number}> {
+  return insertPolledPage(db,wallet,rows);
 }
 
 export async function pollWallets(
@@ -1704,6 +1669,12 @@ export async function pollWallets(
         signatures += stored.signatures;
         queued += stored.queued;
         pending += stored.queued;
+        if(tip.malformed){
+          // Retain valid acquired rows but never certify/advance a malformed page.
+          await markWalletPolled(db,wallet.address,null,wallet.resume_before);
+          pollFailures.push({address:wallet.address,message:"poll returned malformed signature row; cursor retained"});
+          return;
+        }
         const checkpoint = planWalletPoll({
           previousCursor: until,
           newest: tip.newest,
