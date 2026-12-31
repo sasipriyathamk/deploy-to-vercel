@@ -8,7 +8,8 @@
       "fix/keel-phase3-unified-ui-20261231": false,
       "fix/keel-phase4-pipeline-20261231": false,
       "fix/keel-parse-timing-20261231": false,
-      "fix/keel-wallet-buyer-history-20261231": false
+      "fix/keel-wallet-buyer-history-20261231": false,
+      "fix/keel-research-desk-v01-20261231": false
     }
   },
   "regions": [

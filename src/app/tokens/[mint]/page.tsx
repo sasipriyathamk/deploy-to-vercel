@@ -1,6 +1,8 @@
 import { recoveryJoin, recoveryProjection, type Recovery } from "@/lib/recovery";
 import { WalletBuyHistoryCard } from "@/components/phase3/wallet-buy-history";
 import { loadWalletBuyHistory,walletHistoryDays,walletHistoryPage } from "@/lib/ui/wallet-participation";
+import { ResearchOverview } from "@/components/phase3/research-desk";
+import { loadResearchToken } from "@/lib/ui/research-desk";
 import { SmartObservationCard } from "@/components/phase3/smart-observations";
 import { loadSmartObservations } from "@/lib/ui/smart-observations";
 import { DetailAnchor } from "@/components/ui/detail-anchor";
@@ -88,11 +90,12 @@ export default async function TokenPage({params,searchParams}:{
   ]);
   if (!d) notFound();
   const t = d.item;
-  const [incidentsRes, forecast, smartObservations, walletHistory] = await Promise.all([
+  const [incidentsRes, forecast, smartObservations, walletHistory, researchObservation] = await Promise.all([
     db.execute(sql`SELECT observed_at,source,reason,price_usd,mcap_usd,baseline_mcap FROM market_quote_quarantine WHERE mint=${mint} ORDER BY observed_at DESC LIMIT 5`),
     overview ? loadTokenForecast(db, mint, t.lock?.at ?? null, d.chart).catch(() => null) : null,
     overview ? loadSmartObservations(db,mint,{seenAt:t.seenAt,lockAt:t.lock?.at??null,lockMc:t.lock?.entry??null}).catch(()=>null) : null,
     evidence ? loadWalletBuyHistory(db,mint,walletDays,walletPage).catch(()=>null) : null,
+    overview ? loadResearchToken(db,mint).catch(()=>null) : null,
   ]);
   const incidents=asRows<{observed_at:string;source:string;reason:string;price_usd:unknown;mcap_usd:unknown;baseline_mcap:unknown}>(incidentsRes);
   // eslint-disable-next-line react-hooks/purity
@@ -146,6 +149,7 @@ export default async function TokenPage({params,searchParams}:{
         <Stat label="Lock MC" value={usd(t.lock?.entry)} sub={t.lock ? `${istDateTime(t.lock.at)} IST` : "not locked"} />
         <Stat label="Peak since entry" value={xs(t.peakX)} sub={t.lock && d.lockPeakAt ? `at ${istTime(d.lockPeakAt)} IST` : usd(t.baseMcap && t.peakX ? t.baseMcap * t.peakX : null)} toneX={t.peakX} />
         </section>
+        <ResearchOverview data={researchObservation}/>
         <SmartObservationCard data={smartObservations}/>
         <div className="k-over">
         <section className="card pad">
