@@ -1,3 +1,5 @@
+import { rpcUrl } from "@/lib/budgets";
+import { ParseRpcDiagnostic, type ParseRpcMethods } from "@/lib/logic/parse-rpc-diagnostic";
 import { flushAlerts } from "@/lib/alerts/telegram";
 import { multiIntelMints } from "@/lib/multi-intel";
 import { runShadowVerdictBatch } from "@/lib/ai/run";
@@ -41,6 +43,7 @@ import {
   updateRawFromRpc,
   updateToken,
   watchedAddressSet,
+  isWatchedAddress,
   type ClaimedJob,
   type TokenPatch,
   type TokenRecord,
@@ -569,10 +572,10 @@ export async function ingestHelius(db: AppDb, body: unknown): Promise<{ received
   return { received: txs.length, stored, queued };
 }
 
-async function runParse(db: AppDb, signature: string): Promise<void> {
+async function runParse(db: AppDb, signature: string, diagnostic: ParseRpcDiagnostic): Promise<void> {
   const row = await getRawEvent(db, signature);
   if (!row || row.err || (row.side !== "buy" && row.side !== "sell") || !row.mint) return;
-  const watched = await watchedAddressSet(db);
+  const watched = new Set<string>(await diagnostic.watched(() => isWatchedAddress(db, row.wallet)) ? [row.wallet] : []);
   const event: NormalizedEvent = {
     signature: row.signature,
     slot: row.slot,
@@ -596,22 +599,11 @@ function tradeResolved(event: NormalizedEvent | null): boolean {
   return Boolean(event && !event.err && event.mint && isTradeSide(event.side));
 }
 
-async function readChainTransaction(db: AppDb, signature: string): Promise<unknown | null> {
-  try {
-    const tx = await getTransaction(db, signature);
-    if (tx) return tx;
-  } catch (error) {
-    if (error instanceof RateLimitError) throw error;
-    if (!isVersionedTxError(error)) {
-      // The parsed method is the second chance for a null or a versioned payload.
-    }
-  }
-  try {
-    return await getParsedTransaction(db, signature);
-  } catch (error) {
-    if (error instanceof RateLimitError) throw error;
-    return null;
-  }
+async function readChainTransaction(db: AppDb, signature: string, diagnostic: ParseRpcDiagnostic): Promise<unknown | null> {
+  const endpoint = rpcUrl();
+  return diagnostic.read(endpoint,
+    (attempt) => getTransaction(db, signature, endpoint, attempt),
+    (attempt) => getParsedTransaction(db, signature, endpoint, attempt));
 }
 
 /**
@@ -637,14 +629,16 @@ async function eventFromFallbacks(
   }
 }
 
-async function runParseRpc(db: AppDb, signature: string): Promise<void> {
+async function runParseRpc(db: AppDb, signature: string, diagnostic: ParseRpcDiagnostic): Promise<void> {
   const row = await getRawEvent(db, signature);
-  if (!row) return;
+  if (!row) { diagnostic.stats.rawMissing++; return; }
   if (row.mint && row.side !== "unknown" && !row.err) {
-    if (row.side === "buy" || row.side === "sell") await runParse(db, signature);
+    diagnostic.stats.rawAlreadyResolved++;
+    if (row.side === "buy" || row.side === "sell") await runParse(db, signature, diagnostic);
     return;
   }
-  const tx = await readChainTransaction(db, signature);
+  const tx = await readChainTransaction(db, signature, diagnostic);
+  if (tx) diagnostic.stats.rawFetched++;
   let event = tx && typeof tx === "object" ? normalizeRpc(tx as RpcTransaction, row.wallet, signature) : null;
   // A transfer is not a trade, but the free pump.fun / GMGN trade lists are authoritative for a swap this wallet made.
   // A tx with only System / Token / ATA programs cannot swap, so it skips the lookup.
@@ -653,13 +647,16 @@ async function runParseRpc(db: AppDb, signature: string): Promise<void> {
     if (fallback) event = fallback;
   }
   if (!event) {
+    diagnostic.stats.unresolved++;
     // The chain returned the transaction but it isn't a token trade for this wallet (e.g. a SOL transfer).
     // Retrying can't change that, and each retry re-ran the 100-credit Enhanced Transactions fallback.
     if (tx) return;
     throw new Error("RPC returned null for transaction");
   }
+  if (tradeResolved(event)) diagnostic.stats.normalizedTrade++;
+  else diagnostic.stats.normalizedNonTrade++;
   await updateRawFromRpc(db, event);
-  const watched = await watchedAddressSet(db);
+  const watched = new Set<string>(await diagnostic.watched(() => isWatchedAddress(db, event.wallet)) ? [event.wallet] : []);
   if (!event.err) await discover(db, event, watched, row.ingestedAt);
   if (event.mint && event.tokenAfter != null && !event.err && isTradeSide(event.side)) {
     await updateToken(db, event.mint, { sniperStillHolding: event.tokenAfter > 0 });
@@ -952,16 +949,16 @@ async function runTradeRecheck(db: AppDb, mint: string): Promise<void> {
  if(!await applyRefresh(db,mint,snap,"trade_recheck"))throw new MarketWriteConflict();
 }
 
-async function dispatch(db: AppDb, job: ClaimedJob): Promise<void> {
+async function dispatch(db: AppDb, job: ClaimedJob, diagnostic: ParseRpcDiagnostic): Promise<void> {
   const mint = typeof job.payload.mint === "string" ? job.payload.mint : "";
   const signature = typeof job.payload.signature === "string" ? job.payload.signature : "";
   const retry = job.payload.retry === true;
   switch (job.type) {
     case "parse":
-      await runParse(db, signature);
+      await runParse(db, signature, diagnostic);
       return;
     case "parse_rpc":
-      await runParseRpc(db, signature);
+      await runParseRpc(db, signature, diagnostic);
       return;
     case "enrich_t0":
       await runT0(db, mint, retry);
@@ -1048,6 +1045,7 @@ async function runClaimed(
   db: AppDb,
   jobs: ClaimedJob[],
   deadline: number,
+  diagnostic: ParseRpcDiagnostic,
 ): Promise<{ done: number; released: number; failed: number; rpcBlocked: boolean; byType: Record<string, TypeTally> }> {
   const handled = new Set<number>();
   const byType: Record<string, TypeTally> = {};
@@ -1073,7 +1071,7 @@ async function runClaimed(
       handled.add(job.id);
       tally(job.type, "claimed");
       try {
-        await dispatch(db, job);
+        await dispatch(db, job, diagnostic);
         await finishJob(db, job.id);
         tally(job.type, "done");
         done += 1;
@@ -1130,6 +1128,7 @@ export type QueueTiming = {
   sweepMs: number; versionedMs: number; staleMs: number; orphanMs: number; rescueMs: number;
   claimMs: number; claimCalls: number; dispatchMs: number; flushMs: number; summaryMs: number;
   rpcBlocked: boolean;
+  parseRpcMethods?: ParseRpcMethods;
 };
 export function newQueueTiming(): QueueTiming {
   return { sweepMs: 0, versionedMs: 0, staleMs: 0, orphanMs: 0, rescueMs: 0,
@@ -1137,7 +1136,7 @@ export function newQueueTiming(): QueueTiming {
 }
 
 /** Optional passive timing only: never changes a deadline, a provider call, or admission order. */
-async function queueTimed<T>(timing: QueueTiming | undefined, key: Exclude<keyof QueueTiming, "rpcBlocked" | "claimCalls">, work: () => Promise<T>): Promise<T> {
+async function queueTimed<T>(timing: QueueTiming | undefined, key: Exclude<keyof QueueTiming, "rpcBlocked" | "claimCalls" | "parseRpcMethods">, work: () => Promise<T>): Promise<T> {
   if (!timing) return work();
   const start = Date.now();
   try { return await work(); }
@@ -1145,6 +1144,8 @@ async function queueTimed<T>(timing: QueueTiming | undefined, key: Exclude<keyof
 }
 
 export async function processQueue(db: AppDb, limit = 12, budgetMs = 8_000, options?: { types?: readonly string[]; maintenance?: boolean; flush?: boolean; timing?: QueueTiming }): Promise<QueueRun> {
+  const diagnostic = new ParseRpcDiagnostic();
+  if (options?.timing) options.timing.parseRpcMethods = diagnostic.stats;
   if (budgetMs <= 0 || limit <= 0) return emptyQueueRun(db);
   const deadline = Date.now() + budgetMs;
   let claimed = 0;
@@ -1164,7 +1165,7 @@ export async function processQueue(db: AppDb, limit = 12, budgetMs = 8_000, opti
     const jobs = await queueTimed(options?.timing, "claimMs", () => claimJobs(db, limit, options?.types));
     if (jobs.length === 0) break;
     claimed += jobs.length;
-    const batch = await queueTimed(options?.timing, "dispatchMs", () => runClaimed(db, jobs, deadline));
+    const batch = await queueTimed(options?.timing, "dispatchMs", () => runClaimed(db, jobs, deadline, diagnostic));
     if (options?.flush !== false) await queueTimed(options?.timing, "flushMs", () => flushAlerts(db, deadline));
     done += batch.done;
     released += batch.released;
