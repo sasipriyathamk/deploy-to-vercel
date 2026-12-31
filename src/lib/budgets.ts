@@ -29,7 +29,7 @@ export function budgetPerMinute(provider: ProviderName): number {
     case "geckoterminal":
       return 10; // free tier says ~30/min but a burst of 7 calls in 17s from one IP drew a 429; stay well under
     case "coingecko":
-      return process.env.COINGECKO_API_KEY ? 80 : 15;
+      return 15;
     case "birdeye":
       return 50; // free tier: 60/min, 1 req/s
     case "pump":
@@ -55,7 +55,7 @@ export function minGapMs(provider: ProviderName): number {
     case "geckoterminal":
       return 3_000;
     case "coingecko":
-      return process.env.COINGECKO_API_KEY ? 650 : 3_000;
+      return 4_000;
     case "birdeye":
       return 1_100; // strictly <= 1 req/s on Birdeye free tier
     case "jupiter":
@@ -79,10 +79,9 @@ export function minGapMs(provider: ProviderName): number {
 
 /** Numeric budget check. Counts often arrive as strings; `"3" >= "120"` is true, so both sides are coerced. */
 export function exceedsProviderBudget(used: unknown, budget: unknown): boolean {
-  const count = typeof used === "number" ? used : Number(used);
-  const limit = typeof budget === "number" ? budget : Number(budget);
-  if (!Number.isFinite(count) || !Number.isFinite(limit)) return false;
-  return count >= limit;
+  const parse = (v:unknown) => typeof v==="number" ? v : typeof v==="string" && /^\d+$/.test(v.trim()) ? Number(v) : NaN;
+  const count=parse(used),limit=parse(budget);
+  return !Number.isSafeInteger(count)||count<0||!Number.isSafeInteger(limit)||limit<=0||count>=limit;
 }
 
 /** Parsed transaction config. Versioned v0 swaps fail closed without the version field. */

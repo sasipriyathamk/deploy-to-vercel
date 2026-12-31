@@ -266,21 +266,37 @@ export async function flushMultiIntelAlerts(
 }
 
 /** Per-tick step: refresh counts, then alert. Never throws. */
-export async function runMultiIntelStep(db: AppDb): Promise<{ touched: number; sent: number } | null> {
+export async function runMultiIntelStep(db: AppDb, deadline=Infinity): Promise<{ touched: number; sent: number;note?:string } | null> {
+  let touched=0,sent=0;
+  const expired=()=>Date.now()+1_000>=deadline;
   try {
-    const { touched } = await refreshMultiIntel(db);
-    // One gate verdict per tick, shared by the entry freeze and the alert so they always agree. The entry is frozen
-    // before any alert goes out. A failure here never blocks the alert.
-    let gate: Map<string, GateResult> | undefined;
-    try {
-      gate = await evaluateGate(db);
-      await captureIntelEntries(db, { gate });
-      await captureLockEntries(db);
-    } catch (error) {
-      console.warn("[keel] intel capture", error instanceof Error ? error.message.slice(0, 120) : "error");
-    }
-    const { sent } = await flushMultiIntelAlerts(db, { gate, capture: false });
-    return { touched, sent };
+    if(expired())return {touched,sent,note:"partial; counts deferred"};
+    // Keep count refresh atomic and time-bounded. Failed/rolled-back work remains due.
+    const boundedRun=Number.isFinite(deadline);
+    const countFresh=boundedRun&&asRows(await db.execute(sql`SELECT 1 FROM pipeline_runs WHERE route='multi-intel-counts' AND finished_at> now()-interval '5 minutes' LIMIT 1`)).length>0;
+    if(!countFresh)({touched}=boundedRun?await db.transaction(async tx=>{
+      const bounded=new Proxy(tx,{get(target,key) {
+        if(key==="execute")return async(query:Parameters<AppDb["execute"]>[0])=>{
+          const remaining=Math.floor(deadline-Date.now()-800);
+          if(remaining<=0)throw new Error("multi-intel deadline");
+          await target.execute(sql.raw("SET LOCAL statement_timeout = '"+remaining+"ms'"));
+          return target.execute(query);
+        };
+        const member=Reflect.get(target,key);return typeof member==="function"?member.bind(target):member;
+      }}) as unknown as AppDb;
+      const result=await refreshMultiIntel(bounded);
+      await bounded.execute(sql`INSERT INTO pipeline_runs(route,started_at,finished_at) VALUES('multi-intel-counts',now(),now()) ON CONFLICT(route) DO UPDATE SET started_at=now(),finished_at=now()`);
+      return result;
+    }):await refreshMultiIntel(db));
+    if(expired())return {touched,sent,note:"partial; capture deferred"};
+    // Preserve multi-entry precedence when the same mint also has a qualifying lock.
+    const multi=await captureIntelEntries(db,{deadline:Number.isFinite(deadline)?deadline-6_000:undefined});
+    const lock=multi.entriesPartial?{entries:0,partial:true}:await captureLockEntries(db,{deadline:Number.isFinite(deadline)?deadline-4_000:undefined});
+    // Frozen entries are still the only source of entry/upgrade alerts. Existing
+    // durable unsent entries must not starve just because newly captured work is pending.
+    const alerts=await flushIntelAlerts(db,{deadline});
+    sent=alerts.sent;
+    return {...(lock.partial||multi.partial||alerts.partial?{note:"partial; capture/alerts remain due"}:{}),touched,sent};
   } catch (error) {
     console.warn("[keel] multi-intel", error instanceof Error ? error.message.slice(0, 120) : "error");
     return null;

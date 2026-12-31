@@ -243,7 +243,7 @@ function parsePriorTokens(raw: unknown): V1PriorLaunch[] {
 export async function ensureV1TokenIntel(
   db: AppDb,
   mint: string,
-  opts: { forceRefresh?: boolean } = {},
+  opts: { forceRefresh?: boolean; readOnly?: boolean } = {},
 ): Promise<{ trueAge: V1TrueAge; dev: V1DevProfile }> {
   // 1. Read existing cache + public.tokens baseline
   const [cachedRows, pubRows] = await Promise.all([
@@ -281,7 +281,7 @@ export async function ensureV1TokenIntel(
   const gmgnDevHoldRate = asNumber(gmgn?.devHoldRate); // 0..1 fraction in gmgn
 
   const cached = cachedRows[0] ?? null;
-  if (cached && !opts.forceRefresh) {
+  if (cached && (opts.readOnly || !opts.forceRefresh)) {
     const trueCreatedAt = asDate(cached.true_created_at)?.getTime() ?? gmgnCreatedMs ?? pairCreatedMs;
     const baseDev: Omit<V1DevProfile, "summary"> = {
       devWallet: cached.dev_wallet ? String(cached.dev_wallet) : null,
@@ -306,6 +306,24 @@ export async function ensureV1TokenIntel(
         creationSource: cached.creation_source ? String(cached.creation_source) : null,
       }),
       dev: { ...baseDev, summary: summarizeDevProfile(baseDev) },
+    };
+  }
+
+  if (opts.readOnly) {
+    const baseDev: Omit<V1DevProfile, "summary"> = {
+      devWallet: null, totalLaunches: gmgnCreatorCreated,
+      priorChecked: 0, ruggedOrDead: 0, reached100k: 0, reached1m: 0,
+      serialLauncher: (gmgnCreatorCreated ?? 0) >= 5,
+      devHoldPct: gmgnDevHoldRate == null ? null : Math.round(gmgnDevHoldRate * 1000) / 10,
+      devSoldOut: gmgnDevHoldRate == null ? null : gmgnDevHoldRate === 0,
+      devRuggedFlag: false, gmgnRugRatio,
+      launchpad: gmgn?.launchpad ? String(gmgn.launchpad) : null,
+      priorTokens: [], fetchedAt: null,
+    };
+    return {
+      trueAge: buildTrueAge({ trueCreatedAt: gmgnCreatedMs ?? pairCreatedMs, keelSeenAt,
+        creationSource: gmgnCreatedMs != null ? "gmgn" : pairCreatedMs != null ? "pair_created_at" : null }),
+      dev: { ...baseDev, summary: "Stored evidence only; no cached dev intelligence yet." },
     };
   }
 

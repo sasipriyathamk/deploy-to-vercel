@@ -120,7 +120,9 @@ async function loadCandidates(db: AppDb): Promise<RawCandidate[]> {
            (c.mint IS NOT NULL) AS locked
     FROM tokens t
     LEFT JOIN conf80_locks c ON c.mint = t.mint
+    LEFT JOIN a_plus_evals e ON e.mint=t.mint
     WHERE c.mint IS NOT NULL OR t.confidence > 80
+    ORDER BY e.evaluated_at ASC NULLS FIRST,t.mint
   `));
 }
 
@@ -188,23 +190,27 @@ export type APlusStepResult = {
   backfilled: number;
   sent: number;
   note?: string;
+  requested?:number;attempted?:number;failed?:number;deferred?:number;
 };
 
 /** Evaluate Conf80-locked / active Conf80 tokens. Never throws. */
 export async function runAPlusStep(
   db: AppDb,
-  options?: { fetcher?: typeof fetch; now?: Date },
+  options?: { fetcher?: typeof fetch; now?: Date; deadline?: number },
 ): Promise<APlusStepResult> {
   const result: APlusStepResult = { evaluated: 0, qualified: 0, backfilled: 0, sent: 0 };
   try {
     const now = options?.now ?? new Date();
     const wasBackfilled = await alreadyBackfilled(db);
     const rows = await loadCandidates(db);
+    if(options?.deadline!=null)Object.assign(result,{requested:rows.length,attempted:0,failed:0,deferred:rows.length});
     const qualified: { row: RawCandidate; ev: APlusEvaluation }[] = [];
     for (const row of rows) {
+      if (options?.deadline != null && Date.now() + 2_000 >= options.deadline) { result.note = "partial; remaining evaluations due"; return result; }
       if (!row.mint) continue;
       const ev = evaluateAPlusCatalyst(aPlusInputFromSources(row, now));
       result.evaluated += 1;
+      if(result.requested!=null){result.attempted=(result.attempted??0)+1;result.deferred=result.requested-result.attempted;}
       if (ev.qualified) {
         result.qualified += 1;
         qualified.push({ row, ev });
@@ -224,7 +230,7 @@ export async function runAPlusStep(
     return result;
   } catch (error) {
     console.error("[keel] a+", error);
-    return { ...result, note: "a+ step failed" };
+    return { ...result, ...(result.requested!=null?{failed:1}:{}), note: "a+ step failed" };
   }
 }
 

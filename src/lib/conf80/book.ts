@@ -84,8 +84,23 @@ async function stampConf80Hit2x(db: AppDb): Promise<void> {
 /** Refresh locks from tokens already in the DB. No external API calls. Never throws. */
 export async function runConf80Step(db: AppDb, deadline = Date.now() + 15_000): Promise<{ locked: number; updated: number; holders?: number; note?: string }> {
   try {
-    const holders = await refreshPendingHolders(db, deadline).catch(() => 0);
-    return { ...(await syncConf80(db)), holders };
+    // Keep enough time to perform the mandatory lock/ledger/ready/capture updates.
+    const holders = Date.now()+5_000<deadline ? await refreshPendingHolders(db, deadline-5_000).catch(() => 0) : 0;
+    if(Date.now()+2_000>=deadline)return {locked:0,updated:0,holders,note:"partial; lock sync deferred"};
+    const result=await db.transaction(async tx=>{
+      // One atomic unit: never commit half a lock cycle when the statement budget expires.
+      const bounded=new Proxy(tx,{get(target,key) {
+        if(key==="execute")return async (query:Parameters<AppDb["execute"]>[0])=>{
+          const remaining=Math.floor(deadline-Date.now()-800);
+          if(remaining<=0)throw new Error("conf80 deadline");
+          await target.execute(sql.raw("SET LOCAL statement_timeout = '"+remaining+"ms'"));
+          return target.execute(query);
+        };
+        const member=Reflect.get(target,key);return typeof member==="function"?member.bind(target):member;
+      }}) as unknown as AppDb;
+      return syncConf80(bounded);
+    });
+    return {...result,holders};
   } catch (error) {
     console.error("[keel] conf80", error);
     return { locked: 0, updated: 0, note: "sync failed" };

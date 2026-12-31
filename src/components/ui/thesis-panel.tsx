@@ -53,15 +53,27 @@ export function ThesisPanel({ mint, symbol, locked }: { mint: string; symbol: st
   const fomo = useJson<FomoRes>(`/api/token-fomo/${mint}`,60_000);
   // The AI call starts only after the thesis log has settled, so the log never waits on a model.
   const [requestedAi,setRequestedAi]=useState(false);
-  const ai = useJson<AiRes>(requestedAi && !fomo.loading ? `/api/token-ai/${mint}` : "");
+  const [passcode,setPasscode] = useState("");
+  const [ai,setAi] = useState<{data:AiRes|null;loading:boolean}>({data:null,loading:false});
+  const [aiError,setAiError] = useState("");
+  async function requestAi(){
+    setRequestedAi(true);setAiError("");setAi({data:null,loading:true});
+    try {
+      const res=await fetch(`/api/token-ai/${mint}`, {cache:"no-store",headers:{"x-keel-passcode":passcode}});
+      const data=await res.json();
+      if (!res.ok) { setAiError(data.error ?? "AI analysis unavailable.");setRequestedAi(false); }
+      setAi({data:res.ok?data:null,loading:false});
+    } catch { setAiError("AI analysis unavailable.");setAi({data:null,loading:false});setRequestedAi(false); }
+    finally {setPasscode("");}
+  }
   const [now] = useState(() => Date.now());
   const f = fomo.data && fomo.data.ok ? fomo.data : null;
   const lockAt = f?.lockAt ?? null;
   const aiOk = ai.data && ai.data.ok ? ai.data : null;
   const story = aiOk && "text" in aiOk.story ? aiOk.story : null;
   const verdict = aiOk && "stance" in aiOk.verdict ? aiOk.verdict : null;
-  const aiLoading = requestedAi && (fomo.loading || ai.loading);
-  const aiButton=<button className="btn-s" type="button" onClick={()=>setRequestedAi(true)}>Generate AI analysis (may use credits)</button>;
+  const aiLoading = requestedAi && ai.loading;
+  const aiButton=<div><label>Write passcode <input type="password" autoComplete="off" value={passcode} onChange={e=>setPasscode(e.target.value)}/></label> <button className="btn-s" type="button" disabled={!passcode.trim() || fomo.loading || ai.loading} onClick={()=>void requestAi()}>Generate AI analysis (may use credits)</button>{aiError && <p role="status">{aiError}</p>}</div>;
 
   return (
     <>

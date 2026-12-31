@@ -61,6 +61,7 @@ export function V1ResearchSnapshots({
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
+  const [passcode, setPasscode] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
   const entry = snapshots.find((s) => s.trigger.startsWith("auto")) ?? snapshots[0] ?? null;
   const latest = snapshots.length ? snapshots[snapshots.length - 1] : null;
@@ -69,7 +70,7 @@ export function V1ResearchSnapshots({
     setBusy(true);
     setMsg(null);
     try {
-      const res = await fetch("/api/v1/tokens/" + mint + "/refresh-latest", { method: "POST" });
+      const res = await fetch("/api/v1/tokens/" + mint + "/refresh-latest", { method: "POST", headers: { "x-keel-passcode": passcode }, cache: "no-store" });
       const j = (await res.json().catch(() => ({}))) as { error?: string; messages?: string[]; fomo?: string; social?: string; ai?: string; pump?: string };
       if (!res.ok) setMsg(j.error ?? "Refresh failed.");
       else {
@@ -80,6 +81,7 @@ export function V1ResearchSnapshots({
     } catch {
       setMsg("Refresh failed.");
     } finally {
+      setPasscode("");
       setBusy(false);
     }
   }
@@ -88,10 +90,11 @@ export function V1ResearchSnapshots({
     <section className="v1-panel">
       <div className="v1-section-head">
         <h2>Research snapshots: entry vs latest</h2>
-        <button type="button" className="v1-btn" onClick={refresh} disabled={busy}>
+        <button type="button" className="v1-btn" onClick={refresh} disabled={busy || !passcode.trim()}>
           {busy ? "Refreshing…" : "Refresh latest"}
         </button>
       </div>
+      <label>Write passcode <input type="password" autoComplete="off" value={passcode} onChange={e=>setPasscode(e.target.value)} /></label>
       <p className="v1-muted" style={{ margin: "8px 0 12px", lineHeight: 1.5 }}>
         {strongAt ? "First STRONG entry " + ist(strongAt) + ". " : "No STRONG entry saved for this token yet. "}
         Automatic capture runs once for a first STRONG entry or a promoted high-confidence first lock. {snapshots.length} snapshot{snapshots.length === 1 ? "" : "s"} stored.

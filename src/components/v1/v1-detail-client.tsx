@@ -19,6 +19,7 @@ export function V1DetailActions({
   const [dev, setDev] = useState<V1DevProfile>(initialDev);
   const [busyThesis, setBusyThesis] = useState(false);
   const [busyDev, setBusyDev] = useState(false);
+  const [passcode, setPasscode] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
 
   const runThesis = async () => {
@@ -27,7 +28,7 @@ export function V1DetailActions({
     try {
       const res = await fetch(`/api/v1/tokens/${mint}/thesis`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "x-keel-passcode": passcode },
         body: JSON.stringify({ trigger: thesis ? "latest" : "manual" }),
       });
       const json = (await res.json()) as { ok?: boolean; thesis?: V1ThesisRead; error?: string };
@@ -40,6 +41,7 @@ export function V1DetailActions({
     } catch (e) {
       setMsg(e instanceof Error ? e.message : "Network error");
     } finally {
+      setPasscode("");
       setBusyThesis(false);
     }
   };
@@ -48,11 +50,11 @@ export function V1DetailActions({
     setBusyDev(true);
     setMsg(null);
     try {
-      const res = await fetch(`/api/v1/tokens/${mint}?refresh=1`, { cache: "no-store" });
+      const res = await fetch(`/api/v1/tokens/${mint}`, { cache: "no-store" });
       if (res.ok) {
         const json = (await res.json()) as { dev?: V1DevProfile };
         if (json.dev) setDev(json.dev);
-        setMsg("Refreshed on-chain age & dev intel from free sources.");
+        setMsg("Reloaded saved age & dev intel; no new provider requests.");
       } else {
         setMsg("Refresh failed.");
       }
@@ -70,7 +72,7 @@ export function V1DetailActions({
           <div className="v1-section-head">
             <h2 style={{ margin: 0 }}>Dev History &amp; Holdings</h2>
             <button type="button" className="v1-btn" disabled={busyDev} onClick={() => void refreshDev()}>
-              {busyDev ? "Refreshing…" : "Refresh Intel"}
+              {busyDev ? "Refreshing…" : "Reload saved Intel"}
             </button>
           </div>
           <p style={{ margin: "8px 0 6px", fontWeight: 600 }}>{dev.summary}</p>
@@ -118,12 +120,13 @@ export function V1DetailActions({
             <button
               type="button"
               className="v1-btn v1-btn-primary"
-              disabled={busyThesis || !aiEstimate.enabled}
+              disabled={busyThesis || !aiEstimate.enabled || !passcode.trim()}
               onClick={() => void runThesis()}
             >
               {busyThesis ? "Running…" : thesis ? "Re-run Latest" : "Run Thesis Read"}
             </button>
           </div>
+          <label>Write passcode <input type="password" autoComplete="off" value={passcode} onChange={e=>setPasscode(e.target.value)} /></label>
           <div className="v1-muted" style={{ marginTop: 6 }}>
             Qualitative · Unbacktested · Shared V0.1 cap: {aiEstimate.todayCalls}/{aiEstimate.dailyCap} today (~{"$" + aiEstimate.estCostPerCallUsd}/call on {aiEstimate.model})
           </div>

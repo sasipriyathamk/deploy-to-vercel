@@ -55,6 +55,7 @@ export type TokenRecord = {
   lastBuysH1: number | null;
   lastSellsH1: number | null;
   lastBuyersEstimate: number | null;
+  priceAt?: Date | null;
   lastCheckedAt: Date | null;
   gainPct: number | null;
   gainBasis: "price" | "mcap" | null;
@@ -137,6 +138,7 @@ export function mapToken(row: TokenRow | Record<string, unknown>): TokenRecord {
     lastBuysH1: asNumber(source.lastBuysH1 ?? source.last_buys_h1),
     lastSellsH1: asNumber(source.lastSellsH1 ?? source.last_sells_h1),
     lastBuyersEstimate: asNumber(source.lastBuyersEstimate ?? source.last_buyers_estimate),
+    priceAt: asDate(source.priceAt ?? source.price_at),
     lastCheckedAt: asDate(source.lastCheckedAt ?? source.last_checked_at),
     gainPct: asNumber(source.gainPct ?? source.gain_pct),
     gainBasis: basis === "price" || basis === "mcap" ? basis : null,
@@ -394,15 +396,25 @@ export async function insertCheck(
 }
 
 /** Commit the current reading and its immutable evidence together. */
-export async function persistMarketCheck(db: AppDb, mint: string, patch: TokenPatch, row: Parameters<typeof insertCheck>[1]): Promise<void> {
+export async function persistMarketCheck(db: AppDb, mint: string, patch: TokenPatch, row: Parameters<typeof insertCheck>[1], expected?: { priceAt: Date | null; lastCheckedAt: Date | null; observedAt: Date | null }): Promise<boolean> {
   patch = await keepConf80Waiting(db, mint, patch);
-  await db.transaction(async tx => {
-    await tx.update(tokens).set(patch).where(eq(tokens.mint,mint));
+  if (expected?.observedAt && (!Number.isFinite(expected.observedAt.getTime()) || expected.observedAt.getTime() > Date.now())) return false;
+  const observedAt=expected?.observedAt ?? patch.priceAt ?? null;
+  if(expected?.priceAt&&!observedAt)return false;
+  // Compare the observation and both clocks atomically with the write. A concurrent
+  // update invalidates the precomputed patch rather than allowing stale score/ATH changes.
+  const guard=expected ? sql` AND date_trunc('milliseconds',price_at) IS NOT DISTINCT FROM ${expected.priceAt}::timestamptz
+    AND date_trunc('milliseconds',last_checked_at) IS NOT DISTINCT FROM ${expected.lastCheckedAt}::timestamptz` : sql``;
+  const monotonic=observedAt ? sql` AND (price_at IS NULL OR price_at <= ${observedAt}) AND (price_at IS NULL OR ${patch.priceAt ?? observedAt} >= price_at)` : sql``;
+  return db.transaction(async tx => {
+    const saved=await tx.update(tokens).set(patch).where(sql`mint = ${mint}${guard}${monotonic}`).returning();
+    if(!saved.length) return false;
     const [check] = await tx.insert(tokenChecks).values({mint:row.mint,stage:row.stage,passed:row.passed,flags:row.flags,payload:row.payload,checkedAt:row.checkedAt ?? new Date()}).returning();
     if (isProConfidence(patch.confidence)) {
       await recordProConfidence(tx, mint, patch.lastCheckedAt ?? check.checkedAt, patch.lastMcapUsd ?? null);
     }
     if (alertsEnabled()) await recordCheckAlert(tx,check);
+    return true;
   });
 }
 
@@ -722,7 +734,10 @@ export async function countGateCalls(db: AppDb, gate: string, since: Date): Prom
       : await db.execute(sql`SELECT count(*)::int AS n FROM provider_calls
           WHERE provider = ${gate}
             AND created_at >= now() - (${ageMs} * interval '1 millisecond')`);
-  return asNumber(asRows<{ n: unknown }>(result)[0]?.n) ?? 0;
+  const value=asRows<{n:unknown}>(result)[0]?.n;
+  const count=typeof value==="number"?value:typeof value==="string"&&/^\d+$/.test(value.trim())?Number(value):NaN;
+  if(!Number.isSafeInteger(count)||count<0)throw new Error("Provider gate count unavailable");
+  return count;
 }
 
 export async function reserveProviderSlot(
@@ -1214,7 +1229,7 @@ export async function tryWalletLease(db: AppDb, holder: string): Promise<boolean
     await db.execute(sql`CREATE TABLE IF NOT EXISTS wallet_poll_lock (id int PRIMARY KEY, holder text, locked_at timestamptz)`);
     await db.execute(sql`INSERT INTO wallet_poll_lock (id) VALUES (1) ON CONFLICT (id) DO NOTHING`);
     const result = await db.execute(sql`UPDATE wallet_poll_lock SET holder = ${holder}, locked_at = now()
-      WHERE id = 1 AND (holder IS NULL OR locked_at IS NULL OR locked_at < now() - interval '60 seconds')
+      WHERE id = 1 AND (holder IS NULL OR locked_at IS NULL OR locked_at < now() - interval '260 seconds')
       RETURNING holder`);
     return asRows<{ holder: string }>(result)[0]?.holder === holder;
   } catch {
@@ -1226,6 +1241,6 @@ export async function releaseWalletLease(db: AppDb, holder: string): Promise<voi
   try {
     await db.execute(sql`UPDATE wallet_poll_lock SET holder = NULL, locked_at = NULL WHERE id = 1 AND holder = ${holder}`);
   } catch {
-    // lease expires on its own after 60s
+    // lease expires on its own after 260s
   }
 }

@@ -90,3 +90,43 @@ it("uses a successful ownership observation, never the last attempted refresh", 
       : {holders:null,insiders:null,top10:null});
   }
 });
+
+it("keeps exact qualification and exposes the selective capture/check indexes to the backlog planner", async () => {
+  const { proEvidence } = await import("@/lib/pro-alerts/evidence");
+  await db.execute(sql`INSERT INTO tokens(mint,confidence) VALUES ('edge-capture',89),('edge-check',89),('edge-no',89)`);
+  await db.execute(sql`INSERT INTO capture_snapshots(mint,kind,created_at,status,keel_state,decision,fields)
+    SELECT 'phase1d-no-' || n, 'trigger', '2025-01-01', 'complete', '{"confidence":89}', '{}', '{}'
+    FROM generate_series(1,5000) n`);
+  await db.execute(sql`INSERT INTO token_checks(mint,checked_at,stage,payload)
+    SELECT 'edge-no','2025-01-01','test','{"confidence": 89}' FROM generate_series(1,5000)`);
+  await db.execute(sql`INSERT INTO capture_snapshots(mint,kind,created_at,status,keel_state,decision,fields) VALUES
+    ('edge-capture','trigger','2025-01-01','complete','{"confidence":"90"}','{}','{}'),
+    ('edge-no','trigger','2025-01-01','complete','{"confidence":89}','{"confidence":100}','{}'),
+    ('edge-no','trigger','2025-01-01','complete','{"confidence":90.5}','{}','{}'),
+    ('edge-no','trigger','2025-01-01','complete','{"confidence":101}','{}','{}'),
+    ('edge-no','trigger','2100-01-01','complete','{"confidence":100}','{}','{}'),
+    ('edge-capture','trigger','2025-01-02','complete','{"confidence":"invalid"}','{"confidence":100}','{}')`);
+  await db.execute(sql`INSERT INTO token_checks(mint,checked_at,stage,payload) VALUES
+    ('edge-check','2025-01-01','test','{"token":{"confidence":"90"},"snap":{"mcapUsd":20000}}'),
+    ('edge-no','2025-01-01','test','{"confidence":89,"token":{"confidence":100}}'),
+    ('edge-no','2025-01-01','test','{"snap":{"confidence":90.5}}'),
+    ('edge-no','2100-01-01','test','{"confidence":100}'),
+    ('edge-check','2025-01-02','test','{"confidence":"invalid","snap":{"confidence":100}}')`);
+  await db.execute(sql`ANALYZE capture_snapshots`);
+  await db.execute(sql`ANALYZE token_checks`);
+  const evidence = await proEvidence(db);
+  const matches = await db.execute(sql`SELECT mint,confidence,source FROM (${evidence}) o WHERE mint LIKE 'edge-%' ORDER BY mint,at`);
+  expect(matches.rows).toEqual([
+    {mint:"edge-capture",confidence:90,source:"capture"},
+    {mint:"edge-capture",confidence:100,source:"capture"},
+    {mint:"edge-check",confidence:90,source:"market_check"},
+    {mint:"edge-check",confidence:100,source:"market_check"},
+  ]);
+  const plan = await db.execute(sql`EXPLAIN (FORMAT JSON)
+    SELECT o.mint FROM (${evidence}) o LEFT JOIN pro_suggested_alerts a ON a.mint=o.mint
+    WHERE a.mint IS NULL OR (o.at,o.rank,o.ref) < (a.entry_at,a.rank,a.ref)
+      OR (o.at,o.rank,o.ref) = (a.entry_at,a.rank,a.ref) AND a.entry_mcap IS NULL AND o.mcap IS NOT NULL
+    GROUP BY o.mint ORDER BY min(o.at),o.mint LIMIT 300`);
+  expect(JSON.stringify(plan.rows)).toContain("pro_capture_qualifying_idx");
+  expect(JSON.stringify(plan.rows)).toContain("pro_market_check_qualifying_idx");
+});

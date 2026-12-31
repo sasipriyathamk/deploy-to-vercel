@@ -7,15 +7,15 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const preferredRegion = "sin1";
 
-export async function GET(request: Request, ctx: { params: Promise<{ mint: string }> }) {
+export async function GET(_request: Request, ctx: { params: Promise<{ mint: string }> }) {
   const { mint } = await ctx.params;
   if (!isSolanaAddress(mint)) {
     return NextResponse.json({ error: "Invalid Solana mint address" }, { status: 400 });
   }
-  const refreshIntel = new URL(request.url).searchParams.get("refresh") === "1";
+  // Even refresh=1 is a stored read; provider work is not permitted by public GET.
   try {
     const db = await getDb();
-    const data = await loadV1TokenDetail(db, mint, { refreshIntel });
+    const data = await loadV1TokenDetail(db, mint, { readOnly: true });
     if (!data) return NextResponse.json({ error: "Token not found" }, { status: 404 });
     return NextResponse.json(data, { headers: { "Cache-Control": "no-store" } });
   } catch (err) {

@@ -502,7 +502,8 @@ export async function runCaptureStep(db: AppDb, deadline: number): Promise<Captu
         out.once = await runOnceStep(db, deadline - 5_000, 3);
         for (const mint of out.once.mints) await remergeForMint(db, mint);
       }
-      out.pruned = await pruneCapture(db);
+      // Owner requires historical rows retained during this release.
+      out.pruned = 0;
     } finally {
       await dropLease(db, holder);
     }

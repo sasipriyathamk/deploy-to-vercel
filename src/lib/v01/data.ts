@@ -612,7 +612,7 @@ export async function loadV01Verdicts(db: AppDb, mint: string, limit = 10): Prom
   }));
 }
 
-export async function loadV01TokenDetail(db: AppDb, mint: string) {
+export async function loadV01TokenDetail(db: AppDb, mint: string, opts: { readOnly?: boolean } = {}) {
   const nowMs = Date.now();
   const [
     detail,
@@ -627,7 +627,7 @@ export async function loadV01TokenDetail(db: AppDb, mint: string) {
     selectedBuyersRes,
     deepnetsMap,
   ] = await Promise.all([
-    loadTokenDetail(db, mint, true),
+    loadTokenDetail(db, mint, true, !opts.readOnly),
     loadLifecycle(db, mint),
     loadSnapshots(db, mint).catch(() => [] as SnapRow[]),
     loadProAlert(db, mint).catch(() => null),

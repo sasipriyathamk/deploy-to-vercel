@@ -11,7 +11,7 @@ describe("provider budget comparisons", () => {
     expect(exceedsProviderBudget("119", 120)).toBe(false);
     expect(exceedsProviderBudget("120", 120)).toBe(true);
     expect(exceedsProviderBudget("121", "120")).toBe(true);
-    expect(exceedsProviderBudget("not-a-number", 120)).toBe(false);
+    expect(exceedsProviderBudget("not-a-number", 120)).toBe(true);
   });
 });
 

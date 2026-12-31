@@ -12,6 +12,12 @@ export const captureMc = sql`COALESCE(${jsonNumber(sql`s.fields->'mcap_usd'->'v'
   ${jsonNumber(sql`s.keel_state->'mcap_usd'`)})::float8`;
 export const captureConfidence = sql`COALESCE(${jsonNumber(sql`s.keel_state->'confidence'`)},
   ${jsonNumber(sql`s.decision->'confidence'`)}, ${jsonNumber(sql`s.fields->'confidence'->'v'`)})`;
+// Literals allow PostgreSQL to prove the partial-index predicate even for a generic plan.
+const proFloor = sql.raw(String(PRO_MIN_CONFIDENCE));
+export const qualifyingConfidence = (confidence: SQL) => sql`${confidence} BETWEEN ${proFloor} AND 100
+  AND trunc(${confidence}) = ${confidence}`;
+const checkConfidence = sql`COALESCE(${jsonNumber(sql`k.payload->'confidence'`)}, ${jsonNumber(sql`k.payload->'token'->'confidence'`)},
+  ${jsonNumber(sql`k.payload->'snap'->'confidence'`)})`;
 const telegramCatalog = sql`SELECT to_regclass('telegram_alerts') IS NOT NULL AS alerts,
   to_regclass('alert_observations') IS NOT NULL AS observations`;
 
@@ -38,7 +44,7 @@ export async function proEvidence(db: Pick<AppDb, "execute">) {
         'capture' AS source, 0 AS rank, s.id AS ref, ${captureMc} AS mc,
         jsonb_build_object('kind', s.kind, 'fields', s.fields, 'keel_state', s.keel_state) AS snapshot,
         NULL::text AS symbol, NULL::text AS name, false AS retained
-      FROM capture_snapshots s
+      FROM capture_snapshots s WHERE ${qualifyingConfidence(captureConfidence)}
       UNION ALL
       SELECT h.mint, h.observed_at, h.confidence, 'score_history', 1, h.id, h.mcap_usd,
         jsonb_build_object('safety', h.safety, 'momentum', h.momentum, 'flow', h.flow,
@@ -63,11 +69,11 @@ export async function proEvidence(db: Pick<AppDb, "execute">) {
       FROM conf80_ready r
       UNION ALL
       SELECT k.mint, k.checked_at,
-        COALESCE(${jsonNumber(sql`k.payload->'confidence'`)}, ${jsonNumber(sql`k.payload->'token'->'confidence'`)},
-          ${jsonNumber(sql`k.payload->'snap'->'confidence'`)}), 'market_check', 6, k.id,
+        ${checkConfidence}, 'market_check', 6, k.id,
         COALESCE(${jsonNumber(sql`k.payload->'snap'->'mcapUsd'`)}, ${jsonNumber(sql`k.payload->'mcapUsd'`)}),
         jsonb_build_object('liq', k.payload->'snap'->'liqUsd'), NULL, NULL, false
-      FROM token_checks k WHERE k.payload ? 'confidence' OR k.payload->'token' ? 'confidence' OR k.payload->'snap' ? 'confidence'
+      FROM token_checks k WHERE (k.payload ? 'confidence' OR k.payload->'token' ? 'confidence' OR k.payload->'snap' ? 'confidence')
+        AND ${qualifyingConfidence(checkConfidence)}
       UNION ALL
       SELECT f.mint, w.read_at, w.conf, w.source, w.rank, 0, w.mc, w.snapshot, f.symbol, f.name, false
       FROM wallet_follow_tokens f

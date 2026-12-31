@@ -1,3 +1,4 @@
+import {keyedFallbackCap,providerCooldown} from "@/lib/provider-failure.mjs";
 import { guardQuotes } from "@/lib/logic/quote-integrity";
 import { isPumpfunCurveDex, latestPairList, onlyPumpfunCurve, replaceDeadCurvePairs } from "@/lib/curve-pair";
 import type { AppDb } from "@/lib/db/index";
@@ -156,19 +157,21 @@ export async function cachePut(db: AppDb, key: string, value: unknown): Promise<
   await writeCache(db, key, value);
 }
 
-async function acquireProvider(db: AppDb, provider: ProviderName): Promise<void> {
+async function acquireProvider(db: AppDb, provider: ProviderName, deadline:number): Promise<void> {
   const gate = providerGate(provider);
   const budget = gate === "helius" ? budgetPerMinute("rpc") : budgetPerMinute(provider);
   const gap = minGapMs(provider === "helius" ? "rpc" : provider);
   await enqueueProvider(gate, async () => {
+    if(Date.now()>=deadline)throw new RateLimitError(provider,15_000,"pace");
     const used = await countGateCalls(db, gate, new Date(Date.now() - 60_000));
     const reserved = inFlight.get(gate) ?? 0;
     if (exceedsProviderBudget(used + reserved, budget)) {
       throw new RateLimitError(provider, 15_000, "budget");
     }
-    const slot = await reserveProviderSlot(db, gate, gap, MAX_INLINE_WAIT_MS);
+    const slot = await reserveProviderSlot(db, gate, gap, Math.max(0,Math.min(MAX_INLINE_WAIT_MS,deadline-Date.now())));
     if (!slot.ok) throw new RateLimitError(provider, slot.retryAfterMs, slot.reason);
     if (slot.waitMs > 0) await sleep(slot.waitMs);
+    if(Date.now()>=deadline)throw new RateLimitError(provider,15_000,"pace");
     inFlight.set(gate, (inFlight.get(gate) ?? 0) + 1);
   });
 }
@@ -178,19 +181,37 @@ function releaseProvider(provider: ProviderName): void {
   inFlight.set(gate, Math.max(0, (inFlight.get(gate) ?? 1) - 1));
 }
 
-export type ProviderInit = RequestInit & { timeoutMs?: number };
+export type ProviderInit = RequestInit & { timeoutMs?: number; deadline?: number; keyedFallback?: boolean };
 
 export async function providerFetch(db: AppDb, provider: ProviderName, url: string, init?: ProviderInit): Promise<Response> {
+  const deadline=init?.deadline??Number.MAX_SAFE_INTEGER;
+  if(!Number.isFinite(deadline)||deadline<=Date.now())throw new RateLimitError(provider,15_000,"pace");
   const timeoutMs = init?.timeoutMs ?? 8_000;
   const rest = { ...(init ?? {}) };
-  delete rest.timeoutMs;
-  await acquireProvider(db, provider);
+  delete rest.timeoutMs;delete rest.deadline;delete rest.keyedFallback;
+  await acquireProvider(db, provider,deadline);
   try {
+    if(provider==="birdeye"||init?.keyedFallback){
+      const cap=keyedFallbackCap();
+      if(!cap)throw new RateLimitError(provider,15_000,"budget");
+      const admitted=asRows(await db.execute(sql`INSERT INTO provider_daily_admissions(provider,day_utc,admitted)
+        VALUES(${provider},(clock_timestamp() AT TIME ZONE 'UTC')::date,1)
+        ON CONFLICT(provider,day_utc) DO UPDATE SET admitted=provider_daily_admissions.admitted+1
+        WHERE provider_daily_admissions.admitted<${cap} RETURNING admitted`));
+      if(admitted.length!==1)throw new RateLimitError(provider,15_000,"budget");
+    }
+    if(Date.now()>=deadline)throw new RateLimitError(provider,15_000,"pace");
+    // After pacing, recheck persistent circuit for these optional providers.
+    if(["coingecko","birdeye"].includes(provider)){
+      const [state]=asRows<{open:boolean}>(await db.execute(sql`SELECT (backoff_until IS NULL OR backoff_until<=clock_timestamp()) AS open FROM provider_slots WHERE provider=${provider}`));
+      if(state?.open!==true)throw new RateLimitError(provider,60_000,"http");
+    }
+    if(Date.now()>=deadline)throw new RateLimitError(provider,15_000,"pace");
     let response: Response;
     try {
       response = await fetch(url, {
         ...rest,
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(Math.max(1,Math.min(timeoutMs,deadline-Date.now()))),
         headers: {
           accept: "application/json",
           "user-agent": "KeelTracker/1.0",
@@ -199,13 +220,15 @@ export async function providerFetch(db: AppDb, provider: ProviderName, url: stri
       });
     } catch (error) {
       await recordProviderCall(db, provider, 0);
+      if(["coingecko","birdeye"].includes(provider))await noteProviderBackoff(db,provider,providerCooldown(0,null));
       const message = error instanceof Error ? error.message : "request failed";
       throw new Error(redactSecrets(message));
     }
     await recordProviderCall(db, provider, response.status);
+    if (["coingecko","birdeye"].includes(provider)&&response.status!==429){const delay=providerCooldown(response.status,response.headers.get("retry-after"));if(delay)await noteProviderBackoff(db,provider,delay);}
     if (response.status === 429) {
       const retryAfter = Number(response.headers.get("retry-after"));
-      const wait = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 20_000;
+      const wait = ["coingecko","birdeye"].includes(provider)?providerCooldown(429,response.headers.get("retry-after")):Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 20_000;
       await noteProviderBackoff(db, providerGate(provider), wait);
       throw new RateLimitError(provider, wait, "http");
     }
@@ -380,12 +403,12 @@ async function graduatedMints(db: AppDb, mints: string[]): Promise<Set<string>> 
  * CRY-224: /tokens/v1 returns one pair per mint, sometimes the dead pumpfun curve pair of a graduated token.
  * For mints whose v1 answer is curve-only, read /latest/dex/tokens (all pairs) and use its non-curve pools.
  */
-export async function preferGraduatedPools(db: AppDb, mints: string[], pairs: DexPair[]): Promise<DexPair[]> {
+export async function preferGraduatedPools(db: AppDb, mints: string[], pairs: DexPair[],deadline=Date.now()+12_000): Promise<DexPair[]> {
   const curveOnly = mints.filter((m) => onlyPumpfunCurve(m, pairs));
   if (!curveOnly.length) return pairs;
   let latest: DexPair[] | null = null;
   try {
-    const res = await providerFetch(db, "dexscreener", `https://api.dexscreener.com/latest/dex/tokens/${curveOnly.join(",")}`, { timeoutMs: 6_000 });
+    const res = await providerFetch(db, "dexscreener", `https://api.dexscreener.com/latest/dex/tokens/${curveOnly.join(",")}`, { timeoutMs: 6_000,deadline });
     if (res.ok) latest = latestPairList<DexPair>(await res.json());
   } catch {
     latest = null;
@@ -394,7 +417,8 @@ export async function preferGraduatedPools(db: AppDb, mints: string[], pairs: De
   return replaceDeadCurvePairs(mints, pairs, latest, graduated);
 }
 
-export async function getDexSnapshots(db: AppDb, mints: string[], options?: {freshAfter?:Date}): Promise<Map<string, MarketSnapshot>> {
+export async function getDexSnapshots(db: AppDb, mints: string[], options?: {freshAfter?:Date;deadline?:number}): Promise<Map<string, MarketSnapshot>> {
+  const deadline=options?.deadline??Date.now()+20_000;
   const unique = [...new Set(mints)].slice(0, 30);
   const out = new Map<string, MarketSnapshot>();
   const missing: string[] = [];
@@ -426,19 +450,19 @@ export async function getDexSnapshots(db: AppDb, mints: string[], options?: {fre
     const response = await providerFetch(
       db,
       "dexscreener",
-      `https://api.dexscreener.com/tokens/v1/solana/${missing.join(",")}`,
+      `https://api.dexscreener.com/tokens/v1/solana/${missing.join(",")}`,{deadline},
     );
     if (!response.ok) throw new Error(`DexScreener HTTP ${response.status}`);
     const body = (await response.json()) as unknown;
     if (!Array.isArray(body)) throw new Error("DexScreener returned an unexpected payload");
     let pairs = body as DexPair[];
-    pairs = await preferGraduatedPools(db, missing, pairs);
+    pairs = await preferGraduatedPools(db, missing, pairs,deadline);
     for (const mint of missing) fresh.set(mint, { ...snapshotFromPairs(mint, pairs), observedAt: new Date().toISOString() });
   } catch (error) {
     dexError = error; // Dex down, 429 or bad payload: the fallback chain below takes over
   }
   // Second opinion for empty, curve-pair, diverging or partly null Dex answers (Jupiter, then stored GMGN). Never throws.
-  await reconcileSnapshots(db, fresh, missing, dexError != null);
+  await reconcileSnapshots(db, fresh, missing, dexError != null,deadline);
   await guardQuotes(db,fresh,"dexscreener");
   let usable = 0;
   for (const mint of missing) {
@@ -462,7 +486,7 @@ type JupiterPrice = { usdPrice?: number; liquidity?: number; decimals?: number }
 
 export async function getJupiterPrices(
   db: AppDb,
-  mints: string[],
+  mints: string[],deadline=Date.now()+12_000,
 ): Promise<Map<string, { priceUsd: number; liquidity: number | null; observedAt?: string }>> {
   const unique = [...new Set(mints)].slice(0, 50);
   const out = new Map<string, { priceUsd: number; liquidity: number | null; observedAt?: string }>();
@@ -476,7 +500,7 @@ export async function getJupiterPrices(
   const headers: Record<string, string> = {};
   if (process.env.JUPITER_API_KEY) headers["x-api-key"] = process.env.JUPITER_API_KEY;
   const response = await providerFetch(db, "jupiter", `https://api.jup.ag/price/v3?ids=${missing.join(",")}`, {
-    headers,
+    headers,deadline,
   });
   if (!response.ok) throw new Error(`Jupiter HTTP ${response.status}`);
   const body = (await response.json()) as Record<string, JupiterPrice>;
@@ -753,13 +777,13 @@ export async function loadRug(db: AppDb, mint: string, options?: { fullOnly?: bo
   return report;
 }
 
-export async function loadGecko(db: AppDb, mint: string): Promise<MarketSnapshot | null> {
+export async function loadGecko(db: AppDb, mint: string,deadline=Date.now()+8_000): Promise<MarketSnapshot | null> {
   const hit = await cacheGet<MarketSnapshot>(db, `gecko:${mint}`, 3 * 60_000);
   if (hit?.observedAt) return hit;
   const response = await providerFetch(
     db,
     "geckoterminal",
-    `https://api.geckoterminal.com/api/v2/networks/solana/tokens/${mint}`,
+    `https://api.geckoterminal.com/api/v2/networks/solana/tokens/${mint}`,{deadline},
   );
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(`GeckoTerminal HTTP ${response.status}`);
@@ -818,9 +842,9 @@ function applyPublicMeta(snap: MarketSnapshot, meta: PublicTokenMeta, allowPair:
   return next;
 }
 
-async function softJson(db: AppDb, provider: ProviderName, url: string): Promise<unknown | null> {
+async function softJson(db: AppDb, provider: ProviderName, url: string,deadline=Date.now()+4_000): Promise<unknown | null> {
   try {
-    const response = await providerFetch(db, provider, url, { timeoutMs: 4_000 });
+    const response = await providerFetch(db, provider, url, { timeoutMs: 4_000,deadline });
     if (!response.ok) return null;
     return await response.json();
   } catch {
@@ -832,15 +856,15 @@ function pumpFrontendEnabled(): boolean {
   return process.env.PUMP_FRONTEND_ENABLED === "1";
 }
 
-export async function lookupPublicMetadata(db: AppDb, mint: string): Promise<PublicTokenMeta | null> {
+export async function lookupPublicMetadata(db: AppDb, mint: string,deadline=Date.now()+8_000): Promise<PublicTokenMeta | null> {
   const hit = await cacheGet<PublicTokenMeta>(db, `meta:${mint}`, 10 * 60_000);
   if (hit) return hit;
   // pump.fun's frontend API answers 404 to every call from Vercel (154/154 in 24h), so it is
   // off unless PUMP_FRONTEND_ENABLED=1. Jupiter's free token search fills name/symbol/icon/price.
   const pump = pumpFrontendEnabled()
-    ? parsePumpCoin(await softJson(db, "pump", `https://frontend-api-v3.pump.fun/coins/${encodeURIComponent(mint)}`))
+    ? parsePumpCoin(await softJson(db, "pump", `https://frontend-api-v3.pump.fun/coins/${encodeURIComponent(mint)}`,deadline))
     : null;
-  const jupBody = await softJson(db, "jupiter_lite", `https://lite-api.jup.ag/tokens/v2/search?query=${encodeURIComponent(mint)}`);
+  const jupBody = await softJson(db, "jupiter_lite", `https://lite-api.jup.ag/tokens/v2/search?query=${encodeURIComponent(mint)}`,deadline);
   const jupRow = Array.isArray(jupBody) ? jupBody.find((row) => (row as { id?: string } | null)?.id === mint) : null;
   const jup = parseJupiterToken(jupRow ?? null);
   // gmgn.ai's public web endpoint 403s every request from Vercel and was eating the
@@ -853,12 +877,12 @@ export async function lookupPublicMetadata(db: AppDb, mint: string): Promise<Pub
   return stamped;
 }
 
-export async function loadMarket(db: AppDb, mint: string, allowGecko: boolean): Promise<MarketSnapshot> {
-  const dex = await getDexSnapshots(db, [mint]);
+export async function loadMarket(db: AppDb, mint: string, allowGecko: boolean,deadline=Date.now()+20_000): Promise<MarketSnapshot> {
+  const dex = await getDexSnapshots(db, [mint],{deadline});
   let snap = dex.get(mint) ?? emptySnapshot("dexscreener");
-  if (snap.pairCount === 0 && allowGecko) {
+  if (Date.now()<deadline && snap.pairCount === 0 && allowGecko) {
     try {
-      const fallback = await loadGecko(db, mint);
+      const fallback = await loadGecko(db, mint,deadline);
       if (fallback && (fallback.pairCount > 0 || fallback.priceUsd != null)) {
         snap = { ...fallback, socials: snap.socials ?? fallback.socials ?? null, symbol: fallback.symbol ?? snap.symbol, name: fallback.name ?? snap.name, imageUrl: fallback.imageUrl ?? snap.imageUrl };
       }
@@ -866,9 +890,9 @@ export async function loadMarket(db: AppDb, mint: string, allowGecko: boolean): 
       if (error instanceof RateLimitError) throw error;
     }
   }
-  if (allowGecko && (snap.pairCount === 0 || !snap.symbol || !snap.name || !snap.imageUrl)) {
+  if (Date.now()<deadline && allowGecko && (snap.pairCount === 0 || !snap.symbol || !snap.name || !snap.imageUrl)) {
     try {
-      const extra = await lookupPublicMetadata(db, mint);
+      const extra = await lookupPublicMetadata(db, mint,deadline);
       if (extra) snap = applyPublicMeta(snap, extra, snap.pairCount === 0);
     } catch (error) {
       if (error instanceof RateLimitError) throw error;
@@ -880,9 +904,9 @@ export async function loadMarket(db: AppDb, mint: string, allowGecko: boolean): 
 
 type RpcResponse<T> = { result?: T; error?: { message?: string } };
 
-async function rpc<T>(db: AppDb, method: string, params: unknown[]): Promise<T> {
+async function rpc<T>(db: AppDb, method: string, params: unknown[],deadline=Date.now()+8_000): Promise<T> {
   const response = await providerFetch(db, "rpc", rpcUrl(), {
-    method: "POST",
+    method: "POST",deadline,
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
   });
@@ -893,8 +917,8 @@ async function rpc<T>(db: AppDb, method: string, params: unknown[]): Promise<T> 
 }
 
 /** Raw account bytes (base64 decoded), or null when the account does not exist. One RPC credit. */
-export async function getAccountData(db: AppDb, address: string): Promise<Buffer | null> {
-  const result = await rpc<{ value?: { data?: [string, string] } | null } | null>(db, "getAccountInfo", [address, { encoding: "base64" }]);
+export async function getAccountData(db: AppDb, address: string,deadline=Date.now()+8_000): Promise<Buffer | null> {
+  const result = await rpc<{ value?: { data?: [string, string] } | null } | null>(db, "getAccountInfo", [address, { encoding: "base64" }],deadline);
   const b64 = result?.value?.data?.[0];
   return b64 ? Buffer.from(b64, "base64") : null;
 }

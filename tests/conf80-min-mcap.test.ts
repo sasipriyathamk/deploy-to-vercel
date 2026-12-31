@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { applyMigrations } from "@/lib/db/migrate";
 import * as schema from "@/lib/db/schema";
 import { asRows } from "@/lib/db/rows";
-import { syncConf80 } from "@/lib/conf80/book";
+import { runConf80Step, syncConf80 } from "@/lib/conf80/book";
 import { updateToken, gainRefreshMints, conf80ReadyMints } from "@/lib/db/repo";
 import { buildLockDecision } from "@/lib/capture/decision";
 import { lockSentence } from "@/lib/capture/explain";
@@ -29,7 +29,8 @@ describe("Conf80 $11K minimum = waiting state, never a block", () => {
   const ready = async (mint: string) => asRows<Record<string, unknown>>(await db.execute(sql`SELECT * FROM conf80_ready WHERE mint = ${mint}`))[0];
 
   it("locks >= $11K immediately, parks < $11K and unknown/stale MC as ready", async () => {
-    const out = await syncConf80(db);
+    expect(await runConf80Step(db,Date.now()-1)).toMatchObject({locked:0,note:"partial; lock sync deferred"});
+    const out = await runConf80Step(db,Date.now()+15_000);
     expect(out.locked).toBe(1);
     expect(await lock(C)).toBeTruthy();
     expect((await lock(C))!.ready_at).toBeNull();

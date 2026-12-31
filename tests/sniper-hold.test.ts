@@ -1,12 +1,12 @@
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { sql } from "drizzle-orm";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyMigrations } from "@/lib/db/migrate";
 import { backfillOrphanMints, insertRawEvent, insertTokenIfNew, rescueStuckSeenTokens } from "@/lib/db/repo";
 import { asRows } from "@/lib/db/rows";
 import * as schema from "@/lib/db/schema";
-import { holdIfSniperOnly, onTradeForHeld, promoteHeld, runSniperHoldStep } from "@/lib/sniper-hold";
+import { holdIfSniperOnly, onTradeForHeld, promoteHeld, runSniperHoldStep, RETIRED_RELEASE_BATCH, RETIRED_OPEN_QUEUE_HIGH_WATER } from "@/lib/sniper-hold";
 import { refreshMultiIntel } from "@/lib/multi-intel";
 
 const SEED = "STorreSu8X6yPLmiEScNHSGDinqV7j84hWjmvH9SPwk";
@@ -33,7 +33,9 @@ async function jobs(db: any, mint: string) {
 }
 const M = (c: string) => (c.repeat(40)).slice(0, 40);
 
-describe("sniper hold lane", () => {
+describe("explicit rollback: sniper hold lane enabled", () => {
+  beforeEach(() => vi.stubEnv("KEEL_SNIPER_HOLD_ENABLED", "1"));
+  afterEach(() => vi.unstubAllEnvs());
   it("holds a Seed sniper-only token and keeps it out of rescue", async () => {
     const { db } = await openDb();
     const mint = M("A");
@@ -116,5 +118,108 @@ describe("sniper hold lane", () => {
     expect(r.promotedMcap).toBe(1);
     expect((await held(db, mint)).sniper_promote_reason).toBe("mcap");
     expect((await held(db, low)).sniper_hold).toBe(true);
+  });
+});
+
+describe("owner retires hold lane (default)", () => {
+  beforeEach(() => vi.stubEnv("KEEL_SNIPER_HOLD_ENABLED", ""));
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("sniper-only fresh discovery enters ordinary enrich_t0 queue without waiting", async () => {
+    const {db,client}=await openDb();
+    try {
+      const mint=M("J");
+      await buy(db,SEED,mint);
+      expect(await backfillOrphanMints(db,10)).toBe(1);
+      expect(await holdIfSniperOnly(db,mint,SEED)).toBe(false);
+      expect((await held(db,mint)).sniper_hold).toBe(false);
+      expect((await held(db,mint)).status).toBe("seen");
+      expect(await jobs(db,mint)).toEqual(["enrich_t0"]);
+      expect(await backfillOrphanMints(db,10)).toBe(0);
+      expect(await onTradeForHeld(db,mint,SEED,"buy")).toBe(false);
+      expect(await jobs(db,mint)).toEqual(["enrich_t0"]);
+    } finally {await client.close();}
+  });
+
+  it("bounded release preserves existing metadata, open jobs, low MC and first-seen provenance", async ()=>{
+    const {db,client}=await openDb();
+    try {
+      // Keep a historical snapshot of the fields the owner did not authorize modifying.
+      await db.execute(sql`INSERT INTO tokens(mint,status,score,first_seen_at,sniper_hold,sniper_hold_at,sniper_hold_checked_at,sniper_hold_mcap_usd,sniper_wallet)
+        SELECT 'held-'||i,'seen',50,'2026-12-25'::timestamptz,true,'2026-12-26'::timestamptz,'2026-12-27'::timestamptz,1000,${SEED}
+        FROM generate_series(1,${RETIRED_RELEASE_BATCH+2}) i`);
+      await db.execute(sql`UPDATE tokens SET first_seen_at=now()-interval '1 hour',sniper_hold_at=now()-interval '1 hour' WHERE mint='held-9'`);
+      await db.execute(sql`INSERT INTO pipeline_jobs(type,payload,status) VALUES ('enrich_t0','{"mint":"held-1"}','running')`);
+      const before=asRows(await db.execute(sql`SELECT mint,status,score,first_seen_at,sniper_hold_at,sniper_hold_checked_at,sniper_hold_mcap_usd,sniper_wallet FROM tokens ORDER BY mint`));
+      const market=vi.fn();vi.stubGlobal("fetch",market);
+      try {
+        const first=await runSniperHoldStep(db,Date.now()+15000);
+        expect(first.promotedRetired).toBe(RETIRED_RELEASE_BATCH);
+        expect(first.held).toBe(2);
+        expect((await held(db,"held-9")).sniper_hold).toBe(false); // recent slice wins over old backlog
+        expect(first.checked).toBe(0);
+        expect(market).not.toHaveBeenCalled();
+        expect(await jobs(db,"held-1")).toEqual(["enrich_t0"]);
+        const second=await runSniperHoldStep(db);
+        expect(second.promotedRetired).toBe(2);
+        expect(second.held).toBe(0);
+        expect((await runSniperHoldStep(db)).promotedRetired).toBe(0);
+        const after=asRows(await db.execute(sql`SELECT mint,status,score,first_seen_at,sniper_hold_at,sniper_hold_checked_at,sniper_hold_mcap_usd,sniper_wallet FROM tokens ORDER BY mint`));
+        expect(after).toEqual(before);
+        const promoted=asRows(await db.execute(sql`SELECT mint FROM tokens WHERE NOT sniper_hold AND sniper_promote_reason='owner_hold_retired' AND sniper_promoted_at IS NOT NULL`));
+        expect(promoted).toHaveLength(RETIRED_RELEASE_BATCH+2);
+        expect(asRows(await db.execute(sql`SELECT id FROM pipeline_jobs WHERE type='enrich_t0'`))).toHaveLength(RETIRED_RELEASE_BATCH+2);
+      } finally {vi.unstubAllGlobals();}
+    } finally {await client.close();}
+  });
+
+  it("a held replay releases without requiring buy, wallet, cap or confirmation, and queues once", async ()=>{
+    const {db,client}=await openDb();
+    try {
+      const mint=M("K");
+      await insertTokenIfNew(db,{mint,status:"seen",score:50});
+      await db.execute(sql`UPDATE tokens SET sniper_hold=true,sniper_hold_at=now() WHERE mint=${mint}`);
+      expect(await onTradeForHeld(db,mint,null,"sell")).toBe(false);
+      expect((await held(db,mint)).sniper_promote_reason).toBe("owner_hold_retired");
+      expect(await onTradeForHeld(db,mint,SEED,"buy")).toBe(false);
+      expect(await jobs(db,mint)).toEqual(["enrich_t0"]);
+    } finally {await client.close();}
+  });
+
+  it("historical release honors open queue headroom but fresh discovery is unconditional",async()=>{
+    const {db,client}=await openDb();
+    try {
+      const old=M("N"),fresh=M("P");
+      await insertTokenIfNew(db,{mint:old,status:"seen",score:50});
+      await db.execute(sql`UPDATE tokens SET sniper_hold=true,sniper_hold_at=now() WHERE mint=${old}`);
+      await db.execute(sql`INSERT INTO pipeline_jobs(type,payload,status)
+        SELECT 'parse_rpc',jsonb_build_object('signature','fixture-'||i),'pending'
+        FROM generate_series(1,${RETIRED_OPEN_QUEUE_HIGH_WATER}) i`);
+      expect((await runSniperHoldStep(db)).promotedRetired).toBe(0);
+      expect((await held(db,old)).sniper_hold).toBe(true);
+      await buy(db,SEED,fresh);
+      expect(await backfillOrphanMints(db,10)).toBe(1);
+      expect((await held(db,fresh)).sniper_hold).toBe(false);
+      expect(await jobs(db,fresh)).toEqual(["enrich_t0"]);
+      await db.execute(sql`UPDATE pipeline_jobs SET status='done' WHERE type='parse_rpc'`);
+      expect((await runSniperHoldStep(db)).promotedRetired).toBe(1);
+    } finally {await client.close();}
+  });
+
+  it("failed queue insert rolls back hold release; retry completes safely",async()=>{
+    const {db,client}=await openDb();
+    try {
+      const mint=M("L");
+      await insertTokenIfNew(db,{mint,status:"seen",score:50});
+      await db.execute(sql`UPDATE tokens SET sniper_hold=true,sniper_hold_at=now() WHERE mint=${mint}`);
+      await db.execute(sql`ALTER TABLE pipeline_jobs ADD CONSTRAINT fixture_block_enrich CHECK(type <> 'enrich_t0')`);
+      await expect(runSniperHoldStep(db)).rejects.toThrow();
+      expect((await held(db,mint)).sniper_hold).toBe(true);
+      expect(await jobs(db,mint)).toEqual([]);
+      await db.execute(sql`ALTER TABLE pipeline_jobs DROP CONSTRAINT fixture_block_enrich`);
+      expect((await runSniperHoldStep(db)).promotedRetired).toBe(1);
+      expect((await held(db,mint)).sniper_hold).toBe(false);
+      expect(await jobs(db,mint)).toEqual(["enrich_t0"]);
+    } finally {await client.close();}
   });
 });

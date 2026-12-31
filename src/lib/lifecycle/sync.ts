@@ -307,46 +307,59 @@ export const LAGGING_LOCKS_SQL = `
     l.updated_at ASC NULLS FIRST
   LIMIT ${LAGGING_LOCK_BATCH}`;
 
-export async function syncLifecycles(db: AppDb, limit = 200): Promise<{ synced: number }> {
+export async function syncLifecycles(db: AppDb, limit = 200, deadline = Infinity): Promise<{ synced: number;requested:number;attempted:number;failed:number;deferred:number;note?:string }> {
   const rows = asRows<{ mint: string }>(await db.execute(sql`
     SELECT t.mint FROM tokens t
     WHERE t.confidence IS NOT NULL OR EXISTS (SELECT 1 FROM conf80_locks c WHERE c.mint = t.mint)
-    ORDER BY t.last_checked_at DESC NULLS LAST
+    ORDER BY (SELECT l.updated_at FROM token_lifecycle l WHERE l.mint=t.mint) ASC NULLS FIRST,t.last_checked_at DESC NULLS LAST
     LIMIT ${limit}`));
-  let synced = 0;
+  let synced = 0, attempted=0, failed=0,requested=rows.length;
+  let partial=false;
   for (const row of rows) {
+    if (Date.now() + 2_000 >= deadline) {partial=true;break;}
+    attempted+=1;
     try {
       await syncTokenLifecycle(db, row.mint);
       synced += 1;
     } catch (error) {
+      failed+=1;
       console.warn("[keel] lifecycle sync failed", row.mint, error instanceof Error ? error.message : "failed");
     }
   }
   // Locks whose lifecycle is missing, has no conf80_lock milestone, or went stale (they fell out of the 200 most recently
   // checked) are resynced here so a dead lock never sits in "cooling" and every lock gets its lock milestone.
   // Collapsed locks that are not yet stored as dead go first, then locks still carrying a pre-lock dead mark, then oldest first.
-  try {
+  if (Date.now() + 2_000 < deadline) try {
     const lagging = asRows<{ mint: string }>(await db.execute(sql.raw(LAGGING_LOCKS_SQL)));
+    requested+=lagging.length;
     for (const row of lagging) {
-      try { await syncTokenLifecycle(db, row.mint, { rescore: false }); synced += 1; } catch { /* next tick */ }
+      if (Date.now() + 2_000 >= deadline) {partial=true;break;}
+      attempted+=1;
+      try { await syncTokenLifecycle(db, row.mint, { rescore: false }); synced += 1; } catch { failed+=1; }
     }
   } catch (error) {
+    partial=true;
     console.warn("[keel] lifecycle lagging-lock pass", error instanceof Error ? error.message : "failed");
   }
+  if(Date.now()+2_000>=deadline)partial=true;
   // Tokens outside the 200 most recently checked never get re-synced, so an 'unknown' age stays stuck even when DexScreener
   // has the pair creation time. Resolve those here, archetype only: no rescore, so scores are not touched by this pass.
-  try {
+  if (Date.now() + 2_000 < deadline) try {
     const stuck = asRows<{ mint: string }>(await db.execute(sql`
       SELECT l.mint FROM token_lifecycle l JOIN tokens t ON t.mint = l.mint
       WHERE l.archetype = 'unknown' AND t.pair_created_at IS NOT NULL
       LIMIT 100`));
+    requested+=stuck.length;
     for (const row of stuck) {
-      try { await syncTokenLifecycle(db, row.mint, { rescore: false }); synced += 1; } catch { /* next tick */ }
+      if (Date.now() + 2_000 >= deadline) {partial=true;break;}
+      attempted+=1;
+      try { await syncTokenLifecycle(db, row.mint, { rescore: false }); synced += 1; } catch { failed+=1; }
     }
   } catch (error) {
+    partial=true;
     console.warn("[keel] lifecycle unknown-age pass", error instanceof Error ? error.message : "failed");
   }
-  return { synced };
+  return { synced,requested,attempted,failed,deferred:requested-attempted,...(partial?{note:"partial; lifecycle passes remain due"}:{}) };
 }
 
 export async function loadLifecycleMap(db: AppDb, mints: string[]): Promise<Map<string, LifePublic>> {

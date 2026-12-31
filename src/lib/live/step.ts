@@ -205,7 +205,7 @@ async function pricePhase(
     const batch = targets.slice(i, i + 30);
     let snaps;
     try {
-      snaps = await getDexSnapshots(db, batch.map((t) => t.mint), { freshAfter: new Date(now.getTime() - 30_000) });
+      snaps = await getDexSnapshots(db, batch.map((t) => t.mint), { freshAfter: new Date(now.getTime() - 30_000), deadline: deadline - 2_000 });
     } catch (error) {
       if (error instanceof RateLimitError) { rateLimited = true; break; }
       console.warn(`[keel] live price ${error instanceof Error ? error.message.slice(0, 100) : "failed"}`);
@@ -456,7 +456,7 @@ export async function runLiveStep(db: AppDb, opts: LiveOptions = {}): Promise<Li
     if (t.lockedAt && t.lockHigh == null && t.lockedAt < since) since = t.lockedAt;
     run.ohlcvCalls += 1;
     try {
-      const res = await fetchPoolOhlcv(db, pool, t.mint, since.getTime(), now.getTime());
+      const res = await fetchPoolOhlcv(db, pool, t.mint, since.getTime(), now.getTime(), deadline-1_000);
       consecutiveErrors = 0;
       if ("missing" in res) {
         run.noPool += 1;

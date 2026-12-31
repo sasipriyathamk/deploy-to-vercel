@@ -1,11 +1,13 @@
 import { after } from "next/server";
+import { cronAuthorized, logCronRejection } from "../../../lib/http";
 import { db, run } from "../../../lib/store.mjs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 export async function GET(req) {
-  const secret = process.env.CRON_SECRET;
-  if (!secret || req.headers.get("authorization") !== "Bearer " + secret)
+  if (!process.env.CRON_SECRET?.trim() || !cronAuthorized(req)) {
+    logCronRejection(req, "cycle");
     return new Response(null, { status: 401 });
+  }
   if (process.env.VERCEL_ENV !== "production") return new Response(null, { status: 403 });
   const started = Date.now();
   try {
