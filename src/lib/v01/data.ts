@@ -218,6 +218,8 @@ export type V01FeedOptions = {
   minConf?: number;
   freshOnly?: boolean;
   limit?: number;
+  /** Public feeds are stored-only; explicit internal capture may enrich ownership. */
+  readOnly?: boolean;
 };
 
 export async function loadV01Feed(db: AppDb, opts: V01FeedOptions = {}): Promise<V01FeedResponse> {
@@ -565,7 +567,7 @@ export async function loadV01Feed(db: AppDb, opts: V01FeedOptions = {}): Promise
   }
 
   const page=filtered.slice(0,limit);
-  await fillPage(page);
+  if (opts.readOnly === false) await fillPage(page);
   return {
     generatedAt: nowMs,
     selectedWallets,
@@ -627,7 +629,7 @@ export async function loadV01TokenDetail(db: AppDb, mint: string, opts: { readOn
     selectedBuyersRes,
     deepnetsMap,
   ] = await Promise.all([
-    loadTokenDetail(db, mint, true, !opts.readOnly),
+    loadTokenDetail(db, mint, true, opts.readOnly === false),
     loadLifecycle(db, mint),
     loadSnapshots(db, mint).catch(() => [] as SnapRow[]),
     loadProAlert(db, mint).catch(() => null),

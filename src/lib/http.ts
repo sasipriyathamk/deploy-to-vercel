@@ -88,10 +88,8 @@ export function logCronRejection(request: Request, route: "poll" | "cycle"): voi
 
 export function webhookAuthorized(request: Request): boolean {
   const secret = process.env.HELIUS_WEBHOOK_SECRET?.trim();
-  if (!secret) return true;
-  const header = request.headers.get("authorization");
-  const secretParam = new URL(request.url).searchParams.get("secret");
-  return header === `Bearer ${secret}` || secretParam === secret;
+  if (!secret) return false;
+  return request.headers.get("authorization") === `Bearer ${secret}`;
 }
 
 export function unauthorized(): NextResponse {

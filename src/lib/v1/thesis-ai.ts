@@ -128,7 +128,7 @@ export async function generateV1ThesisVerdict(
     return { ok: false, status: 429, error: `Shared daily cap reached (${todayCalls}/${dailyCap} calls today).` };
   }
 
-  const data = await loadV01TokenDetail(db, mint);
+  const data = await loadV01TokenDetail(db, mint, { readOnly: false });
   if (!data) return { ok: false, status: 404, error: "Token not found" };
 
   const t = data.detail.item;
