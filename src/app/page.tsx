@@ -182,7 +182,7 @@ export default async function Home({
     });
   const {pages,capped,accessible,outOfRange}=listScope(total,page);
   const activeFilters=Number(!!q)+Number(conf!==0)+Number(dn!=="any")+Number(mc!=="any");
-  const unverifiedQuotes=shown.filter(t=>{const state=quoteState(t.mcap,t.priceAt,now);return state==="Missing quote"||state==="Time unverified"||state==="Stale quote"}).length;
+  const unverifiedQuotes=shown.filter(t=>{const state=quoteState(t.mcap,t.priceTimeUnknown?null:t.priceAt,now);return state==="Missing quote"||state==="Time unverified"||state==="Stale quote"}).length;
   const provenanceByMint=Object.fromEntries(provenance.map(r=>[r.mint,[r.discovery_source||"Unknown source",r.sniper_hold?"Historical hold":r.sniper_promoted_at?"Released from hold":"No recorded hold"].join(" · ")]));
   const fomoByMint=Object.fromEntries(fomo.map(r=>[r.mint,String(r.fetched_at)]));
   return (

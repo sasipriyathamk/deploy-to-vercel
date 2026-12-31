@@ -70,7 +70,7 @@ export function TokenCards({ items, now, reviews, socials, mentions, lockConfide
           </Link>
           <div className="k-signal">
             <span>{t.basis ? BASIS[t.basis]+" · "+usd(t.baseMcap) : "No baseline"}</span>
-            <span>{t.priceAt && t.priceAt<=now && t.mcap!=null ? "Snapshot · "+ago(t.priceAt,now)+" ago" : quoteState(t.mcap,t.priceAt,now)}</span>
+            <span>{!t.priceTimeUnknown && t.priceAt && t.priceAt<=now && t.mcap!=null ? "Snapshot · "+ago(t.priceAt,now)+" ago" : quoteState(t.mcap,t.priceTimeUnknown?null:t.priceAt,now)}</span>
           </div>
           <div className="tcard-meta">
             <ConfBadge conf={lockConfidence ? t.lock?.conf ?? null : t.confidence} title={lockConfidence ? "Confidence at lock" : "Current confidence"} />
@@ -108,7 +108,7 @@ export function TokenTable({ items, now, reviews, socials, mentions, lockConfide
         <Avatar src={t.image} label={t.symbol} size={32} />
         <span><b>{t.symbol}</b><small>{t.name ?? ""}</small></span>
       </Link>,
-      ago(t.seenAt, now), <><span className="terminal-cap">{usd(t.mcap)}</span><small className="terminal-quote" data-state={quoteState(t.mcap,t.priceAt,now)}>{quoteState(t.mcap,t.priceAt,now)}{t.priceAt&&t.priceAt<=now?" · "+ago(t.priceAt,now):""}</small></>, <ConfBadge key="c" conf={lockConfidence ? t.lock?.conf ?? null : t.confidence} title={lockConfidence ? "Confidence at lock" : "Current confidence"} />, <><Badges key="b" t={t} compact /><details className="terminal-row-context"><summary>Source &amp; label</summary><small className="basis">{statusLabel(t.status,t.lock).reason} · {provenanceByMint?.[t.mint]||"Source unavailable"}</small>{fomoByMint?.[t.mint]&&<small className="dim"> FOMO cached · {istTime(Date.parse(fomoByMint[t.mint]))} IST</small>}</details></>,
+      ago(t.seenAt, now), <><span className="terminal-cap">{usd(t.mcap)}</span><small className="terminal-quote" data-state={quoteState(t.mcap,t.priceTimeUnknown?null:t.priceAt,now)}>{quoteState(t.mcap,t.priceTimeUnknown?null:t.priceAt,now)}{!t.priceTimeUnknown&&t.priceAt&&t.priceAt<=now?" · "+ago(t.priceAt,now):""}</small></>, <ConfBadge key="c" conf={lockConfidence ? t.lock?.conf ?? null : t.confidence} title={lockConfidence ? "Confidence at lock" : "Current confidence"} />, <><Badges key="b" t={t} compact /><details className="terminal-row-context"><summary>Source &amp; label</summary><small className="basis">{statusLabel(t.status,t.lock).reason} · {provenanceByMint?.[t.mint]||"Source unavailable"}</small>{fomoByMint?.[t.mint]&&<small className="dim"> FOMO cached · {istTime(Date.parse(fomoByMint[t.mint]))} IST</small>}</details></>,
       <>{usd(t.baseMcap)}<small className="basis">{t.basis ?? ""}</small></>, <GainPill key="g" x={t.nowX} />, <XBadge key="p" x={t.peakX} />, <details key="l" className="terminal-row-links"><summary>Links &amp; research</summary><ExtLinks mint={t.mint} review={reviews?.[t.mint]} />{t.lock && !reviews?.[t.mint] && t.status === "watching" && (t.mcap ?? 0) >= 5000 && <DeepnetsCaptureButton mint={t.mint} symbol={t.symbol} confidence={t.confidence} mc={t.mcap} />}<SocialSummary mint={t.mint} summary={mentions?.[t.mint]} social={socials?.get(t.mint)} /></details>,
     ],
     // Age sorts by first-seen time: high to low is newest first.
