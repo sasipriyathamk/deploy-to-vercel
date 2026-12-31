@@ -108,6 +108,7 @@ export default async function TokenPage({params,searchParams}:{
   const milestones = (life?.milestones ?? []).slice(-14).reverse().map(m=>({...m,toNowPct:t.mcap!=null&&m.mcapUsd!=null&&m.mcapUsd>0?(t.mcap/m.mcapUsd-1)*100:null}));
   const quote=t.priceTimeUnknown ? "Price timestamp unknown" : quoteState(t.mcap,t.priceAt,now);
   const tokenPath="/tokens/"+mint;
+  const marketClock=d.marketPriceClockAt!=null&&d.marketPriceClockAt>0&&d.marketPriceClockAt<=now?istDateTime(d.marketPriceClockAt)+" IST":"Unknown";
   return (
     <Shell current={null}>
       <DetailAnchor view={view}/>
@@ -145,7 +146,7 @@ export default async function TokenPage({params,searchParams}:{
       {overview && <>
         <section className="k-metrics">
         <Stat label="Liquidity" value={usd(d.liq)} />
-        <Stat label="Vol 1h" value={usd(d.volH1)} sub={d.buysH1 != null ? `${d.buysH1} buys · ${d.sellsH1 ?? "—"} sells` : undefined} />
+        <Stat label="Market volume · 1h" value={usd(d.volH1)} sub={`${d.buysH1 ?? "—"} market buys · ${d.sellsH1 ?? "—"} market sells`} />
         <Stat label="Lock MC" value={usd(t.lock?.entry)} sub={t.lock ? `${istDateTime(t.lock.at)} IST` : "not locked"} />
         <Stat label="Peak since entry" value={xs(t.peakX)} sub={t.lock && d.lockPeakAt ? `at ${istTime(d.lockPeakAt)} IST` : usd(t.baseMcap && t.peakX ? t.baseMcap * t.peakX : null)} toneX={t.peakX} />
         </section>
@@ -163,10 +164,12 @@ export default async function TokenPage({params,searchParams}:{
           <p>{quote!=="Recent quote"?"Check the quote time before comparing market moves.":d.liq==null?"Liquidity is unverified.":t.lock?"Performance uses the frozen lock market cap.":"No lock yet. The baseline is shown beside the market cap."}</p>
           <dl className="kv">
             <dt>First seen</dt><dd>{t.seenAt?ago(t.seenAt,now)+" ago":"Unknown"}</dd>
-            <dt>1h buys / sells</dt><dd>{d.buysH1??"—"} / {d.sellsH1??"—"}</dd>
+            <dt>Provider market buys / sells · 1h</dt><dd>{d.buysH1??"—"} / {d.sellsH1??"—"}</dd>
+            <dt>Token price clock</dt><dd>{marketClock}</dd>
             <dt>Record MC</dt><dd>{usd(d.athMcap)}</dd>
           </dl>
-          <Link href={tokenPath+"?view=evidence"} prefetch={false}>Inspect evidence →</Link>
+          <p className="dim">Stored provider market flow, not tracked-wallet buys. Individual flow observation time is not recorded separately; token price clock is shown for context only.</p>
+          <Link href={tokenPath+"?view=evidence#tracked-wallet-buys"} prefetch={false}>Inspect tracked wallet evidence →</Link>
         </aside></div>
         <details className="card pad k-fold">
           <summary>Risk forecast <span>{forecast?.risk6h && forecast.forecastAt ? "As of "+istDateTime(Date.parse(forecast.forecastAt))+" IST":"Limited data"}</span></summary>
@@ -256,7 +259,7 @@ export default async function TokenPage({params,searchParams}:{
         )}
         <section className="card pad"><h2>Ownership &amp; liquidity</h2><Ownership data={d}/></section>
         {receipts && workspace ? <>
-      <TokenResearchBrief detail={d} workspace={workspace} research={research[0]??null} quality={quality} available={receipts.available} cacheAt={receipts.cache?.fetchedAt??null} life={life} now={now} aiOverride={supplementalAi} pumpSavedAt={pump?.savedAt}/>
+      <TokenResearchBrief detail={d} workspace={workspace} research={research[0]??null} quality={quality} available={receipts.available} cacheAt={receipts.cache?.fetchedAt??null} life={life} now={now} walletHistory={walletHistory} walletDays={walletDays} aiOverride={supplementalAi} pumpSavedAt={pump?.savedAt}/>
       <TokenResearchWorkspace workspace={workspace} research={research[0]??null} cacheAt={receipts.cache?.fetchedAt??null} available={receipts.available} lockAt={t.lock?.at??null} aiOverride={supplementalAi}/>
         </> : <p role="status">Research receipts unavailable.</p>}
         <details className="card pad k-fold"><summary>Buyer quality &amp; alerts</summary>

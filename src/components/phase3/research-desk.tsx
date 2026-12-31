@@ -1,7 +1,7 @@
 import Link from "next/link";
 import {Avatar} from "@/components/ui/avatar";
 import {Money,Stamp,Frame,Empty} from "./workspace";
-import {FILTERS,FILTER_TITLES,RESEARCH_COHORT_CAP,RESEARCH_PAGE_SIZE,RESEARCH_CHECK_CAP,selectResearch,type FilterKey,type ResearchFilters,type ResearchItem,type ResearchObservation} from "@/lib/ui/research-desk";
+import {FILTERS,FILTER_TITLES,RESEARCH_COHORT_CAP,RESEARCH_PAGE_SIZE,RESEARCH_CHECK_CAP,selectResearch,researchPagination,type FilterKey,type ResearchFilters,type ResearchItem,type ResearchObservation} from "@/lib/ui/research-desk";
 
 const freshness={recent:"Recent direct quote",older:"Older direct quote",stale:"Stale direct quote",unverified:"Unverified quote"} as const;
 const tones={"Building":"neutral","Expansion observed":"observed","Reclaim watch":"caution","Reclaim observed":"observed","Holding":"neutral","Cooling":"caution","Failed":"adverse","Unverified":"unknown"} as const;
@@ -39,8 +39,9 @@ function ResearchCard({t}:{t:ResearchItem}){
 }
 type DeskData={items:ResearchItem[];capped:boolean;asOf:number};
 const sortOptions=[["newest","Newest first seen"],["confidence","Confidence high first"],["cap","Recent cap high first"],["move","Observed move high first"],["drawdown","Sample drawdown high first"]];
-export function ResearchDesk({data,filters,page}:{data:DeskData|null;filters:ResearchFilters;page:number}){
- const selected=data?selectResearch(data.items,filters):[],rows=selected.slice((page-1)*RESEARCH_PAGE_SIZE,page*RESEARCH_PAGE_SIZE),pages=Math.max(1,Math.ceil(selected.length/RESEARCH_PAGE_SIZE));
+export function ResearchDesk({data,filters,page:requestedPage}:{data:DeskData|null;filters:ResearchFilters;page:number}){
+ const selected=data?selectResearch(data.items,filters):[];
+ const {page,pages,start,end}=researchPagination(selected.length,requestedPage),rows=selected.slice(start,end);
  const active=(Object.keys(FILTERS) as FilterKey[]).filter(k=>filters[k]!=="any");
  const quickKeys=["confidence","label","freshness","cap"] as const;
  const advancedKeys:FilterKey[]=["engine","liquidity","move","peak","drawdown"];
@@ -62,7 +63,7 @@ export function ResearchDesk({data,filters,page}:{data:DeskData|null;filters:Res
  <div className="research-results"><strong>{selected.length} {selected.length===1?"match":"matches"} in {data.items.length} sampled {data.items.length===1?"token":"tokens"}</strong><small>{rows.length?((page-1)*RESEARCH_PAGE_SIZE+1)+"–"+((page-1)*RESEARCH_PAGE_SIZE+rows.length):"0"} shown</small></div>
  {active.length>0||filters.q?<div className="research-chips">{filters.q&&<span>Search: {filters.q}</span>}{active.map(k=><span key={k}>{FILTER_TITLES[k]}: {FILTERS[k].find(x=>x[0]===filters[k])?.[1]}</span>)}</div>:null}
  <div className="research-grid">{rows.map(t=><ResearchCard key={t.mint} t={t}/>)}</div>
- {!rows.length&&<Empty>No observations match on this page. Clear filters or use the previous page. Unknown is not a negative outcome.</Empty>}
+ {!rows.length&&<Empty>No observations match the selected filters. Clear filters to try again. Unknown is not a negative outcome.</Empty>}
  <nav className="p3-pagination" aria-label="Research pages">{page>1&&<Link href={href(page-1)} prefetch={false}>Previous</Link>}<span>Page {page} of {pages}</span>{page<pages&&<Link href={href(page+1)} prefetch={false}>Next</Link>}</nav>
  <details className="p3-panel"><summary>How these observations work</summary><p className="research-small">Only a timestamped direct DexScreener marketCap receipt from a known pool can support current measurements. Recent ≤15m; older/stale/invalid never supplies a current cap or liquidity filter. Moves compare distinct same-pool observations; peak/drawdown are bounded sample facts, not lock-entry return or all-time peak. Labels use dated lifecycle records only when they match the latest cap, or a measured ≥15% rise / ≥20% fall. A Failed label requires a matching dated adverse record; missing evidence never means failed. Existing confidence and lock decisions remain separate. No unvalidated probabilities or model predictions.</p></details>
  </>}

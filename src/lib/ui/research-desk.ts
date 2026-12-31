@@ -8,6 +8,11 @@ const HOUR=3600000,MIN=60000;
 export const RESEARCH_COHORT_CAP=150;
 export const RESEARCH_CHECK_CAP=16;
 export const RESEARCH_PAGE_SIZE=20;
+export function researchPagination(total:number,requested:number){
+ const pages=Math.max(1,Math.ceil(total/RESEARCH_PAGE_SIZE));
+ const page=Math.min(pages,Math.max(1,Number.isFinite(requested)?Math.floor(requested):1));
+ return {page,pages,start:(page-1)*RESEARCH_PAGE_SIZE,end:page*RESEARCH_PAGE_SIZE};
+}
 export const LABELS=["Building","Expansion observed","Reclaim watch","Reclaim observed","Holding","Cooling","Failed","Unverified"] as const;
 export type ObservationLabel=typeof LABELS[number];
 export type EvidenceState="recent"|"older"|"stale"|"unverified";

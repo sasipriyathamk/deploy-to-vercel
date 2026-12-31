@@ -1,5 +1,6 @@
 import type { ThesisReceipt } from "@/lib/research/qualitative";
 import { usd } from "./format";
+import type { WalletBuyHistory, WalletHistoryDays } from "./wallet-participation";
 const valid=(at:number|null|undefined):at is number=>typeof at==="number"&&Number.isFinite(at)&&at>0;
 function earliest<T>(rows:readonly T[],at:(r:T)=>number|null){return rows.filter(r=>valid(at(r))).sort((a,b)=>at(a)!-at(b)!)[0];}
 export function receiptTiming(theses:readonly ThesisReceipt[],lockAt:number|null,hit2xAt:number|null){
@@ -13,11 +14,18 @@ export function receiptTiming(theses:readonly ThesisReceipt[],lockAt:number|null
   };
   return {lockMessage:describe(lockAt,"lock"),milestoneMessage:describe(hit2xAt,"recorded 2× milestone")};
 }
-export function buildBriefTimeline(input:{wallets:readonly {wallet:string;label:string;at:number;sol:number|null}[];lockAt:number|null;lockMc:number|null;hit2xAt:number|null;peakAt:number|null;peakMc:number|null;theses:readonly ThesisReceipt[]}){
+/** Same retained receipt cohort as the paginated buyer history card; never count its visible rows. */
+export function briefWalletEvidence(data:WalletBuyHistory|null,days:WalletHistoryDays){
+  const count=(n:number)=>`${data?.truncated?"≥":""}${n}`;
+  const first=data?.page===1&&!data.truncated?data.rows[0]:undefined;
+  const firstAt=first?.firstBuyAt;
+  return {days,available:data!==null,distinct:data?count(data.totalWallets):"Unavailable",buys:data?count(data.totalBuyTx):"Unavailable",enabledNonSniper:data?count(data.intelSubset):"Unavailable",asOf:data?.asOf??null,
+    earliest:first&&valid(firstAt)&&firstAt>=data!.from&&firstAt<=data!.asOf?{at:firstAt,days}:null};
+}
+export function buildBriefTimeline(input:{firstWallet:{at:number;days:WalletHistoryDays}|null;lockAt:number|null;lockMc:number|null;hit2xAt:number|null;peakAt:number|null;peakMc:number|null;theses:readonly ThesisReceipt[]}){
   const rows:{id:string;at:number;label:string;detail:string}[]=[];
   const add=(id:string,at:number|null|undefined,label:string,detail:string)=>{if(valid(at))rows.push({id,at,label,detail});};
-  const firstWallet=earliest(input.wallets,w=>w.at);
-  if(firstWallet)add("wallet",firstWallet.at,"First retained tracked-wallet buy",firstWallet.label+" · "+(firstWallet.sol==null?"sum unavailable":firstWallet.sol.toFixed(2)+" SOL total retained (not necessarily first transaction)"));
+  if(input.firstWallet)add("wallet",input.firstWallet.at,"Earliest dated retained tracked-wallet buy",`Event time · selected ${input.firstWallet.days}d window; not necessarily first on-chain buy`);
   add("lock",input.lockAt,"Frozen lock",usd(input.lockMc));
   const firstPost=earliest(input.theses,t=>t.publishedAt);
   if(firstPost)add("published",firstPost.publishedAt,"Earliest retained thesis publication","@"+firstPost.handle+" · publication, not receipt");
