@@ -65,7 +65,7 @@ it("selects only matching Solana base mints by liquidity", () => {
     ),
   ).toEqual(new Map([["A", p]]));
 });
-it("uses actual lock membership, returns all captures, keeps edits private and rejects stale revisions", async () => {
+it("uses actual lock membership, returns retained captures, keeps edits private and rejects stale revisions", async () => {
   const client = new PGlite();
   try {
     const db = drizzle(client, { schema });
@@ -131,6 +131,7 @@ it("uses actual lock membership, returns all captures, keeps edits private and r
       { pre: true, exact: 0, links: [] },
     ]);
     expect(d.snapshots).toHaveLength(45);
+    expect(d.scope).toMatchObject({captures:{n:45,cap:200,capped:false},tradeReceipts:{n:1,cap:5000,capped:false}});
     expect(d.changes.map((v: { value: number }) => v.value)).toEqual([85, 60]);
     expect(d.flow[0].buySOL).toBe(1.25);
     const lines = Object.values(d.thesis).flat() as { text: string }[];
@@ -219,3 +220,25 @@ it("uses actual lock membership, returns all captures, keeps edits private and r
     await client.close();
   }
 });
+
+
+it("bounds exact-mint Desk retained histories, trade and social samples without provider calls",async()=>{
+ const pg=new PGlite();try{const db=drizzle(pg,{schema});await applyMigrations(db);vi.spyOn(database,"getDb").mockResolvedValue(db);
+ const mint="D".repeat(36),decoy="E".repeat(36);
+ await pg.exec(`insert into tokens(mint,symbol,confidence,last_mcap_usd,price_at) values ('${mint}','D',85,25000,now()),('${decoy}','E',90,90000,now());
+ insert into conf80_locks(mint,locked_at,entry_confidence,entry_mcap_usd) values ('${mint}',now()-interval '2 hours',85,20000),('${decoy}',now()-interval '2 hours',90,50000);
+ insert into capture_snapshots(mint,kind,completed_at,fields) select '${mint}','trigger',now()-i*interval '1 second','{"mcap_usd":{"v":24000}}' from generate_series(1,201) i;
+ insert into capture_snapshots(mint,kind,completed_at,fields) values ('${mint}','trigger',now()+interval '1 day','{}'),('${decoy}','trigger',now(),'{}');
+ insert into token_score_history(mint,source,observed_at,mcap_usd,confidence) select '${mint}','rank',now()-i*interval '1 second',24000,82 from generate_series(1,801) i;
+ insert into wallets(address) values ('fixture');
+ insert into raw_events(signature,wallet,mint,side,block_time,ingested_at,err,sol_delta) select 'sg'||i,'fixture','${mint}','buy',now()-i*interval '1 second',now(),false,-1 from generate_series(1,5001)i;
+ insert into raw_events(signature,wallet,mint,side,block_time,ingested_at,err,sol_delta) values ('future','fixture','${mint}','buy',now()+interval '1 day',now(),false,-100),('lateclock','fixture','${mint}','buy',now()-interval '1 second',now()-interval '2 seconds',false,-100),('decoy','fixture','${decoy}','buy',now(),now(),false,-100);
+ insert into social_reports(mint,fetched_at,heat,subscores,counts,sources) values ('${mint}',now(),1,'{}','{}','[{"source":"X search (mint)","state":"ok"}]');
+ insert into social_posts(report_id,platform,post_id,author,text,class,ticker_only) select r.id,'x','x'||i,'fixture','${mint}','good',false from social_reports r cross join generate_series(1,201)i where r.mint='${mint}';`);
+ const provider=vi.fn(async()=>{throw Error("unexpected provider");});vi.stubGlobal("fetch",provider);
+ const execute=vi.spyOn(db,"execute");const req=new Request("https://fixture.invalid/api/desk/token/"+mint);const response=await inspect(req,{params:Promise.resolve({mint})});expect(response.status).toBe(200);const d=await response.json();
+ expect(d.t.mint).toBe(mint);expect(d.scope).toMatchObject({captures:{n:200,cap:200,capped:true},history:{n:800,cap:800,capped:true},tradeReceipts:{n:5000,cap:5000,capped:true}});
+ expect(d.snapshots).toHaveLength(200);expect(d.series).toHaveLength(800);expect(d.t.tracked+d.pre).toBe(5000);expect(d.social[0]).toMatchObject({sampleN:200,capped:true,exact:200});expect(d.flow.reduce((n:number,f:{buySOL:number})=>n+f.buySOL,0)).toBe(d.t.tracked);expect(provider).not.toHaveBeenCalled();
+ const {PgDialect}=await import("drizzle-orm/pg-core");const dialect=new PgDialect();const first=dialect.sqlToQuery(execute.mock.calls[0][0] as import("drizzle-orm").SQL);expect(first.sql).toMatch(/where c\.mint=\$\d+[\s\S]*limit 1/i);expect(first.params).toContain(mint);
+ }finally{await pg.close();}
+},120000);

@@ -2,7 +2,7 @@ import { current,poolFacts } from "../ui/ownership.mjs";
 import { explainRating } from "./ratings";
 import { researchSql, socialEvidence } from "./social";
 import { analyze } from "./replay";
-import { points, marketSql } from "./evidence";
+import { points } from "./evidence";
 import { asJson } from "@/lib/db/rows";
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db";
@@ -13,25 +13,49 @@ import { thesis } from "./thesis";
 import type { Sample, Token, N } from "./model";
 
 export async function detail(db: AppDb, t: Token) {
-  const mint = t.mint,
-    start = new Date(t.at).toISOString();
+  const now=Date.now(),mint=t.mint,start=new Date(t.at).toISOString(),asOf=new Date(now).toISOString();
+  const since=new Date(Math.min(now,Math.max(now-90*86400000,t.at-24*3600000))).toISOString();
+  const cap={captures:200,history:800,tradeReceipts:5000};
+
   const query = async (q: ReturnType<typeof sql>) =>
     asRows<Row>(await db.execute(q));
-  const [captures, history, trades, stories] = await Promise.all([
+  const [captureRows, historyRows, trades, stories] = await Promise.all([
     query(sql`select id,kind,status,completed_at,fields,keel_state,
  coalesce(fields#>>'{price_usd,v}',keel_state->>'price_usd') price,
  coalesce(fields#>>'{buys_h1,v}',keel_state->>'buys_h1') buys,
  coalesce(fields#>>'{sells_h1,v}',keel_state->>'sells_h1') sells
- from capture_snapshots where mint=${mint} and completed_at<=now() order by completed_at,id`),
-    query(sql`select * from (${marketSql}) history where mint=${mint} and observed_at<=now()
- union all select mint,checked_at,stage,(payload->>'confidence')::integer,null,null,null,null,null,null,null,null,null,null,null from token_checks where mint=${mint} and checked_at<=now() and payload->>'confidence' ~ '^[0-9]{1,3}$' order by 2,3`),
-    query(sql`select greatest(-1,floor(extract(epoch from (block_time-${start}::timestamptz))/900)) bucket,
+ from capture_snapshots where mint=${mint} and completed_at between ${since}::timestamptz and ${asOf}::timestamptz order by completed_at desc,id desc LIMIT ${cap.captures+1}`),
+    query(sql`WITH retained AS (
+ (SELECT mint,observed_at,source,confidence,safety,momentum,flow,price_usd,mcap_usd,liq_usd,holder_count,null::float8 pace,null::float8 share,null::jsonb reasons,null::integer token_score,1 AS stream,id AS tie
+ FROM token_score_history WHERE mint=${mint} AND observed_at BETWEEN ${since}::timestamptz AND ${asOf}::timestamptz
+ ORDER BY observed_at DESC,id DESC LIMIT ${cap.history+1})
+ UNION ALL
+ (SELECT mint,recorded_at,'refresh',confidence,null,null,null,null,mc,liq,null,12*vol5/nullif(vol60,0),buys::float8/nullif(buys+sells,0),reasons,token_score,2,0::bigint
+ FROM desk_evidence WHERE mint=${mint} AND recorded_at BETWEEN ${since}::timestamptz AND ${asOf}::timestamptz
+ ORDER BY recorded_at DESC LIMIT ${cap.history+1})
+ UNION ALL
+ (SELECT mint,checked_at,stage,(payload->>'confidence')::integer,null,null,null,null,null,null,null,null,null,null,null,3,id
+ FROM token_checks WHERE mint=${mint} AND checked_at BETWEEN ${since}::timestamptz AND ${asOf}::timestamptz AND payload->>'confidence' ~ '^[0-9]{1,3}$'
+ ORDER BY checked_at DESC,id DESC LIMIT ${cap.history+1})
+ ) SELECT * FROM retained ORDER BY observed_at DESC,stream,tie DESC LIMIT ${cap.history+1}`),
+    query(sql`WITH recent AS MATERIALIZED (
+ SELECT e.signature,e.block_time,e.side,e.sol_delta FROM raw_events e join wallets w on w.address=e.wallet
+ WHERE e.mint=${mint} AND e.err=false AND side in ('buy','sell') AND block_time BETWEEN ${since}::timestamptz AND ${asOf}::timestamptz
+ AND ingested_at BETWEEN ${since}::timestamptz AND ${asOf}::timestamptz AND block_time<=ingested_at
+ AND (research_parsed_at IS NULL OR research_parsed_at<=${asOf}::timestamptz)
+ ORDER BY block_time DESC,signature LIMIT ${cap.tradeReceipts+1}
+ ), sample AS MATERIALIZED (SELECT * FROM recent ORDER BY block_time DESC,signature LIMIT ${cap.tradeReceipts})
+ select greatest(-1,floor(extract(epoch from (block_time-${start}::timestamptz))/900)) bucket,
+ (SELECT count(*)::int FROM sample) sample_n,(SELECT count(*)>${cap.tradeReceipts} FROM recent) capped,
  count(*) filter(where side='buy') buys,count(*) filter(where side='sell') sells,
  case when count(*) filter(where side='buy')=count(*) filter(where side='buy' and sol_delta<0) then sum(-sol_delta) filter(where side='buy') end bought,
  case when count(*) filter(where side='sell')=count(*) filter(where side='sell' and sol_delta>0) then sum(sol_delta) filter(where side='sell') end sold
- from raw_events e join wallets w on w.address=e.wallet where e.mint=${mint} and not e.err and block_time<=now() and side in ('buy','sell') group by 1 order by 1`),
-    query(researchSql(mint, start)),
+ from sample group by 1 order by 1`),
+    query(researchSql(mint,start,since,asOf)),
   ]);
+  const captures=captureRows.slice(0,cap.captures).reverse(),history=historyRows.slice(0,cap.history).reverse();
+  const scope={since,asOf,captures:{n:captures.length,cap:cap.captures,capped:captureRows.length>cap.captures},
+   history:{n:history.length,cap:cap.history,capped:historyRows.length>cap.history},tradeReceipts:{n:Number(trades[0]?.sample_n??0),cap:cap.tradeReceipts,capped:trades[0]?.capped===true}};
   type Reading = {
     at: number;
     value: N;
@@ -47,7 +71,7 @@ export async function detail(db: AppDb, t: Token) {
     const s = snapFromRow(row);
     const frozen = asJson<Row>(row.keel_state);
     const at = ms(frozen?.at);
-    if (at)
+    if (at && at<=now && at>=Date.parse(since))
       readings.push({
         at,
         value: n(frozen?.confidence),
@@ -96,7 +120,7 @@ export async function detail(db: AppDb, t: Token) {
         sells: null,
       });
   }
-  readings.push({ at: t.at, value: t.lockScore, source: "Lock" });
+  if(t.at<=now)readings.push({ at: t.at, value: t.lockScore, source: "Lock" });
   const changes: {
     at: number;
     value: number;
@@ -155,31 +179,32 @@ export async function detail(db: AppDb, t: Token) {
     t.lock,
     t.lockLiq ?? null,
     points(history),
-    Date.now(),
+    now,
   );
   const [row]=await query(sql`select jsonb_build_object('at',gmgn->'at','holderCount',gmgn->'holderCount','top10Rate',gmgn->'top10Rate','insiderRate',gmgn->'insiderRate') gmgn,gmgn_at from tokens where mint=${mint} LIMIT 1`);
   // Same stored-only ownership policy as the canonical token detail; unknown pool/LP stays unknown.
   const facts={...current(row?.gmgn,row?.gmgn_at),...poolFacts(mint,null,null)};
+  const sampledToken={...t,latest:{...t.latest,holders:facts.holders},top:facts.top10,lp:facts.primaryLpLockPct,tracked:flow.reduce((sum,f)=>sum+f.buys,0),sol:flow.every(f=>f.buySOL!==null)?flow.reduce((sum,f)=>sum+(f.buySOL??0),0):null};
   return {
-    ownership:facts,
+    scope,ownership:facts,
     rankHolders: ranked
       ? { at: ms(ranked.observed_at)!, count: n(ranked.holder_count) }
       : null,
     evidence,
     ratings: explainRating(t, stories[0] ?? {}),
-    t:{...t,latest:{...t.latest,holders:facts.holders},top:facts.top10,lp:facts.primaryLpLockPct},
+    t:sampledToken,
     snapshots,
     series: series.filter((s) => s.at >= t.at).sort((a, b) => a.at - b.at),
     changes,
     flow,
     pre,
     theses: (asJson<Row[]>(stories[0]?.theses) ?? [])
-      .filter((x) => typeof x.text === "string" && Number(x.at) <= Date.now())
+      .filter((x) => typeof x.text === "string" && Number(x.at) >= Date.parse(since) && Number(x.at) <= now)
       .slice(0, 3)
       .map((x) => ({ at: Number(x.at), text: String(x.text).slice(0, 220) })),
     social: socialEvidence(stories[0]?.reports, t.at),
     story: String(stories[0]?.text ?? ""),
-    thesis: thesis(t, pre, snapshots.length, evidence),
+    thesis: thesis(sampledToken, pre, snapshots.length, evidence),
   };
 }
 export type Detail = Awaited<ReturnType<typeof detail>>;

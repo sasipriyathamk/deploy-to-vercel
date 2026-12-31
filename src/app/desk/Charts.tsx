@@ -20,7 +20,7 @@ const colors = ["#51dcb0", "#ff778b", "#9d9aff", "#f9ba64"];
 const views = [
   "Market cap",
   "Timeline",
-  "Returns",
+  "Sampled ratios",
   "Flow",
   "Drawdown",
   "Confidence",
@@ -115,8 +115,8 @@ export default function Charts({ data }: { data: Detail }) {
       {tab === 0 && (
         <p>
           Lock {money(t.lock)} ·{" "}
-          <span className={s.up}>Peak {pct(high?.gain ?? null)}</span> ·{" "}
-          <span className={s.down}>Trough {pct(low?.gain ?? null)}</span>
+          <span className={s.up}>Sampled peak {pct(high?.gain ?? null)}</span> ·{" "}
+          <span className={s.down}>Sampled trough {pct(low?.gain ?? null)}</span>
         </p>
       )}
       {tab === 1 && (
@@ -136,15 +136,15 @@ export default function Charts({ data }: { data: Detail }) {
       )}
       {tab === 3 && (
         <p>
-          Tracked trades · active 15m intervals{" "}
+          Retained tracked-wallet receipts · 15m event-time intervals{" "}
           <button onClick={() => units(!sol)}>
-            {sol ? "Show counts" : "Show SOL"}
+            {sol ? "Show counts" : "Show native SOL delta"}
           </button>
         </p>
       )}
       {tab === 4 && (
         <p>
-          Deepest dip {pct(low?.gain ?? null)} · From trough{" "}
+          Sampled dip {pct(low?.gain ?? null)} · From trough{" "}
           {pct(change(values.at(-1)?.MC ?? null, low?.MC ?? null))}
         </p>
       )}

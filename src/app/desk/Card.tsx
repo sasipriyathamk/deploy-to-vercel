@@ -83,7 +83,7 @@ export function grade(t: Token) {
         : "Clear",
   };
 }
-export function Panels({ t }: { t: Token }) {
+export function Panels({ t, retainedSample=false }: { t: Token; retainedSample?: boolean }) {
   const b = t.latest.buys, a = t.latest.sells;
   const g = grade(t);
   const auth = (v: boolean | null) =>
@@ -148,8 +148,8 @@ export function Panels({ t }: { t: Token }) {
           Smart buys · proxy<b>{fmt(t.smart)} wallets</b>SOL · fallback N/A
         </span>
         <span>
-          Tracked since lock<b>{t.tracked} buys</b>
-          {fmt(t.sol, 3)} SOL
+          {retainedSample?"Sampled since lock":"Stored since lock"}<b>{t.tracked} buy receipts</b>
+          {fmt(t.sol, 3)} native SOL decrease (not spend)
         </span>
         <span>
           Buyer quality<b>{fmt(t.quality)} / 60</b>
