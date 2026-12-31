@@ -21,6 +21,7 @@ import { loadPumpTheses } from "@/lib/research/pump-theses";
 import { loadSocial } from "@/lib/socials/store";
 import { loadSocialReport } from "@/lib/social-research/store";
 import { loadTokenForecast } from "@/lib/forecast/compute-v3";
+import { loadForecastForPresentation } from "@/lib/forecast/presentation-policy";
 import { buildV01ForecastSignals } from "./forecast-v01";
 import type {
   V01AiVerdict,
@@ -614,7 +615,7 @@ export async function loadV01Verdicts(db: AppDb, mint: string, limit = 10): Prom
   }));
 }
 
-export async function loadV01TokenDetail(db: AppDb, mint: string, opts: { readOnly?: boolean } = {}) {
+export async function loadV01TokenDetail(db: AppDb, mint: string, opts: { readOnly?: boolean; publicPresentation?: boolean } = {}) {
   const nowMs = Date.now();
   const [
     detail,
@@ -706,7 +707,7 @@ export async function loadV01TokenDetail(db: AppDb, mint: string, opts: { readOn
   const pk = t.lock && ownBase && pPeak != null ? pPeak / ownBase : null;
   t.peakX = pk != null && t.nowX != null ? Math.max(pk, t.nowX) : pk ?? t.nowX;
   if (asNumber(own.p_liq) != null) detail.liq = asNumber(own.p_liq);
-  const forecast = await loadTokenForecast(db, mint, t.lock?.at ?? null, detail.chart).catch(() => null);
+  const forecast = await loadForecastForPresentation(opts.publicPresentation===true,()=>loadTokenForecast(db, mint, t.lock?.at ?? null, detail.chart)).catch(() => null);
 
   const extra = own;
   const gmgn = asJson<Record<string, unknown>>(extra.gmgn);

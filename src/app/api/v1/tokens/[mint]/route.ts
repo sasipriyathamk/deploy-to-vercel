@@ -15,9 +15,9 @@ export async function GET(_request: Request, ctx: { params: Promise<{ mint: stri
   // Even refresh=1 is a stored read; provider work is not permitted by public GET.
   try {
     const db = await getDb();
-    const data = await loadV1TokenDetail(db, mint, { readOnly: true });
+    const data = await loadV1TokenDetail(db, mint, { readOnly: true, publicPresentation:true });
     if (!data) return NextResponse.json({ error: "Token not found" }, { status: 404 });
-    return NextResponse.json(data, { headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json({...data,v01:{...data.v01,forecast:null,v01Signals:null,forecastStatus:"withheld_unverified_anchor"}}, { headers: { "Cache-Control": "no-store" } });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message.slice(0, 200) : "detail error" },

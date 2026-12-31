@@ -1,6 +1,7 @@
 import { recoveryJoin, recoveryProjection, type Recovery } from "@/lib/recovery";
 import { WalletBuyHistoryCard } from "@/components/phase3/wallet-buy-history";
 import { loadWalletBuyHistory,walletHistoryDays,walletHistoryPage } from "@/lib/ui/wallet-participation";
+import { MarketEvidenceCard } from "@/components/phase3/market-evidence-card";
 import { ResearchOverview } from "@/components/phase3/research-desk";
 import { loadResearchToken } from "@/lib/ui/research-desk";
 import { SmartObservationCard } from "@/components/phase3/smart-observations";
@@ -21,9 +22,7 @@ import { BuyerQualityCard } from "@/components/ui/buyer-quality-card";
 import { loadBuyerQuality } from "@/lib/buyer-quality/read";
 import { loadProAlert } from "@/lib/pro-alerts/store";
 import { ProAlertCard } from "@/components/ui/pro-alert-card";
-import { ForecastCard } from "@/components/ui/forecast-card";
-import { ForecastVerdictBanner } from "@/components/ui/forecast-verdict";
-import { loadTokenForecast } from "@/lib/forecast/compute-v3";
+import { ForecastAbstention } from "@/components/ui/forecast-abstention";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { sql } from "drizzle-orm";
@@ -90,9 +89,8 @@ export default async function TokenPage({params,searchParams}:{
   ]);
   if (!d) notFound();
   const t = d.item;
-  const [incidentsRes, forecast, smartObservations, walletHistory, researchObservation] = await Promise.all([
+  const [incidentsRes, smartObservations, walletHistory, researchObservation] = await Promise.all([
     db.execute(sql`SELECT observed_at,source,reason,price_usd,mcap_usd,baseline_mcap FROM market_quote_quarantine WHERE mint=${mint} ORDER BY observed_at DESC LIMIT 5`),
-    overview ? loadTokenForecast(db, mint, t.lock?.at ?? null, d.chart).catch(() => null) : null,
     overview ? loadSmartObservations(db,mint,{seenAt:t.seenAt,lockAt:t.lock?.at??null,lockMc:t.lock?.entry??null}).catch(()=>null) : null,
     evidence ? loadWalletBuyHistory(db,mint,walletDays,walletPage).catch(()=>null) : null,
     overview ? loadResearchToken(db,mint).catch(()=>null) : null,
@@ -151,6 +149,7 @@ export default async function TokenPage({params,searchParams}:{
         <Stat label="Peak since entry" value={xs(t.peakX)} sub={t.lock && d.lockPeakAt ? `at ${istTime(d.lockPeakAt)} IST` : usd(t.baseMcap && t.peakX ? t.baseMcap * t.peakX : null)} toneX={t.peakX} />
         </section>
         <ResearchOverview data={researchObservation}/>
+        <MarketEvidenceCard token={t} research={researchObservation?.observation??null} now={now}/>
         <SmartObservationCard data={smartObservations}/>
         <div className="k-over">
         <section className="card pad">
@@ -171,11 +170,8 @@ export default async function TokenPage({params,searchParams}:{
           <p className="dim">Stored provider market flow, not tracked-wallet buys. Individual flow observation time is not recorded separately; token price clock is shown for context only.</p>
           <Link href={tokenPath+"?view=evidence#tracked-wallet-buys"} prefetch={false}>Inspect tracked wallet evidence →</Link>
         </aside></div>
-        <details className="card pad k-fold">
-          <summary>Risk forecast <span>{forecast?.risk6h && forecast.forecastAt ? "As of "+istDateTime(Date.parse(forecast.forecastAt))+" IST":"Limited data"}</span></summary>
-      {forecast ? <ForecastCard forecast={forecast} verdict={<ForecastVerdictBanner forecast={forecast} />} social={report} /> : <p>Forecast unavailable for this snapshot.</p>}
+        <ForecastAbstention mint={mint}/>
 
-        </details>
       </>}
       {timeline && <div id="market-history">
         <div className="k-path"><Link href={"/research/history?mint="+mint} prefetch={false}>Historical research ↗</Link>
