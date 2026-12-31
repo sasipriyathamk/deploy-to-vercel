@@ -159,7 +159,7 @@ export default async function TokenPage({params,searchParams}:{
         <aside className="card pad k-read">
           <span className="k-eyebrow">Market context</span>
           <h2>{life?.stageLabel ?? (t.lock?"Locked":t.intel?"Intel":"Under observation")}</h2>
-          <p>{quote!=="Recent quote"?"Check the quote time before comparing market moves.":d.liq==null?"Liquidity is unverified.":t.lock?"Performance uses the frozen lock market cap.":"No lock yet. The baseline is shown beside the market cap."}</p>
+          <p>{quote!=="Recent quote"?"Check the quote time before comparing market moves.":d.liq==null?"Liquidity is unverified.":t.lock?"The stored headline ratio uses the frozen lock cap; dated gain has its own recorded basis and time.":"No lock yet. The baseline is shown beside the market cap."}</p>
           <dl className="kv">
             <dt>First seen</dt><dd>{t.seenAt?ago(t.seenAt,now)+" ago":"Unknown"}</dd>
             <dt>Provider market buys / sells · 1h</dt><dd>{d.buysH1??"—"} / {d.sellsH1??"—"}</dd>
@@ -187,7 +187,8 @@ export default async function TokenPage({params,searchParams}:{
               <dt>Locked</dt><dd>{istDateTime(t.lock.at)} IST</dd>
               <dt>Confidence at lock</dt><dd><ConfBadge conf={t.lock.conf} /></dd>
               <dt>Frozen entry MC</dt><dd>{usd(t.lock.entry)}</dd>
-              <dt>Peak MC</dt><dd>{usd(t.lock.peak)} <XBadge x={t.peakX} /></dd>
+              <dt>Stored lock peak cap</dt><dd>{usd(t.lock.peak)} <small className="dim">{t.lock.peak!=null&&t.lock.peak>0&&exactPeakClock?"Observed "+istDateTime(exactPeakClock)+" IST":"Exact peak clock unknown"}</small></dd>
+              <dt>Stored peak ratio</dt><dd><XBadge x={t.peakX}/> <small className="dim">Ratio not tied to an exact peak observation clock</small></dd>
               <dt>Recorded 2× milestone</dt><dd>{d.lockHit2xAt ? `${istDateTime(d.lockHit2xAt)} IST` : t.lock.hit2x ? "Recorded · time unavailable" : "No recorded milestone"}</dd>
               <dt>Now</dt><dd>{usd(t.mcap)} <GainPill x={t.nowX} /></dd>
               {t.intel ? (<><dt>Keel Intel</dt><dd>{istDateTime(t.intel.at)} IST · {usd(t.intel.entry)}</dd></>) : null}
