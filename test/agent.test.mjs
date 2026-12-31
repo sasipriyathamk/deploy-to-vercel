@@ -15,7 +15,7 @@ import { run, loadHistory } from "../src/lib/store.mjs";
 const mint = "A".repeat(44),
   now = Date.now();
 const q = {
-  mint,
+  mint,pair:"fixture-pool",
   symbol: "TEST",
   price: 1,
   mc: 11000,

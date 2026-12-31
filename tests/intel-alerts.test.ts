@@ -37,8 +37,9 @@ describe("Keel Intel entry paths and one-alert-per-token", () => {
     await db.execute(sql`INSERT INTO raw_events (signature, wallet, mint, side, err, block_time, ingested_at, programs)
       VALUES (${`s${n}`}, ${W(w)}, ${mint}, 'buy', false, ${min(-ageMin)}, ${min(-ageMin)}, '{}')`);
   };
-  const tok = (mint: string, conf: number, mcap = 30_000) => db.execute(sql`INSERT INTO tokens (mint, symbol, status, score, confidence, last_mcap_usd, last_checked_at, price_at, last_price_usd)
+  const tok = async (mint: string, conf: number, mcap = 30_000) => {await db.execute(sql`INSERT INTO tokens (mint, symbol, status, score, confidence, last_mcap_usd, last_checked_at, price_at, last_price_usd)
     VALUES (${mint}, ${mint.slice(0, 4)}, 'watching', 50, ${conf}, ${mcap}, now(), now(), 0.00003) ON CONFLICT (mint) DO UPDATE SET confidence = ${conf}, last_mcap_usd = ${mcap}, last_checked_at = now(), price_at = now()`);
+    await db.execute(sql`UPDATE tokens SET mcap_at=price_at,market_receipt=jsonb_build_object('v',1,'mint',mint,'baseMint',mint,'pool','test-pool','scope','pool','source','dexscreener','observedAt',floor(extract(epoch from price_at)*1000)::bigint,'receivedAt',floor(extract(epoch from price_at)*1000)::bigint,'clockKind','provider_received','status','valid','capOrigin','dexscreener.marketCap','fields',jsonb_build_object('price',last_price_usd,'mc',last_mcap_usd,'liq',last_liq_usd,'volH1',last_vol_h1,'changeH1',last_price_change_h1)) WHERE mint=${mint}`);};
   const lock = (mint: string, conf: number, mcap = 30_000, at = new Date()) => db.execute(sql`INSERT INTO conf80_locks (mint, symbol, locked_at, entry_confidence, entry_mcap_usd, entry_price_usd)
     VALUES (${mint}, ${mint.slice(0, 4)}, ${at}, ${conf}, ${mcap}, 0.00003)`);
   const rows = async (mint: string) => asRows<{ tier: number; status: string }>(await db.execute(sql`SELECT tier, status FROM intel_alerts WHERE mint = ${mint} ORDER BY tier`)).map((r) => `${r.tier}:${r.status}`);

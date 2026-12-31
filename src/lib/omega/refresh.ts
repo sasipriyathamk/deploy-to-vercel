@@ -1,3 +1,6 @@
+import { canonicalMarketClockFence } from "@/lib/db/market-cas";
+import { stampSnapshotReceipt, marketReceiptPatch } from "@/lib/logic/market-receipt.mjs";
+import { guardQuotes } from "@/lib/logic/quote-integrity";
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db";
 import { asRows } from "@/lib/db/rows";
@@ -54,10 +57,11 @@ async function lightPrices(db: AppDb, mints: string[], deadline: number) {
     // CRY-224: /tokens/v1 can return only the dead pumpfun curve pair of a graduated token; use the real pool.
     pairs = (await preferGraduatedPools(db, batch, pairs, deadline - 2_000)) as DexPairs;
     const at = new Date().toISOString();
-    const quotes = batch.map((mint) => ({ mint, snap: snapshotFromPairs(mint, pairs) }));
+    const accepted=await guardQuotes(db,new Map(batch.map(mint=>{const s=snapshotFromPairs(mint,pairs);return [mint,stampSnapshotReceipt(s,mint,"pool",s.observedAt?Date.parse(s.observedAt):Date.parse(at))];})),"dexscreener");
+    const quotes=[...accepted].map(([mint,snap])=>({mint,snap}));
     const rows = quotes
       .filter((x) => (x.snap.priceUsd ?? 0) > 0)
-      .map((x) => ({ mint: x.mint, price: x.snap.priceUsd, mcap: (x.snap.mcapUsd ?? 0) > 0 ? x.snap.mcapUsd : null, liq: (x.snap.liqUsd ?? 0) > 0 ? x.snap.liqUsd : null, at }));
+       .flatMap(x=>{const r=marketReceiptPatch(x.snap,x.mint);return r.marketReceipt?[{mint:x.mint,price:x.snap.priceUsd,mcap:r.marketReceipt.fields.mc,liq:r.marketReceipt.fields.liq,at:new Date(r.marketReceipt.observedAt).toISOString(),receipt:r.marketReceipt,mcap_at:r.mcapAt?.toISOString()??null}]:[]});
     for (const x of quotes) {
       const dex = (x.snap.dexId ?? "").toLowerCase();
       if ((x.snap.liqUsd ?? 0) <= 0 && x.snap.poolAddress && (dex === "pumpfun" || dex === "pump.fun")) curve.push({ mint: x.mint, pool: x.snap.poolAddress });
@@ -66,17 +70,15 @@ async function lightPrices(db: AppDb, mints: string[], deadline: number) {
     const origins = quotes.filter(x => x.snap.capOrigin && (x.snap.priceUsd ?? 0)>0)
       .map(({mint,snap}) => [mint,snap.mcapUsd,snap.capOrigin]);
     if (origins.length) console.info("[omega:cap]", at, JSON.stringify(origins));
-    await db.execute(sql`
+    const saved=asRows<{mint:string}>(await db.execute(sql`
       update tokens t set
         last_price_usd = v.price,
-        last_mcap_usd = coalesce(v.mcap, t.last_mcap_usd),
-        last_liq_usd = coalesce(v.liq, t.last_liq_usd),
-        first_seen_mcap_usd = coalesce(t.first_seen_mcap_usd, v.mcap),
-        first_seen_price_usd = coalesce(t.first_seen_price_usd, v.price),
-        price_at = v.at
-      from jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) as v(mint text, price float8, mcap float8, liq float8, at timestamptz)
-      where t.mint = v.mint and (t.price_at is null or t.price_at <= v.at)`);
-    priced += rows.length;
+        last_mcap_usd = v.mcap,
+        last_liq_usd = v.liq,
+        price_at = v.at,market_receipt=v.receipt,mcap_at=v.mcap_at,market_source=v.receipt->>'source'
+      from jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) as v(mint text, price float8, mcap float8, liq float8, at timestamptz,receipt jsonb,mcap_at timestamptz)
+      where t.mint = v.mint and ${canonicalMarketClockFence({receipt:sql`t.market_receipt`,priceAt:sql`t.price_at`,mcapAt:sql`t.mcap_at`,incomingReceipt:sql`v.receipt`,incomingAt:sql`v.at`})} returning t.mint`));
+    priced += saved.length;
   }
   return { priced, calls, curve };
 }

@@ -71,7 +71,8 @@ export function dexPairsFor(mint: string, body: unknown): DexPair[] {
 export function parseDex(mint: string, pairs: DexPair[]): Parsed {
   if (pairs.length === 0) return { pair_count: 0, price_usd__why: "DexScreener has no pair for this mint" } as Parsed;
   const based = pairs.filter((p) => rec(p.baseToken).address === mint);
-  const pool = based.length ? based : pairs;
+  if(!based.length)return {pair_count:pairs.length,price_usd__why:"quote-side only: base mint is different",mcap_usd__why:"quote-side only: market cap belongs to another token",liq_usd__why:"quote-side pool not token-base evidence"} as Parsed;
+  const pool = based;
   const best = pool.reduce((a, b) => ((num(rec(b.liquidity).usd) ?? 0) > (num(rec(a.liquidity).usd) ?? 0) ? b : a));
   const isBase = rec(best.baseToken).address === mint;
   const other = isBase ? rec(best.quoteToken) : rec(best.baseToken);
@@ -94,7 +95,7 @@ export function parseDex(mint: string, pairs: DexPair[]): Parsed {
     }
   }
   let created: number | null = null;
-  for (const p of pool) {
+  for (const p of [best]) {
     const t = num(p.pairCreatedAt);
     if (t != null && t > 0 && (created == null || t < created)) created = t;
   }
@@ -138,9 +139,9 @@ export function leanDex(pairs: DexPair[]): unknown {
 export function parseGecko(mint: string, body: unknown): Parsed {
   const data = rec(rec(body).data);
   const a = rec(data.attributes);
-  if (!Object.keys(a).length) return { price_usd__why: "GeckoTerminal has no data for this mint" } as Parsed;
+  if (!Object.keys(a).length || (data.id!=="solana_"+mint&&a.address!==mint)) return { price_usd__why: "GeckoTerminal exact token identity unavailable" } as Parsed;
   const included = Array.isArray(rec(body).included) ? (rec(body).included as Rec[]) : [];
-  const pools = included.filter((p) => p.type === "pool" || rec(p.attributes).address);
+  const pools = included.filter(p=>p.type==="pool"&&rec(rec(rec(p.relationships).base_token).data).id==="solana_"+mint);
   const top = pools.sort((x, y) => (num(rec(y.attributes).reserve_in_usd) ?? 0) - (num(rec(x.attributes).reserve_in_usd) ?? 0))[0];
   const pa = rec(top?.attributes);
   const rel = rec(top?.relationships);

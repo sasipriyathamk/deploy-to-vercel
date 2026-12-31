@@ -6,13 +6,14 @@
  *  3. Keep live fields moving (price, current MC, monotonic peak since entry). Entry and score never change.
  */
 import {current} from "../ui/ownership.mjs";
+import { MARKET_RECEIPT_PROVENANCE_SQL } from "@/lib/conf80/book";
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
 import { asDate, asJson, asNumber, asRows } from "@/lib/db/rows";
 import { recordIntelBatch } from "@/lib/degen/record";
 import { getDexSnapshots } from "@/lib/market";
 import { fetchPoolOhlcv, peakSince } from "@/lib/live/ohlcv";
-import { supplyOf } from "@/lib/live/step";
+import { marketReceiptPatch, trueMarketCap } from "@/lib/logic/market-receipt.mjs";
 import { INTEL_LOCK_MAX_AGE_MIN, INTEL_LOCK_MIN_CONF, INTEL_MIN_CONF, INTEL_MIN_MCAP_USD, evaluateGate, lockFromMs, type GateResult } from "./gate";
 import type { IntelSnapshot } from "./types";
 
@@ -346,33 +347,21 @@ async function trackedMints(db: AppDb): Promise<Tracked[]> {
 }
 
 
-/** Stamp a sticky 2× hit from the after-entry peak (and after-entry token MC). Never clears. Also raises a lagging peak. */
+/** Stamp only a genuine current post-entry MC receipt; legacy peaks and
+ * candle-derived caps do not establish when a milestone happened. */
 export async function stampIntelHit2x(db: AppDb): Promise<void> {
   await db.execute(sql`
-    UPDATE intel_live l
-    SET
-      peak_mcap_usd = GREATEST(
-        COALESCE(l.peak_mcap_usd, 0),
-        COALESCE(l.mcap_usd, 0),
-        CASE WHEN t.price_at IS NOT NULL AND t.price_at >= e.entry_at THEN COALESCE(t.last_mcap_usd, 0) ELSE 0 END
-      ),
-      hit_2x_at = COALESCE(l.hit_2x_at, l.peak_at, l.price_at, t.price_at, now())
-    FROM intel_entries e
-    LEFT JOIN tokens t ON t.mint = e.mint
-    WHERE e.mint = l.mint
-      AND e.entry_mcap_usd IS NOT NULL AND e.entry_mcap_usd > 0
-      AND GREATEST(
-        COALESCE(l.peak_mcap_usd, 0),
-        COALESCE(l.mcap_usd, 0),
-        CASE WHEN t.price_at IS NOT NULL AND t.price_at >= e.entry_at THEN COALESCE(t.last_mcap_usd, 0) ELSE 0 END
-      ) >= 2 * e.entry_mcap_usd
-      AND (
-        l.hit_2x_at IS NULL
-        OR COALESCE(l.peak_mcap_usd, 0) < GREATEST(
-          COALESCE(l.mcap_usd, 0),
-          CASE WHEN t.price_at IS NOT NULL AND t.price_at >= e.entry_at THEN COALESCE(t.last_mcap_usd, 0) ELSE 0 END
-        )
-      )`);
+    UPDATE intel_live l SET
+      peak_mcap_usd = GREATEST(l.peak_mcap_usd,t.last_mcap_usd),
+      peak_at = CASE WHEN t.last_mcap_usd > COALESCE(l.peak_mcap_usd,0) THEN t.mcap_at ELSE l.peak_at END,
+      hit_2x_at = COALESCE(l.hit_2x_at,t.mcap_at)
+    FROM intel_entries e JOIN tokens t ON t.mint=e.mint
+    WHERE e.mint=l.mint AND e.entry_mcap_usd>0 AND t.last_mcap_usd>=2*e.entry_mcap_usd
+      AND t.mcap_at>e.entry_at AND t.mcap_at<=now()
+      AND ${sql.raw(MARKET_RECEIPT_PROVENANCE_SQL)} AND t.market_receipt->>'capOrigin' LIKE '%.marketCap'
+      AND t.market_receipt->'fields'->'mc'=to_jsonb(t.last_mcap_usd)
+      AND t.market_receipt->'observedAt'=to_jsonb(floor(extract(epoch from t.mcap_at)*1000)::bigint)
+      AND (l.hit_2x_at IS NULL OR t.last_mcap_usd>COALESCE(l.peak_mcap_usd,0))`);
 }
 
 export async function refreshIntelLive(db: AppDb, opts: IntelLiveOptions = {}): Promise<{ priced: number; candles: number; rateLimited: boolean; dexLimited: boolean }> {
@@ -399,20 +388,23 @@ export async function refreshIntelLive(db: AppDb, opts: IntelLiveOptions = {}): 
       const t = byMint.get(mint);
       const price = s.priceUsd ?? null;
       if (!t || price == null || !(price > 0)) continue;
-      const mcap = s.mcapUsd ?? (supplyOf(mint, null, price) != null ? price * supplyOf(mint, null, price)! : null);
-      const at = s.observedAt ? new Date(s.observedAt) : new Date(now);
-      const afterEntry = at.getTime() >= t.entryAt;
+      const receipt=marketReceiptPatch(s,mint,Date.now()).marketReceipt;
+      if(!receipt) continue;
+      const mcap=trueMarketCap(receipt), at=new Date(receipt.observedAt);
+      const afterEntry=+at>t.entryAt;
+      const hit=afterEntry && mcap!=null && t.entryMcap!=null && t.entryMcap>0 && mcap>=2*t.entryMcap ? at:null;
       await db.execute(sql`
-        INSERT INTO intel_live (mint, price_usd, mcap_usd, liq_usd, price_at, peak_mcap_usd, peak_price_usd, peak_at, pool_address, updated_at)
+        INSERT INTO intel_live (mint, price_usd, mcap_usd, liq_usd, price_at, peak_mcap_usd, peak_price_usd, peak_at, pool_address, hit_2x_at, updated_at)
         VALUES (${mint}, ${price}, ${mcap}, ${s.liqUsd ?? null}, ${at},
-          ${afterEntry ? mcap : null}, ${afterEntry ? price : null}, ${afterEntry && mcap != null ? at : null}, ${s.poolAddress ?? null}, now())
+          ${afterEntry ? mcap : null}, ${afterEntry ? price : null}, ${afterEntry && mcap != null ? at : null}, ${s.poolAddress ?? null}, ${hit}, now())
         ON CONFLICT (mint) DO UPDATE SET
           price_usd = EXCLUDED.price_usd, mcap_usd = EXCLUDED.mcap_usd, liq_usd = EXCLUDED.liq_usd, price_at = EXCLUDED.price_at,
           pool_address = COALESCE(EXCLUDED.pool_address, intel_live.pool_address),
           peak_mcap_usd = CASE WHEN EXCLUDED.peak_mcap_usd IS NOT NULL AND EXCLUDED.peak_mcap_usd > COALESCE(intel_live.peak_mcap_usd, 0) THEN EXCLUDED.peak_mcap_usd ELSE intel_live.peak_mcap_usd END,
           peak_price_usd = CASE WHEN EXCLUDED.peak_mcap_usd IS NOT NULL AND EXCLUDED.peak_mcap_usd > COALESCE(intel_live.peak_mcap_usd, 0) THEN EXCLUDED.peak_price_usd ELSE intel_live.peak_price_usd END,
           peak_at = CASE WHEN EXCLUDED.peak_mcap_usd IS NOT NULL AND EXCLUDED.peak_mcap_usd > COALESCE(intel_live.peak_mcap_usd, 0) THEN EXCLUDED.peak_at ELSE intel_live.peak_at END,
-          updated_at = now()`);
+          hit_2x_at=COALESCE(intel_live.hit_2x_at,EXCLUDED.hit_2x_at),updated_at = now()
+        WHERE intel_live.price_at IS NULL OR EXCLUDED.price_at>intel_live.price_at`);
       t.price = price;
       t.mcap = mcap;
       if (s.poolAddress && !t.pool) t.pool = s.poolAddress;
@@ -442,16 +434,12 @@ export async function refreshIntelLive(db: AppDb, opts: IntelLiveOptions = {}): 
           await db.execute(sql`UPDATE intel_live SET next_candle_at = ${new Date(now + 30 * MIN)} WHERE mint = ${t.mint}`);
           continue;
         }
-        const best = peakSince(res.candles, t.entryAt, res.request.bucketMs, { strictAfter: true });
-        const supply = supplyOf(t.mint, t.mcap, t.price);
-        const peakMcap = best && supply ? best.high * supply : null;
+        const best = peakSince(res.candles.filter(c=>c.t+res.request.bucketMs<=Date.now()), t.entryAt, res.request.bucketMs, { strictAfter: true });
         await db.execute(sql`
-          INSERT INTO intel_live (mint, peak_mcap_usd, peak_price_usd, peak_at, pool_address, candle_at, next_candle_at)
-          VALUES (${t.mint}, ${peakMcap}, ${best?.high ?? null}, ${best ? new Date(best.at) : null}, ${t.pool}, ${new Date(now)}, ${new Date(now + waitMs)})
+          INSERT INTO intel_live (mint, peak_price_usd, pool_address, candle_at, next_candle_at)
+          VALUES (${t.mint}, ${best?.high ?? null}, ${t.pool}, ${new Date(now)}, ${new Date(now + waitMs)})
           ON CONFLICT (mint) DO UPDATE SET
-            peak_mcap_usd = CASE WHEN EXCLUDED.peak_mcap_usd IS NOT NULL AND EXCLUDED.peak_mcap_usd > COALESCE(intel_live.peak_mcap_usd, 0) THEN EXCLUDED.peak_mcap_usd ELSE intel_live.peak_mcap_usd END,
-            peak_price_usd = CASE WHEN EXCLUDED.peak_mcap_usd IS NOT NULL AND EXCLUDED.peak_mcap_usd > COALESCE(intel_live.peak_mcap_usd, 0) THEN EXCLUDED.peak_price_usd ELSE intel_live.peak_price_usd END,
-            peak_at = CASE WHEN EXCLUDED.peak_mcap_usd IS NOT NULL AND EXCLUDED.peak_mcap_usd > COALESCE(intel_live.peak_mcap_usd, 0) THEN EXCLUDED.peak_at ELSE intel_live.peak_at END,
+            peak_price_usd = GREATEST(intel_live.peak_price_usd,EXCLUDED.peak_price_usd),
             candle_at = EXCLUDED.candle_at, next_candle_at = EXCLUDED.next_candle_at,
             pool_address = COALESCE(intel_live.pool_address, EXCLUDED.pool_address), updated_at = now()`);
       } catch (error) {

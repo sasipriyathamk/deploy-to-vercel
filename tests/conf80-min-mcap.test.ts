@@ -16,11 +16,18 @@ describe("Conf80 $11K minimum = waiting state, never a block", () => {
   const A = "Ready1111111111111111111111111111111111111111";
   const B = "Unkno111111111111111111111111111111111111111";
   const C = "Big11111111111111111111111111111111111111111";
+  const seedReceipt = async (mint:string) => db.execute(sql`UPDATE tokens SET mcap_at=price_at,market_receipt=jsonb_build_object(
+    'v',1,'mint',mint,'baseMint',mint,'pool','fixture-pool','scope','pool','source','dexscreener',
+    'observedAt',floor(extract(epoch from price_at)*1000)::bigint,'receivedAt',floor(extract(epoch from price_at)*1000)::bigint,
+    'clockKind','provider_received','status','valid','capOrigin','dexscreener.marketCap','fields',jsonb_build_object(
+      'price',last_price_usd,'mc',last_mcap_usd,'liq',last_liq_usd,'volH1',last_vol_h1,'changeH1',last_price_change_h1))
+    WHERE mint=${mint}`);
   beforeAll(async () => {
     await applyMigrations(db);
     for (const [mint, mcap, checkedAgoMin] of [[A, 9_500, 1], [B, 9_000, 120], [C, 40_000, 1]] as const) {
       await db.execute(sql`INSERT INTO tokens (mint, symbol, status, score, confidence, last_mcap_usd, last_price_usd, last_checked_at, pair_created_at, top10_pct)
         VALUES (${mint}, ${mint.slice(0, 5)}, 'watching', 90, 85, ${mcap}, 0.00001, now() - (${checkedAgoMin} * interval '1 minute'), now() - interval '5 hours', 20)`);
+      await db.execute(sql`UPDATE tokens SET price_at=last_checked_at WHERE mint=${mint}`);await seedReceipt(mint);
     }
   }, 30_000);
   afterAll(async () => { await client.close(); });
@@ -54,7 +61,8 @@ describe("Conf80 $11K minimum = waiting state, never a block", () => {
     await db.execute(sql`UPDATE tokens SET confidence = 70 WHERE mint = ${A}`);
     await syncConf80(db);
     expect((await ready(A))!.passing).toBe(false);
-    await db.execute(sql`UPDATE tokens SET confidence = 86, last_mcap_usd = 11_200, last_checked_at = now() WHERE mint = ${A}`);
+    await db.execute(sql`UPDATE tokens SET confidence = 86, last_mcap_usd = 11_200, last_checked_at = now(), price_at=now() WHERE mint = ${A}`);
+    await seedReceipt(A);
     const out = await syncConf80(db);
     expect(out.locked).toBe(1);
     const l = (await lock(A))!;
@@ -71,14 +79,17 @@ describe("Conf80 $11K minimum = waiting state, never a block", () => {
     expect(lockSentence(d)).toMatch(/waited \(not blocked\)/);
   });
 
-  it("stale MC with a fresh capture snapshot uses the snapshot MC", async () => {
+  it("stale MC with a completion-only capture stays pending; coherent fresh receipt crosses", async () => {
     await db.execute(sql`INSERT INTO capture_snapshots (mint, kind, status, completed_at, fields)
       VALUES (${B}, 'manual', 'done', now(), ${JSON.stringify({ mcap_usd: { v: 12_500, s: "dex", st: "landed" } })}::jsonb)`);
+    expect((await syncConf80(db)).locked).toBe(0);
+    expect(await lock(B)).toBeUndefined();
+    await db.execute(sql`UPDATE tokens SET last_mcap_usd=12500,price_at=now(),last_checked_at=now() WHERE mint=${B}`);await seedReceipt(B);
     const out = await syncConf80(db);
     expect(out.locked).toBe(1);
     const l = (await lock(B))!;
     expect(Number(l.entry_mcap_usd)).toBe(12_500);
-    expect(l.mcap_source).toBe("capture_snapshot");
+    expect(l.mcap_source).toBe("token");
   });
 
   it("old locks without mcap_source get no min-MC check (pre-rule)", () => {

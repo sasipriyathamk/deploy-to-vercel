@@ -1,6 +1,7 @@
 import { isProConfidence, recordProConfidence } from "@/lib/pro-alerts/readings";
 import { alertsEnabled, recordCheckAlert, captureObservation } from "@/lib/alerts/store";
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, sql, getTableColumns } from "drizzle-orm";
+import { canonicalMarketClockFence } from "@/lib/db/market-cas";
 import type { AppDb } from "@/lib/db/index";
 import {
   pipelineJobs,
@@ -12,6 +13,8 @@ import {
 } from "@/lib/db/schema";
 import { asBoolean, asDate, asJson, asNumber, asRows } from "@/lib/db/rows";
 import { compareCandidates, type AlertPath, type CapRegime, type PathMark } from "@/lib/logic/confidence";
+import { validMarketReceipt, trueMarketCap, type MarketReceipt } from "@/lib/logic/market-receipt.mjs";
+import type { CheckpointReceipts } from "@/lib/logic/observation-clock";
 import type { ScoreBreakdown } from "@/lib/logic/score";
 import type { NormalizedEvent } from "@/lib/logic/parse";
 import { positive } from "@/lib/logic/gains";
@@ -24,12 +27,17 @@ import { TRADE_RECHECK_DEDUPE_MS } from "@/lib/logic/trade-touch";
 import { venueFromPrograms } from "@/lib/logic/venue";
 
 export type TokenRecord = {
+  /** Internal optimistic row revision captured by getToken. Non-enumerable at runtime. */
+  rowRevision?: string;
   mint: string;
   symbol: string | null;
   name: string | null;
   imageUrl: string | null;
   decimals: number | null;
   firstSeenAt: Date | null;
+  firstSeenReceivedAt?: Date | null;
+  firstSeenQuoteAt?: Date | null;
+  checkpointObservations?: CheckpointReceipts | null;
   firstSeenPriceUsd: number | null;
   firstSeenMcapUsd: number | null;
   sniperBuyPriceUsd: number | null;
@@ -56,6 +64,8 @@ export type TokenRecord = {
   lastSellsH1: number | null;
   lastBuyersEstimate: number | null;
   priceAt?: Date | null;
+  mcapAt?: Date | null;
+  marketReceipt?: MarketReceipt | null;
   lastCheckedAt: Date | null;
   gainPct: number | null;
   gainBasis: "price" | "mcap" | null;
@@ -113,6 +123,9 @@ export function mapToken(row: TokenRow | Record<string, unknown>): TokenRecord {
     imageUrl: httpsUrl((source.imageUrl as string | null) ?? (source.image_url as string | null)),
     decimals: asNumber(source.decimals),
     firstSeenAt: asDate(source.firstSeenAt ?? source.first_seen_at),
+    firstSeenReceivedAt: asDate(source.firstSeenReceivedAt ?? source.first_seen_received_at),
+    firstSeenQuoteAt: asDate(source.firstSeenQuoteAt ?? source.first_seen_quote_at),
+    checkpointObservations: asJson<CheckpointReceipts>(source.checkpointObservations ?? source.checkpoint_observations),
     firstSeenPriceUsd: asNumber(source.firstSeenPriceUsd ?? source.first_seen_price_usd),
     firstSeenMcapUsd: asNumber(source.firstSeenMcapUsd ?? source.first_seen_mcap_usd),
     sniperBuyPriceUsd: asNumber(source.sniperBuyPriceUsd ?? source.sniper_buy_price_usd),
@@ -139,6 +152,8 @@ export function mapToken(row: TokenRow | Record<string, unknown>): TokenRecord {
     lastSellsH1: asNumber(source.lastSellsH1 ?? source.last_sells_h1),
     lastBuyersEstimate: asNumber(source.lastBuyersEstimate ?? source.last_buyers_estimate),
     priceAt: asDate(source.priceAt ?? source.price_at),
+    mcapAt: asDate(source.mcapAt ?? source.mcap_at),
+    marketReceipt: asJson<MarketReceipt>(source.marketReceipt ?? source.market_receipt),
     lastCheckedAt: asDate(source.lastCheckedAt ?? source.last_checked_at),
     gainPct: asNumber(source.gainPct ?? source.gain_pct),
     gainBasis: basis === "price" || basis === "mcap" ? basis : null,
@@ -208,8 +223,9 @@ function asAlertPath(value: unknown): AlertPath | null {
 }
 
 export async function getToken(db: AppDb, mint: string): Promise<TokenRecord | null> {
-  const rows = await db.select().from(tokens).where(eq(tokens.mint, mint)).limit(1);
-  return rows[0] ? mapToken(rows[0]) : null;
+  const rows = await db.select({...getTableColumns(tokens),rowRevision:sql<string>`xmin::text`}).from(tokens).where(eq(tokens.mint,mint)).limit(1);
+  if(!rows[0])return null;
+  const token=mapToken(rows[0]);Object.defineProperty(token,"rowRevision",{value:rows[0].rowRevision,enumerable:false});return token;
 }
 
 export async function insertTokenIfNew(
@@ -222,6 +238,13 @@ export async function insertTokenIfNew(
 
 export type TokenPatch = Partial<{
   priceAt: Date | null;
+  mcapAt: Date | null;
+  marketReceipt: MarketReceipt | null;
+  firstSeenQuoteAt: Date | null;
+  entryAt: Date | null;
+  entryPriceUsd: number | null;
+  entryMcapUsd: number | null;
+  checkpointObservations: CheckpointReceipts | null;
   symbol: string | null;
   name: string | null;
   imageUrl: string | null;
@@ -289,17 +312,34 @@ export type TokenPatch = Partial<{
   rugFullAt: Date | null;
 }>;
 
-export async function updateToken(db: AppDb, mint: string, patch: TokenPatch): Promise<void> {
-  patch = await keepConf80Waiting(db, mint, patch);
-  if (Object.keys(patch).length === 0) return;
-  if (isProConfidence(patch.confidence)) {
-    await db.transaction(async (tx) => {
-      await tx.update(tokens).set(patch).where(eq(tokens.mint, mint));
-      await recordProConfidence(tx, mint, patch.lastCheckedAt ?? new Date(), patch.lastMcapUsd ?? null);
-    });
-    return;
-  }
-  await db.update(tokens).set(patch).where(eq(tokens.mint, mint));
+/** No unverified/missing observation can erase a previously accepted canonical tuple. */
+function marketPatchFence(mint:string,patch:TokenPatch,allowIdentical:boolean){
+ const hasMarket=["marketReceipt","priceAt","mcapAt","lastPriceUsd","lastMcapUsd","lastLiqUsd"].some(k=>Object.prototype.hasOwnProperty.call(patch,k));
+ if(!hasMarket)return sql`true`;
+ const r=patch.marketReceipt;
+ if(!r)return sql`market_receipt IS NULL`;
+ const clock=r.observedAt,cap=trueMarketCap(r);
+ if(!validMarketReceipt(r,mint)||patch.lastMcapUsd!==r.fields.mc||patch.lastLiqUsd!==r.fields.liq||
+  (r.fields.price!==null?(patch.lastPriceUsd!==r.fields.price||patch.priceAt?.getTime()!==clock):(patch.lastPriceUsd!==undefined||patch.priceAt!==undefined))||
+  (cap!==null?patch.mcapAt?.getTime()!==clock:patch.mcapAt!==null))return sql`false`;
+ return canonicalMarketClockFence({receipt:sql`market_receipt`,priceAt:sql`price_at`,mcapAt:sql`mcap_at`,incomingReceipt:sql`${JSON.stringify(r)}::jsonb`,incomingAt:sql`${new Date(clock)}::timestamptz`,allowIdentical});
+}
+function rowRevisionFence(revision:string|undefined){return revision?sql`xmin::text=${revision}`:sql`false`;}
+// Both PostgreSQL drivers support the same projected RETURNING; the union of
+// their generic overloads otherwise erases the shared projection signature.
+function returningMint(query: {returning():PromiseLike<unknown[]>}){
+ return (query as unknown as {returning(fields:{mint:typeof tokens.mint}):PromiseLike<Array<{mint:string}>>}).returning({mint:tokens.mint});
+}
+export async function updateToken(db: AppDb, mint: string, patch: TokenPatch, expected?:TokenRecord):Promise<boolean> {
+ patch=await keepConf80Waiting(db,mint,patch);
+ if(!Object.keys(patch).length)return true;
+ if(patch.marketReceipt&&!expected?.rowRevision)return false;
+ const guard=and(eq(tokens.mint,mint),marketPatchFence(mint,patch,!!expected?.rowRevision),expected?rowRevisionFence(expected.rowRevision):undefined);
+ if(isProConfidence(patch.confidence))return db.transaction(async tx=>{
+  const saved=await returningMint(tx.update(tokens).set(patch).where(guard));if(!saved.length)return false;
+  await recordProConfidence(tx,mint,patch.lastCheckedAt??new Date(),patch.lastMcapUsd??null);return true;
+ });
+ const saved=await returningMint(db.update(tokens).set(patch).where(guard));return saved.length>0;
 }
 
 /** "Ready, waiting for $11K" tokens are never aged out while they pass every other Conf80 check. */
@@ -396,8 +436,9 @@ export async function insertCheck(
 }
 
 /** Commit the current reading and its immutable evidence together. */
-export async function persistMarketCheck(db: AppDb, mint: string, patch: TokenPatch, row: Parameters<typeof insertCheck>[1], expected?: { priceAt: Date | null; lastCheckedAt: Date | null; observedAt: Date | null }): Promise<boolean> {
+export async function persistMarketCheck(db: AppDb, mint: string, patch: TokenPatch, row: Parameters<typeof insertCheck>[1], expected?: { priceAt: Date | null; lastCheckedAt: Date | null; observedAt: Date | null; rowRevision?:string }): Promise<boolean> {
   patch = await keepConf80Waiting(db, mint, patch);
+  if(patch.marketReceipt&&!expected?.rowRevision)return false;
   if (expected?.observedAt && (!Number.isFinite(expected.observedAt.getTime()) || expected.observedAt.getTime() > Date.now())) return false;
   const observedAt=expected?.observedAt ?? patch.priceAt ?? null;
   if(expected?.priceAt&&!observedAt)return false;
@@ -407,7 +448,8 @@ export async function persistMarketCheck(db: AppDb, mint: string, patch: TokenPa
     AND date_trunc('milliseconds',last_checked_at) IS NOT DISTINCT FROM ${expected.lastCheckedAt}::timestamptz` : sql``;
   const monotonic=observedAt ? sql` AND (price_at IS NULL OR price_at <= ${observedAt}) AND (price_at IS NULL OR ${patch.priceAt ?? observedAt} >= price_at)` : sql``;
   return db.transaction(async tx => {
-    const saved=await tx.update(tokens).set(patch).where(sql`mint = ${mint}${guard}${monotonic}`).returning();
+    const revision=expected?.rowRevision?sql` AND ${rowRevisionFence(expected.rowRevision)}`:sql``;
+    const saved=await tx.update(tokens).set(patch).where(sql`mint = ${mint}${guard}${monotonic}${revision} AND ${marketPatchFence(mint,patch,!!expected?.rowRevision)}`).returning();
     if(!saved.length) return false;
     const [check] = await tx.insert(tokenChecks).values({mint:row.mint,stage:row.stage,passed:row.passed,flags:row.flags,payload:row.payload,checkedAt:row.checkedAt ?? new Date()}).returning();
     if (isProConfidence(patch.confidence)) {

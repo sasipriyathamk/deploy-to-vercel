@@ -116,12 +116,12 @@ export async function gmgnGet(db: AppDb, key: string, path: string, query: Recor
   }
 }
 
-type Write = { mint: string; snap: GmgnSnapshot; history: boolean };
+type Write = { mint: string; snap: GmgnSnapshot; history: boolean; quoteReceivedAt?: number };
 
 async function persist(db: AppDb, writes: Write[]): Promise<number> {
   if (writes.length === 0) return 0;
   const at = Date.now();
-  const latest = JSON.stringify(writes.map((w) => ({ mint: w.mint, g: { ...w.snap, at } })));
+  const latest = JSON.stringify(writes.map((w) => ({ mint: w.mint, g: { ...w.snap, at, ...(w.quoteReceivedAt!=null?{quoteMint:w.mint,quoteReceivedAt:w.quoteReceivedAt}:{}) } })));
   await db.execute(sql`UPDATE tokens t SET gmgn = v.g, gmgn_at = now()
     FROM jsonb_to_recordset(${latest}::jsonb) AS v(mint text, g jsonb)
     WHERE t.mint = v.mint`);
@@ -188,8 +188,9 @@ async function watchPass(db: AppDb, key: string, deadline: number, slots: number
       await db.execute(sql`UPDATE tokens SET gmgn_at = now() WHERE mint = ${row.mint}`);
       continue;
     }
+    const quoteReceivedAt=info.address===row.mint?Date.now():undefined;
     const snap = snapshot(metricsFromInfo(info, { mintRevoked: row.mint_revoked, freezeRevoked: row.freeze_revoked }));
-    out.history += await persist(db, [{ mint: row.mint, snap: { ...snap, src: "watch" }, history: true }]);
+    out.history += await persist(db, [{ mint: row.mint, snap: { ...snap, src: "watch" }, history: true, quoteReceivedAt }]);
     out.watched += 1;
   }
   return out;
@@ -234,6 +235,7 @@ export async function runGmgnStep(db: AppDb, deadline: number): Promise<GmgnStep
       result.calls += 1;
       budget -= 1;
       const data = await gmgnGet(db, key, "/v1/market/rank", { chain: "sol", interval: "1h", order_by: "volume", direction: "desc", limit: "100" });
+      const quoteReceivedAt=Date.now();
       const rows = Array.isArray(data.rank) ? (data.rank as Record<string, unknown>[]) : [];
       const byMint = new Map<string, Record<string, unknown>>();
       for (const row of rows) if (typeof row.address === "string") byMint.set(row.address, row);
@@ -247,7 +249,7 @@ export async function runGmgnStep(db: AppDb, deadline: number): Promise<GmgnStep
               AND h.observed_at > now() - (${HISTORY_EVERY_MIN} * interval '1 minute')
           ) AS stale
           FROM tokens t WHERE t.mint IN (SELECT jsonb_array_elements_text(${mints}::jsonb))`));
-        const writes = known.map((k) => ({ mint: k.mint, snap: snapshot(metricsFromRank(byMint.get(k.mint)!)), history: Boolean(k.stale) })).filter((w) => !exceedsMaxMcap(w.snap.mcapUsd));
+        const writes = known.map((k) => ({ mint: k.mint, snap: snapshot(metricsFromRank(byMint.get(k.mint)!)), history: Boolean(k.stale), quoteReceivedAt })).filter((w) => !exceedsMaxMcap(w.snap.mcapUsd));
         result.listed = writes.length;
         result.history += await persist(db, writes);
       }
@@ -309,8 +311,9 @@ export async function runGmgnStep(db: AppDb, deadline: number): Promise<GmgnStep
           await db.execute(sql`UPDATE tokens SET gmgn_at = now() WHERE mint = ${row.mint}`);
           continue;
         }
+        const quoteReceivedAt=info.address===row.mint?Date.now():undefined;
         const snap = snapshot(metricsFromInfo(info, { mintRevoked: row.mint_revoked, freezeRevoked: row.freeze_revoked }));
-        result.history += await persist(db, [{ mint: row.mint, snap, history: true }]);
+        result.history += await persist(db, [{ mint: row.mint, snap, history: true, quoteReceivedAt }]);
         result.enriched += 1;
         if(row.prelock) await setState(db,"bq-prelock-attempt:"+row.mint,Object.keys(info).length?"captured":"source_empty").catch(()=>undefined);
       }

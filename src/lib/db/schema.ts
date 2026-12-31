@@ -9,6 +9,7 @@ import {
   text,
   timestamp,
 } from "drizzle-orm/pg-core";
+import type { CheckpointReceipts } from "@/lib/logic/observation-clock";
 import type { HolderThesis } from "@/lib/ai/types";
 import type { AlertPath, CapRegime } from "@/lib/logic/confidence";
 import type { TokenSocials } from "@/lib/logic/quality";
@@ -59,6 +60,9 @@ export const tokens = pgTable(
     imageUrl: text("image_url"),
     decimals: integer("decimals"),
     firstSeenAt: timestamp("first_seen_at", { withTimezone: true, mode: "date" }),
+    firstSeenReceivedAt: timestamp("first_seen_received_at", { withTimezone: true, mode: "date" }),
+    firstSeenQuoteAt: timestamp("first_seen_quote_at", { withTimezone: true, mode: "date" }),
+    checkpointObservations: jsonb("checkpoint_observations").$type<CheckpointReceipts | null>(),
     firstSeenPriceUsd: doublePrecision("first_seen_price_usd"),
     firstSeenMcapUsd: doublePrecision("first_seen_mcap_usd"),
     sniperBuyPriceUsd: doublePrecision("sniper_buy_price_usd"),
@@ -74,6 +78,8 @@ export const tokens = pgTable(
     score: integer("score").notNull().default(50),
     scoreBreakdown: jsonb("score_breakdown").$type<ScoreBreakdown>(),
     priceAt: timestamp("price_at", { withTimezone: true, mode: "date" }),
+    mcapAt: timestamp("mcap_at", { withTimezone: true, mode: "date" }),
+    marketReceipt: jsonb("market_receipt").$type<import("@/lib/logic/market-receipt.mjs").MarketReceipt>(),
     lastPriceUsd: doublePrecision("last_price_usd"),
     lastMcapUsd: doublePrecision("last_mcap_usd"),
     lastLiqUsd: doublePrecision("last_liq_usd"),

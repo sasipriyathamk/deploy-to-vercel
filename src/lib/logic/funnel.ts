@@ -1,6 +1,10 @@
+import type { MarketReceipt } from "@/lib/logic/market-receipt.mjs";
 import type { TokenSocials } from "@/lib/logic/quality";
 
 export type MarketSnapshot = {
+  marketReceipt?: MarketReceipt | null;
+  /** Base identity from original pair payload; metadata-only quote-side is not eligible. */
+  baseMint?: string | null;
   capOrigin?: string;
   /** Separate clock when a fallback replaces only part of the quote. */
   priceObservedAt?: string | null;

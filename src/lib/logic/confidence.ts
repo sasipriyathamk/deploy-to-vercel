@@ -1,4 +1,5 @@
 import { resolveGain } from "@/lib/logic/gains";
+import type { CheckpointReceipt, CheckpointReceipts } from "./observation-clock";
 import { hasBuyPressure, isLifeless, priceCrashed } from "@/lib/logic/funnel";
 
 /** One poll may move the published figure by at most this many points. Larger moves wait for a second reading. */
@@ -142,6 +143,7 @@ export type ConfidenceInput = {
   freezeRevoked: boolean | null;
   rugcheckNormalised: number | null;
   alertPath: AlertPath | null;
+  checkpointObservations?: CheckpointReceipts | null;
 };
 
 export type ConfidenceResult = {
@@ -158,11 +160,47 @@ const REGIME_LABEL: Record<CapRegime, string> = {
   extended: "Extended cap",
 };
 
-function latestCheckpoint(path: AlertPath | null): { stage: CheckpointStage; mark: PathMark } | null {
-  if (path?.t60) return { stage: "t60", mark: path.t60 };
-  if (path?.t15) return { stage: "t15", mark: path.t15 };
-  if (path?.t5) return { stage: "t5", mark: path.t5 };
-  return null;
+const CHECKPOINT_MINUTES = { t5: 5, t15: 15, t60: 60 } as const;
+
+function receiptMillis(value: unknown): number {
+  return typeof value === "string" ? Date.parse(value) : NaN;
+}
+
+/** No synthetic grace rule: an exact nominal checkpoint scores only if its
+ * new canonical receipt has a coherent anchor, target, basis and actual clock.
+ * Retain the legacy path as history, not proof. */
+function checkpointClock(input: ConfidenceInput, stage: CheckpointStage, receipt: CheckpointReceipt | undefined): number | null {
+  if (!receipt || receipt.sourceVerified !== true || !input.firstAlertAt ||
+      (receipt.state !== "observed" && receipt.state !== "late")) return null;
+  const anchor = +input.firstAlertAt, target = anchor + CHECKPOINT_MINUTES[stage] * 60_000;
+  const observed = receiptMillis(receipt.observedAt), recorded = receiptMillis(receipt.recordedAt);
+  const priceBasis = input.firstAlertPriceUsd != null && Number.isFinite(input.firstAlertPriceUsd) && input.firstAlertPriceUsd > 0;
+  const capBasis = !priceBasis && input.firstAlertMcapUsd != null && Number.isFinite(input.firstAlertMcapUsd) && input.firstAlertMcapUsd > 0;
+  if (!Number.isFinite(anchor) || !Number.isFinite(observed) || !Number.isFinite(recorded) ||
+      anchor !== receiptMillis(receipt.anchorAt) || target !== receiptMillis(receipt.targetAt) ||
+      observed < target || recorded < observed || recorded > +input.now ||
+      (receipt.state === "observed" ? observed !== target : observed <= target) ||
+      (priceBasis ? receipt.basis !== "price" : !capBasis || receipt.basis !== "mcap") ||
+      typeof receipt.gainPct !== "number" || !Number.isFinite(receipt.gainPct)) return null;
+  return observed - target;
+}
+
+function checkpointConfidence(input: ConfidenceInput): { checkpoint: {stage: CheckpointStage; mark: PathMark} | null; withheld: string | null } {
+  let checkpoint: {stage: CheckpointStage; mark: PathMark} | null = null;
+  let withheld: string | null = null;
+  for (const stage of ["t60", "t15", "t5"] as const) {
+    const receipt = input.checkpointObservations?.[stage];
+    const lateBy = checkpointClock(input, stage, receipt);
+    if (lateBy === 0 && receipt?.state === "observed") {
+      const mark = pathMark(receipt.gainPct);
+      if (mark && !checkpoint) checkpoint = {stage,mark};
+    } else if (!withheld && (receipt != null || input.alertPath?.[stage])) {
+      withheld = lateBy != null && lateBy > 0
+        ? `${stage.toUpperCase()} observed late (+${lateBy % 60_000 === 0 ? (lateBy / 60_000) + "m" : lateBy % 1000 === 0 ? (lateBy / 1000) + "s" : lateBy + "ms"}); not nominal evidence`
+        : `${stage.toUpperCase()} checkpoint timing unverified; not scored`;
+    }
+  }
+  return {checkpoint,withheld};
 }
 
 function clampScore(value: number): number {
@@ -234,7 +272,7 @@ export function buildConfidence(input: ConfidenceInput): ConfidenceResult {
 
   if (athGain != null && gain != null && athGain >= 40 && gain <= athGain - 50) value -= 4;
 
-  const checkpoint = latestCheckpoint(input.alertPath);
+  const { checkpoint, withheld } = checkpointConfidence(input);
   if (checkpoint?.mark === "dumped" && checkpoint.stage !== "t5") value -= 4;
   else if (checkpoint?.mark === "held" && checkpoint.stage !== "t5") value += 3;
 
@@ -253,6 +291,7 @@ export function buildConfidence(input: ConfidenceInput): ConfidenceResult {
     else if (gain < -15) push("Soft since first alert", 3);
     else push("Held up since first alert", 2);
   }
+  if (withheld) push(withheld, 3);
   if (checkpoint?.mark === "dumped") push(`Dumped at ${checkpoint.stage.toUpperCase()}`, 1);
   else if (checkpoint?.mark === "held" && checkpoint.stage !== "t5") {
     push(`Held through ${checkpoint.stage.toUpperCase()}`, 4);
