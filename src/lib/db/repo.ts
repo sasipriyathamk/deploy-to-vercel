@@ -569,14 +569,17 @@ export type ClaimedJob = {
   attempts: number;
 };
 
-export async function claimJobs(db: AppDb, limit: number): Promise<ClaimedJob[]> {
+export async function claimJobs(db: AppDb, limit: number, types?: readonly string[]): Promise<ClaimedJob[]> {
+  if (types?.length === 0) return [];
+  const typeFilter = types ? sql`AND j.type IN (${sql.join(types.map(type => sql`${type}`), sql`, `)})` : sql``;
+  const permitOverdueT60 = !types || types.includes("recheck_t60");
   // Preserve the baseline order and urgent/multi work. A full normal batch may
   // exchange one lowest-priority non-multi parse slot for the oldest overdue T60.
   // Both selections are locked in the same statement; no work is dropped.
   const result = await db.execute(sql`WITH baseline AS MATERIALIZED (
     SELECT j.id,j.type,j.run_after,j.created_at,
       EXISTS (SELECT 1 FROM multi_intel mi WHERE mi.mint=j.payload->>'mint' AND mi.wallet_count>=2) AS multi
-    FROM pipeline_jobs j WHERE j.status='pending' AND j.run_after<=now()
+    FROM pipeline_jobs j WHERE j.status='pending' AND j.run_after<=now() ${typeFilter}
     ORDER BY multi DESC, ${sql.raw(JOB_PRIORITY_SQL)},
       CASE WHEN j.type='parse_rpc' AND j.run_after<=now()-interval '15 minutes' THEN 0 ELSE 1 END,
       CASE WHEN j.type='parse_rpc' AND j.run_after<=now()-interval '15 minutes' THEN extract(epoch from j.created_at) ELSE 0 END,
@@ -585,7 +588,7 @@ export async function claimJobs(db: AppDb, limit: number): Promise<ClaimedJob[]>
     LIMIT ${limit} FOR UPDATE OF j SKIP LOCKED
   ), displaced AS MATERIALIZED (
     SELECT id FROM baseline WHERE type IN ('parse','parse_rpc') AND NOT multi
-      AND ${limit}>=12 AND (SELECT count(*) FROM baseline)=${limit}
+      AND ${permitOverdueT60} AND ${limit}>=12 AND (SELECT count(*) FROM baseline)=${limit}
       AND NOT EXISTS (SELECT 1 FROM baseline WHERE type='recheck_t60' AND run_after<now()-interval '30 minutes')
     ORDER BY CASE WHEN type='parse_rpc' AND run_after<=now()-interval '15 minutes' THEN 0 ELSE 1 END DESC,
       CASE WHEN type='parse_rpc' AND run_after<=now()-interval '15 minutes' THEN extract(epoch from created_at) ELSE 0 END DESC,
