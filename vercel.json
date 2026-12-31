@@ -13,7 +13,8 @@
       "fix/keel-wallet-receipt-display-20261231": false,
       "fix/keel-security-provider-narrow-20261231": false,
       "fix/keel-evidence-visibility-v-20261231": false,
-      "fix/keel-provider-cache-clock-20261231": false
+      "fix/keel-provider-cache-clock-20261231": false,
+      "fix/keel-webhook-cutover-bridge-20261231": false
     }
   },
   "regions": [
