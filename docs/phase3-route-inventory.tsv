@@ -1,0 +1,97 @@
+route	kind	method	sources/imports	traffic	working	cleanup
+/agent	page		../../lib/research/runtime.mjs; ../../lib/scan-state.mjs; ../../lib/store.mjs; ../../lib/rules.mjs	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/agent/history	route	GET	../../../../lib/store.mjs	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/agent/opportunities	route	GET	../../../../lib/research/runner.mjs; ../../../../lib/store.mjs; ../../../../lib/research/opportunities.mjs; ../../../../lib/research/version.mjs	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/agent/research	route	GET	../../../../lib/research/delayed.mjs; ../../../../lib/research/memory.mjs; ../../../../lib/store.mjs; ../../../../lib/research/runtime.mjs; ../../../../lib/research/evaluation.mjs	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/agent/state	route	GET	../../../../lib/store.mjs; ../../../../lib/scan-state.mjs; ../../../../lib/research/runtime.mjs; ../../../../lib/rules.mjs	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/agent/trajectory	route	GET	../../../../lib/store.mjs; ../../../../lib/research/trajectory.mjs	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/chankeel/tools	route	POST	@/lib/logic/address	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/cron/alerts	route	GET	@/lib/http; @/lib/alerts/store; @/lib/alerts/worker	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/cron/archive	route	GET	@/lib/http; @/lib/pipeline	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/cron/buyer-quality	route	GET	@/lib/http; @/lib/db; @/lib/buyer-quality/worker; @/lib/buyer-quality/prospective-worker; @/lib/buyer-quality/research	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/cron/capture	route	GET	@/lib/http; @/lib/capture/worker	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/cron/diamond-capture	route	GET	@/lib/diamond/journal; @/lib/db/rows; @/lib/http	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/cron/gains	route	GET	@/lib/http; @/lib/pipeline; @/lib/capture/kick; @/lib/sources/kick; @/lib/socials/kick	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/cron/keelo	route	GET	@/lib/http; @/lib/keelo/run	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/cron/live	route	GET	@/lib/http; @/lib/live/step; @/lib/intel/capture; @/lib/logic/cron-deadline; @/lib/db/index; @/lib/db/rows	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/cron/omega	route	GET	@/lib/http; @/lib/omega/refresh; @/lib/db/rows; @/lib/db/repo; @/lib/db	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/cron/parse	route	GET	@/lib/k3; @/lib/http; @/lib/pipeline; @/lib/logic/parse-lease	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/cron/pipzo-v01	route	GET	@/lib/http; @/lib/db/index; @/lib/v01/pipeline; @/lib/v1/strong-entries	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/cron/pipzo-v01-verdict	route	GET	@/lib/http; @/lib/db/index; @/lib/v01/auto-verdict	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/cron/poll	route	GET	@/lib/http; @/lib/pipeline; @/lib/capture/kick; @/lib/sources/kick; @/lib/socials/kick; @/lib/social-research/auto; @/lib/ai/token-ai	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/cron/post-poll	route	GET	@/lib/http; @/lib/post-poll	unknown (analytics returned empty)	offline source only	retained P1/P2 operational or stored-evidence route
+/api/cron/pro-alerts	route	GET	@/lib/http; @/lib/pro-alerts/sweep	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/cron/recheck	route	GET	@/lib/http; @/lib/pipeline; @/lib/capture/kick; @/lib/sources/kick; @/lib/socials/kick	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/cron/research-ai	route	GET	@/lib/http; @/lib/research/ai-worker	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/cron/social-locks	route	GET	@/lib/http; @/lib/v1/research-snapshots	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/cron/socials	route	GET	@/lib/http; @/lib/socials/run	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/cron/sources	route	GET	@/lib/http; @/lib/sources/run	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/cron/token-ai	route	GET	@/lib/http; @/lib/logic/address; @/lib/ai/token-ai	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/cron/unified-research	route	GET	@/lib/http; @/lib/research/pump-theses; @/lib/research/collection	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/cron/wallet-follow	route	GET	@/lib/db/index; @/lib/http; @/lib/walletFollow/engine	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/cron/wallet-scan	route	GET	@/lib/http; @/lib/gmgn/wallet-scan	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/cycle	route	GET	../../../lib/http; ../../../lib/store.mjs	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/db-usage	route	GET	@/lib/db/usage	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/deepnets-api	route	POST	@/lib/write-auth; @/lib/http; @/lib/logic/address; @/lib/deepnets-api/types; @/lib/deepnets-api/store; @/lib/deepnets-api/client	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/deepnets-capture	route	GET,POST	@/lib/db; @/lib/logic/address; @/lib/write-auth; @/lib/ui/deepnets-jobs; @/lib/ui/deepnets-server; @/lib/degen/read; @/lib/desk/read	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/deepnets-reviews	route	POST	@/lib/degen/read; @/lib/desk/read; @/lib/db/index; @/lib/logic/address; @/lib/session; @/lib/ui/deepnets-data; @/lib/ui/deepnets; @/lib/write-auth; @/lib/ui/deepnets-report	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/desk/locked	route	GET	@/lib/desk/read; @/lib/desk/model	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/desk/manual/[mint]	route	GET,POST	@/lib/write-auth; @/lib/db; @/lib/desk/manual; @/lib/desk/read; @/lib/logic/address	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/desk/replay	route	GET	@/lib/db; @/lib/desk/evidence; @/lib/desk/model	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/desk/token/[mint]	route	GET	@/lib/db; @/lib/desk/read; @/lib/desk/detail; @/lib/logic/address	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/diamond	route	GET	@/lib/diamond/board; @/lib/diamond/compact	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/figures	route	PATCH,POST	@/lib/figures/store; @/lib/http; @/lib/write-auth	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/fomo-feed	route	GET	@/lib/db; @/lib/db/rows	unknown (analytics returned empty)	offline source only	retained P1/P2 operational or stored-evidence route
+/api/health	route	GET	@/lib/db/index; @/lib/db/rows; @/lib/engine.mjs	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/omega	route	GET	@/lib/db; @/lib/omega/read	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/pro-alerts/[mint]	route	GET	@/lib/http; @/lib/logic/address; @/lib/pro-alerts/store	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/pro-alerts	route	GET	@/lib/http; @/lib/pro-alerts/store	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/pro-alerts/stats	route	GET	@/lib/http; @/lib/pro-alerts/stats	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/provider-health	route	GET	@/lib/db; @/lib/db/rows	unknown (analytics returned empty)	offline source only	retained P1/P2 operational or stored-evidence route
+/api/public-mentions	route	POST	@/lib/write-auth; @/lib/http; @/lib/logic/address; @/lib/socials/mention-store	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/pumpfomo	route	POST	@/lib/db; @/lib/write-auth; @/lib/logic/address; @/lib/social-research/pump	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/social-research	route	POST	@/lib/write-auth; @/lib/http; @/lib/logic/address; @/lib/social-research/run	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/token-ai/[mint]	route	GET	@/lib/manual-provider-admission; @/lib/db/index; @/lib/logic/address; @/lib/ai/token-ai	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/token-fomo/[mint]	route	GET	@/lib/db/index; @/lib/db/rows; @/lib/logic/address; @/lib/fomo/theses	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/token-pump-theses/[mint]	route	POST	@/lib/db; @/lib/logic/address; @/lib/research/pump-theses	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/v01/feed	route	GET	@/lib/db/index; @/lib/v01/data	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/v01/tokens/[mint]	route	GET	@/lib/db/index; @/lib/logic/address; @/lib/v01/data; @/lib/v01/ai-verdict	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/v01/tokens/[mint]/verdict	route	GET,POST	@/lib/db/index; @/lib/logic/address; @/lib/write-auth; @/lib/v01/data; @/lib/v01/ai-verdict	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/v01/wallets	route	DELETE,GET,PATCH,POST	@/lib/db/index; @/lib/logic/address; @/lib/write-auth; @/lib/v01/data	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/v1/feed	route	GET	@/lib/db/index; @/lib/v1/data; @/lib/v1/types	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/v1/strong.csv	route	GET	@/lib/db/index; @/lib/v1/strong-entries	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/v1/tokens/[mint]/refresh-latest	route	POST	@/lib/manual-provider-admission; @/lib/db/index; @/lib/logic/address; @/lib/v1/research-snapshots	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/v1/tokens/[mint]	route	GET	@/lib/db/index; @/lib/logic/address; @/lib/v1/data	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/v1/tokens/[mint]/thesis	route	POST	@/lib/manual-provider-admission; @/lib/db/index; @/lib/logic/address; @/lib/v1/thesis-ai	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/api/webhooks/helius	route	POST	@/lib/alerts/telegram; @/lib/db/index; @/lib/http; @/lib/pipeline	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/chankeel/[mint]	page		@/lib/pro-alerts/store; @/lib/db/index; @/lib/db/rows; @/lib/ui/format; ../data	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/chankeel	page		@/lib/db/index; @/lib/db/rows; @/lib/ui/format	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/chankeel/tools	page		../data	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/degen	page		@/lib/logic/address; @/lib/desk/model; @/lib/degen/read	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/desk	page		@/lib/desk/page-size; @/lib/desk/read	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/diamond	page		@/lib/diamond/board; @/lib/diamond/compact	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/diamond/study	page		@/lib/db; @/lib/diamond/study; @/lib/diamond/engine; @/lib/ui/format; @/lib/diamond/cache-codec; @/lib/diamond/journal	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/figures	page		@/lib/db/index; @/lib/figures/store; @/lib/ui/format	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/fresh	page		@/lib/db/index; @/lib/ui/fresh-survival-logic; @/lib/ui/fresh-survival; @/lib/ui/format	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/fresh/survival	page			unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/keel	page			unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/omega	page			unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/	page		@/lib/ui/discovery; @/lib/db/index; @/lib/ui/data; @/lib/ui/deepnets; @/lib/ui/deepnets-data; @/lib/ui/reading; @/lib/ui/format; @/lib/ui/entry-bands; @/lib/socials/mention-store; @/lib/socials/store; @/lib/db/rows; @/lib/ui/phase3	unknown (analytics returned empty)	offline source only	canonical
+/performance	page		@/lib/db; @/lib/ui/phase3	unknown (analytics returned empty)	offline source only	canonical
+/pro-stats	page		@/lib/db; @/lib/http; @/lib/pro-alerts/stats; @/lib/ui/format; @/lib/pro-alerts/store	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/pumpfomo	page			unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/research/buyer-quality/collection	page		@/lib/buyer-quality/research; @/lib/db	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/research/buyer-quality	page		@/lib/buyer-quality/coverage; @/lib/buyer-quality/prospective-worker; @/lib/db; @/lib/buyer-quality/study	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/research/history/events	route	GET	@/lib/conf80/integrity; @/lib/db; @/lib/db/rows	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/research/history/export	route	GET	@/lib/history/read	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/research/history	page		@/lib/history/read; @/lib/history/patterns	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/research/recoveries	page		@/lib/db; @/lib/research/recoveries	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/review	page		@/lib/ui/lock-read-cache; @/lib/ui/page-window; @/lib/db/index; @/lib/ui/data; @/lib/ui/format; @/lib/purge/sub5k; @/lib/ui/entry-bands; @/lib/ui/deepnets; @/lib/ui/deepnets-data; @/lib/ui/deepnets-jobs	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/system	page		@/lib/ui/coverage; @/lib/ui/coverage-cache; @/lib/db; @/lib/ui/phase3; @/lib/db/rows	unknown (analytics returned empty)	offline source only	canonical
+/tokens/[mint]	page		@/lib/recovery; @/lib/ui/smart-observations; @/lib/ui/reading; @/lib/research/ai-worker; @/lib/research/pump-theses; @/lib/research/qualitative; @/lib/research/collection; @/lib/buyer-quality/read; @/lib/pro-alerts/store; @/lib/forecast/compute-v3; @/lib/db/rows; @/lib/db/index; @/lib/ui/data; @/lib/lifecycle/sync; @/lib/ui/snapshots; @/lib/logic/address; @/lib/ui/format; @/lib/social-research/store; @/lib/socials/store	unknown (analytics returned empty)	offline source only	canonical
+/v01/[mint]	page		@/lib/db/index; @/lib/logic/address; @/lib/v01/data; @/lib/v01/ai-verdict; @/lib/ui/snapshots; @/lib/ui/format	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/v01	page		@/lib/db/index; @/lib/v01/data	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/v1/[mint]	page		@/lib/db/index; @/lib/logic/address; @/lib/v1/data; @/lib/v1/research-snapshots; @/lib/db/rows; @/lib/ui/snapshots; @/lib/ui/format	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/v1	page		@/lib/db/index; @/lib/v1/data	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/v1/strong	page		@/lib/db/index; @/lib/v1/strong-entries	unknown (analytics returned empty)	offline source only	retain pending parity/dependency and traffic proof
+/wallets	page		@/lib/db; @/lib/logic/address; @/lib/ui/phase3	unknown (analytics returned empty)	offline source only	canonical

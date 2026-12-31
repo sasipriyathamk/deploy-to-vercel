@@ -26,6 +26,7 @@ import {
 } from "@/lib/ui/data";
 import { DN_FILTERS, DN_FILTER_LABEL, dnFilterOf, type DnFilter } from "@/lib/ui/deepnets";
 import { loadDeepnetsReviews } from "@/lib/ui/deepnets-data";
+import { quoteState } from "@/lib/ui/reading";
 import { istTime } from "@/lib/ui/format";
 import { Shell } from "@/components/ui/shell";
 import { entryBandOf, ENTRY_BANDS, type EntryBand } from "@/lib/ui/entry-bands";
@@ -33,12 +34,15 @@ import { Chip, EntryBands } from "@/components/ui/bits";
 import { Performers, TokenCards, TokenTable } from "@/components/ui/token-list";
 import { loadMentionSummaries } from "@/lib/socials/mention-store";
 import { loadSocials } from "@/lib/socials/store";
-import { AutoRefresh } from "@/components/ui/auto-refresh";
-import { LivePoller } from "@/components/ui/live";
+
+import { sql } from "drizzle-orm";
+import { asRows } from "@/lib/db/rows";
+import {loadHeld,loadFomoFeed,pageOf} from "@/lib/ui/phase3";
+import {Empty,Frame,Money,Pager,Stamp} from "@/components/phase3/workspace";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
-export const metadata = { title: "Keel · Discover" };
+export const metadata = { title: "Keel · Live" };
 
 const TAB_LABEL: Record<Tab, string> = {
   all: "All tokens",
@@ -55,7 +59,7 @@ async function buildOverview() {
 }
 const overviewData = unstable_cache(buildOverview, ["keel-discovery-overview-v3-quote-time"], { revalidate: 20 });
 // One cached bundle per filter combination: the page opens without running seven Neon queries, and every
-// visitor within the window shares it. Live prices come from the browser, so this can stay a little stale.
+// visitor within the window shares it. Stored quotes are served with their observed timestamp; no browser provider polling.
 type PageArgs = [Tab, ConfStep, string, DnFilter, number, EntryBand];
 async function buildPage([tab, conf, q, dn, page, mc]: PageArgs, freshOverview = false) {
   const db = await getDb();
@@ -64,15 +68,17 @@ async function buildPage([tab, conf, q, dn, page, mc]: PageArgs, freshOverview =
   ]);
   const mints = [...new Set([...shown, ...performers].map((item) => item.mint))];
   // Optional enrichment must not prevent a fresh market/list snapshot from being returned.
-  const [rv,so,me] = await Promise.allSettled([
+  const [rv,so,me,pr,fo] = await Promise.allSettled([
     loadDeepnetsReviews(db, shown.map((t) => t.mint)),
     loadSocials(db, mints),
     loadMentionSummaries(db, mints),
+    mints.length ? db.execute(sql`SELECT mint,discovery_source,sniper_hold,sniper_promoted_at FROM tokens WHERE mint IN (${sql.join(mints.map(m=>sql`${m}`),sql`,`)}) LIMIT 100`).then(r=>asRows<{mint:string;discovery_source:string|null;sniper_hold:boolean;sniper_promoted_at:unknown}>(r)) : [],
+    mints.length ? db.execute(sql`SELECT mint,fetched_at FROM fomo_cache WHERE mint IN (${sql.join(mints.map(m=>sql`${m}`),sql`,`)}) LIMIT 100`).then(r=>asRows<{mint:string;fetched_at:unknown}>(r)) : [],
   ]);
-  const metadataDelayed=[rv,so,me].some(v=>v.status==="rejected");
+  const metadataDelayed=[rv,so,me,fo,pr].some(v=>v.status==="rejected");
   if(metadataDelayed)console.warn("[keel-home] optional enrichment unavailable");
   return { shown, total, counts, performers, bars, overviewAt, builtAt:Date.now(),metadataDelayed,
-    reviews:rv.status==="fulfilled"?rv.value:{},socials:so.status==="fulfilled"?[...so.value.entries()]:[],mentions:me.status==="fulfilled"?me.value:{} };
+    provenance:pr.status==="fulfilled"?pr.value:[],fomo:fo.status==="fulfilled"?fo.value:[],reviews:rv.status==="fulfilled"?rv.value:{},socials:so.status==="fulfilled"?[...so.value.entries()]:[],mentions:me.status==="fulfilled"?me.value:{} };
 }
 const pageData = (...args: PageArgs) =>
   unstable_cache(
@@ -128,14 +134,29 @@ export default async function Home({
   searchParams: Promise<Record<string, string | undefined>>;
 }) {
   const sp = await searchParams;
+  if(sp.lane==="fomo"){
+    const page=pageOf(sp.page),data=await getDb().then(db=>loadFomoFeed(db,page)).catch(()=>null);
+    return <Frame title="FOMO evidence" eyebrow="Research" description="Two stored evidence datasets, not trade recommendations. A mint may appear in both; counts are separate page rows, never added as unique tokens. No provider request or eligibility change."><Link href="/" prefetch={false}>Back to Live feed</Link>{!data?<Empty>FOMO evidence unavailable.</Empty>:<>
+      <p className="p3-muted">Stored snapshot as of <Stamp value={data.asOf}/>.</p>
+      <section aria-label="Research watch receipts"><div className="sec-h"><h2>Research watch · 24h</h2><span className="dim">{data.research?data.research.rows.length+(data.research.rows.length===1?" row":" rows")+" on this page":"Unavailable"}</span></div><p className="p3-muted">Matches the stored Phase 2 research feed: enrollments and attempts in the last 24 hours. Attempts need not succeed; publication and receipt times differ.</p>
+      {!data.research?<Empty>Stored research-watch receipts unavailable.</Empty>:data.research.rows.length===0?<Empty>No research-watch rows on this page.</Empty>:<div className="p3-grid">{data.research.rows.map(r=><article key={r.mint} className="p3-panel"><div className="p3-row"><h2>{r.symbol||r.mint.slice(0,10)}</h2><span className="p3-tag">Research receipt</span></div><p>Recorded status: {r.status}</p><small>Attempt · <Stamp value={r.last_attempt_at}/><br/>Last success · <Stamp value={r.last_success_at}/><br/>Saved thesis count · {r.thesis_count==null?"Unknown":String(r.thesis_count)}<br/>Newest thesis · <Stamp value={r.newest_thesis_at}/></small><p><Link prefetch={false} href={"/tokens/"+r.mint+"?view=evidence"}>Open token evidence</Link></p></article>)}</div>}</section>
+      <section aria-label="Cached FOMO receipts"><div className="sec-h"><h2>FOMO cache · 7d</h2><span className="dim">{data.cache?data.cache.rows.length+(data.cache.rows.length===1?" row":" rows")+" on this page":"Unavailable"}</span></div><p className="p3-muted">Stored cache receipt time only; not proof of successful current collection or unique coverage.</p>
+      {!data.cache?<Empty>Stored FOMO cache unavailable.</Empty>:data.cache.rows.length===0?<Empty>No FOMO cache rows on this page.</Empty>:<div className="p3-grid">{data.cache.rows.map(r=><article key={r.mint} className="p3-panel"><div className="p3-row"><h2>{r.symbol||r.mint.slice(0,10)}</h2><span className="p3-tag">Cache receipt</span></div><small>Fetched · <Stamp value={r.fetched_at}/></small><p>{r.status?<Link prefetch={false} href={"/tokens/"+r.mint+"?view=evidence"}>Open token evidence</Link>:"Not in tracked token directory"}</p></article>)}</div>}</section>
+      <p className="p3-muted">Page controls move both datasets independently through their respective ordered rows. One dataset may end before the other.</p><Pager path="/" page={page} more={data.more} params={{lane:"fomo"}}/>
+    </>}</Frame>
+  }
+  if(sp.lane==="held"){
+    const page=pageOf(sp.page),data=await getDb().then(db=>loadHeld(db,page)).catch(()=>null);
+    return <Frame title="Legacy held backlog" eyebrow="Collection" description="Stored historical holds awaiting normal enrichment. Not ranked, not scored, not eligible merely because observed."><Link href="/" prefetch={false}>Back to Live feed</Link>{!data?<Empty>Hold records unavailable.</Empty>:<><div className="p3-grid">{data.rows.map(r=><Link key={r.mint} prefetch={false} className="p3-panel" href={"/tokens/"+r.mint}><h2>{r.symbol||r.mint.slice(0,10)}</h2><p>WATCH · prior hold, awaiting release</p><small>First seen <Stamp value={r.first_seen_at}/><br/>Last hold check <Stamp value={r.sniper_hold_checked_at}/><br/>Hold market cap <Money value={r.sniper_hold_mcap_usd}/></small></Link>)}</div>{!data.rows.length&&<Empty>No recorded held backlog.</Empty>}<Pager path="/" page={page} more={data.more} params={{lane:"held"}}/></>}</Frame>
+  }
   const tab = tabOf(sp.tab);
   const conf = confOf(sp.conf);
   const view = sp.view === "table" ? "table" : "cards";
   const q = typeof sp.q === "string" ? sp.q.trim().slice(0, 100) : "";
-  const page = Math.max(1, Math.min(100000, Math.floor(Number(sp.page) || 1)));
+  const page = Math.max(1, Math.min(100, Math.floor(Number(sp.page) || 1)));
   const dn = dnFilterOf(sp.dn);
   const mc = entryBandOf(sp.mc);
-  const { shown, total, counts, performers:cachedPerformers, bars, reviews, socials, mentions,overviewAt,builtAt,metadataDelayed } = await loadPage([tab, conf, q, dn, page, mc]);
+  const { shown, total, counts, performers:cachedPerformers, bars, reviews, socials, mentions,overviewAt,builtAt,metadataDelayed,fomo,provenance } = await loadPage([tab, conf, q, dn, page, mc]);
   const now = Date.now();
   const performers=cachedPerformers.filter(t=>t.priceAt!=null&&t.priceAt<=now&&now-t.priceAt<=LIVE_FRESH_MS);
   const href = (patch: Record<string, string | number>) =>
@@ -147,30 +168,33 @@ export default async function Home({
       dn,
       mc,
       q,
+      page: "1",
       ...Object.fromEntries(
         Object.entries(patch).map(([k, v]) => [k, String(v)]),
       ),
     });
-  const pages = Math.ceil(total / LIST_LIMIT);
-  const liveMints = [...new Set([...shown, ...performers]
-    .filter((t) => t.lock && t.basis === "lock")
-    .map((t) => t.mint))];
+  const pages = Math.min(100,Math.ceil(total / LIST_LIMIT));
+  const unverifiedQuotes=shown.filter(t=>{const state=quoteState(t.mcap,t.priceAt,now);return state==="Missing quote"||state==="Time unverified"||state==="Stale quote"}).length;
+  const provenanceByMint=Object.fromEntries(provenance.map(r=>[r.mint,[r.discovery_source||"Unknown source",r.sniper_hold?"Historical hold":r.sniper_promoted_at?"Released from hold":"No recorded hold"].join(" · ")]));
+  const fomoByMint=Object.fromEntries(fomo.map(r=>[r.mint,String(r.fetched_at)]));
   return (
     <Shell current="tokens">
-      <AutoRefresh seconds={120} />
+
 
 
       <div className="k-discover">
       <div className="k-heading">
-        <div><span className="k-eyebrow">Solana · <LivePoller mints={liveMints} /></span><h1>Discover</h1></div>
+        <div><span className="k-eyebrow">Solana · stored evidence · {istTime(builtAt)} IST</span><h1>Live feed</h1></div>
         <div className="k-shortcuts">
-          <Link prefetch={false} href="/fresh">New arrivals</Link>
-          <Link prefetch={false} href="/diamond">Reawakening</Link>
-          <Link prefetch={false} href="/review">Review</Link>
+          <Link prefetch={false} href="/?lane=held">Held backlog</Link>
+          <Link prefetch={false} href="/?lane=fomo">FOMO receipts</Link>
+          <Link prefetch={false} href="/performance">Performance</Link>
         </div>
-        <p>Tracked wallet buys · $5K+ market cap or unpriced</p>
+        <p>New captures and locks · $5K+ market cap or unpriced · real money OFF. WATCH is observational; STRONG awaits validation.</p>
       </div>
       {(now-Math.min(overviewAt,builtAt)>120_000||metadataDelayed)&&<p className="note" role="status">Stored dashboard snapshot {istTime(Math.min(overviewAt,builtAt))} IST. {now-Math.min(overviewAt,builtAt)>120_000?"Cached data delayed. ":""}{metadataDelayed?"Some optional metadata reads failed; missing fields are unknown.":""}</p>}
+      <Link className="k-coverage-link" prefetch={false} href="/system#coverage"><span>Evidence &amp; coverage</span><small>{shown.length} on this page · {unverifiedQuotes} missing/stale/unverified quotes</small><span aria-hidden>›</span></Link>
+      <details className="filters"><summary>Specialized views · retained during migration</summary><div className="tools">{[["/fresh","Fresh"],["/diamond","Diamond"],["/pumpfomo","FOMO"],["/omega","Omega"],["/agent","Agent"],["/desk","Trader desk"],["/degen","Activity"],["/chankeel","Directory"],["/v1","V1"],["/v01","V0.1 archive"]].map(([path,label])=><Chip key={path} href={path} on={false}>{label}</Chip>)}</div><p className="dim">These original views remain while their evidence is consolidated. They are not part of the new read-only render guarantee.</p></details>
       <section className="overview" aria-label="Discovery overview">
         {(
           [
@@ -323,7 +347,7 @@ export default async function Home({
             reviews={reviews}
             socials={socials}
             mentions={mentions}
-            lockConfidence={tab === "locked"}
+            lockConfidence={tab === "locked"} fomoByMint={fomoByMint} provenanceByMint={provenanceByMint}
           />
         ) : (
           <TokenCards
@@ -332,7 +356,7 @@ export default async function Home({
             reviews={reviews}
             socials={socials}
             mentions={mentions}
-            lockConfidence={tab === "locked"}
+            lockConfidence={tab === "locked"} fomoByMint={fomoByMint} provenanceByMint={provenanceByMint}
           />
         )}
         {pages > 1 && (

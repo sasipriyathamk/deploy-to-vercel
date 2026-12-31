@@ -978,3 +978,12 @@ body > .db-banner.mute {
   .keel-persistent-nav>.bar>.routes{display:flex;flex-wrap:nowrap;gap:clamp(10px,1.5vw,22px)}
   .keel-persistent-nav .nav-more summary{min-height:60px}
 }
+
+/* Four canonical destinations: no orphan fifth slot in the fixed mobile dock.
+   Scroll insets keep keyboard/anchor targets clear of the persistent shell. */
+html:has(.keel-persistent-nav){scroll-padding-top:64px}
+@media(max-width:1050px){
+  html:has(.keel-primary-dock){scroll-padding-top:58px;scroll-padding-bottom:calc(72px + env(safe-area-inset-bottom))}
+  .dock.keel-primary-dock{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .phase3{padding-bottom:calc(100px + env(safe-area-inset-bottom))}
+}

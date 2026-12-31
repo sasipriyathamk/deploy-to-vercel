@@ -4,7 +4,8 @@
       "codex/phase2-3-build": false,
       "fix/keel-phase1-stabilize-20261231": false,
       "fix/keel-phase1-alert-query-20261231": false,
-      "fix/keel-phase2-provider-20261231": false
+      "fix/keel-phase2-provider-20261231": false,
+      "fix/keel-phase3-unified-ui-20261231": false
     }
   },
   "regions": [
