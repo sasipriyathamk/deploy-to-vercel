@@ -5,11 +5,15 @@ import { PRO_STOP_MULTIPLE, PRO_TAKE_PROFIT_MULTIPLE } from "./paper-rules";
 import { captureAt, captureConfidence, captureMc, jsonNumber, proEvidence, proEvidenceOrder, qualifyingConfidence } from "./evidence";
 
 const BATCH_SIZE = 300;
+const REFRESH_CHUNK_SIZE = 50;
 
 async function refreshBatch(db: Pick<AppDb, "execute">, mints: string[], evidence: SQL) {
   if (!mints.length) return 0;
   const rows = await db.execute(sql`
-    WITH evidence AS NOT MATERIALIZED (${evidence}), refreshed AS (
+    WITH evidence AS NOT MATERIALIZED (${evidence}), entries AS MATERIALIZED (
+      SELECT DISTINCT ON (o.mint) o.mint, at, confidence, source, rank, ref, mcap, snapshot, symbol, name
+      FROM evidence o ORDER BY o.mint, ${proEvidenceOrder}
+    ), refreshed AS (
       SELECT w.mint, entry.at AS entry_at, entry.confidence, entry.source, entry.rank, entry.ref,
         entry.mcap AS entry_mcap, entry.snapshot, peak.at AS peak_at, peak.mc AS peak_mcap,
         latest.at AS latest_at, latest.mc AS latest_mcap,
@@ -27,10 +31,7 @@ async function refreshBatch(db: Pick<AppDb, "execute">, mints: string[], evidenc
       LEFT JOIN conf80_locks c ON c.mint = w.mint
       LEFT JOIN intel_entries e ON e.mint = w.mint
       LEFT JOIN intel_live l ON l.mint = w.mint
-      CROSS JOIN LATERAL (
-        SELECT at, confidence, source, rank, ref, mcap, snapshot, symbol, name
-        FROM evidence o WHERE o.mint = w.mint ORDER BY ${proEvidenceOrder} LIMIT 1
-      ) entry
+      JOIN entries entry ON entry.mint = w.mint
       LEFT JOIN LATERAL (
         WITH later_quotes AS MATERIALIZED (
           SELECT at, mc
@@ -119,7 +120,14 @@ export async function sweepProAlerts(db: AppDb, limit = BATCH_SIZE) {
       SELECT mint FROM pro_suggested_alerts WHERE mint > ${state.cursor_mint} ORDER BY mint LIMIT ${refreshLimit}
     `)).map(({ mint }) => mint);
     const mints = [...new Set([...backlog, ...scanned])];
-    const changed = await refreshBatch(tx, mints, evidence);
+    // Keep the original sweep size and atomic cursor update, but cap each
+    // historical refresh statement independently under the existing 15s limit.
+    // A failed chunk aborts the whole transaction; no evidence is skipped.
+    let changed = 0;
+    for (let i = 0; i < mints.length; i += REFRESH_CHUNK_SIZE) {
+      const chunk = mints.slice(i, i + REFRESH_CHUNK_SIZE);
+      changed += await refreshBatch(tx, chunk, await proEvidence(tx, chunk));
+    }
     await tx.execute(sql`UPDATE pro_alert_sweep SET cursor_mint = ${scanned.length < refreshLimit ? "" : scanned.at(-1)!} , last_success_at = now() WHERE id = 1`);
     return { busy: false, scanned: mints.length, discovered: backlog.length, changed };
   });

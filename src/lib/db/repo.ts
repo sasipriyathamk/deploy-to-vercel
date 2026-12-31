@@ -570,25 +570,46 @@ export type ClaimedJob = {
 };
 
 export async function claimJobs(db: AppDb, limit: number): Promise<ClaimedJob[]> {
-  const result = await db.execute(sql`WITH cte AS (
-    SELECT id FROM pipeline_jobs
-    WHERE status = 'pending' AND run_after <= now()
-    ORDER BY (EXISTS (SELECT 1 FROM multi_intel mi WHERE mi.mint = pipeline_jobs.payload->>'mint' AND mi.wallet_count >= 2)) DESC,
-      ${sql.raw(JOB_PRIORITY_SQL)},
-      -- parse_rpc is newest first, but jobs waiting 15+ min go first so a busy spell can't
-      -- starve the oldest batch of each poll past the 20 min overdue line (health 'degraded').
-      CASE WHEN type = 'parse_rpc' AND run_after <= now() - interval '15 minutes' THEN 0 ELSE 1 END,
-      CASE WHEN type = 'parse_rpc' AND run_after <= now() - interval '15 minutes' THEN extract(epoch from created_at) ELSE 0 END,
-      CASE WHEN type = 'parse_rpc' THEN -extract(epoch from created_at) ELSE 0 END,
-      run_after, id
-    LIMIT ${limit}
-    FOR UPDATE SKIP LOCKED
+  // Preserve the baseline order and urgent/multi work. A full normal batch may
+  // exchange one lowest-priority non-multi parse slot for the oldest overdue T60.
+  // Both selections are locked in the same statement; no work is dropped.
+  const result = await db.execute(sql`WITH baseline AS MATERIALIZED (
+    SELECT j.id,j.type,j.run_after,j.created_at,
+      EXISTS (SELECT 1 FROM multi_intel mi WHERE mi.mint=j.payload->>'mint' AND mi.wallet_count>=2) AS multi
+    FROM pipeline_jobs j WHERE j.status='pending' AND j.run_after<=now()
+    ORDER BY multi DESC, ${sql.raw(JOB_PRIORITY_SQL)},
+      CASE WHEN j.type='parse_rpc' AND j.run_after<=now()-interval '15 minutes' THEN 0 ELSE 1 END,
+      CASE WHEN j.type='parse_rpc' AND j.run_after<=now()-interval '15 minutes' THEN extract(epoch from j.created_at) ELSE 0 END,
+      CASE WHEN j.type='parse_rpc' THEN -extract(epoch from j.created_at) ELSE 0 END,
+      j.run_after,j.id
+    LIMIT ${limit} FOR UPDATE OF j SKIP LOCKED
+  ), displaced AS MATERIALIZED (
+    SELECT id FROM baseline WHERE type IN ('parse','parse_rpc') AND NOT multi
+      AND ${limit}>=12 AND (SELECT count(*) FROM baseline)=${limit}
+      AND NOT EXISTS (SELECT 1 FROM baseline WHERE type='recheck_t60' AND run_after<now()-interval '30 minutes')
+    ORDER BY CASE WHEN type='parse_rpc' AND run_after<=now()-interval '15 minutes' THEN 0 ELSE 1 END DESC,
+      CASE WHEN type='parse_rpc' AND run_after<=now()-interval '15 minutes' THEN extract(epoch from created_at) ELSE 0 END DESC,
+      CASE WHEN type='parse_rpc' THEN -extract(epoch from created_at) ELSE 0 END DESC, run_after DESC,id DESC
+    LIMIT 1
+  ), overdue AS MATERIALIZED (
+    SELECT j.id FROM pipeline_jobs j
+    WHERE j.status='pending' AND j.type='recheck_t60' AND j.run_after<now()-interval '30 minutes'
+      AND EXISTS (SELECT 1 FROM displaced) AND NOT EXISTS (SELECT 1 FROM baseline b WHERE b.id=j.id)
+    ORDER BY j.run_after,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED
+  ), cte AS (
+    SELECT id FROM baseline WHERE NOT (id IN (SELECT id FROM displaced) AND EXISTS (SELECT 1 FROM overdue))
+    UNION ALL SELECT id FROM overdue
+  ), claimed AS (
+    UPDATE pipeline_jobs AS job SET status='running', attempts=job.attempts+1, locked_at=now()
+    FROM cte WHERE job.id=cte.id RETURNING job.id,job.type,job.payload,job.attempts,job.run_after,job.created_at
   )
-  UPDATE pipeline_jobs AS job
-  SET status = 'running', attempts = job.attempts + 1, locked_at = now()
-  FROM cte
-  WHERE job.id = cte.id
-  RETURNING job.id, job.type, job.payload, job.attempts`);
+  SELECT id,type,payload,attempts FROM claimed j
+  ORDER BY (EXISTS (SELECT 1 FROM multi_intel mi WHERE mi.mint=j.payload->>'mint' AND mi.wallet_count>=2)) DESC,
+    ${sql.raw(JOB_PRIORITY_SQL)},
+    CASE WHEN j.type='parse_rpc' AND j.run_after<=now()-interval '15 minutes' THEN 0 ELSE 1 END,
+    CASE WHEN j.type='parse_rpc' AND j.run_after<=now()-interval '15 minutes' THEN extract(epoch from j.created_at) ELSE 0 END,
+    CASE WHEN j.type='parse_rpc' THEN -extract(epoch from j.created_at) ELSE 0 END,
+    j.run_after,j.id`);
   return asRows<{ id: number | string; type: string; payload: Record<string, unknown>; attempts: number }>(result).map(
     (row) => ({
       id: Number(row.id),
