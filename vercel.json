@@ -6,7 +6,8 @@
       "fix/keel-phase1-alert-query-20261231": false,
       "fix/keel-phase2-provider-20261231": false,
       "fix/keel-phase3-unified-ui-20261231": false,
-      "fix/keel-phase4-pipeline-20261231": false
+      "fix/keel-phase4-pipeline-20261231": false,
+      "fix/keel-parse-timing-20261231": false
     }
   },
   "regions": [

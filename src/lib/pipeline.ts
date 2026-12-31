@@ -1104,7 +1104,25 @@ async function runClaimed(
   return { done, released, failed, rpcBlocked, byType };
 }
 
-export async function processQueue(db: AppDb, limit = 12, budgetMs = 8_000, options?: { types?: readonly string[]; maintenance?: boolean; flush?: boolean }): Promise<QueueRun> {
+export type QueueTiming = {
+  sweepMs: number; versionedMs: number; staleMs: number; orphanMs: number; rescueMs: number;
+  claimMs: number; claimCalls: number; dispatchMs: number; flushMs: number; summaryMs: number;
+  rpcBlocked: boolean;
+};
+export function newQueueTiming(): QueueTiming {
+  return { sweepMs: 0, versionedMs: 0, staleMs: 0, orphanMs: 0, rescueMs: 0,
+    claimMs: 0, claimCalls: 0, dispatchMs: 0, flushMs: 0, summaryMs: 0, rpcBlocked: false };
+}
+
+/** Optional passive timing only: never changes a deadline, a provider call, or admission order. */
+async function queueTimed<T>(timing: QueueTiming | undefined, key: Exclude<keyof QueueTiming, "rpcBlocked" | "claimCalls">, work: () => Promise<T>): Promise<T> {
+  if (!timing) return work();
+  const start = Date.now();
+  try { return await work(); }
+  finally { timing[key] += Math.max(0, Date.now() - start); }
+}
+
+export async function processQueue(db: AppDb, limit = 12, budgetMs = 8_000, options?: { types?: readonly string[]; maintenance?: boolean; flush?: boolean; timing?: QueueTiming }): Promise<QueueRun> {
   if (budgetMs <= 0 || limit <= 0) return emptyQueueRun(db);
   const deadline = Date.now() + budgetMs;
   let claimed = 0;
@@ -1113,18 +1131,19 @@ export async function processQueue(db: AppDb, limit = 12, budgetMs = 8_000, opti
   let failed = 0;
   const byType: Record<string, TypeTally> = {};
   if (options?.maintenance !== false) {
-    await sweepStaleJobs(db);
-    await requeueVersionedParseFailures(db);
-    await requeueStaleParseRpc(db, 40);
-    await backfillOrphanMints(db, 40);
-    await rescueStuckSeenTokens(db, 40);
+    await queueTimed(options?.timing, "sweepMs", () => sweepStaleJobs(db));
+    await queueTimed(options?.timing, "versionedMs", () => requeueVersionedParseFailures(db));
+    await queueTimed(options?.timing, "staleMs", () => requeueStaleParseRpc(db, 40));
+    await queueTimed(options?.timing, "orphanMs", () => backfillOrphanMints(db, 40));
+    await queueTimed(options?.timing, "rescueMs", () => rescueStuckSeenTokens(db, 40));
   }
   while (Date.now() + CLAIM_HEADROOM_MS < deadline) {
-    const jobs = await claimJobs(db, limit, options?.types);
+    if (options?.timing) options.timing.claimCalls++;
+    const jobs = await queueTimed(options?.timing, "claimMs", () => claimJobs(db, limit, options?.types));
     if (jobs.length === 0) break;
     claimed += jobs.length;
-    const batch = await runClaimed(db, jobs, deadline);
-    if (options?.flush !== false) await flushAlerts(db, deadline);
+    const batch = await queueTimed(options?.timing, "dispatchMs", () => runClaimed(db, jobs, deadline));
+    if (options?.flush !== false) await queueTimed(options?.timing, "flushMs", () => flushAlerts(db, deadline));
     done += batch.done;
     released += batch.released;
     failed += batch.failed;
@@ -1136,16 +1155,15 @@ export async function processQueue(db: AppDb, limit = 12, budgetMs = 8_000, opti
       row.failed += tally.failed;
       byType[type] = row;
     }
-    if (batch.rpcBlocked) break;
+    if (batch.rpcBlocked) {
+      if (options?.timing) options.timing.rpcBlocked = true;
+      break;
+    }
   }
-  return {
-    claimed,
-    done,
-    released,
-    failed,
-    pending: await countPendingJobs(db),
-    byType: await withPending(db, byType),
-  };
+  const summary = await queueTimed(options?.timing, "summaryMs", async () => ({
+    pending: await countPendingJobs(db), byType: await withPending(db, byType),
+  }));
+  return { claimed, done, released, failed, ...summary };
 }
 
 export async function drainQueue(db: AppDb, startedAt = Date.now()): Promise<QueueRun> {
