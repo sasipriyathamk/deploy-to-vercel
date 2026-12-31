@@ -350,7 +350,7 @@ export function V01FeedClient({ initial }: { initial: V01FeedResponse }) {
               {feed.running.slice(0, 9).map((t) => (
                 <div key={t.mint} className="v01-running-card">
                   <div className="v01-card-top">
-                    <Link href={"/v01/" + t.mint} className="v01-id">
+                    <Link href={"/tokens/" + t.mint} prefetch={false} className="v01-id">
                       <Avatar src={t.image} label={t.symbol} size={36} />
                       <div style={{ minWidth: 0 }}>
                         <div className="v01-sym">{t.symbol}</div>
@@ -371,7 +371,7 @@ export function V01FeedClient({ initial }: { initial: V01FeedResponse }) {
                     </div>
                     <div className="v01-links">
                       <CodexLink mint={t.mint}/><a className="v01-ext" href={gmgnToken(t.mint)} target="_blank" rel="noreferrer">GMGN ↗</a>
-                      <a className="v01-ext" href={deepnetsToken(t.mint)} target="_blank" rel="noreferrer">Deepnets ↗</a>
+                      <a className="v01-ext" href={deepnetsToken(t.mint)} target="_blank" rel="noreferrer">Deepnets ↗</a><Link prefetch={false} className="v01-ext" href={"/v01/"+t.mint}>Archive</Link>
                     </div>
                   </div>
                 </div>
@@ -454,7 +454,7 @@ export function V01FeedClient({ initial }: { initial: V01FeedResponse }) {
                     return (
                       <tr key={t.mint}>
                         <td>
-                          <Link href={"/v01/" + t.mint} style={{ display: "flex", alignItems: "center", gap: 8, textDecoration: "none", color: "inherit" }}>
+                          <Link href={"/tokens/" + t.mint} prefetch={false} style={{ display: "flex", alignItems: "center", gap: 8, textDecoration: "none", color: "inherit" }}>
                             <Avatar src={t.image} label={t.symbol} size={28} />
                             <div>
                               <div style={{ fontWeight: 700 }}>{t.symbol}</div>
@@ -491,7 +491,7 @@ export function V01FeedClient({ initial }: { initial: V01FeedResponse }) {
                         <td>
                           <div className="v01-links">
                             <CodexLink mint={t.mint}/><a className="v01-ext" href={gmgnToken(t.mint)} target="_blank" rel="noreferrer">GMGN</a>
-                            <a className="v01-ext" href={deepnetsToken(t.mint)} target="_blank" rel="noreferrer">DN</a>
+                            <a className="v01-ext" href={deepnetsToken(t.mint)} target="_blank" rel="noreferrer">DN</a><Link prefetch={false} className="v01-ext" href={"/v01/"+t.mint}>Archive</Link>
                           </div>
                         </td>
                       </tr>
@@ -512,7 +512,7 @@ function TokenCard({ t, nowMs }: { t: V01TokenCard; nowMs: number }) {
   return (
     <article className="v01-card">
       <div className="v01-card-top">
-        <Link href={"/v01/" + t.mint} className="v01-id">
+        <Link href={"/tokens/" + t.mint} prefetch={false} className="v01-id">
           <Avatar src={t.image} label={t.symbol} size={40} />
           <div style={{ minWidth: 0 }}>
             <div className="v01-sym">{t.symbol}</div>
@@ -563,7 +563,7 @@ function TokenCard({ t, nowMs }: { t: V01TokenCard; nowMs: number }) {
         <div className="v01-links">
           <CodexLink mint={t.mint}/><a className="v01-ext" href={gmgnToken(t.mint)} target="_blank" rel="noreferrer">GMGN ↗</a>
           <a className="v01-ext" href={deepnetsToken(t.mint)} target="_blank" rel="noreferrer">Deepnets ↗</a>
-          <Link className="v01-ext" href={"/v01/" + t.mint} style={{ borderColor: "var(--v01-green)", color: "var(--v01-green)" }}>Open →</Link>
+          <Link className="v01-ext" href={"/v01/" + t.mint} prefetch={false}>V0.1 archive →</Link>
         </div>
       </div>
     </article>

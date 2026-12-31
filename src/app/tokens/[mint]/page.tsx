@@ -35,6 +35,7 @@ import { isSolanaAddress } from "@/lib/logic/address";
 import { ago, gainPct, istDateTime, istTime, short, usd, xs } from "@/lib/ui/format";
 import { Shell } from "@/components/ui/shell";
 import { Avatar } from "@/components/ui/avatar";
+import {MintCopy} from "@/components/ui/mint-copy";
 import { ConfBadge, GainPill, Stat, Tag, TokenLinks, XBadge } from "@/components/ui/bits";
 import { McChart } from "@/components/ui/mc-chart";
 import { SortTable, type SortCol, type SortRow } from "@/components/ui/sort-table";
@@ -106,13 +107,14 @@ export default async function TokenPage({params,searchParams}:{
   const milestones = (life?.milestones ?? []).slice(-14).reverse().map(m=>({...m,toNowPct:t.mcap!=null&&m.mcapUsd!=null&&m.mcapUsd>0?(t.mcap/m.mcapUsd-1)*100:null}));
   const quote=t.priceTimeUnknown ? "Price timestamp unknown" : quoteState(t.mcap,t.priceAt,now);
   const tokenPath="/tokens/"+mint;
+  const canonicalReceipt=d.storedClockEvidence?.receipt, datedGain=d.storedClockEvidence?.lockGain, exactPeakClock=d.storedClockEvidence?.peakMcapAt;
   const marketClock=d.marketPriceClockAt!=null&&d.marketPriceClockAt>0&&d.marketPriceClockAt<=now?istDateTime(d.marketPriceClockAt)+" IST":"Unknown";
   return (
     <Shell current={null}>
       <DetailAnchor view={view}/>
 
-      <div className="k-detail">
-      <div className="k-path"><Link href="/">← Discover</Link>
+      <div className="k-detail keel-terminal-detail">
+      <div className="k-path"><Link href="/" prefetch={false}>← Live feed</Link>
       <span data-good={quote==="Recent quote"}>{quote}{!t.priceTimeUnknown && t.priceAt && t.priceAt<=now ? " · "+istDateTime(t.priceAt)+" IST":""}</span></div>
       <section className="card hero">
         <div className="hero-id">
@@ -125,14 +127,19 @@ export default async function TokenPage({params,searchParams}:{
               {t.intel ? <Tag kind="intel">Keel Intel</Tag> : null}
               {t.graduated ? <Tag kind="grad">Graduated</Tag> : d.preGrad ? <Tag kind="muted">Pre-grad at lock</Tag> : null}
               {life ? <Tag kind={life.lifecycleStage === "dead" ? "dead" : "muted"}>{life.stageLabel}</Tag> : null}
-              <span className="dim mono" title={t.mint}>{short(t.mint)}</span>
-              <span className="ext"><TokenLinks mint={t.mint} /></span>
+              </div><div className="terminal-identity-actions"><MintCopy mint={t.mint}/><span className="ext"><TokenLinks mint={t.mint} /></span>
             </div>
           </div>
         </div>
         <div className="hero-mc">
-          <span className="big-num">{usd(t.mcap)}</span>
-          <span className="hero-sub"><GainPill x={t.nowX} big /> <span className="dim">{t.basis === "lock" ? "since lock" : t.basis === "intel" ? "since Intel entry" : t.basis === "seen" ? "since first seen" : ""}</span></span>
+          <span className="terminal-hero-label">Stored headline cap</span><span className="big-num">{usd(t.mcap)}</span>
+          <span className="hero-sub"><GainPill x={t.nowX} big /> <span className="dim">{t.basis === "lock" ? "since lock" : t.basis === "intel" ? "since Intel entry" : t.basis === "seen" ? "since first seen" : "No ratio basis"} · stored ratio</span></span>
+        </div>
+        <div className="terminal-hero-facts">
+          <Stat label="Canonical receipt cap" value={usd(canonicalReceipt?.trueMcap)} sub={canonicalReceipt?`${canonicalReceipt.source} · ${canonicalReceipt.freshness} · ${istDateTime(canonicalReceipt.observedAt)} IST`:"Unverified · no canonical receipt"}/>
+          <Stat label={t.basis==="lock"?"Frozen entry cap":t.basis==="intel"?"Intel entry cap":t.basis==="seen"?"First-seen cap":"Entry basis"} value={usd(t.baseMcap)} sub={t.basis==="lock"&&t.lock?istDateTime(t.lock.at)+" IST · frozen lock":t.basis?"Stored baseline · see evidence":"Unavailable"}/>
+          <Stat label="Stored lock peak cap" value={usd(t.lock?.peak)} sub={t.lock?.peak!=null&&t.lock.peak>0&&exactPeakClock?"Observed "+istDateTime(exactPeakClock)+" IST":"Exact peak clock unknown"}/>
+          <Stat label="Dated lock gain" value={datedGain?.gainPct==null?"Unknown":`${datedGain.gainPct.toFixed(1)}%`} sub={datedGain?.at?`${datedGain.basis} · ${istDateTime(datedGain.at)} IST`:"No dated gain basis"}/>
         </div>
       </section>
 
@@ -142,18 +149,10 @@ export default async function TokenPage({params,searchParams}:{
       {incidents.length>0&&<section className="card pad" role="status" style={{border:"1px solid #eab308",background:"#eab3080c"}}><div className="sec-h"><h2>⚠ Market data integrity</h2><span className="dim">Rejected observations</span></div><p>One or more price readings could not be verified. These observations are retained for audit, not used as valid gains, peaks or milestones. Other readings may still be incomplete.</p><details><summary>View rejected readings ({incidents.length} recent)</summary>{incidents.map(r=><p key={r.observed_at+r.source}><b>{istDateTime(Date.parse(r.observed_at))} IST</b> · {r.source} · {r.reason.replaceAll("_"," ")} · reported MC {usd(asNumber(r.mcap_usd))} · prior MC {usd(asNumber(r.baseline_mcap))}</p>)}</details></section>}
 
       {overview && <>
-        <section className="k-metrics">
-        <Stat label="Liquidity" value={usd(d.liq)} />
-        <Stat label="Market volume · 1h" value={usd(d.volH1)} sub={`${d.buysH1 ?? "—"} market buys · ${d.sellsH1 ?? "—"} market sells`} />
-        <Stat label="Lock MC" value={usd(t.lock?.entry)} sub={t.lock ? `${istDateTime(t.lock.at)} IST` : "not locked"} />
-        <Stat label="Peak since entry" value={xs(t.peakX)} sub={t.lock && d.lockPeakAt ? `at ${istTime(d.lockPeakAt)} IST` : usd(t.baseMcap && t.peakX ? t.baseMcap * t.peakX : null)} toneX={t.peakX} />
-        </section>
-        <ResearchOverview data={researchObservation}/>
-        <MarketEvidenceCard token={t} research={researchObservation?.observation??null} now={now} stored={d.storedClockEvidence}/>
-        <SmartObservationCard data={smartObservations}/>
         <div className="k-over">
         <section className="card pad">
           <div className="sec-h"><h2>Market cap</h2><span className="dim">{d.chart.length} stored snapshots{d.chart.length ? ` · ${istTime(d.chart[0]!.t)}–${istTime(d.chart[d.chart.length - 1]!.t)} IST` : ""}</span></div>
+          <div className="terminal-chart-metrics"><Stat label="Stored liquidity" value={usd(d.liq)}/><Stat label="Market volume · 1h" value={usd(d.volH1)} sub={`${d.buysH1 ?? "—"} market buys · ${d.sellsH1 ?? "—"} market sells`}/><Stat label="Stored peak ratio" value={xs(t.peakX)} sub={`${t.basis==="lock"?"Since lock":t.basis==="intel"?"Since Intel entry":t.basis==="seen"?"Since first seen":"Unknown basis"} · ratio not tied to an exact peak observation clock`} toneX={t.peakX}/></div>
           <McChart points={d.chart} lockAt={t.lock?.at ?? null} lockMc={t.lock?.entry ?? null} />
         </section>
 
@@ -170,7 +169,10 @@ export default async function TokenPage({params,searchParams}:{
           <p className="dim">Stored provider market flow, not tracked-wallet buys. Individual flow observation time is not recorded separately; token price clock is shown for context only.</p>
           <Link href={tokenPath+"?view=evidence#tracked-wallet-buys"} prefetch={false}>Inspect tracked wallet evidence →</Link>
         </aside></div>
-        <ForecastAbstention mint={mint}/>
+        <ResearchOverview data={researchObservation}/>
+        <SmartObservationCard data={smartObservations}/>
+        <MarketEvidenceCard token={t} research={researchObservation?.observation??null} now={now} stored={d.storedClockEvidence}/>
+        <details className="card pad k-fold terminal-diagnostics"><summary>Forecast policy · no live probability</summary><ForecastAbstention mint={mint}/></details>
 
       </>}
       {timeline && <div id="market-history">
@@ -240,6 +242,7 @@ export default async function TokenPage({params,searchParams}:{
       </> : <p role="status">Snapshots could not be loaded.</p>}
       </div>}
       {evidence && <>
+        <WalletBuyHistoryCard mint={mint} data={walletHistory} days={walletDays} page={walletPage} firstSource={d.sniperWallet}/>
         {recovered == null ? <p role="status">Stored evidence unavailable.</p> : recovered.length > 0 && (
           <section className="card pad">
             <h2>Stored observations</h2>
@@ -253,7 +256,7 @@ export default async function TokenPage({params,searchParams}:{
             </p>)}
           </section>
         )}
-        <section className="card pad"><h2>Ownership &amp; liquidity</h2><Ownership data={d}/></section>
+        <details className="card pad k-fold"><summary>Ownership &amp; liquidity · stored diagnostics</summary><Ownership data={d}/></details>
         {receipts && workspace ? <>
       <TokenResearchBrief detail={d} workspace={workspace} research={research[0]??null} quality={quality} available={receipts.available} cacheAt={receipts.cache?.fetchedAt??null} life={life} now={now} walletHistory={walletHistory} walletDays={walletDays} aiOverride={supplementalAi} pumpSavedAt={pump?.savedAt}/>
       <TokenResearchWorkspace workspace={workspace} research={research[0]??null} cacheAt={receipts.cache?.fetchedAt??null} available={receipts.available} lockAt={t.lock?.at??null} aiOverride={supplementalAi}/>
@@ -264,7 +267,6 @@ export default async function TokenPage({params,searchParams}:{
         </details>
         {pump ? <>      <PumpThesisCard key={mint+":"+pump.attemptedAt+":"+pump.status} mint={mint} initial={pump} configured={Boolean(process.env.PUMPFOMO_API_KEY?.trim())}/>
         </> : <p role="status">PumpFomo research unavailable.</p>}
-      <WalletBuyHistoryCard mint={mint} data={walletHistory} days={walletDays} page={walletPage} firstSource={d.sniperWallet}/>
       </>}
       </div>
     </Shell>
