@@ -37,7 +37,7 @@ export async function index(db: AppDb) {
  t.last_checked_at,t.score_pending,t.confidence_pending,t.confidence is null and c.cur_confidence is not null book_fallback,
  coalesce(t.confidence,c.cur_confidence) confidence,t.first_seen_at,t.last_liq_usd,t.gmgn_at,jsonb_build_object('at',t.gmgn->'at','holderCount',t.gmgn->'holderCount','insiderRate',t.gmgn->'insiderRate','top10Rate',t.gmgn->'top10Rate') as ownership,
  t.mint_revoked,t.freeze_revoked,t.last_buys_h1,t.last_sells_h1,
- t.price_at,dn.status dn_status,dn.wallet_supply_pct,dn.safe_liquidity,q.mc,q.price,q.stamp,s.twitter_url,s.website,s.telegram,
+ t.price_at,dn.status dn_status,dn.wallet_supply_pct,dn.safe_liquidity,q.mc,q.price,q.stamp,q.priority as quote_priority,s.twitter_url,s.website,s.telegram,
  d.social_score,d.fomo_score,d.manual_score,d.deepnets_intel_count,d.review_status,d.safety_checked,d.thesis_checked,d.social_checked,d.editor,d.updated_at,d.revision
  from conf80_locks c left join tokens t using(mint)
  left join conf80_lock_ledger g using(mint) left join token_socials s using(mint)
@@ -81,7 +81,7 @@ export async function index(db: AppDb) {
       holders: current(r.ownership,r.gmgn_at).holders,
       buys: n(r.last_buys_h1),
       sells: n(r.last_sells_h1),
-      source: "stored",
+      source: n(r.quote_priority)===1?"token stored fields":n(r.quote_priority)===2?"lock book (undated)":"unknown",
     },
     mintOff: bool(r.mint_revoked),
     freezeOff: bool(r.freeze_revoked),

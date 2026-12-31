@@ -1,0 +1,9 @@
+# Public historical archive and selected-wallet directory (L4)
+
+Public legacy wallet selection directory is current membership metadata, not a buyer-performance leaderboard. Search text is bounded to 100 characters and results to 35 plus one cap sentinel; empty means no matching directory items, while a failed read shows unavailable. Selection management still uses existing write auth and existing mutation semantics; no wallets are added/removed by deployment. The public GET and write response do not perform the old all-time per-wallet union/count. The underlying internal legacy helper remains unchanged.
+
+The STRONG page is newest 500 pre-as-of historical archive rows (one extra cap sentinel), not a live verdict list. The separate CSV exports newest 5,000 pre-as-of scalar rows (one extra sentinel) with explicit as-of UTC, selected row count, cap and historical-unvalidated basis in each record and response headers; a header-only empty file retains scope in response headers. Unknown/undated legacy outcomes stay unknown; stored flags and last MC are mixed-source/unvalidated historical outcomes, not executable return estimates or verified win rates. Historical engine labels/fields are retained, with no modification to capture or tracking workers.
+
+CSV labels distinguish old Intel smart count and selected-wallet labels, quote date and outcome update date. Formula-like strings are neutralized; CSV quoting covers CR/LF, quotes and commas, and numeric negatives remain numeric. Public default CSV omits full_snapshot_json (potentially large and private). No stored snapshot is altered or deleted. If exact raw snapshots are needed, a separate authorized, bounded offline archive workflow is required; no new public or auth endpoint is introduced.
+
+No provider calls or scoring changes; no database migration. Local PGlite fixture, current code review, and eventual production-sized EXPLAIN/latency and responsive validation are independent acceptance gates.

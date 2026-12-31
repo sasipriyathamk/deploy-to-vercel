@@ -21,7 +21,7 @@ function SnapshotCard({ title, s }: { title: string; s: ResearchSnapshotView }) 
         {ist(s.capturedAt)} · {s.trigger} · MC {usd(s.mcap)}
       </div>
       <p>
-        <b>AI verdict:</b>{" "}
+        <b>Stored qualitative AI interpretation (unvalidated):</b>{" "}
         {ai ? (
           [ai.verdict, ai.thesisScore != null ? "thesis " + ai.thesisScore + "/100" : null, ai.ceilingLabel ? "ceiling " + ai.ceilingLabel : null].filter(Boolean).join(" · ")
         ) : (
@@ -30,7 +30,7 @@ function SnapshotCard({ title, s }: { title: string; s: ResearchSnapshotView }) 
       </p>
       {ai?.reasoning ? <p style={{ fontSize: 13, color: "#cbd5e1" }}>{ai.reasoning.slice(0, 500)}</p> : null}
       <p>
-        <b>FOMO:</b> {s.fomoCount ?? s.fomoClaims.length} claims <Status v={s.fomoStatus} />
+        <b>FOMO:</b> reported {s.fomoCount ?? "unknown"} · retained {s.fomoClaims.length} claims <Status v={s.fomoStatus} />
       </p>
       {s.fomoClaims.length ? (
         <ul>
@@ -40,11 +40,11 @@ function SnapshotCard({ title, s }: { title: string; s: ResearchSnapshotView }) 
         </ul>
       ) : null}
       <p>
-        <b>Social:</b> {s.socialPosts.length} posts, heat {s.socialHeat ?? "N/A"} <Status v={s.socialStatus} />
+        <b>Social retained:</b> {s.socialPosts.length} posts, heat {s.socialHeat ?? "N/A"} <Status v={s.socialStatus} />
       </p>
       {s.socialSummary ? <p style={{ fontSize: 13, color: "#cbd5e1" }}>{s.socialSummary.slice(0, 400)}</p> : null}
       <p>
-        <b>PumpFOMO:</b> {s.pumpTheses.length} theses <Status v={s.pumpStatus} />
+        <b>PumpFOMO retained:</b> {s.pumpTheses.length} theses <Status v={s.pumpStatus} />
       </p>
     </div>
   );
@@ -53,11 +53,13 @@ function SnapshotCard({ title, s }: { title: string; s: ResearchSnapshotView }) 
 export function V1ResearchSnapshots({
   mint,
   snapshots,
-  strongAt,
+  strongAt,snapshotsAvailable,historicalStatus,
 }: {
   mint: string;
   snapshots: ResearchSnapshotView[];
   strongAt: number | null;
+  snapshotsAvailable:boolean;
+  historicalStatus:"recorded"|"not_recorded"|"unavailable";
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -96,19 +98,19 @@ export function V1ResearchSnapshots({
       </div>
       <label>Write passcode <input type="password" autoComplete="off" value={passcode} onChange={e=>setPasscode(e.target.value)} /></label>
       <p className="v1-muted" style={{ margin: "8px 0 12px", lineHeight: 1.5 }}>
-        {strongAt ? "First STRONG entry " + ist(strongAt) + ". " : "No STRONG entry saved for this token yet. "}
-        Automatic capture runs once for a first STRONG entry or a promoted high-confidence first lock. {snapshots.length} snapshot{snapshots.length === 1 ? "" : "s"} stored.
+        {strongAt?"Historical first STRONG entry "+ist(strongAt)+". ":historicalStatus==="unavailable"?"Legacy archive unavailable; no verdict inferred. ":"No dated legacy STRONG entry retained. "}
+        {snapshotsAvailable?`${snapshots.length} selected stored snapshots (earliest plus up to19 latest); not whole-history totals.`:"Snapshot read unavailable; no count inferred."}
       </p>
       {msg ? <p className="v1-muted" style={{ margin: "0 0 10px" }}>{msg}</p> : null}
       {entry ? (
         <div className="v1-snap-grid">
-          <SnapshotCard title="Entry snapshot" s={entry} />
+          <SnapshotCard title={entry.trigger.startsWith("auto")?"Recorded automatic snapshot":"Earliest retained snapshot"} s={entry} />
           {latest && latest.id !== entry.id ? <SnapshotCard title="Latest snapshot" s={latest} /> : null}
         </div>
       ) : (
         <div className="v1-empty">
-          <div className="v1-empty-title">No research snapshots yet</div>
-          <p className="v1-muted">Use Refresh latest to save one.</p>
+          <div className="v1-empty-title">{snapshotsAvailable?"No retained dated research snapshots":"Research snapshots unavailable"}</div>
+          <p className="v1-muted">{snapshotsAvailable?"Optional manual research can save a snapshot.":"No absence inferred from an unavailable read."}</p>
         </div>
       )}
     </section>

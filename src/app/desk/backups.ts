@@ -1,6 +1,6 @@
 import type { Token } from "@/lib/desk/model";
 import type { ThesisLog } from "@/lib/fomo/theses";
-import { parseOrders } from "@/lib/socials/parse";
+import { isSolanaAddress } from "@/lib/logic/address";
 const cache = new Map<string, { until: number; result: Promise<unknown> }>();
 const next = new Map<string, number>();
 async function read(url: string, interval: number) {
@@ -77,65 +77,13 @@ export async function backups(
     posts?: { at: number; text: string }[],
   ) => void,
 ) {
-  if (document.hidden) return;
+  if (document.hidden || !isSolanaAddress(t.mint)) return;
   const tasks: Promise<void>[] = [];
-  if (
-    [t.top, t.dev, t.latest.holders, t.mintOff, t.freezeOff].some(
-      (x) => x == null,
-    )
-  ) {
-    tasks.push(
-      read("https://api.jup.ag/tokens/v2/search?query=" + t.mint, 2100).then(
-        (raw) => {
-          const patch = jupiter(t, raw);
-          if (Object.keys(patch).length)
-            apply(
-              patch,
-              "Jupiter · " +
-                Object.keys(patch)
-                  .map(
-                    (k) =>
-                      ({
-                        mintOff: "mint",
-                        freezeOff: "freeze",
-                        dev: "dev",
-                        top: "top 10",
-                        latest: "holders",
-                      })[k],
-                  )
-                  .join(", "),
-            );
-        },
-      ),
-    );
-  }
-  if (t.paidAt == null || t.ctoAt == null) {
-    tasks.push(
-      read("https://api.dexscreener.com/orders/v1/solana/" + t.mint, 1100).then(
-        (raw) => {
-          const orders = parseOrders(raw)
-            .orders.filter(
-              (o) =>
-                o.status?.toLowerCase() === "approved" &&
-                o.paymentTimestamp != null &&
-                o.paymentTimestamp <= Date.now(),
-            )
-            .sort((a, b) => a.paymentTimestamp! - b.paymentTimestamp!);
-          const patch: Partial<Token> = {};
-          if (!t.paidAt && orders.length)
-            patch.paidAt = orders[0].paymentTimestamp;
-          const cto = orders.find(
-            (o) => o.type.toLowerCase() === "communitytakeover",
-          );
-          if (!t.ctoAt && cto) patch.ctoAt = cto.paymentTimestamp;
-          if (Object.keys(patch).length) apply(patch, "DEX orders");
-        },
-      ),
-    );
-  }
+  // Authority, ownership, holders and DEX order gaps remain unknown. The
+  // server-retained detail is the only market source; never fill from browser providers.
   if (t.fomo?.posts == null || Date.now() - t.fomo.at > 12 * 3600000) {
     tasks.push(
-      read("/api/token-fomo/" + t.mint, 2500).then((raw) => {
+      read("/api/token-fomo/" + encodeURIComponent(t.mint), 2500).then((raw) => {
         const log = raw as ThesisLog & { ok: boolean; lockAt: number };
         const fomo = log?.ok && windowOf(t, log);
         if (fomo)

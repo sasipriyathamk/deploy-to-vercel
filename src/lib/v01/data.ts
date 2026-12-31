@@ -1,3 +1,5 @@
+import {LEGACY_COHORT_CAP,legacyFeedLimit,legacyMinConf,legacySearch,legacySearchMatch} from "@/lib/ui/legacy-feed-scope";
+import {loadRecentSelectedBuyerLabels} from "./feed-buy-evidence";
 import { atLockGMGN } from "@/lib/conf80/integrity";
 /**
  * Pipzo V0.1 data access layer.
@@ -47,6 +49,7 @@ export function computeDataQuality(args: {
   confidence: number | null;
   hasGmgn: boolean;
   nowMs: number;
+  publicRead?: boolean;
 }): V01DataQuality {
   const missingFields: string[] = [];
   if (args.mcap == null || !(args.mcap > 0)) missingFields.push("price");
@@ -54,8 +57,14 @@ export function computeDataQuality(args: {
   if (args.confidence == null) missingFields.push("confidence");
   if (!args.hasGmgn) missingFields.push("gmgn");
 
-  const quoteAgeSec =
-    args.priceAt != null ? Math.max(0, Math.round((args.nowMs - args.priceAt) / 1000)) : null;
+  const validClock=args.priceAt!=null&&Number.isFinite(args.priceAt)&&args.priceAt>0&&args.priceAt<=args.nowMs;
+  const quoteAgeSec = args.publicRead&&!validClock?null:args.priceAt != null ? Math.max(0, Math.round((args.nowMs - args.priceAt) / 1000)) : null;
+  if(args.publicRead){
+    if(!validClock) return {level:"red",label:args.priceAt!=null&&args.priceAt>args.nowMs?"Invalid future quote clock":"Stored quote time unknown",quoteAgeSec:null,missingFields:[...missingFields,"valid quote clock"]};
+    if(args.mcap==null||!Number.isFinite(args.mcap)||args.mcap<=0)return {level:"red",label:"Stored MC unavailable",quoteAgeSec,missingFields};
+    const age=args.nowMs-args.priceAt!;
+    return {level:age<=LIVE_FRESH_MS?"amber":"red",label:age<=FRESH_GREEN_MS?"Recent stored quote · unverified basis":age<=LIVE_FRESH_MS?"Aging stored quote · unverified basis":"Stale stored quote",quoteAgeSec,missingFields};
+  }
 
   const coreMissing =
     args.mcap == null || !(args.mcap > 0) || args.liqUsd == null || !(args.liqUsd > 0) || args.confidence == null;
@@ -84,7 +93,8 @@ export function computeDataQuality(args: {
   };
 }
 
-export async function loadSelectedWallets(db: AppDb): Promise<V01SelectedWallet[]> {
+export async function loadSelectedWallets(db: AppDb,opts:{includeLegacyBuyCount?:boolean}={}): Promise<V01SelectedWallet[]> {
+  const count=opts.includeLegacyBuyCount!==false;
   const rows = asRows<Record<string, unknown>>(await db.execute(sql`
     SELECT
       sw.address,
@@ -92,7 +102,7 @@ export async function loadSelectedWallets(db: AppDb): Promise<V01SelectedWallet[
       sw.notes,
       sw.enabled,
       sw.added_at,
-      (
+      ${count?sql`(
         SELECT count(DISTINCT m.mint)::int
         FROM (
           SELECT t.mint FROM public.tokens t WHERE t.sniper_wallet = sw.address
@@ -100,7 +110,7 @@ export async function loadSelectedWallets(db: AppDb): Promise<V01SelectedWallet[
           SELECT r.mint FROM public.raw_events r
           WHERE r.wallet = sw.address AND r.side = 'buy' AND COALESCE(r.err, false) = false AND r.mint IS NOT NULL
         ) m
-      ) AS buy_mint_count
+      )`:sql`NULL::int`} AS buy_mint_count
     FROM pipzo.selected_wallets sw
     ORDER BY sw.enabled DESC, sw.added_at ASC
   `));
@@ -110,7 +120,7 @@ export async function loadSelectedWallets(db: AppDb): Promise<V01SelectedWallet[
     notes: str(r.notes),
     enabled: bool(r.enabled),
     addedAt: ms(r.added_at) ?? Date.now(),
-    buyMintCount: asNumber(r.buy_mint_count) ?? 0,
+    ...(count?{buyMintCount:asNumber(r.buy_mint_count)??0}:{}),
   }));
 }
 
@@ -226,12 +236,13 @@ export type V01FeedOptions = {
 export async function loadV01Feed(db: AppDb, opts: V01FeedOptions = {}): Promise<V01FeedResponse> {
   const nowMs = Date.now();
   const tab = opts.tab ?? "active";
-  const q = (opts.q ?? "").trim().toLowerCase();
-  const minConf = Number.isFinite(opts.minConf) ? Math.max(0, Number(opts.minConf)) : 0;
+  const internal=opts.readOnly===false;
+  const q = internal?(opts.q??"").trim().toLowerCase():legacySearch(opts.q);
+  const minConf = internal?(Number.isFinite(opts.minConf)?Math.max(0,Number(opts.minConf)):0):legacyMinConf(opts.minConf);
   const freshOnly = Boolean(opts.freshOnly);
-  const limit = Math.max(10, Math.min(200, opts.limit ?? 80));
+  const limit = internal?Math.max(10,Math.min(200,opts.limit??80)):legacyFeedLimit(opts.limit);
 
-  const selectedWallets = await loadSelectedWallets(db);
+  const selectedWallets = await loadSelectedWallets(db,{includeLegacyBuyCount:internal});
   const enabledAddrs = selectedWallets.filter((w) => w.enabled).map((w) => w.address);
 
   if (enabledAddrs.length === 0) {
@@ -243,14 +254,15 @@ export async function loadV01Feed(db: AppDb, opts: V01FeedOptions = {}): Promise
       running: [],
       items: [],
       totalMatching: 0,
+      ...(!internal?{scope:{sampled:0,cap:LEGACY_COHORT_CAP,capped:false,asOf:nowMs}}:{}),
       tab,
     };
   }
 
   const labelByAddr = new Map(selectedWallets.map((w) => [w.address, w.label]));
 
-  const rows = asRows<Record<string, unknown>>(await db.execute(sql`
-    WITH sel AS (
+  const sampleRows = asRows<Record<string, unknown>>(await db.execute(sql`
+    ${internal?sql`WITH sel AS (
       SELECT address, label FROM pipzo.selected_wallets WHERE enabled = true
     ),
     matched_buys AS (
@@ -282,7 +294,7 @@ export async function loadV01Feed(db: AppDb, opts: V01FeedOptions = {}): Promise
         GROUP BY mint, wallet
       ) b
       GROUP BY mint
-    )
+    )`:sql`WITH sample AS MATERIALIZED (SELECT p.* FROM pipzo.tokens p JOIN public.tokens t ON t.mint=p.mint ORDER BY COALESCE(p.locked_at,p.first_buy_at) DESC NULLS LAST,p.mint LIMIT ${LEGACY_COHORT_CAP+1})`}
     SELECT
       t.mint, t.symbol, t.name, t.image_url, t.first_seen_at, t.first_seen_mcap_usd,
       t.confidence, t.status, t.graduated, t.ath_mcap_usd, t.pair_created_at,
@@ -297,10 +309,10 @@ export async function loadV01Feed(db: AppDb, opts: V01FeedOptions = {}): Promise
       ie.entry_at AS intel_at, ie.entry_mcap_usd AS intel_entry, ie.entry_source AS intel_source,
       COALESCE(mi.wallet_count, 0)::int AS intel_wallet_count,
       NULL::float8 AS live_mcap, NULL::timestamptz AS live_at, NULL::float8 AS live_liq, NULL::float8 AS intel_peak,
-      ba.selected_buyers, p.first_buy_at AS last_selected_buy_at
-    FROM pipzo.tokens p
+      ${internal?sql`ba.selected_buyers`:sql`NULL::jsonb AS selected_buyers`}, p.first_buy_at AS last_selected_buy_at
+    FROM ${internal?sql`pipzo.tokens`:sql`sample`} p
     JOIN public.tokens t ON t.mint = p.mint
-    LEFT JOIN buyers_agg ba ON ba.mint = p.mint
+    ${internal?sql`LEFT JOIN buyers_agg ba ON ba.mint = p.mint`:sql``}
     LEFT JOIN public.conf80_locks c ON c.mint = t.mint
     LEFT JOIN public.multi_intel mi ON mi.mint = t.mint
     LEFT JOIN LATERAL (
@@ -314,9 +326,11 @@ export async function loadV01Feed(db: AppDb, opts: V01FeedOptions = {}): Promise
       ORDER BY e.entry_at DESC
       LIMIT 1
     ) ie ON true
-    ORDER BY COALESCE(p.locked_at, p.first_buy_at) DESC NULLS LAST
-    LIMIT 1200
+    ORDER BY COALESCE(p.locked_at, p.first_buy_at) DESC NULLS LAST${internal?sql``:sql`,p.mint`}
+    LIMIT ${internal?LEGACY_COHORT_CAP:LEGACY_COHORT_CAP+1}
   `));
+  const rows=internal?sampleRows:sampleRows.slice(0,LEGACY_COHORT_CAP);
+  const scope={sampled:rows.length,cap:LEGACY_COHORT_CAP,capped:sampleRows.length>LEGACY_COHORT_CAP,asOf:nowMs};
 
   const allMints = rows.map((r) => String(r.mint));
   const deepnetsMap = allMints.length ? await loadDeepnetsReviews(db, allMints).catch(() => ({} as Record<string, { status: string }>)) : ({} as Record<string, { status: string }>);
@@ -326,6 +340,7 @@ export async function loadV01Feed(db: AppDb, opts: V01FeedOptions = {}): Promise
     const gmgn = asJson<Record<string, unknown>>(r.gmgn);
     // Pipzo uses ONLY its own dedicated poll for current MC (never Keel's quote).
     const nowQuote = { mc: asNumber(r.tok_mcap), at: ms(r.tok_at) };
+    if(!internal&&nowQuote.at!=null&&nowQuote.at>nowMs)nowQuote.mc=null;
     const liqUsd = asNumber(r.last_liq_usd) ?? asNumber(gmgn?.liqUsd);
     const conf = asNumber(r.confidence);
 
@@ -378,7 +393,7 @@ export async function loadV01Feed(db: AppDb, opts: V01FeedOptions = {}): Promise
 
     const below5k = nowQuote.mc != null && nowQuote.mc > 0 && nowQuote.mc < DEAD_MC_USD;
     const quoteFresh2h =
-      nowQuote.at != null && nowMs - nowQuote.at <= LIVE_FRESH_MS && nowQuote.at <= nowMs + 60_000;
+      nowQuote.at != null && nowMs - nowQuote.at <= LIVE_FRESH_MS && nowQuote.at <= nowMs + (internal?60_000:0);
 
     const lockBandOk =
       lock == null ||
@@ -422,7 +437,7 @@ export async function loadV01Feed(db: AppDb, opts: V01FeedOptions = {}): Promise
       liqUsd,
       confidence: conf,
       hasGmgn: gmgn != null,
-      nowMs,
+      nowMs, publicRead:!internal,
     });
 
     return {
@@ -480,7 +495,7 @@ export async function loadV01Feed(db: AppDb, opts: V01FeedOptions = {}): Promise
     else if (c.below5k) below5kCount++;
     else {
       above5k++;
-      if (c.quality.level === "green") fresh15m++;
+      if (internal?c.quality.level === "green":c.quality.quoteAgeSec!=null&&c.quality.quoteAgeSec*1000<=FRESH_GREEN_MS) fresh15m++;
       else if (c.quality.level === "amber") fresh2h++;
       else staleOrMissing++;
     }
@@ -536,7 +551,7 @@ export async function loadV01Feed(db: AppDb, opts: V01FeedOptions = {}): Promise
   const totalActive = above5k;
   const freshPct = totalActive > 0 ? Math.round((fresh15m / totalActive) * 100) : 0;
   const qualitySummary: V01FeedQualitySummary = {
-    level: totalActive === 0 ? "amber" : freshPct >= 60 ? "green" : freshPct >= 30 ? "amber" : "red",
+    level: totalActive === 0 ? "amber" : freshPct >= 60 ? (internal?"green":"amber") : freshPct >= 30 ? "amber" : "red",
     fresh15m,
     fresh2h,
     staleOrMissing,
@@ -560,15 +575,13 @@ export async function loadV01Feed(db: AppDb, opts: V01FeedOptions = {}): Promise
   }
   if (q) {
     filtered = filtered.filter(
-      (c) =>
-        c.symbol.toLowerCase().includes(q) ||
-        (c.name?.toLowerCase().includes(q) ?? false) ||
-        c.mint.toLowerCase().includes(q),
+      (c) => internal?(c.symbol.toLowerCase().includes(q)||(c.name?.toLowerCase().includes(q)??false)||c.mint.toLowerCase().includes(q)):legacySearchMatch(c,q),
     );
   }
 
   const page=filtered.slice(0,limit);
-  if (opts.readOnly === false) await fillPage(page);
+  if (internal) await fillPage(page);
+  else {const evidence=await loadRecentSelectedBuyerLabels(db,[...new Set([...running,...page].map(c=>c.mint))],nowMs);for(const card of [...running,...page]){const e=evidence.get(card.mint);if(e){card.selectedBuyers=e.rows;card.selectedBuyerScope=e.scope;}}}
   return {
     generatedAt: nowMs,
     selectedWallets,
@@ -577,6 +590,7 @@ export async function loadV01Feed(db: AppDb, opts: V01FeedOptions = {}): Promise
     running,
     items: page,
     totalMatching: filtered.length,
+    ...(!internal?{scope}:{}),
     tab,
   };
 }
@@ -617,6 +631,7 @@ export async function loadV01Verdicts(db: AppDb, mint: string, limit = 10): Prom
 
 export async function loadV01TokenDetail(db: AppDb, mint: string, opts: { readOnly?: boolean; publicPresentation?: boolean } = {}) {
   const nowMs = Date.now();
+  const publicRead=opts.readOnly!==false;
   const [
     detail,
     life,
@@ -630,7 +645,7 @@ export async function loadV01TokenDetail(db: AppDb, mint: string, opts: { readOn
     selectedBuyersRes,
     deepnetsMap,
   ] = await Promise.all([
-    loadTokenDetail(db, mint, true, opts.readOnly === false),
+    loadTokenDetail(db, mint, true, !publicRead, !publicRead),
     loadLifecycle(db, mint),
     loadSnapshots(db, mint).catch(() => [] as SnapRow[]),
     loadProAlert(db, mint).catch(() => null),
@@ -664,7 +679,7 @@ export async function loadV01TokenDetail(db: AppDb, mint: string, opts: { readOn
       WHERE t.mint = ${mint}
       LIMIT 1
     `),
-    db.execute(sql`
+    publicRead?loadRecentSelectedBuyerLabels(db,[mint],nowMs):db.execute(sql`
       SELECT sw.address AS wallet, sw.label, min(b.buy_at) AS first_at, NULLIF(sum(COALESCE(b.sol, 0)), 0) AS total_sol
       FROM pipzo.selected_wallets sw
       JOIN (
@@ -699,6 +714,7 @@ export async function loadV01TokenDetail(db: AppDb, mint: string, opts: { readOn
   } : null;
   t.mcap = asNumber(own.p_mcap);
   t.priceAt = ms(own.p_price_at);
+  if(publicRead&&t.priceAt!=null&&t.priceAt>nowMs)t.mcap=null;
   const ownBase = t.lock?.entry && t.lock.entry > 0 ? t.lock.entry : asNumber(own.first_buy_mcap_usd);
   t.basis = t.lock ? "lock" : ownBase ? "seen" : null;
   t.baseMcap = ownBase ?? null;
@@ -743,10 +759,11 @@ export async function loadV01TokenDetail(db: AppDb, mint: string, opts: { readOn
     liqUsd: detail.liq,
     confidence: t.confidence,
     hasGmgn: gmgn != null,
-    nowMs,
+    nowMs, publicRead,
   });
 
   const allMilestones = (life?.milestones ?? [])
+    .filter(m=>!publicRead||Number.isFinite(Date.parse(m.at))&&Date.parse(m.at)<=nowMs)
     .slice()
     .reverse()
     .map((m) => ({
@@ -755,7 +772,8 @@ export async function loadV01TokenDetail(db: AppDb, mint: string, opts: { readOn
         t.mcap != null && m.mcapUsd != null && m.mcapUsd > 0 ? (t.mcap / m.mcapUsd - 1) * 100 : null,
     }));
 
-  const selectedBuyers = asRows<Record<string, unknown>>(selectedBuyersRes).map((r) => ({
+  const publicBuyerEvidence=publicRead&&selectedBuyersRes instanceof Map?selectedBuyersRes.get(mint):null;
+  const selectedBuyers = publicRead?(publicBuyerEvidence?.rows??[]):asRows<Record<string, unknown>>(selectedBuyersRes).map((r) => ({
     wallet: String(r.wallet),
     label: String(r.label),
     at: ms(r.first_at),
@@ -769,7 +787,7 @@ export async function loadV01TokenDetail(db: AppDb, mint: string, opts: { readOn
     detail,
     life,
     allMilestones,
-    snaps,
+    snaps:publicRead?snaps.filter(s=>typeof s.at==="number"&&s.at>0&&s.at<=nowMs):snaps,
     proAlert,
     pumpTheses,
     social,
@@ -779,6 +797,7 @@ export async function loadV01TokenDetail(db: AppDb, mint: string, opts: { readOn
     verdicts,
     quality,
     selectedBuyers,
+    ...(publicRead?{selectedBuyerScope:publicBuyerEvidence?.scope??{available:false,sampleN:null,capped:false,days:30,cap:500,asOf:nowMs},marketBasis:"stored_legacy_unverified" as const,gainStatus:"legacy_unvalidated" as const}:{}),
     smartCount: asNumber(gmgn?.smartDegen),
     kolCount: asNumber(gmgn?.renowned),
     intelWalletCount,

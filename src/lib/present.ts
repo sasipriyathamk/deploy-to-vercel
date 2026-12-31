@@ -1,3 +1,4 @@
+import {checkpointDisplay} from "@/lib/ui/checkpoint-evidence";
 import { sql } from "drizzle-orm";
 import { resolveGain, performanceAnchor } from "@/lib/logic/gains";
 import { asRows } from "@/lib/db/rows";
@@ -97,6 +98,9 @@ export function presentToken(token: TokenRecord, verdict: AiVerdictRecord | null
     confidenceReasons: token.confidenceReasons,
     capRegime: token.capRegime,
     alertPath: token.alertPath,
+    alertPathScope: "historical_unverified_nominal_path" as const,
+    checkpointObservations:checkpointDisplay(token.checkpointObservations),
+    gainScope:"stored_legacy_comparison_unverified" as const,
     socials: token.socials,
     mintRevoked: token.mintRevoked,
     freezeRevoked: token.freezeRevoked,

@@ -3,6 +3,7 @@
  * Composes V0.1 data with True Age, Dev History, Run-State, Thesis, and Combined Read.
  */
 import { sql } from "drizzle-orm";
+import {LEGACY_V1_EVALUATION_CAP,legacyFeedLimit,legacyV1Filter} from "@/lib/ui/legacy-feed-scope";
 import type { AppDb } from "@/lib/db/index";
 import { asDate, asNumber, asRows } from "@/lib/db/rows";
 import { loadV01Feed, loadV01TokenDetail, type V01FeedOptions } from "@/lib/v01/data";
@@ -59,13 +60,14 @@ async function batchLoadMcapTimelines(db: AppDb, mints: string[]): Promise<Map<s
 }
 
 export async function loadV1Feed(db: AppDb, opts: V1FeedOptions = {}): Promise<V1FeedResponse> {
+  const publicScope=opts.readOnly!==false&&!opts.uncapped;const displayLimit=publicScope?legacyFeedLimit(opts.limit):opts.limit??80;
   const [v01, aiEstimate] = await Promise.all([
     loadV01Feed(db, {
       tab: opts.tab ?? "active",
       q: opts.q,
       minConf: opts.minConf,
       freshOnly: opts.freshOnly,
-      limit: opts.uncapped ? 200 : (opts.limit ?? 80),
+      limit: publicScope||opts.uncapped ? LEGACY_V1_EVALUATION_CAP : (opts.limit ?? 80),
       readOnly: opts.readOnly !== false,
     }),
     getV01AiCostEstimate(db),
@@ -136,19 +138,14 @@ export async function loadV1Feed(db: AppDb, opts: V1FeedOptions = {}): Promise<V
   const verdictCounts: Record<V1VerdictTier, number> = { STRONG: 0, WATCH: 0, CAUTIOUS: 0, AVOID: 0 };
   for (const item of enrichedItemsAll) verdictCounts[item.combined.verdict]++;
 
-  let filteredItems = enrichedItemsAll;
-  if (opts.verdict && opts.verdict !== "all") {
-    filteredItems = filteredItems.filter((i) => i.combined.verdict === opts.verdict);
-  }
-  if (opts.phase && opts.phase !== "all") {
-    filteredItems = filteredItems.filter((i) => i.runState.phase === opts.phase);
-  }
+  const selection=legacyV1Filter(enrichedItemsAll,{verdict:opts.verdict,phase:opts.phase,limit:displayLimit,uncapped:opts.uncapped});
 
   return {
     ...v01,
     running: enrichedRunning,
-    items: opts.uncapped ? filteredItems : filteredItems.slice(0, opts.limit ?? 80),
-    totalMatching: filteredItems.length,
+    items: selection.displayed,
+    totalMatching: selection.matched,
+    ...(publicScope?{evaluation:{baseMatching:v01.totalMatching,evaluated:enrichedItemsAll.length,cap:LEGACY_V1_EVALUATION_CAP,capped:v01.totalMatching>enrichedItemsAll.length,displayed:selection.displayed.length}}:{}),
     verdictCounts,
     aiEstimate,
   };

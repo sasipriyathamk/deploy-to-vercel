@@ -14,10 +14,10 @@ import { z } from "zod";
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
 import { asDate, asNumber, asRows } from "@/lib/db/rows";
-import { aiGatewayClient, countTodayFeatureCalls, logAiUsage } from "@/lib/ai/usage-log";
+import { aiGatewayClient, countTodayFeatureCalls, countTodayFeatureCallsOrNull, logAiUsage } from "@/lib/ai/usage-log";
 import { istDateTime, usd, xs } from "@/lib/ui/format";
 import { loadV01TokenDetail, loadV01Verdicts } from "./data";
-import type { V01AiCostEstimate, V01AiVerdict } from "./types";
+import type { V01AiCostEstimate, V01AiVerdict, V01PublicAiCostEstimate } from "./types";
 
 export const PIPZO_V01_AI_ENV_FLAG = "PIPZO_V01_AI_VERDICT_ENABLED";
 export const PIPZO_V01_AI_FEATURE = "pipzo_v01_verdict";
@@ -33,8 +33,7 @@ export function isV01AiVerdictEnabled(env: Record<string, string | undefined> = 
   return env[PIPZO_V01_AI_ENV_FLAG]?.trim().toLowerCase() === "true";
 }
 
-export async function getV01AiCostEstimate(db: AppDb): Promise<V01AiCostEstimate> {
-  const todayCalls = await countTodayFeatureCalls(db, PIPZO_V01_AI_FEATURE).catch(() => 0);
+function estimateTerms<T extends number|null>(todayCalls:T) {
   const dailyCap = Number.isFinite(PIPZO_V01_DEFAULT_DAILY_CAP) ? PIPZO_V01_DEFAULT_DAILY_CAP : 40;
   return {
     enabled: isV01AiVerdictEnabled(),
@@ -49,6 +48,14 @@ export async function getV01AiCostEstimate(db: AppDb): Promise<V01AiCostEstimate
     todayCalls,
     note: "Set PIPZO_V01_AI_VERDICT_ENABLED=true in Vercel env vars to enable live reasoning verdicts. Free-tier rate limit is 5 req/min/model.",
   };
+}
+
+/** Internal call authority remains unchanged; admission remains DB-owned. */
+export async function getV01AiCostEstimate(db: AppDb): Promise<V01AiCostEstimate>{return estimateTerms(await countTodayFeatureCalls(db,PIPZO_V01_AI_FEATURE).catch(()=>0));}
+export async function getV01PublicAiCostEstimate(db:AppDb):Promise<V01PublicAiCostEstimate>{
+ const count=await countTodayFeatureCallsOrNull(db,PIPZO_V01_AI_FEATURE).catch(()=>null);
+ const todayCalls=typeof count==="number"&&Number.isSafeInteger(count)&&count>=0?count:null;
+ return {...estimateTerms(todayCalls),usageAvailable:todayCalls!==null,note:"Stored usage estimate only; actual authenticated admission is checked server-side. Unavailable usage is not permission to call."};
 }
 
 const VerdictSchema = z.object({

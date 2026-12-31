@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { getDb } from "@/lib/db/index";
 import { isSolanaAddress } from "@/lib/logic/address";
 import { loadV01TokenDetail } from "@/lib/v01/data";
-import { getV01AiCostEstimate } from "@/lib/v01/ai-verdict";
+import { getV01PublicAiCostEstimate } from "@/lib/v01/ai-verdict";
 import { V01DetailLiveClient } from "@/components/v01/v01-detail-client";
 import { ForecastAbstention } from "@/components/ui/forecast-abstention";
 import { ProAlertCard } from "@/components/ui/pro-alert-card";
@@ -41,7 +41,7 @@ export default async function PipzoV01TokenPage({ params }: { params: Promise<{ 
   const db = await getDb();
   const [data, aiEstimate] = await Promise.all([
     loadV01TokenDetail(db, mint, { readOnly: true, publicPresentation:true }),
-    getV01AiCostEstimate(db),
+    getV01PublicAiCostEstimate(db),
   ]);
   if (!data) notFound();
 
@@ -65,11 +65,12 @@ export default async function PipzoV01TokenPage({ params }: { params: Promise<{ 
         preGrad={detail.preGrad}
         waitedLock={data.waitedLock}
         deepnetsVerdict={data.deepnetsVerdict}
-        selectedBuyers={selectedBuyers}
         initialLive={{
           generatedAt: data.generatedAt,
           mcap: t.mcap,
           priceAt: t.priceAt,
+          marketMetricClockAt:detail.marketPriceClockAt??null,
+          selectedBuyers,selectedBuyerScope:data.selectedBuyerScope,
           nowX: t.nowX,
           peakX: t.peakX,
           liq: detail.liq,
@@ -124,7 +125,7 @@ export default async function PipzoV01TokenPage({ params }: { params: Promise<{ 
           </section>
         )}
 
-        {/* Chart & Full Milestones History (NOTHING HIDDEN) */}
+        {/* Chart & Stored Milestone History (NOTHING HIDDEN) */}
         <div className="v01-detail-grid two">
           <section className="v01-panel">
             <div className="v01-sec-head">
@@ -138,8 +139,8 @@ export default async function PipzoV01TokenPage({ params }: { params: Promise<{ 
 
           <section className="v01-panel">
             <div className="v01-sec-head">
-              <h2>Full Milestones History ({allMilestones.length})</h2>
-              <span className="v01-muted">All events shown · scrollable</span>
+              <h2>Stored Milestone History ({allMilestones.length})</h2>
+              <span className="v01-muted">Retained lifecycle records · not an exact current quote comparison</span>
             </div>
             {allMilestones.length > 0 ? (
               <div className="v01-scroll-box">
@@ -156,7 +157,7 @@ export default async function PipzoV01TokenPage({ params }: { params: Promise<{ 
                         <div style={{ fontWeight: 700, fontSize: 13 }}>{usd(m.mcapUsd)}</div>
                         {m.toNowPct != null && (
                           <div className={"v01-mult " + (m.toNowPct >= 0 ? "up" : "down")} style={{ fontSize: 11 }}>
-                            → now {m.toNowPct >= 0 ? "+" : ""}{m.toNowPct.toFixed(0)}%
+                            Legacy comparison {m.toNowPct >= 0 ? "+" : ""}{m.toNowPct.toFixed(0)}%
                           </div>
                         )}
                       </div>
@@ -174,7 +175,7 @@ export default async function PipzoV01TokenPage({ params }: { params: Promise<{ 
         <section className="v01-section v01-panel">
           <div className="v01-sec-head">
             <h2>Snapshots History ({snaps.length})</h2>
-            <span className="v01-muted">{lockSnap ? "Lock snapshot highlighted · full progression" : "Chronological captures"}</span>
+            <span className="v01-muted">{lockSnap ? "Lock snapshot highlighted · oldest 40 retained sample" : "Oldest 40 retained captures · later records may exist"}</span>
           </div>
           {snaps.length > 0 ? (
             <div className="v01-table-wrap v01-scroll-box" style={{ maxHeight: 420 }}>

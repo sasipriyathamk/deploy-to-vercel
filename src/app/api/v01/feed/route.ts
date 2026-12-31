@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db/index";
 import { loadV01Feed } from "@/lib/v01/data";
+import {legacyFeedLimit,legacyMinConf,legacySearch} from "@/lib/ui/legacy-feed-scope";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -12,18 +13,18 @@ export async function GET(request: Request) {
     const rawTab = url.searchParams.get("tab");
     const tab =
       rawTab === "locked" || rawTab === "intel" || rawTab === "below5k" ? rawTab : "active";
-    const q = url.searchParams.get("q") ?? "";
-    const minConf = Number(url.searchParams.get("conf") ?? 0);
+    const q = legacySearch(url.searchParams.get("q"));
+    const minConf = legacyMinConf(url.searchParams.get("conf"));
     const freshOnly = url.searchParams.get("fresh") === "1";
-    const limit = Number(url.searchParams.get("limit") ?? 80);
+    const limit = legacyFeedLimit(url.searchParams.get("limit"));
 
     const db = await getDb();
-    const data = await loadV01Feed(db, { tab, q, minConf, freshOnly, limit });
+    const data = await loadV01Feed(db, { tab, q, minConf, freshOnly, limit,readOnly:true });
     return NextResponse.json(data, {
       headers: { "Cache-Control": "no-store, max-age=0" },
     });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : "Failed to load Pipzo V0.1 feed";
+    const msg = "Failed to load Pipzo V0.1 feed";
     return NextResponse.json({ error: msg }, { status: 500 });
   }
 }

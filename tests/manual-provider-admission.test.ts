@@ -10,7 +10,7 @@ vi.mock("@/lib/db/index",()=>({getDb:h.getDb}));
 vi.mock("@/lib/ai/token-ai",()=>({runTokenAi:h.ai}));
 vi.mock("@/lib/v1/research-snapshots",()=>({captureResearchSnapshot:h.snap}));
 vi.mock("@/lib/v1/thesis-ai",()=>({generateV1ThesisVerdict:h.thesis}));
-vi.mock("@/lib/v1/data",()=>({loadV1TokenDetail:h.detail}));
+vi.mock("@/lib/v1/public-observations",()=>({loadV1PublicDetail:h.detail}));
 import { GET as ai } from "@/app/api/token-ai/[mint]/route";
 import { POST as snap } from "@/app/api/v1/tokens/[mint]/refresh-latest/route";
 import { POST as thesis } from "@/app/api/v1/tokens/[mint]/thesis/route";
@@ -72,10 +72,12 @@ describe("interactive provider admission",()=>{
    expect(h.ai).toHaveBeenCalledTimes(1);expect(h.snap).toHaveBeenCalledTimes(1);expect(h.thesis).toHaveBeenCalledTimes(1);
    expect(execute).toHaveBeenCalledTimes(3);
  });
- it("public GET ignores refresh=1, passes stored read mode",async()=>{
+ it("public GET ignores refresh=1, uses dedicated stored-only public loader and never admits provider actions",async()=>{
+   const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
    h.getDb.mockResolvedValue({}); h.detail.mockResolvedValue({dev:null});
    expect((await detail(new Request("https://example.test?refresh=1"),ctx)).status).toBe(200);
-   expect(h.detail).toHaveBeenCalledWith({},mint,{readOnly:true});
+   expect(h.detail).toHaveBeenCalledOnce();expect(h.detail).toHaveBeenCalledWith({},mint);
+   expect(fetch).not.toHaveBeenCalled();expect(h.ai).not.toHaveBeenCalled();expect(h.snap).not.toHaveBeenCalled();expect(h.thesis).not.toHaveBeenCalled();
  });
  it("uncached intel returns stored unknown evidence, no network or writes",async()=>{
    const execute=vi.fn().mockResolvedValueOnce({rows:[]}).mockResolvedValueOnce({rows:[{gmgn:null,pair_created_at:null}]});

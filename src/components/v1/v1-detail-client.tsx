@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { istDateTime, short, usd } from "@/lib/ui/format";
-import type { V01AiCostEstimate } from "@/lib/v01/types";
+import type { V01PublicAiCostEstimate } from "@/lib/v01/types";
 import type { V1DevProfile, V1ThesisRead } from "@/lib/v1/types";
 
 export function V1DetailActions({
@@ -13,7 +13,7 @@ export function V1DetailActions({
   mint: string;
   initialThesis: V1ThesisRead | null;
   initialDev: V1DevProfile;
-  aiEstimate: V01AiCostEstimate;
+  aiEstimate: V01PublicAiCostEstimate;
 }) {
   const [thesis, setThesis] = useState<V1ThesisRead | null>(initialThesis);
   const [dev, setDev] = useState<V1DevProfile>(initialDev);
@@ -116,11 +116,11 @@ export function V1DetailActions({
 
         <div className="v1-panel" style={{ marginBottom: 0 }}>
           <div className="v1-section-head">
-            <h2 style={{ margin: 0 }}>MC-Independent Thesis &amp; Ceiling</h2>
+            <h2 style={{ margin: 0 }}>Stored qualitative thesis (manual research)</h2>
             <button
               type="button"
               className="v1-btn v1-btn-primary"
-              disabled={busyThesis || !aiEstimate.enabled || !passcode.trim()}
+              disabled={busyThesis || !aiEstimate.enabled || !aiEstimate.usageAvailable || !passcode.trim()}
               onClick={() => void runThesis()}
             >
               {busyThesis ? "Running…" : thesis ? "Re-run Latest" : "Run Thesis Read"}
@@ -128,17 +128,17 @@ export function V1DetailActions({
           </div>
           <label>Write passcode <input type="password" autoComplete="off" value={passcode} onChange={e=>setPasscode(e.target.value)} /></label>
           <div className="v1-muted" style={{ marginTop: 6 }}>
-            Qualitative · Unbacktested · Shared V0.1 cap: {aiEstimate.todayCalls}/{aiEstimate.dailyCap} today (~{"$" + aiEstimate.estCostPerCallUsd}/call on {aiEstimate.model})
+            Qualitative · Unvalidated research, not engine verdict or price forecast · Shared V0.1 cap: {aiEstimate.todayCalls??"Unavailable"}/{aiEstimate.dailyCap} today (~{"$" + aiEstimate.estCostPerCallUsd}/call on {aiEstimate.model})
           </div>
           {thesis ? (
             <div style={{ marginTop: 10 }}>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center", marginBottom: 8 }}>
-                <span className={"v1-verdict v1-v-" + thesis.verdict}>
-                  Thesis {thesis.thesisScore ?? "N/A"}/100
+                <span className="v1-muted">
+                  Archived AI interpretation · Thesis {thesis.thesisScore ?? "N/A"}/100
                 </span>
                 {thesis.ceilingLabel ? (
                   <span style={{ fontWeight: 700, color: "#93c5fd" }}>
-                    Realistic Ceiling: {thesis.ceilingLabel}
+                    Speculative saved estimate (not validated): {thesis.ceilingLabel}
                   </span>
                 ) : null}
                 <span className="v1-muted">{istDateTime(thesis.createdAt)}</span>
@@ -149,7 +149,7 @@ export function V1DetailActions({
             </div>
           ) : (
             <p className="v1-muted" style={{ marginTop: 10 }}>
-              No thesis read cached yet. Click &ldquo;Run Thesis Read&rdquo; to score the narrative independently of market cap and estimate a realistic ceiling range.
+              No saved qualitative thesis. Manual research is optional; its output is not a validated market prediction.
             </p>
           )}
         </div>

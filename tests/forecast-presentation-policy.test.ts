@@ -12,9 +12,9 @@ describe("live forecast abstention",()=>{
  });
  it("canonical overview skips legacy query and cards; legacy public pages opt into abstention",()=>{
   const canonical=read('src/app/tokens/[mint]/page.tsx');expect(canonical).not.toContain('loadTokenForecast');expect(canonical).toContain('<ForecastAbstention');
-  for(const route of ['src/app/v01/[mint]/page.tsx','src/app/v1/[mint]/page.tsx']){const s=read(route);expect(s).toContain('publicPresentation:true');expect(s).toContain('<ForecastAbstention');expect(s).not.toContain('<ForecastCard');}
-  expect(read('src/app/v01/[mint]/page.tsx')).not.toContain('"25.8%"');
-  for(const route of ['src/app/api/v01/tokens/[mint]/route.ts','src/app/api/v1/tokens/[mint]/route.ts'])expect(read(route)).toMatch(/publicPresentation:\s*true/);
-  const v1api=read('src/app/api/v1/tokens/[mint]/route.ts');expect(v1api).toContain('forecast:null,v01Signals:null');expect(v1api).toContain('withheld_unverified_anchor');
+  const v01page=read('src/app/v01/[mint]/page.tsx');expect(v01page).toMatch(/publicPresentation:\s*true/);expect(v01page).toContain('<ForecastAbstention');expect(v01page).not.toContain('<ForecastCard');expect(v01page).not.toContain('"25.8%"');
+  const v1page=read('src/app/v1/[mint]/page.tsx');expect(v1page).toContain('loadV1PublicDetail');expect(v1page).toContain('<ForecastAbstention');expect(v1page).not.toContain('<ForecastCard');
+  expect(read('src/app/api/v01/tokens/[mint]/route.ts')).toMatch(/publicPresentation:\s*true/);expect(read('src/app/api/v1/tokens/[mint]/route.ts')).toContain('loadV1PublicDetail');
+  const publicLoader=read('src/lib/v1/public-observations.ts');expect(publicLoader).toContain('publicPresentation:true');expect(publicLoader).toContain('forecast:null,v01Signals:null');expect(publicLoader).toContain('withheld_unverified_anchor');
  });
 });

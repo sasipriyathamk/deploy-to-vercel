@@ -1,4 +1,4 @@
-import { current,ownership } from "../ui/ownership.mjs";
+import { current,poolFacts } from "../ui/ownership.mjs";
 import { explainRating } from "./ratings";
 import { researchSql, socialEvidence } from "./social";
 import { analyze } from "./replay";
@@ -157,8 +157,9 @@ export async function detail(db: AppDb, t: Token) {
     points(history),
     Date.now(),
   );
-  const [row]=await query(sql`select gmgn,gmgn_at from tokens where mint=${mint}`);
-  const facts=await ownership(mint,current(row?.gmgn,row?.gmgn_at));
+  const [row]=await query(sql`select jsonb_build_object('at',gmgn->'at','holderCount',gmgn->'holderCount','top10Rate',gmgn->'top10Rate','insiderRate',gmgn->'insiderRate') gmgn,gmgn_at from tokens where mint=${mint} LIMIT 1`);
+  // Same stored-only ownership policy as the canonical token detail; unknown pool/LP stays unknown.
+  const facts={...current(row?.gmgn,row?.gmgn_at),...poolFacts(mint,null,null)};
   return {
     ownership:facts,
     rankHolders: ranked

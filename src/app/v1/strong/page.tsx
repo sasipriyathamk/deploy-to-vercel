@@ -1,15 +1,16 @@
 import "../v1.css";
 import Link from "next/link";
+import {archiveBool} from "@/lib/ui/legacy-archive-csv";
 import { getDb } from "@/lib/db/index";
-import { listStrongEntries } from "@/lib/v1/strong-entries";
+import { listStrongArchivePage } from "@/lib/v1/strong-entries";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 export const preferredRegion = "sin1";
 
 export const metadata = {
-  title: "Pipzo V1 · STRONG entries",
-  description: "Snapshot saved the first time each token was rated STRONG by the Pipzo V1 combined read.",
+  title: "Pipzo V1 · Historical STRONG archive",
+  description: "Recorded legacy engine labels and unvalidated historical stored outcome fields, not current signals.",
 };
 
 const NA = "N/A";
@@ -23,11 +24,13 @@ const phaseLabel = (p: string | null) => (p ? p.replace(/_/g, " ").replace(/^\w/
 const xTone = (v: number | null) => (v == null ? "v1-x-na" : v >= 2 ? "v1-x-up2" : v > 1 ? "v1-x-up" : v < 0.5 ? "v1-x-dead" : "v1-x-down");
 
 export default async function StrongEntriesPage() {
-  const db = await getDb();
-  const rows = await listStrongEntries(db, 500);
-  const resolved = rows.filter((r) => r.maxMultiple != null);
-  const hit2 = resolved.filter((r) => r.hit2).length;
-  const died = resolved.filter((r) => r.died).length;
+  const page = await (async()=>{try{return await listStrongArchivePage(await getDb(),500);}catch{return null;}})();
+  const rows = page?.entries ?? [];
+  const dated = rows.filter((r) => r.outcomeUpdatedAt != null);
+  const hitKnown = dated.filter((r) => r.hit2 != null);
+  const diedKnown = dated.filter((r) => r.died != null);
+  const hit2 = hitKnown.filter((r) => r.hit2===true).length;
+  const died = diedKnown.filter((r) => r.died===true).length;
 
   return (
     <div className="v1-root">
@@ -38,25 +41,25 @@ export default async function StrongEntriesPage() {
               <span aria-hidden="true">←</span> V1
             </Link>
             <div className="v1-dtitle">
-              <h1>STRONG entries</h1>
+              <h1>Historical STRONG archive</h1>
             </div>
-            <a href="/api/v1/strong.csv" className="v1-btn" style={{ marginLeft: "auto" }}>CSV</a>
+            <a href="/api/v1/strong.csv" className="v1-btn" style={{ marginLeft: "auto" }}>Scalar CSV (max 5,000)</a>
           </div>
           <p className="v1-muted" style={{ margin: 0, lineHeight: 1.5 }}>
-            One row per token, saved the first time the V1 combined read rated it STRONG. Checked every minute by the
-            Pipzo cron. Outcomes update after entry. Probabilities only, not financial advice.
+            Recorded legacy engine entries, not current recommendations or validated predictions. Old outcome fields can mix quote sources; they are preserved for audit, not verified returns. Undated outcomes are unknown. CSV omits raw snapshots; stored archive is unchanged.
           </p>
         </header>
 
+        <p className="v1-muted" role="status">{page?`${rows.length} newest archive rows (limit ${page.scope.limit}${page.scope.capped?", older rows not shown":""}) · as of ${ist(page.scope.asOf)} IST. CSV is a separate capped newest-history sample.`:"Archive unavailable; counts and outcomes cannot be determined."}</p>
         <section className="v1-kpis" aria-label="STRONG entries summary" style={{ gridTemplateColumns: "repeat(4, minmax(0, 1fr))" }}>
-          <div className="v1-kpi"><div className="v1-kpi-k">Entries</div><div className="v1-kpi-v">{rows.length}</div></div>
-          <div className="v1-kpi"><div className="v1-kpi-k">Hit 2x</div><div className="v1-kpi-v v1-x-up2">{hit2}</div><div className="v1-kpi-s">of {resolved.length} tracked</div></div>
-          <div className="v1-kpi"><div className="v1-kpi-k">Died</div><div className="v1-kpi-v v1-x-dead">{died}</div><div className="v1-kpi-s">of {resolved.length} tracked</div></div>
-          <div className="v1-kpi"><div className="v1-kpi-k">2x rate</div><div className="v1-kpi-v">{resolved.length ? Math.round((hit2 / resolved.length) * 100) + "%" : NA}</div><div className="v1-kpi-s">after entry</div></div>
+          <div className="v1-kpi"><div className="v1-kpi-k">Rows shown</div><div className="v1-kpi-v">{page?rows.length:NA}</div></div>
+          <div className="v1-kpi"><div className="v1-kpi-k">Legacy 2x flag</div><div className="v1-kpi-v">{page&&hitKnown.length?hit2:NA}</div><div className="v1-kpi-s">{hitKnown.length} flag values known</div></div>
+          <div className="v1-kpi"><div className="v1-kpi-k">Legacy adverse flag</div><div className="v1-kpi-v">{page&&diedKnown.length?died:NA}</div><div className="v1-kpi-s">{diedKnown.length} flag values known</div></div>
+          <div className="v1-kpi"><div className="v1-kpi-k">Undated outcomes</div><div className="v1-kpi-v">{page?rows.length-dated.length:NA}</div><div className="v1-kpi-s">Verified win rate withheld</div></div>
         </section>
 
-        {rows.length === 0 ? (
-          <div className="v1-empty"><div className="v1-empty-title">No STRONG entries saved yet</div></div>
+        {!page ? (<div className="v1-empty"><div className="v1-empty-title">Archive unavailable</div></div>) : rows.length === 0 ? (
+          <div className="v1-empty"><div className="v1-empty-title">No historical STRONG entries in the retained sample</div></div>
         ) : (
           <>
             <div className="v1-strong-cards">
@@ -65,24 +68,24 @@ export default async function StrongEntriesPage() {
                   <div className="v1-strong-top">
                     <span className="v1-sym-row">
                       <span className="v1-sym">{r.symbol ?? r.mint.slice(0, 6)}</span>
-                      <span className="v1-verdict v1-v-STRONG">STRONG <span className="v1-score">{r.score ?? NA}</span></span>
+                      <span className="v1-verdict v1-v-STRONG">Historical STRONG <span className="v1-score">{r.score ?? NA}</span></span>
                     </span>
                     <span className="v1-mults">
                       <span className={"v1-peak " + xTone(r.maxMultiple)}>{x(r.maxMultiple)}</span>
-                      <span className="v1-peak-k">peak</span>
+                      <span className="v1-peak-k">legacy peak</span>
                     </span>
                   </div>
                   <div className="v1-strong-grid">
                     <div className="v1-stat"><div className="v1-stat-k">Entry MC</div><div className="v1-stat-v">{usd(r.entryMcap)}</div></div>
-                    <div className="v1-stat"><div className="v1-stat-k">Last MC</div><div className="v1-stat-v">{usd(r.lastMcap)}</div></div>
+                    <div className="v1-stat"><div className="v1-stat-k">Legacy last MC</div><div className="v1-stat-v">{usd(r.lastMcap)}</div></div>
                     <div className="v1-stat"><div className="v1-stat-k">True age</div><div className="v1-stat-v">{n1(r.trueAgeHours, "h")}</div></div>
-                    <div className="v1-stat"><div className="v1-stat-k">Conf</div><div className="v1-stat-v">{r.confidence ?? NA}</div></div>
+                    <div className="v1-stat"><div className="v1-stat-k">Archived Conf</div><div className="v1-stat-v">{r.confidence ?? NA}</div></div>
                   </div>
                   <div className="v1-meta" style={{ padding: 0 }}>
-                    <span className="v1-muted">{ist(r.strongAt)} IST · {phaseLabel(r.phase)}</span>
+                    <span className="v1-muted">{ist(r.strongAt)} IST · Legacy {phaseLabel(r.phase)}</span>
                     <span style={{ display: "inline-flex", gap: 6 }}>
-                      {r.hit2 ? <span className="v1-tag">2x hit</span> : null}
-                      {r.died ? <span className="v1-tag v1-tag-dead">Died</span> : null}
+                      {r.hit2 ? <span className="v1-tag">Legacy 2x flag</span> : null}
+                      {r.died ? <span className="v1-tag">Legacy adverse flag</span> : null}
                     </span>
                   </div>
                 </Link>
@@ -93,7 +96,7 @@ export default async function StrongEntriesPage() {
               <table className="v1-table">
                 <thead>
                   <tr>
-                    {["STRONG at (IST)", "Token", "Score", "Entry MC", "True age", "Run state", "Legs", "DD ATH", "Conf", "Smart", "KOL", "Holders", "Wallets", "Max after", "2x", "Died", "Last MC"].map((h) => (
+                    {["STRONG at (IST)", "Token", "Archived score", "Entry MC", "True age", "Legacy run state", "Legs", "DD ATH", "Archived Conf", "Legacy Intel smart count", "KOL", "Holders", "Legacy selected labels", "Legacy max after", "Legacy 2x flag", "Legacy adverse flag", "Legacy last MC", "Outcome recorded (IST)"].map((h) => (
                       <th key={h}>{h}</th>
                     ))}
                   </tr>
@@ -115,9 +118,9 @@ export default async function StrongEntriesPage() {
                       <td>{r.holders ?? NA}</td>
                       <td>{r.pushingWallets ?? NA}</td>
                       <td className={xTone(r.maxMultiple)}>{x(r.maxMultiple)}</td>
-                      <td>{r.hit2 ? "yes" : "no"}</td>
-                      <td>{r.died ? "yes" : "no"}</td>
-                      <td>{usd(r.lastMcap)}</td>
+                      <td>{archiveBool(r.hit2)}</td>
+                      <td>{archiveBool(r.died)}</td>
+                      <td>{usd(r.lastMcap)}</td><td>{ist(r.outcomeUpdatedAt)}</td>
                     </tr>
                   ))}
                 </tbody>

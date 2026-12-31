@@ -30,7 +30,6 @@ import {
 } from "@/lib/desk/model";
 import { DESK_PAGE_SIZE } from "@/lib/desk/page-size";
 import Card, { tone } from "./Card";
-import { useLiveDexPrices } from "./useLiveDexPrices";
 import s from "./desk.module.css";
 const Inspect = dynamic(() => import("./Inspect"), {
   ssr: false,
@@ -61,7 +60,6 @@ export default function Desk({ initial }: { initial: PageData }) {
     [limit, show] = useState(8);
   const [archive, chooseArchive] = useState("");
   const reviews = useRef(new Map<string, Review>());
-  const { ticks, status } = useLiveDexPrices(page.items.map((t) => t.mint));
   useEffect(() => {
     const id = setInterval(() => time(Date.now()), 30000);
     return () => clearInterval(id);
@@ -127,7 +125,7 @@ export default function Desk({ initial }: { initial: PageData }) {
     }
   }
   const current = page.items.map((t) =>
-    score(t, ticks[t.mint]?.pair.marketCap),
+    score(t),
   );
   const byMint = new Map(current.map((r) => [r.mint, r]));
   const visible = page.items
@@ -192,12 +190,10 @@ export default function Desk({ initial }: { initial: PageData }) {
         </span>
         <div className={s.name}>
           <h1>Keel Trader Desk</h1>
-          <small>Solana · Locked only · IST</small>
+          <small>Solana · Locked only · Stored evidence, not live quotes · IST</small>
           <div><a href="/degen">Degen Mode ↗</a> · <a href="/research/history">Historical research ↗</a></div>
         </div>
-        <span className={s.pill + " " + (status === "Live" ? s.up : s.warn)}>
-          ● {status}
-        </span>
+        <span className={s.pill + " " + s.warn}>Stored snapshot · {clock(page.now)} IST</span>
         <button
           aria-label="Refresh locks"
           disabled={busy}
@@ -406,7 +402,6 @@ export default function Desk({ initial }: { initial: PageData }) {
               <Card
                 key={t.mint}
                 t={t}
-                tick={ticks[t.mint]}
                 focused={focus === t.mint}
                 now={now}
                 open={(edit) => {
@@ -444,7 +439,6 @@ export default function Desk({ initial }: { initial: PageData }) {
                 ) ?? null,
             );
           }}
-          tick={ticks[selected.mint]}
           edit={opened.edit}
           close={() => open(null)}
           saved={(review) => {

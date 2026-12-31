@@ -59,12 +59,47 @@ export function summarizeOutcomes(rows:OutcomeRow[]){
  return {observed,unknown,n,cohortN:rows.length,excludedAudit,excludedUnknown,ci:wilson(observed,n)};
 }
 export type HealthRow={route:string;started_at:unknown;finished_at:unknown};
-export async function loadHealth(db:AppDb){
- const [runs,queue,provider,data]=await Promise.all([
- db.execute(sql`SELECT route,started_at,finished_at FROM pipeline_runs ORDER BY route LIMIT 100`),
- db.execute(sql`SELECT status,type,count(*)::int AS n FROM pipeline_jobs WHERE created_at>=now()-interval '24 hours' GROUP BY status,type ORDER BY status,type LIMIT 100`),
- db.execute(sql`SELECT provider,count(*)::int AS n,count(*) FILTER(WHERE status>=400)::int AS errors,count(*) FILTER(WHERE status IS NULL)::int AS unknown,max(created_at) AS latest FROM provider_calls WHERE created_at>=now()-interval '1 hour' GROUP BY provider ORDER BY provider LIMIT 100`),
- db.execute(sql`SELECT (SELECT max(ingested_at) FROM raw_events WHERE ingested_at>=now()-interval '24 hours') AS raw,(SELECT max(first_seen_at) FROM tokens WHERE first_seen_at>=now()-interval '24 hours') AS token,(SELECT max(locked_at) FROM conf80_locks WHERE locked_at>=now()-interval '24 hours') AS lock LIMIT 1`)
+export const EXPECTED_RECEIPT_MIN:Readonly<Record<string,number>>={poll:5,parse:2,cycle:1,"post-poll":2,omega:10,recheck:15,gains:15,"pro-alerts":10,"buyer-quality":10,archive:360,"research-ai":60};
+const RECEIPT_CAP=100, MINUTE=60000, DAY=86400000;
+export type ReceiptState={tone:"watch"|"reject";text:string};
+export function describeReceipt(route:string,row:HealthRow|undefined,now:number,available=true):ReceiptState{
+ if(!available)return {tone:"watch",text:"Receipt lookup failed · outcome unknown"};
+ if(!row)return {tone:"watch",text:"No stored receipt · outcome unknown"};
+ const start=asDate(row.started_at)?.getTime()??null,finish=asDate(row.finished_at)?.getTime()??null;
+ if((row.started_at!=null&&start===null)||(row.finished_at!=null&&finish===null)||(start!==null&&(start<=0||start>now))||(finish!==null&&(finish<=0||finish>now)))return {tone:"reject",text:"Clock error · outcome unknown"};
+ if(start===null)return {tone:"watch",text:"Start clock missing · outcome unknown"};
+ const expected=EXPECTED_RECEIPT_MIN[route],grace=expected?Math.max(3*expected,10)*MINUTE:null;
+ if(finish===null||start>finish)return {tone:grace!==null&&now-start>grace?"reject":"watch",text:grace!==null&&now-start>grace?"Started; completion overdue · running or interrupted":"Started · running or interrupted"};
+ if(grace!==null&&now-finish>grace)return {tone:"reject",text:"Receipt overdue · outcome unknown"};
+ return {tone:"watch",text:expected?"Completion receipt recorded · outcome unknown":"Receipt recorded · cadence and outcome unknown"};
+}
+export function receiptRows(rows:HealthRow[]|null,now:number){
+ const known=new Map((rows??[]).slice(0,RECEIPT_CAP).map(r=>[r.route,r]));
+ const keys=[...new Set([...Object.keys(EXPECTED_RECEIPT_MIN),...known.keys()])];
+ return keys.map(route=>({route,started_at:known.get(route)?.started_at??null,finished_at:known.get(route)?.finished_at??null,state:describeReceipt(route,known.get(route),now,rows!==null)}));
+}
+type DueJobRow={run_after:unknown};
+export function summarizeDueSample(rows:DueJobRow[]|null,now:number){
+ if(rows===null)return null;
+ const clocks=rows.map(r=>asDate(r.run_after)?.getTime()??null);
+ if(clocks.some(t=>t===null||t<=0||t>now||t<now-30*DAY))return null;
+ const valid=clocks as number[];
+ const n=Math.min(valid.length,RECEIPT_CAP),capped=valid.length>RECEIPT_CAP;
+ return {n,capped,oldest:valid.length?new Date(Math.min(...valid)):null};
+}
+type FlowRow={status:string;type:string;n:number};
+type ProviderRow={provider:string;n:number;errors:number;unknown:number;latest:unknown};
+type FreshnessRow={raw:unknown;token:unknown;lock:unknown};
+export async function loadHealth(db:AppDb,now=Date.now()){
+ const at=new Date(now).toISOString(),day=new Date(now-DAY).toISOString(),dueSince=new Date(now-30*DAY).toISOString(),hour=new Date(now-60*MINUTE).toISOString();
+ const read=async<T>(q:Parameters<AppDb["execute"]>[0])=>{try{return asRows<T>(await db.execute(q));}catch{return null;}};
+ const due=(status:"pending"|"running")=>read<DueJobRow>(sql`SELECT run_after FROM pipeline_jobs WHERE status=${status} AND run_after BETWEEN ${dueSince}::timestamptz AND ${at}::timestamptz ORDER BY run_after LIMIT ${RECEIPT_CAP+1}`);
+ const [runs,flow,pending,running,provider,data]=await Promise.all([
+  read<HealthRow>(sql`SELECT route,started_at,finished_at FROM pipeline_runs ORDER BY CASE WHEN route IN (${sql.join(Object.keys(EXPECTED_RECEIPT_MIN).map(route=>sql`${route}`),sql`, `)}) THEN 0 ELSE 1 END,route LIMIT ${RECEIPT_CAP+1}`),
+  read<FlowRow>(sql`SELECT status,type,count(*)::int AS n FROM pipeline_jobs WHERE created_at BETWEEN ${day}::timestamptz AND ${at}::timestamptz GROUP BY status,type ORDER BY status,type LIMIT ${RECEIPT_CAP+1}`),
+  due("pending"),due("running"),
+  read<ProviderRow>(sql`SELECT provider,count(*)::int AS n,count(*) FILTER(WHERE status BETWEEN 400 AND 599)::int AS errors,count(*) FILTER(WHERE status IS NULL OR status<100 OR status>599)::int AS unknown,max(created_at) AS latest FROM provider_calls WHERE created_at BETWEEN ${hour}::timestamptz AND ${at}::timestamptz GROUP BY provider ORDER BY provider LIMIT ${RECEIPT_CAP+1}`),
+  read<FreshnessRow>(sql`SELECT (SELECT max(ingested_at) FROM raw_events WHERE ingested_at BETWEEN ${day}::timestamptz AND ${at}::timestamptz) AS raw,(SELECT max(first_seen_at) FROM tokens WHERE first_seen_at BETWEEN ${day}::timestamptz AND ${at}::timestamptz) AS token,(SELECT max(locked_at) FROM conf80_locks WHERE locked_at BETWEEN ${day}::timestamptz AND ${at}::timestamptz) AS lock LIMIT 1`)
  ]);
- return {runs:asRows<HealthRow>(runs),queue:asRows<{status:string;type:string;n:number}>(queue),provider:asRows<{provider:string;n:number;errors:number;unknown:number;latest:unknown}>(provider),data:asRows<{raw:unknown;token:unknown;lock:unknown}>(data)[0]};
+ return {asOf:now,runs:receiptRows(runs,now),runsCapped:(runs?.length??0)>RECEIPT_CAP,queue:flow===null?null:flow.slice(0,RECEIPT_CAP),flowCapped:(flow?.length??0)>RECEIPT_CAP,pending:summarizeDueSample(pending,now),running:summarizeDueSample(running,now),provider:provider===null?null:provider.slice(0,RECEIPT_CAP),providerCapped:(provider?.length??0)>RECEIPT_CAP,data:data?.[0]??null};
 }

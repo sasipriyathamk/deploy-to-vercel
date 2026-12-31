@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db/index";
 import { isSolanaAddress } from "@/lib/logic/address";
+import { legacySearch } from "@/lib/ui/legacy-feed-scope";
 import { writeDenied } from "@/lib/write-auth";
 import {
   loadSelectedWallets,
@@ -17,15 +18,15 @@ export const preferredRegion = "sin1";
 export async function GET(request: Request) {
   try {
     const url = new URL(request.url);
-    const q = url.searchParams.get("q") ?? "";
+    const q = legacySearch(url.searchParams.get("q"));
     const db = await getDb();
     const [selected, available] = await Promise.all([
-      loadSelectedWallets(db),
-      searchAvailableWallets(db, q, 35),
+      loadSelectedWallets(db, { includeLegacyBuyCount: false }),
+      searchAvailableWallets(db, q, 36),
     ]);
-    return NextResponse.json({ selected, available }, { headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json({ selected, available: available.slice(0, 35), scope: { query: q, limit: 35, capped: available.length > 35, asOf: Date.now(), buyerCount: "not_loaded" } }, { headers: { "Cache-Control": "no-store" } });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : "Failed to load wallets";
+    const msg = "Failed to load wallets";
     return NextResponse.json({ error: msg }, { status: 500 });
   }
 }
@@ -41,10 +42,10 @@ export async function POST(request: Request) {
     }
     const db = await getDb();
     const wallet = await upsertSelectedWallet(db, address, body.label, body.notes);
-    const selected = await loadSelectedWallets(db);
+    const selected = await loadSelectedWallets(db, { includeLegacyBuyCount: false });
     return NextResponse.json({ wallet, selected });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : "Failed to add wallet";
+    const msg = "Failed to add wallet";
     return NextResponse.json({ error: msg }, { status: 500 });
   }
 }
@@ -61,10 +62,10 @@ export async function PATCH(request: Request) {
     const db = await getDb();
     const updated = await setSelectedWalletEnabled(db, address, body.enabled);
     if (!updated) return NextResponse.json({ error: "Wallet not in Pipzo V0.1 selection." }, { status: 404 });
-    const selected = await loadSelectedWallets(db);
+    const selected = await loadSelectedWallets(db, { includeLegacyBuyCount: false });
     return NextResponse.json({ selected });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : "Failed to update wallet";
+    const msg = "Failed to update wallet";
     return NextResponse.json({ error: msg }, { status: 500 });
   }
 }
@@ -81,10 +82,10 @@ export async function DELETE(request: Request) {
     const db = await getDb();
     const removed = await removeSelectedWallet(db, address);
     if (!removed) return NextResponse.json({ error: "Wallet not found in Pipzo V0.1 selection." }, { status: 404 });
-    const selected = await loadSelectedWallets(db);
+    const selected = await loadSelectedWallets(db, { includeLegacyBuyCount: false });
     return NextResponse.json({ selected });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : "Failed to remove wallet";
+    const msg = "Failed to remove wallet";
     return NextResponse.json({ error: msg }, { status: 500 });
   }
 }

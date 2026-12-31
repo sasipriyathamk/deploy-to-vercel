@@ -31,7 +31,7 @@ export async function GET() {
       ? row.pending_by_type as Record<string, number> : {};
     const ai = aiFailOpen();
     return NextResponse.json({
-      ok: !ai, ...runtimeFlags, database: handle.mode, aiFailOpen: ai, latencyMs: Date.now() - started,
+      ok: !ai, ...runtimeFlags, scope: "database_liveness", endToEnd: "not_evaluated", database: handle.mode, aiFailOpen: ai, latencyMs: Date.now() - started,
       runs: row.runs, queue: { pending: Object.values(pending).reduce((a,b)=>a+Number(b),0) },
       depthByType: Object.fromEntries(Object.entries(pending).map(([type,n])=>[type,{pending:n}])),
       ingest: { lastWalletPollAt: row.last_wallet_poll_at, lastIngestAt: row.last_ingest_at, lastNewTokenAt: row.last_token_at },
@@ -39,6 +39,6 @@ export async function GET() {
       detail: "Lightweight DB liveness only; provider drift and full-history diagnostics are not evaluated here."
     }, { status: ai ? 503 : 200, headers: { "Cache-Control": "private, no-store" } });
   } catch {
-    return NextResponse.json({ ok: false, ...runtimeFlags, error: "Database health unavailable", aiFailOpen: aiFailOpen() }, { status: 503 });
+    return NextResponse.json({ ok: false, ...runtimeFlags, scope: "database_liveness", endToEnd: "not_evaluated", error: "Database health unavailable", aiFailOpen: aiFailOpen() }, { status: 503 });
   }
 }

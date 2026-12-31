@@ -52,7 +52,7 @@ export async function logAiUsage(db: Db, entry: AiUsageEntry): Promise<void> {
   }
 }
 
-export async function countTodayFeatureCalls(db: Db, feature: string): Promise<number> {
+export async function countTodayFeatureCallsOrNull(db: Db, feature: string): Promise<number|null> {
   const [row] = asRows<{ n: unknown }>(await db.execute(sql`
     SELECT count(*)::int AS n
     FROM ai_usage_log
@@ -60,8 +60,9 @@ export async function countTodayFeatureCalls(db: Db, feature: string): Promise<n
       AND (ok = true OR feature = 'pipzo_v01_verdict')
       AND created_at >= date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'
   `));
-  return asNumber(row?.n) ?? 0;
+  return asNumber(row?.n);
 }
+export async function countTodayFeatureCalls(db: Db, feature: string): Promise<number> {return (await countTodayFeatureCallsOrNull(db,feature))??0;}
 
 export type AiCostSummary = {
   todayIst: {

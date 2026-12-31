@@ -236,8 +236,9 @@ export type ResearchSnapshotView = {
 };
 
 export async function listResearchSnapshots(db: AppDb, mint: string, limit = 20): Promise<ResearchSnapshotView[]> {
+  const safe=Number.isFinite(limit)?Math.min(20,Math.max(2,Math.floor(limit))):20;
   const rows = asRows<Record<string, unknown>>(
-    await db.execute(sql`SELECT * FROM pipzo.research_snapshots_v1 WHERE mint = ${mint} ORDER BY captured_at ASC LIMIT ${limit}`),
+    await db.execute(sql`WITH earliest AS MATERIALIZED(SELECT * FROM pipzo.research_snapshots_v1 WHERE mint=${mint} AND captured_at<=now() ORDER BY captured_at,id LIMIT 1), newest AS MATERIALIZED(SELECT * FROM pipzo.research_snapshots_v1 WHERE mint=${mint} AND captured_at<=now() ORDER BY captured_at DESC,id DESC LIMIT ${safe-1}) SELECT * FROM earliest UNION ALL SELECT * FROM newest WHERE id NOT IN (SELECT id FROM earliest) ORDER BY captured_at,id`),
   );
   const arr = <T,>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
   return rows.map((r) => ({

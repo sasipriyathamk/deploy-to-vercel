@@ -14,7 +14,8 @@ import { loadActivity } from "@/lib/ui/discovery";
 import { getDb } from "@/lib/db/index";
 import {
   CONF_STEPS,
-  LIST_LIMIT,
+  listPageOf,
+  listScope,
   LIVE_FRESH_MS,
   confOf,
   loadCounts,
@@ -85,7 +86,7 @@ async function buildPage([tab, conf, q, dn, page, mc]: PageArgs, freshOverview =
 const pageData = (...args: PageArgs) =>
   unstable_cache(
     () => withDbRetry(() => buildPage(args)),
-    ["keel-home-v3-quote-time", args[0], String(args[1]), args[2], args[3], String(args[4]), args[5]],
+    ["keel-home-v4-exact-filter-total", args[0], String(args[1]), args[2], args[3], String(args[4]), args[5]],
     { revalidate: 20 },
   )();
 
@@ -159,7 +160,7 @@ export default async function Home({
   const conf = confOf(sp.conf);
   const view = sp.view === "table" ? "table" : "cards";
   const q = typeof sp.q === "string" ? sp.q.trim().slice(0, 100) : "";
-  const page = Math.max(1, Math.min(100, Math.floor(Number(sp.page) || 1)));
+  const page = listPageOf(sp.page);
   const dn = dnFilterOf(sp.dn);
   const mc = entryBandOf(sp.mc);
   const { shown, total, counts, performers:cachedPerformers, bars, reviews, socials, mentions,overviewAt,builtAt,metadataDelayed,fomo,provenance } = await loadPage([tab, conf, q, dn, page, mc]);
@@ -179,7 +180,7 @@ export default async function Home({
         Object.entries(patch).map(([k, v]) => [k, String(v)]),
       ),
     });
-  const pages = Math.min(100,Math.ceil(total / LIST_LIMIT));
+  const {pages,capped,accessible,outOfRange}=listScope(total,page);
   const unverifiedQuotes=shown.filter(t=>{const state=quoteState(t.mcap,t.priceAt,now);return state==="Missing quote"||state==="Time unverified"||state==="Stale quote"}).length;
   const provenanceByMint=Object.fromEntries(provenance.map(r=>[r.mint,[r.discovery_source||"Unknown source",r.sniper_hold?"Historical hold":r.sniper_promoted_at?"Released from hold":"No recorded hold"].join(" · ")]));
   const fomoByMint=Object.fromEntries(fomo.map(r=>[r.mint,String(r.fetched_at)]));
@@ -330,7 +331,7 @@ export default async function Home({
         </details>
         <div className="result-line">
           <span>
-            {total.toLocaleString("en-US")} matches ·{" "}
+            {total.toLocaleString("en-US")} matches{capped&&` · first ${accessible.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} available across 100 pages`} ·{" "}
             {tab === "locked"
               ? "Filtered by confidence at lock"
               : "Current confidence"}
@@ -343,10 +344,7 @@ export default async function Home({
         </div>
         {shown.length === 0 ? (
           <div className="card empty">
-            No tokens on this page.
-            <Link prefetch={false} href={href({ page: 1, q: "", dn: "any", mc: "any", conf: 0 })}>
-              Reset list
-            </Link>
+            {outOfRange?<><p>No tokens on page {page}; {total.toLocaleString("en-US")} matches under the current filters.</p><Link prefetch={false} href={href({page:pages})}>Last available page</Link>{" · "}<Link prefetch={false} href={href({page:1})}>First page</Link></>:total>0?<><p>No tokens returned on this page, but {total.toLocaleString("en-US")} matches at the latest count.</p><Link prefetch={false} href={href({page:1})}>First page</Link></>:<><p>No tokens match the selected filters.</p><Link prefetch={false} href={href({page:1,q:"",dn:"any",mc:"any",conf:0})}>Reset list</Link></>}
           </div>
         ) : view === "table" ? (
           <TokenTable
@@ -367,7 +365,7 @@ export default async function Home({
             lockConfidence={tab === "locked"} fomoByMint={fomoByMint} provenanceByMint={provenanceByMint}
           />
         )}
-        {pages > 1 && (
+        {pages > 1 && !outOfRange && (
           <nav className="pager" aria-label="Token pages">
             {page > 1 && (
               <Link prefetch={false} href={href({ page: page - 1 })}>

@@ -1,3 +1,4 @@
+import type {LegacyBuyerScope} from "./feed-buy-evidence";
 /** Shared types for Pipzo V0.1 (selected-wallet premium Keel view). */
 
 export type V01SelectedWallet = {
@@ -70,6 +71,7 @@ export type V01TokenCard = {
   holders: number | null;
   deepnetsVerdict: string | null;
   selectedBuyers: { wallet: string; label: string; at: number | null; sol: number | null }[];
+  selectedBuyerScope?:LegacyBuyerScope;
   quality: V01DataQuality;
 };
 
@@ -103,6 +105,7 @@ export type V01FeedQualitySummary = {
   freshPct: number;
 };
 
+export type LegacyCohortScope={sampled:number;cap:number;capped:boolean;asOf:number};
 export type V01FeedResponse = {
   generatedAt: number;
   selectedWallets: V01SelectedWallet[];
@@ -111,6 +114,7 @@ export type V01FeedResponse = {
   running: V01TokenCard[];
   items: V01TokenCard[];
   totalMatching: number;
+  scope?:LegacyCohortScope;
   tab: "active" | "locked" | "intel" | "below5k";
 };
 
@@ -177,3 +181,6 @@ export type V01AiCostEstimate = {
   todayCalls: number;
   note: string;
 };
+
+/** Public read display only. Unknown usage never renders as zero. */
+export type V01PublicAiCostEstimate=Omit<V01AiCostEstimate,"todayCalls">&{todayCalls:number|null;usageAvailable:boolean};

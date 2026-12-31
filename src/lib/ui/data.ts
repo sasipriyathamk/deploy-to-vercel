@@ -1,3 +1,4 @@
+import {storedMarketClockDisplay} from "./checkpoint-evidence";
 import { quarantinedPeak } from "@/lib/conf80/integrity";
 /**
  * Read-only data for the app screens. Single-token ownership may use bounded external reads. No writes or syncs.
@@ -7,7 +8,7 @@ import { entryBandSql, type EntryBand } from "./entry-bands";
 import type { DnFilter } from "./deepnets";
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
-import { asDate, asNumber, asRows } from "@/lib/db/rows";
+import { asDate, asJson, asNumber, asRows } from "@/lib/db/rows";
 import { WALLET_ORIGIN_SQL } from "@/lib/sources/enabled";
 import { INTEL_MAX_MCAP_USD, INTEL_MIN_CONF, INTEL_MIN_MCAP_USD } from "@/lib/intel/gate";
 import { DEAD_MC_USD } from "@/lib/logic/lifecycle";
@@ -17,6 +18,14 @@ export const TABS: Tab[] = ["all", "locked", "intel"];
 export const CONF_STEPS = [0, 80, 85, 90] as const;
 export type ConfStep = (typeof CONF_STEPS)[number];
 export const LIST_LIMIT = 20;
+export const LIST_MAX_PAGES = 100;
+export function listPageOf(v: unknown) {
+  const n=Number(v); return Number.isFinite(n)?Math.min(LIST_MAX_PAGES,Math.max(1,Math.floor(n))):1;
+}
+export function listScope(total: number,page:number) {
+  const pages=Math.max(1,Math.min(LIST_MAX_PAGES,Math.ceil(total/LIST_LIMIT)));
+  return {pages,capped:total>LIST_LIMIT*LIST_MAX_PAGES,accessible:Math.min(total,LIST_LIMIT*LIST_MAX_PAGES),outOfRange:total>0&&page>pages};
+}
 /** Win = sticky 2x. Loss = never 2x and now at or below 0.15x of entry, or under the $5K dead line. */
 export const LOSS_X = 0.15;
 /** "Running now" needs a price seen in the last 2 hours. */
@@ -149,34 +158,35 @@ export async function loadList(db:AppDb,tab:Tab,conf:ConfStep,query:string,dn:Dn
     tab === "locked" ? `c.mint IS NOT NULL` :
     tab === "intel" ? `ie.entry_at IS NOT NULL` :
     `t.first_seen_at IS NOT NULL`;
-  const order = tab === "locked" ? `c.locked_at DESC` : tab === "intel" ? `ie.entry_at DESC` : `t.first_seen_at DESC`;
+  const orderClock=tab==="locked"?"c.locked_at":tab==="intel"?"ie.entry_at":"t.first_seen_at";
   const search = query ? sql`AND (strpos(lower(t.symbol),lower(${query}))>0 OR strpos(lower(t.name),lower(${query}))>0 OR strpos(t.mint,${query})>0)` : sql``;
   const review = dn==="any" ? sql`` : dn==="unreviewed" ? sql`AND d.mint IS NULL` : sql`AND d.status=${dn}`;
   const entry = "CASE WHEN c.locked_at IS NOT NULL THEN c.entry_mcap_usd WHEN ie.entry_at IS NOT NULL AND ie.entry_mcap_usd > 0 THEN ie.entry_mcap_usd ELSE t.first_seen_mcap_usd END";
-  // Broad discovery and lock tabs do not need Intel entry lookup to decide visibility.
-  // Page narrow keys first, then resolve expensive per-token Intel metadata only for the visible page.
-  if(tab!=="intel"&&mc==="any"){
-    const rows=asRows<Record<string,unknown>>(await db.execute(sql`
-      WITH page_keys AS MATERIALIZED (
-        SELECT t.mint, count(*) over()::int AS matches
-        FROM tokens t LEFT JOIN conf80_locks c ON c.mint=t.mint
-        LEFT JOIN intel_live l ON l.mint=t.mint
-        LEFT JOIN keel_deepnets_reviews d ON d.mint=t.mint
-        WHERE ${sql.raw(where+" "+confSql)} AND ${sql.raw(WALLET_ORIGIN_SQL)} AND NOT t.sniper_hold AND ${sql.raw(MC_OK_SQL)}
-        ${search} ${review}
-        ORDER BY ${sql.raw(order)} NULLS LAST,t.mint LIMIT ${LIST_LIMIT} OFFSET ${(page-1)*LIST_LIMIT}
-      )
-      SELECT ${sql.raw(ITEM_SELECT)}, k.matches ${sql.raw(ITEM_JOINS.replace("FROM tokens t","FROM page_keys k JOIN tokens t ON t.mint=k.mint"))}
-      ORDER BY ${sql.raw(order)} NULLS LAST,t.mint`));
-    return {items:rows.map(itemFromRow),total:Number(rows[0]?.matches??0)};
-  }
-  const rows = asRows<Record<string,unknown>>(await db.execute(sql`
-    SELECT ${sql.raw(ITEM_SELECT)}, count(*) over()::int AS matches ${sql.raw(ITEM_JOINS)}
-    LEFT JOIN keel_deepnets_reviews d ON d.mint=t.mint
-    WHERE ${sql.raw(where+ " "+confSql)} AND ${sql.raw(WALLET_ORIGIN_SQL)} AND NOT t.sniper_hold AND ${sql.raw(MC_OK_SQL)}
-    ${search} ${review} ${sql.raw(entryBandSql(entry, mc))}
-    ORDER BY ${sql.raw(order)} NULLS LAST,t.mint LIMIT ${LIST_LIMIT} OFFSET ${(page-1)*LIST_LIMIT}`));
-  return {items:rows.map(itemFromRow),total:Number(rows[0]?.matches??0)};
+  // Exact filter keys evaluated once; details fetched only for the visible page.
+  const safePage=listPageOf(page), offset=(safePage-1)*LIST_LIMIT;
+  const predicate=sql`WHERE ${sql.raw(where+" "+confSql)} AND ${sql.raw(WALLET_ORIGIN_SQL)} AND NOT t.sniper_hold AND ${sql.raw(MC_OK_SQL)} ${search} ${review}`;
+  const narrowFrom=sql`FROM tokens t LEFT JOIN conf80_locks c ON c.mint=t.mint
+    LEFT JOIN intel_live l ON l.mint=t.mint LEFT JOIN keel_deepnets_reviews d ON d.mint=t.mint`;
+  const broadFrom=sql`${sql.raw(ITEM_JOINS)} LEFT JOIN keel_deepnets_reviews d ON d.mint=t.mint`;
+  const broadPredicate=sql`${predicate} ${sql.raw(entryBandSql(entry,mc))}`;
+  const narrow=tab!=="intel"&&mc==="any";
+  const from=narrow?narrowFrom:broadFrom,filter=narrow?predicate:broadPredicate;
+  const result=asRows<{total:unknown;items:unknown}>(await db.execute(sql`
+    WITH matching AS MATERIALIZED (
+      SELECT t.mint,${sql.raw(orderClock)} AS sort_at ${from} ${filter}
+    ), page_keys AS MATERIALIZED (
+      SELECT mint,sort_at FROM matching ORDER BY sort_at DESC NULLS LAST,mint
+      LIMIT ${LIST_LIMIT} OFFSET ${offset}
+    ), page_rows AS (
+      SELECT ${sql.raw(ITEM_SELECT)}, k.sort_at
+      ${sql.raw(ITEM_JOINS.replace("FROM tokens t","FROM page_keys k JOIN tokens t ON t.mint=k.mint"))}
+    )
+    SELECT (SELECT count(*)::int FROM matching) AS total,
+      COALESCE((SELECT jsonb_agg(to_jsonb(p) ORDER BY p.sort_at DESC NULLS LAST,p.mint) FROM page_rows p),'[]'::jsonb) AS items
+    LIMIT 1`));
+  const total=asNumber(result[0]?.total),rows=asJson<Record<string,unknown>[]>(result[0]?.items);
+  if(total===null||!Number.isInteger(total)||total<0||!Array.isArray(rows))throw new Error("Filtered page/count unavailable");
+  return {items:rows.map(itemFromRow),total};
 }
 
 /** Tab counts (whole DB, wallet-origin) for the current confidence step. */
@@ -294,6 +304,7 @@ export type TokenDetail = Awaited<ReturnType<typeof ownership>> & {
   item: TokenItem;
   liq: number | null; volH1: number | null; volH24: number | null; holders: number | null; holderSource:string|null; holderAt:number|null; top10: number | null;
   marketPriceClockAt?: number | null;
+  storedClockEvidence?:ReturnType<typeof storedMarketClockDisplay>;
   buysH1: number | null; sellsH1: number | null; chgH1: number | null; firstSeenMcap: number | null; athMcap: number | null; athAt: number | null;
   venue: string | null; sniperWallet: string | null; sniperLabel: string | null; walletBuys: { wallet: string; label: string; at: number; sol: number | null }[];
   lockPeakAt: number | null; lockHit2xAt: number | null; preGrad: boolean;
@@ -305,7 +316,9 @@ export async function loadTokenDetail(db: AppDb, mint: string, showLowMarketCap 
     SELECT ${ITEM_SELECT}, t.last_liq_usd, t.last_vol_h1, t.last_vol_h24, t.gmgn,t.gmgn_at,
       (t.last_price_usd IS NOT NULL AND t.price_at IS NULL) AS price_time_unknown,
       t.last_buys_h1, t.last_sells_h1, t.last_price_change_h1, t.ath_at, t.venue, t.sniper_wallet, w.label AS sniper_label,
-      c.peak_at AS lock_peak_at, c.hit_2x_at AS lock_hit2x_at, c.pre_graduation
+      c.peak_at AS lock_peak_at, c.hit_2x_at AS lock_hit2x_at, c.pre_graduation,
+      t.market_receipt,t.first_seen_received_at,t.first_seen_quote_at,t.checkpoint_observations,
+      c.entry_market_receipt,c.current_receipt_at,c.peak_price_observed_at,c.peak_mcap_observed_at,c.gain_observed_at,c.gain_basis,c.gain_pct
     ${ITEM_JOINS}
     LEFT JOIN wallets w ON w.address = t.sniper_wallet
     WHERE t.mint = '${mint.replace(/[^1-9A-HJ-NP-Za-km-z]/g, "")}'`)))[0];
@@ -327,6 +340,7 @@ export async function loadTokenDetail(db: AppDb, mint: string, showLowMarketCap 
     liq: asNumber(r.last_liq_usd), volH1: asNumber(r.last_vol_h1), volH24: asNumber(r.last_vol_h24),
     ...(enrichOwnership ? await ownership(mint,current(r.gmgn,r.gmgn_at)) : {...current(r.gmgn,r.gmgn_at), ...poolFacts(mint,null,null)}),
     marketPriceClockAt: ms(r.tok_at),
+    storedClockEvidence:storedMarketClockDisplay({mint,receipt:r.market_receipt,entryReceipt:r.entry_market_receipt,checkpoints:r.checkpoint_observations,firstReceived:r.first_seen_received_at,firstQuote:r.first_seen_quote_at,gainAt:r.gain_observed_at,gainBasis:r.gain_basis,gainPct:r.gain_pct,peakPriceAt:r.peak_price_observed_at,peakMcapAt:r.peak_mcap_observed_at,currentReceiptAt:r.current_receipt_at}),
     buysH1: asNumber(r.last_buys_h1), sellsH1: asNumber(r.last_sells_h1), chgH1: asNumber(r.last_price_change_h1),
     firstSeenMcap: asNumber(r.first_seen_mcap_usd), athMcap: asNumber(r.ath_mcap_usd), athAt: ms(r.ath_at),
     venue: str(r.venue), sniperWallet: str(r.sniper_wallet), sniperLabel: str(r.sniper_label),

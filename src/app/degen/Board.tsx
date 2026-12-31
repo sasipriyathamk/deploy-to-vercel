@@ -10,7 +10,7 @@ import { activity, support } from "@/lib/degen/activity";
 import { band, bands, windows } from "@/lib/degen/model";
 import { money, fmt, pct, change, clock, type N } from "@/lib/desk/model";
 import type { Detail } from "@/lib/desk/detail";
-import { useLiveDexPrices } from "../desk/useLiveDexPrices";
+import { storedQuoteAge } from "../desk/useLiveDexPrices";
 import base from "../desk/desk.module.css";
 import s from "./board.module.css";
 const Inspect = dynamic(() => import("../desk/Inspect"), { ssr: false });
@@ -246,47 +246,8 @@ export default function Board({
                   ? (b.confidence ?? 0) - (a.confidence ?? 0)
                   : (b.score ?? -1) - (a.score ?? -1) || b.at - a.at,
     );
-  // Base polling on stored rows so a falling quote cannot unmount its own
-  // subscription, return to the list, then start a new request loop.
-  const candidates = matching.filter((r) => inScope(activity(r, data.now)));
-  const offset =
-    Math.min(page, Math.max(0, Math.ceil(candidates.length / 24) - 1)) * 24;
-  const { ticks, status, recent } = useLiveDexPrices(
-    isToday ? candidates.slice(offset, offset + 30).map((r) => r.mint) : [],
-    true,
-  );
-  function quote(r: Item) {
-    const t = isToday
-      ? ticks[r.mint]?.pair.marketCap != null
-        ? ticks[r.mint]
-        : recent[r.mint]
-      : undefined;
-    if (
-      !t ||
-      t.at < (r.priceAt ?? 0) ||
-      data.now - t.at > 65000 ||
-      t.pair.marketCap == null ||
-      !Number.isFinite(t.pair.marketCap)
-    )
-      return r;
-    return {
-      ...r,
-      mc: t.pair.marketCap,
-      depthNow: t.pair.liquidity?.usd ?? r.depthNow,
-      priceAt: t.at,
-      feed: t === ticks[r.mint] ? "Live" : "Recent DEX",
-    };
-  }
-  function state(r: Item) {
-    const q = quote(r);
-    return activity(
-      q,
-      Math.max(
-        data.now,
-        q.feed === "Live" || q.feed === "Recent DEX" ? (q.priceAt ?? 0) : 0,
-      ),
-    );
-  }
+  // Refresh uses the existing bounded stored server model, never a browser provider ticker.
+  const state = (r:Item) => activity(r,data.now);
   const active = rows.filter((r) => state(r) === "Active");
   // Counts respect the other filters. Keep the selected phase after a refresh
   // even when its last token moves into a different phase.
@@ -329,9 +290,7 @@ export default function Board({
             <ArrowLeft size={15} /> Trader Desk
           </a>
           <span>KEEL &nbsp; / &nbsp; SOLANA</span>
-          <strong className={status === "Live" ? s.green : s.gold}>
-            ● {isToday ? status : "Daily replay"}
-          </strong>
+          <strong className={s.gold}>● {isToday ? "Stored snapshot" : "Daily replay"}</strong>
         </header>
         <div className={s.bar}>
           <div>
@@ -608,7 +567,7 @@ export default function Board({
           <small>
             {filtered.length} matches · {clock(data.now)} IST ·{" "}
             {isToday
-              ? "Live caps where available"
+              ? "Stored caps only · not a live ticker"
               : "Historical locks · current reviews"}
           </small>
           <small>Patterns use stored samples and captures through +8h</small>
@@ -616,7 +575,7 @@ export default function Board({
         {!visible.length && <p>No eligible locks match this view.</p>}
         <div className={s.grid}>
           {visible.map((r) => {
-            const q = quote(r),
+            const q = r,
               cap = q.mc,
               reason = state(r),
               inactive = reason !== "Active";
@@ -626,7 +585,7 @@ export default function Board({
                 ? "Unknown"
                 : "High"
               : r.risk;
-            const fresh = !!q.priceAt && data.now - q.priceAt <= 1800000;
+            const quoteAge = storedQuoteAge(q.priceAt,data.now);
             return (
               <article
                 key={r.mint}
@@ -668,10 +627,10 @@ export default function Board({
                     Lock MC<b>{money(r.lock)}</b>
                   </div>
                   <div>
-                    {fresh ? q.feed : "Old / unknown"} MC<b>{money(cap)}</b>
+                    {q.feed} MC · {quoteAge}<b>{money(cap)}</b>
                   </div>
                   <div>
-                    Since lock
+                    Stored change since lock
                     <Delta value={change(cap, r.lock)} />
                   </div>
                   <div>
@@ -918,7 +877,6 @@ export default function Board({
             t={detail.t}
             initial={detail}
             now={data.now}
-            tick={ticks[detail.t.mint]}
             edit={false}
             close={() => open(null)}
             onDN={(dn) => {
