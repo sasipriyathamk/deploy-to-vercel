@@ -1,3 +1,4 @@
+import {validBirdeyeMint} from "@/lib/provider-failure.mjs";
 /**
  * Market-data fallback chain (CRY-50). DexScreener is first. It is replaced or topped up only when it is clearly
  * wrong or empty, in this order:
@@ -214,34 +215,30 @@ export function fillFromJupiter(base: MarketSnapshot, j: JupRow): MarketSnapshot
 
 // ---- IO ----
 
-async function jupiterRows(db: AppDb, mints: string[]): Promise<Map<string, JupRow | null>> {
+async function jupiterRows(db: AppDb, mints: string[],deadline:number): Promise<Map<string, JupRow | null>> {
   const out = new Map<string, JupRow | null>();
   const missing: string[] = [];
   for (const mint of mints) {
+    if(Date.now()>=deadline)break;
     const hit = await cacheGet<JupRow>(db, `jupq:${mint}`, JUP_TTL_MS);
     if (hit === undefined) { missing.push(mint); continue; }
     out.set(mint, hit.none ? null : hit);
   }
-  for (let i = 0; i < missing.length; i += 100) {
+  for (let i = 0; i < missing.length && Date.now()<deadline; i += 100) {
     const chunk = missing.slice(i, i + 100);
     let rows: unknown;
     try {
       const jupKey = process.env.JUPITER_API_KEY?.trim();
       let res: Response | null = null;
-      if (jupKey) {
-        try {
-          const authRes = await providerFetch(db, "jupiter", `https://api.jup.ag/tokens/v2/search?query=${chunk.join(",")}`, {
-            timeoutMs: 6_000,
-            headers: { "x-api-key": jupKey },
-          });
-          if (authRes.ok) res = authRes;
-        } catch {
-          res = null;
-        }
-      }
-      if (!res) {
-        const liteRes = await providerFetch(db, "jupiter_lite", `https://lite-api.jup.ag/tokens/v2/search?query=${chunk.join(",")}`, { timeoutMs: 6_000 });
-        if (liteRes.ok) res = liteRes;
+      try {
+        const liteRes = await providerFetch(db,"jupiter_lite",`https://lite-api.jup.ag/tokens/v2/search?query=${chunk.join(",")}`,{timeoutMs:6_000,deadline});
+        if(liteRes.ok)res=liteRes;
+      }catch{}
+      if(!res&&jupKey&&Date.now()<deadline){
+        try{
+          const authRes=await providerFetch(db,"jupiter",`https://api.jup.ag/tokens/v2/search?query=${chunk.join(",")}`,{timeoutMs:6_000,deadline,keyedFallback:true,headers:{"x-api-key":jupKey}});
+          if(authRes.ok)res=authRes;
+        }catch{}
       }
       if (!res) continue;
       rows = await res.json();
@@ -273,9 +270,9 @@ async function contexts(db: AppDb, mints: string[]): Promise<Map<string, TokenCt
   return out;
 }
 
-async function pairSnapshot(db: AppDb, mint: string, pool: string, base: MarketSnapshot, j: JupRow | null): Promise<MarketSnapshot | null> {
+async function pairSnapshot(db: AppDb, mint: string, pool: string, base: MarketSnapshot, j: JupRow | null,deadline:number): Promise<MarketSnapshot | null> {
   try {
-    const res = await providerFetch(db, "dexscreener", `https://api.dexscreener.com/latest/dex/pairs/solana/${encodeURIComponent(pool)}`, { timeoutMs: 6_000 });
+    const res = await providerFetch(db, "dexscreener", `https://api.dexscreener.com/latest/dex/pairs/solana/${encodeURIComponent(pool)}`, { timeoutMs: 6_000,deadline });
     if (!res.ok) return null;
     const body = (await res.json()) as { pairs?: DexPair[] | null };
     const pairs = (body.pairs ?? []).filter((p) => p.baseToken?.address === mint || p.quoteToken?.address === mint);
@@ -299,51 +296,24 @@ async function pairSnapshot(db: AppDb, mint: string, pool: string, base: MarketS
  * mint is "no_data". Returns the same map (repaired entries replaced). Never throws.
  */
 
-async function fallbackQuoteFromFreeKeys(db: AppDb, mint: string, base: MarketSnapshot): Promise<MarketSnapshot | null> {
+async function fallbackQuoteFromFreeKeys(db: AppDb, mint: string, base: MarketSnapshot,deadline:number): Promise<MarketSnapshot | null> {
+  if(Date.now()>=deadline)return null;
+  if(!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(mint))return null;
   const cached = await cacheGet<MarketSnapshot | { none: true }>(db, `freeq:${mint}`, 2 * 60_000);
   if (cached) return "none" in cached ? null : cached;
 
   const nowIso = new Date().toISOString();
 
-  // 1. Jupiter Price v3 (authenticated with JUPITER_API_KEY)
-  const jupKey = process.env.JUPITER_API_KEY?.trim();
-  if (jupKey) {
-    try {
-      const res = await providerFetch(db, "jupiter", `https://api.jup.ag/price/v3?ids=${encodeURIComponent(mint)}`, {
-        timeoutMs: 6_000,
-        headers: { "x-api-key": jupKey },
-      });
-      if (res.ok) {
-        const body = (await res.json()) as Record<string, { usdPrice?: unknown; price?: unknown }>;
-        const entry = body?.[mint];
-        const price = pos(entry?.usdPrice ?? entry?.price);
-        if (price != null) {
-          const snap: MarketSnapshot = {
-            ...base,
-            priceObservedAt: nowIso,
-            priceUsd: price,
-            source: "jupiter",
-            observedAt: nowIso,
-          };
-          await cachePut(db, `freeq:${mint}`, snap);
-          return snap;
-        }
-      }
-    } catch {
-      // fall through to CoinGecko
-    }
-  }
-
   // 2. CoinGecko Demo Onchain (COINGECKO_API_KEY, 100 RPM)
   const cgKey = process.env.COINGECKO_API_KEY?.trim();
-  if (cgKey) {
+  if (cgKey&&Date.now()<deadline) {
     try {
       const res = await providerFetch(
         db,
         "coingecko",
         `https://api.coingecko.com/api/v3/onchain/networks/solana/tokens/${encodeURIComponent(mint)}`,
         {
-          timeoutMs: 6_000,
+          timeoutMs: 6_000,deadline,
           headers: { accept: "application/json", "x-cg-demo-api-key": cgKey },
         },
       );
@@ -387,16 +357,45 @@ async function fallbackQuoteFromFreeKeys(db: AppDb, mint: string, base: MarketSn
     }
   }
 
+  // 1. Jupiter Price v3 (authenticated with JUPITER_API_KEY)
+  const jupKey = process.env.JUPITER_API_KEY?.trim();
+  if (jupKey&&Date.now()<deadline) {
+    try {
+      const res = await providerFetch(db, "jupiter", `https://api.jup.ag/price/v3?ids=${encodeURIComponent(mint)}`, {
+        timeoutMs: 6_000,deadline,keyedFallback:true,
+        headers: { "x-api-key": jupKey },
+      });
+      if (res.ok) {
+        const body = (await res.json()) as Record<string, { usdPrice?: unknown; price?: unknown }>;
+        const entry = body?.[mint];
+        const price = pos(entry?.usdPrice ?? entry?.price);
+        if (price != null) {
+          const snap: MarketSnapshot = {
+            ...base,
+            priceObservedAt: nowIso,
+            priceUsd: price,
+            source: "jupiter",
+            observedAt: nowIso,
+          };
+          await cachePut(db, `freeq:${mint}`, snap);
+          return snap;
+        }
+      }
+    } catch {
+      // fall through to CoinGecko
+    }
+  }
+
   // 3. Birdeye token overview (BIRDEYE_API_KEY, <= 1 RPS via providerFetch gate)
   const beKey = process.env.BIRDEYE_API_KEY?.trim();
-  if (beKey) {
+  if (beKey&&validBirdeyeMint(mint)&&Date.now()<deadline) {
     try {
       const res = await providerFetch(
         db,
         "birdeye",
         `https://public-api.birdeye.so/defi/token_overview?address=${encodeURIComponent(mint)}`,
         {
-          timeoutMs: 6_000,
+          timeoutMs: 6_000,deadline,keyedFallback:true,
           headers: { accept: "application/json", "X-API-KEY": beKey, "x-chain": "solana" },
         },
       );
@@ -440,13 +439,14 @@ async function fallbackQuoteFromFreeKeys(db: AppDb, mint: string, base: MarketSn
     }
   }
 
-  await cachePut(db, `freeq:${mint}`, { none: true });
+  // Never cache budget/outage/deadline denial as confirmed absence.
   return null;
 }
 
-export async function reconcileSnapshots(db: AppDb, snaps: Map<string, MarketSnapshot>, mints: string[], dexFailed = false): Promise<Map<string, MarketSnapshot>> {
+export async function reconcileSnapshots(db: AppDb, snaps: Map<string, MarketSnapshot>, mints: string[], dexFailed = false,deadline=Date.now()+12_000): Promise<Map<string, MarketSnapshot>> {
   try {
     const now = Date.now();
+    if(now>=deadline)return snaps;
     const ctx = await contexts(db, mints);
     const suspects = new Map<string, NonNullable<ReturnType<typeof suspectReason>>>();
     for (const mint of mints) {
@@ -456,20 +456,21 @@ export async function reconcileSnapshots(db: AppDb, snaps: Map<string, MarketSna
       if (reason) suspects.set(mint, reason);
     }
     if (suspects.size === 0) return snaps;
-    const jup = await jupiterRows(db, [...suspects.keys()]);
+    const jup = await jupiterRows(db, [...suspects.keys()],deadline);
     for (const [mint, reason] of suspects) {
+      if(Date.now()>=deadline)break;
       const c = ctx.get(mint) ?? { gmgn: null, prevSource: null };
       const base = snaps.get(mint) ?? { ...emptySnapshot("dexscreener"), observedAt: new Date().toISOString() };
       const j = jup.get(mint) ?? null;
       const plan = planFallback(reason, base, j, c, now);
       let next: MarketSnapshot | null = null;
-      if (plan.kind === "pool") next = (await pairSnapshot(db, mint, plan.pool, base, j)) ?? (j ? snapshotFromJupiter(base, j) : null);
+      if (plan.kind === "pool") next = (await pairSnapshot(db, mint, plan.pool, base, j,deadline)) ?? (j ? snapshotFromJupiter(base, j) : null);
       else if (plan.kind === "jupiter" && j) next = snapshotFromJupiter(base, j);
       else if (plan.kind === "gmgn" && c.gmgn) next = snapshotFromGmgn(base, c.gmgn);
       else if (plan.kind === "fill" && j) next = fillFromJupiter(base, j);
       else if (plan.kind === "keep" && plan.migrated === false) next = { ...base, migrated: false };
       if ((!next || (next.priceUsd == null && next.mcapUsd == null)) && (reason === "no_data" || (base.priceUsd == null && base.mcapUsd == null))) {
-        const freeQuote = await fallbackQuoteFromFreeKeys(db, mint, next ?? base);
+        const freeQuote = await fallbackQuoteFromFreeKeys(db, mint, next ?? base,deadline);
         if (freeQuote) next = freeQuote;
       }
       if (next) snaps.set(mint, next);

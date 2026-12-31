@@ -42,7 +42,7 @@ async function lightPrices(db: AppDb, mints: string[], deadline: number) {
     const batch = mints.slice(i, i + BATCH);
     let pairs: DexPairs;
     try {
-      const response = await providerFetch(db, "dexscreener", `https://api.dexscreener.com/tokens/v1/solana/${batch.join(",")}`);
+      const response = await providerFetch(db, "dexscreener", `https://api.dexscreener.com/tokens/v1/solana/${batch.join(",")}`, { deadline: deadline - 2_000 });
       calls += 1;
       if (!response.ok) break;
       const body = (await response.json()) as unknown;
@@ -52,7 +52,7 @@ async function lightPrices(db: AppDb, mints: string[], deadline: number) {
       break; // rate-limited or down: next run continues
     }
     // CRY-224: /tokens/v1 can return only the dead pumpfun curve pair of a graduated token; use the real pool.
-    pairs = (await preferGraduatedPools(db, batch, pairs)) as DexPairs;
+    pairs = (await preferGraduatedPools(db, batch, pairs, deadline - 2_000)) as DexPairs;
     const at = new Date().toISOString();
     const quotes = batch.map((mint) => ({ mint, snap: snapshotFromPairs(mint, pairs) }));
     const rows = quotes
@@ -100,7 +100,7 @@ async function curveLiquidity(db: AppDb, candidates: { mint: string; pool: strin
   if (!todo.length) return 0;
   let solUsd = 0;
   try {
-    const res = await providerFetch(db, "dexscreener", "https://api.dexscreener.com/tokens/v1/solana/So11111111111111111111111111111111111111112");
+    const res = await providerFetch(db, "dexscreener", "https://api.dexscreener.com/tokens/v1/solana/So11111111111111111111111111111111111111112", { deadline: deadline - 2_000 });
     const pairs = (await res.json()) as { priceUsd?: string; liquidity?: { usd?: number } }[];
     const best = [...pairs].sort((a, b) => (b.liquidity?.usd ?? 0) - (a.liquidity?.usd ?? 0))[0];
     solUsd = Number(best?.priceUsd ?? 0);
@@ -112,7 +112,7 @@ async function curveLiquidity(db: AppDb, candidates: { mint: string; pool: strin
   for (const c of todo) {
     if (Date.now() + 4_000 > deadline) break;
     try {
-      const data = await getAccountData(db, c.pool);
+      const data = await getAccountData(db, c.pool, deadline - 2_000);
       if (!data || data.length < 49) continue;
       const sol = Number(data.readBigUInt64LE(CURVE_REAL_SOL_OFFSET)) / 1e9;
       if (Number.isFinite(sol) && sol >= 0) out.push({ mint: c.mint, liq: sol * solUsd, sol });
@@ -143,6 +143,6 @@ export async function refreshOmegaInputs(db: AppDb, deadline: number) {
     .sort((a, b) => (a.checked ?? 0) - (b.checked ?? 0))
     .slice(0, FULL_REFRESH_LIMIT)
     .map((w) => w.mint);
-  const full = stale.length ? await refreshGains(db, { mints: stale, deadline, reserveMs: 6_000 }) : { updated: 0 };
+  const full = stale.length && Date.now() + 12_000 < deadline ? await refreshGains(db, { mints: stale, deadline, reserveMs: 12_000 }) : { updated: 0 };
   return { window: window.length, priced: light.priced, dexCalls: light.calls, curveLiq: curveRead, full: full.updated };
 }

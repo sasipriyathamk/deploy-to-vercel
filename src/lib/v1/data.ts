@@ -156,11 +156,11 @@ export async function loadV1Feed(db: AppDb, opts: V1FeedOptions = {}): Promise<V
 export async function loadV1TokenDetail(
   db: AppDb,
   mint: string,
-  opts: { refreshIntel?: boolean } = {},
+  opts: { refreshIntel?: boolean; readOnly?: boolean } = {},
 ) {
   const [v01, intel, timelineMap, thesisMap, aiEstimate] = await Promise.all([
-    loadV01TokenDetail(db, mint),
-    ensureV1TokenIntel(db, mint, { forceRefresh: opts.refreshIntel }),
+    loadV01TokenDetail(db, mint, { readOnly: opts.readOnly !== false }),
+    ensureV1TokenIntel(db, mint, { readOnly: opts.readOnly !== false, forceRefresh: opts.refreshIntel }),
     batchLoadMcapTimelines(db, [mint]),
     batchLoadLatestV1Theses(db, [mint]),
     getV01AiCostEstimate(db),

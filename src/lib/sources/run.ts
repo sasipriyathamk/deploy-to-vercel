@@ -259,7 +259,7 @@ export async function runSources(db: AppDb, opts: { force?: boolean } = {}): Pro
     if (!run.skipped) {
       await db.execute(sql`UPDATE pipeline_runs SET finished_at = now() WHERE route = 'sources'`).catch(() => undefined);
       await db.execute(sql`INSERT INTO source_runs (result) VALUES (${JSON.stringify(run)}::jsonb)`).catch(() => undefined);
-      await db.execute(sql`DELETE FROM source_runs WHERE at < now() - interval '14 days'`).catch(() => undefined);
+      // Preserve history during the stabilization release.
     }
   }
 }

@@ -19,7 +19,6 @@ import { CONF80_LOCK_VETO_SQL, INSIDER_COUNT_NEEDS_SHARE } from "@/lib/logic/loc
 export const PIPZO_SMOKE_MINT = "9Dhqtqn6CbMobNBcEZVDD6MUNJjsxdx4RNrtKWAUSoLC";
 const DEX_BATCH = 30;
 const MAX_POLL_MINTS = 300;
-const QUOTE_KEEP_DAYS = 7;
 
 const HOLDERS_KNOWN_SQL = "(t.top10_pct IS NOT NULL AND (COALESCE(t.rug_insiders, 0) = 0 OR t.insider_supply_pct IS NOT NULL OR t.rug_full_at IS NOT NULL))";
 
@@ -63,29 +62,36 @@ export async function discoverPipzoTokens(db: AppDb): Promise<number> {
 
 type Snap = ReturnType<typeof snapshotFromPairs>;
 
-export async function pollPipzoPrices(db: AppDb, deadline: number): Promise<{ polled: number; dexCalls: number; quotes: number }> {
+export async function pollPipzoPrices(db: AppDb, deadline: number): Promise<{ polled: number; dexCalls: number; quotes: number; requested:number; attempted:number; failed:number; deferred:number }> {
   const mints = asRows<{ mint: string }>(await db.execute(sql`
     SELECT p.mint FROM pipzo.tokens p
     WHERE NOT (p.below_5k_at IS NOT NULL AND p.below_5k_at < now() - interval '6 hours')
     ORDER BY p.last_poll_at ASC NULLS FIRST, p.first_buy_at DESC
     LIMIT ${MAX_POLL_MINTS}
   `)).map((r) => r.mint);
-  let polled = 0, dexCalls = 0, quotes = 0;
+  let polled = 0, dexCalls = 0, quotes = 0, attempted=0, failed=0;
   for (let i = 0; i < mints.length && Date.now() + 8_000 < deadline; i += DEX_BATCH) {
     const batch = mints.slice(i, i + DEX_BATCH);
+    attempted+=batch.length;
+    // last_poll_at is attempt cadence, not a successful quote timestamp; rotate
+    // an unsuccessful batch as well, preserving price_at and historical evidence.
+    await db.execute(sql`UPDATE pipzo.tokens SET last_poll_at=now()
+      WHERE mint IN (SELECT jsonb_array_elements_text(${JSON.stringify(batch)}::jsonb))`);
     let pairs: Parameters<typeof snapshotFromPairs>[1];
     try {
-      const res = await providerFetch(db, "dexscreener", `https://api.dexscreener.com/tokens/v1/solana/${batch.join(",")}`);
+      const res = await providerFetch(db, "dexscreener", `https://api.dexscreener.com/tokens/v1/solana/${batch.join(",")}`, { deadline: deadline - 3_000 });
       dexCalls += 1;
-      if (!res.ok) break;
+      if (!res.ok) {failed+=batch.length;break;}
       const body = (await res.json()) as unknown;
-      if (!Array.isArray(body)) break;
+      if (!Array.isArray(body)) {failed+=batch.length;break;}
       pairs = body as Parameters<typeof snapshotFromPairs>[1];
     } catch {
+      failed+=batch.length;
       break;
     }
     // CRY-224: /tokens/v1 can return only the dead pumpfun curve pair of a graduated token; use the real pool.
-    pairs = await preferGraduatedPools(db, batch, pairs);
+    pairs = await preferGraduatedPools(db, batch, pairs, deadline - 3_000);
+    if (Date.now() + 2_000 >= deadline) {failed+=batch.length;break;}
     const at = new Date().toISOString();
     const rows = batch.map((mint) => {
       const s: Snap = snapshotFromPairs(mint, pairs);
@@ -97,11 +103,8 @@ export async function pollPipzoPrices(db: AppDb, deadline: number): Promise<{ po
         at,
       };
     });
-    await db.execute(sql`
-      UPDATE pipzo.tokens p SET last_poll_at = now()
-      WHERE p.mint IN (SELECT jsonb_array_elements_text(${JSON.stringify(batch)}::jsonb))
-    `);
     const priced = rows.filter((r) => r.price != null || r.mcap != null);
+    failed+=batch.length-priced.length;
     if (!priced.length) continue;
     const json = JSON.stringify(priced);
     await db.execute(sql`
@@ -131,7 +134,7 @@ export async function pollPipzoPrices(db: AppDb, deadline: number): Promise<{ po
     polled += priced.length;
     quotes += priced.length;
   }
-  return { polled, dexCalls, quotes };
+  return { polled, dexCalls, quotes, requested:mints.length,attempted,failed,deferred:mints.length-attempted };
 }
 
 /** Our own Conf80-equivalent lock, using OUR fresh MC. Mirrors Keel's syncConf80 conditions. */
@@ -187,12 +190,11 @@ export async function runPipzoPipeline(db: AppDb, deadline = Date.now() + 50_000
   const discovered = await discoverPipzoTokens(db);
   const poll = await pollPipzoPrices(db, deadline);
   const locked = await evaluatePipzoLocks(db);
-  await db.execute(sql`DELETE FROM pipzo.quotes WHERE observed_at < now() - make_interval(days => ${QUOTE_KEEP_DAYS})`);
+  // Preserve historical rows; no automatic cleanup during stabilization.
   const out = { discovered, ...poll, locked, ms: Date.now() - t0 };
   await db.execute(sql`
     INSERT INTO pipzo.runs (discovered, polled, dex_calls, locked, quotes_written, ms)
     VALUES (${discovered}, ${poll.polled}, ${poll.dexCalls}, ${locked}, ${poll.quotes}, ${out.ms})
   `).catch(() => undefined);
-  await db.execute(sql`DELETE FROM pipzo.runs WHERE ran_at < now() - interval '3 days'`).catch(() => undefined);
   return out;
 }

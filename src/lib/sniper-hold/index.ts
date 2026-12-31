@@ -1,6 +1,8 @@
 /**
  * Sniper hold lane.
  *
+ * Legacy lane, disabled by default after owner retirement. Set KEEL_SNIPER_HOLD_ENABLED=1
+ * to restore future holds; previously released rows are not re-held or reset.
  * A wallet with wallets.role = 'sniper_source' (Seed sniper) only brings tokens in. A token it pushes
  * that no other enabled wallet has bought is held: tokens.sniper_hold = true, status stays 'seen',
  * no enrich_t0, so it is not scored, not locked, not alerted, and hidden from the main feed.
@@ -22,6 +24,12 @@ export const SNIPER_ROLE = "sniper_source";
 export const SNIPER_PROMOTE_MCAP_USD = 11_000;
 const RECHECK_BATCH = 300;
 const DEX_BATCH = 30;
+/** Old holds drain via the normal durable queue, never direct provider calls. */
+export const RETIRED_RELEASE_BATCH = 40;
+export const RETIRED_RECENT_SLICE = 20;
+/** Historical backlog only: leave normal discovery admission untouched. */
+export const RETIRED_OPEN_QUEUE_HIGH_WATER = 600;
+export const sniperHoldEnabled = (env = process.env) => env.KEEL_SNIPER_HOLD_ENABLED === "1";
 
 /** True when this wallet is a sniper_source. */
 export async function isSniperSource(db: AppDb, wallet: string | null | undefined): Promise<boolean> {
@@ -52,6 +60,7 @@ export async function isSniperHeld(db: AppDb, mint: string): Promise<boolean> {
  * Returns true when the token is held (caller must not enqueue enrich_t0).
  */
 export async function holdIfSniperOnly(db: AppDb, mint: string, wallet: string | null | undefined): Promise<boolean> {
+  if (!sniperHoldEnabled()) return false;
   if (!(await isSniperSource(db, wallet))) return false;
   if (await otherEnabledBuyer(db, mint)) return false;
   await db.execute(sql`UPDATE tokens SET sniper_hold = true, sniper_hold_at = now()
@@ -59,15 +68,65 @@ export async function holdIfSniperOnly(db: AppDb, mint: string, wallet: string |
   return isSniperHeld(db, mint);
 }
 
-/** Promote one held token. Returns true when it was held and is now released to the normal pipeline. */
-export async function promoteHeld(db: AppDb, mint: string, reason: "wallet" | "mcap"): Promise<boolean> {
+/** Atomic release + queue insertion. A crash or failed enqueue rolls back the release;
+ * pending/running work is preserved rather than reset or duplicated. */
+export async function promoteHeld(db: AppDb, mint: string, reason: "wallet" | "mcap" | "owner_hold_retired"): Promise<boolean> {
   const rows = asRows<{ mint: string }>(await db.execute(sql`
-    UPDATE tokens SET sniper_hold = false, sniper_promoted_at = now(), sniper_promote_reason = ${reason}
-    WHERE mint = ${mint} AND sniper_hold
-    RETURNING mint`));
-  if (!rows.length) return false;
-  await enqueueMintJobIfAbsent(db, "enrich_t0", mint);
-  return true;
+    WITH released AS (
+      UPDATE tokens SET sniper_hold = false, sniper_promoted_at = now(), sniper_promote_reason = ${reason}
+      WHERE mint = ${mint} AND sniper_hold
+      RETURNING mint
+    ), queued AS (
+      INSERT INTO pipeline_jobs(type, payload, run_after, status, attempts)
+      SELECT 'enrich_t0', jsonb_build_object('mint', r.mint), now(), 'pending', 0 FROM released r
+      WHERE NOT EXISTS (
+        SELECT 1 FROM pipeline_jobs j WHERE j.type = 'enrich_t0'
+        AND j.payload->>'mint' = r.mint AND j.status IN ('pending','running')
+      )
+      ON CONFLICT (type, (payload->>'mint')) WHERE status = 'pending' AND payload ? 'mint' DO NOTHING
+      RETURNING id
+    )
+    SELECT mint FROM released`));
+  return rows.length > 0;
+}
+
+/** Recent held tokens get half the batch, oldest backlog the rest; unused recent
+ * capacity is filled by older rows. Skip batch work when the ordinary queue is full.
+ * The existing pipeline drain lease serializes sweeps. Parallel workers skip locked token rows. Queue
+ * and release are one SQL transaction, retaining original first-seen and hold timestamps. */
+export async function releaseRetiredHeld(db: AppDb): Promise<number> {
+  const rows = asRows<{ mint: string }>(await db.execute(sql`
+    WITH capacity AS MATERIALIZED (
+      SELECT greatest(0,least(${RETIRED_RELEASE_BATCH},${RETIRED_OPEN_QUEUE_HIGH_WATER}-count(*)::int)) AS n
+      FROM pipeline_jobs WHERE type IN ('parse','parse_rpc','enrich_t0') AND status IN ('pending','running')
+    ), recent AS MATERIALIZED (
+      SELECT mint FROM tokens WHERE sniper_hold AND first_seen_at >= now() - interval '24 hours'
+      ORDER BY first_seen_at DESC, mint ASC
+      LIMIT (SELECT least(n,${RETIRED_RECENT_SLICE}) FROM capacity)
+      FOR UPDATE SKIP LOCKED
+    ), oldest AS MATERIALIZED (
+      SELECT t.mint FROM tokens t WHERE t.sniper_hold AND NOT EXISTS (SELECT 1 FROM recent r WHERE r.mint=t.mint)
+      ORDER BY t.sniper_hold_at ASC NULLS FIRST, t.mint ASC
+      LIMIT (SELECT n-(SELECT count(*)::int FROM recent) FROM capacity)
+      FOR UPDATE SKIP LOCKED
+    ), batch AS (
+      SELECT mint FROM recent UNION ALL SELECT mint FROM oldest
+    ), released AS (
+      UPDATE tokens t SET sniper_hold = false, sniper_promoted_at = now(),
+        sniper_promote_reason = 'owner_hold_retired'
+      FROM batch b WHERE t.mint = b.mint AND t.sniper_hold RETURNING t.mint
+    ), queued AS (
+      INSERT INTO pipeline_jobs(type, payload, run_after, status, attempts)
+      SELECT 'enrich_t0', jsonb_build_object('mint', r.mint), now(), 'pending', 0 FROM released r
+      WHERE NOT EXISTS (
+        SELECT 1 FROM pipeline_jobs j WHERE j.type = 'enrich_t0'
+        AND j.payload->>'mint' = r.mint AND j.status IN ('pending','running')
+      )
+      ON CONFLICT (type, (payload->>'mint')) WHERE status = 'pending' AND payload ? 'mint' DO NOTHING
+      RETURNING id
+    )
+    SELECT mint FROM released`));
+  return rows.length;
 }
 
 /**
@@ -76,6 +135,12 @@ export async function promoteHeld(db: AppDb, mint: string, reason: "wallet" | "m
  */
 export async function onTradeForHeld(db: AppDb, mint: string, wallet: string | null | undefined, side: string): Promise<boolean> {
   if (!(await isSniperHeld(db, mint))) return false;
+  if (!sniperHoldEnabled()) {
+    // Existing held mint reappeared in normal ingestion. One mint only, no
+    // additional buyer/market-cap condition, and atomic durable enqueue.
+    await promoteHeld(db, mint, "owner_hold_retired");
+    return false;
+  }
   if (side === "buy" && wallet) {
     const rows = asRows<{ ok: boolean }>(await db.execute(sql`
       SELECT true AS ok FROM wallets
@@ -108,7 +173,12 @@ async function promoteByWallet(db: AppDb): Promise<number> {
 export async function runSniperHoldStep(
   db: AppDb,
   deadline = Date.now() + 15_000,
-): Promise<{ checked: number; promotedMcap: number; promotedWallet: number; held: number }> {
+): Promise<{ checked: number; promotedMcap: number; promotedWallet: number; promotedRetired: number; held: number }> {
+  if (!sniperHoldEnabled()) {
+    const promotedRetired = Date.now() < deadline ? await releaseRetiredHeld(db) : 0;
+    const held = asRows<{ n: number }>(await db.execute(sql`SELECT count(*)::int AS n FROM tokens WHERE sniper_hold`))[0]?.n ?? 0;
+    return { checked: 0, promotedMcap: 0, promotedWallet: 0, promotedRetired, held: Number(held) };
+  }
   const promotedWallet = await promoteByWallet(db);
   let checked = 0;
   let promotedMcap = 0;
@@ -120,7 +190,7 @@ export async function runSniperHoldStep(
     const batch = mints.slice(i, i + DEX_BATCH);
     let snaps: Awaited<ReturnType<typeof getDexSnapshots>>;
     try {
-      snaps = await getDexSnapshots(db, batch);
+      snaps = await getDexSnapshots(db, batch, { deadline: deadline - 1_000 });
     } catch (error) {
       console.warn("[keel] sniper hold recheck skipped", error instanceof Error ? error.message.slice(0, 120) : "error");
       break;
@@ -135,5 +205,5 @@ export async function runSniperHoldStep(
     }
   }
   const held = asRows<{ n: number }>(await db.execute(sql`SELECT count(*)::int AS n FROM tokens WHERE sniper_hold`))[0]?.n ?? 0;
-  return { checked, promotedMcap, promotedWallet, held: Number(held) };
+  return { checked, promotedMcap, promotedWallet, promotedRetired: 0, held: Number(held) };
 }

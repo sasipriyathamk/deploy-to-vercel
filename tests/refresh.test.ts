@@ -3,7 +3,7 @@ import { drizzle } from "drizzle-orm/pglite";
 import { sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyMigrations } from "@/lib/db/migrate";
-import { gainRefreshMints, watchingFreshness } from "@/lib/db/repo";
+import { gainRefreshMints, watchingFreshness, getToken, persistMarketCheck } from "@/lib/db/repo";
 import { asRows } from "@/lib/db/rows";
 import * as schema from "@/lib/db/schema";
 import * as market from "@/lib/market";
@@ -49,7 +49,7 @@ describe("bounded refresh coverage", () => {
       clock=15000;
       return new Map(mints.map(mint=>[mint,snapshot]));
     });
-    expect(await refreshGains(db,{deadline:26000})).toEqual({updated:30});
+    expect(await refreshGains(db,{deadline:26000})).toMatchObject({updated:30,requested:65,attempted:30,deferred:35,failed:0});
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(market.getJupiterPrices).not.toHaveBeenCalled();
   });
@@ -61,19 +61,19 @@ describe("bounded refresh coverage", () => {
       clock = 30000;
       return new Map(mints.map(mint => [mint, snapshot]));
     });
-    expect(await refreshGains(db, { deadline: 26000 })).toEqual({ updated: 0 });
+    expect(await refreshGains(db, { deadline: 26000 })).toMatchObject({ updated: 0,requested:1,attempted:0,deferred:1,failed:0 });
     vi.mocked(Date.now).mockRestore();
     expect((await watchingFreshness(db)).stale30m).toBe(1);
   });
   it("does no provider work with insufficient headroom",async()=>{
     await seed(1);const fetch=dex();
-    expect(await refreshGains(db,{deadline:Date.now()+1000})).toEqual({updated:0});
+    expect(await refreshGains(db,{deadline:Date.now()+1000})).toMatchObject({updated:0,requested:1,attempted:0,deferred:1,failed:0});
     expect(fetch).not.toHaveBeenCalled();
   });
   it("does not request a second price source when complete Dex quotes are available",async()=>{
     await seed(65);dex();
     vi.mocked(market.getJupiterPrices).mockRejectedValue(new market.RateLimitError("jupiter",15000,"budget"));
-    expect(await refreshGains(db,{deadline:Date.now()+45000})).toEqual({updated:65});
+    expect(await refreshGains(db,{deadline:Date.now()+45000})).toMatchObject({updated:65,requested:65,attempted:65,deferred:0,failed:0});
     expect(market.getJupiterPrices).not.toHaveBeenCalled();
   });
   it("surfaces primary-provider failures when no fallback data is available", async () => {
@@ -85,16 +85,33 @@ describe("bounded refresh coverage", () => {
   it("stops on the primary provider budget without retrying every batch",async()=>{
     await seed(65);
     const fetch=vi.spyOn(market,"getDexSnapshots").mockRejectedValue(new market.RateLimitError("dexscreener",15000,"budget"));
-    expect(await refreshGains(db,{deadline:Date.now()+45000})).toEqual({updated:0});
+    expect(await refreshGains(db,{deadline:Date.now()+45000})).toMatchObject({updated:0,requested:65,attempted:30,deferred:35,failed:30});
     expect(fetch).toHaveBeenCalledTimes(1);
     expect((await watchingFreshness(db)).stale30m).toBe(65);
   });
   it("does not mark empty responses as fresh or starve later batches",async()=>{
     await seed(31);
     const fetch=dex().mockImplementation(async (_db,mints)=>new Map(mints.map(mint=>[mint,mints.length===30?market.emptySnapshot():snapshot])));
-    expect(await refreshGains(db,{deadline:Date.now()+45000})).toEqual({updated:1});
+    expect(await refreshGains(db,{deadline:Date.now()+45000})).toMatchObject({updated:1,requested:31,attempted:31,deferred:0,failed:30});
     expect(fetch).toHaveBeenCalledTimes(2);
     expect((await watchingFreshness(db)).stale30m).toBe(30);
+  });
+  it("rejects stale snapshots and stale precomputed patches atomically without writing evidence",async()=>{
+    await seed(1);
+    const mint="mint-0001";
+    const old=await getToken(db,mint);
+    const at=new Date(Date.now()-1000);
+    const newer=new Date(at.getTime()+500);
+    const row={mint,stage:"gain_refresh",passed:true,flags:{},payload:{}};
+    expect(await persistMarketCheck(db,mint,{priceAt:newer,lastPriceUsd:2,lastMcapUsd:20000,lastCheckedAt:newer},row,
+      {priceAt:old!.priceAt??null,lastCheckedAt:old!.lastCheckedAt,observedAt:newer})).toBe(true);
+    expect(await persistMarketCheck(db,mint,{priceAt:at,lastPriceUsd:1,lastMcapUsd:10000,lastCheckedAt:new Date()},row,
+      {priceAt:old!.priceAt??null,lastCheckedAt:old!.lastCheckedAt,observedAt:at})).toBe(false);
+    const current=await getToken(db,mint);
+    expect(await persistMarketCheck(db,mint,{priceAt:at,lastPriceUsd:1,lastMcapUsd:10000,lastCheckedAt:new Date()},row,
+      {priceAt:current!.priceAt??null,lastCheckedAt:current!.lastCheckedAt,observedAt:at})).toBe(false);
+    expect(await getToken(db,mint)).toMatchObject({lastMcapUsd:20000,lastPriceUsd:2});
+    expect(asRows(await db.execute(sql`SELECT count(*)::int n FROM token_checks WHERE mint=${mint}`))).toEqual([{n:1}]);
   });
   it("reports never-checked tokens and selects them before checked rows",async()=>{
     await seed(2);

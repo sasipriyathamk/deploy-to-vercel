@@ -1,4 +1,5 @@
 import type { AppDb } from "@/lib/db/index";
+import { validBirdeyeMint } from "@/lib/provider-failure.mjs";
 import { providerFetch } from "@/lib/market";
 
 /** One candle. `t` is the bucket start in ms; `bucketMs` is the bucket length. */
@@ -98,8 +99,11 @@ function parseBirdeyeOhlcv(body: unknown): Candle[] {
  *   2. CoinGecko Demo Onchain OHLCV (COINGECKO_API_KEY, 100 RPM)
  *   3. Birdeye OHLCV by mint (BIRDEYE_API_KEY, <=1 RPS, works even without pool address)
  */
-export async function fetchPoolOhlcv(db: AppDb, pool: string, mint: string, sinceMs: number, nowMs = Date.now()): Promise<OhlcvResult> {
+export async function fetchPoolOhlcv(db: AppDb, pool: string, mint: string, sinceMs: number, nowMs = Date.now(), deadline?:number): Promise<OhlcvResult> {
+  if(!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(mint)) throw new Error("invalid OHLCV mint");
   const request = ohlcvRequest(sinceMs, nowMs);
+  const canFetch=()=>deadline==null||Date.now()+1_000<deadline;
+  if(!canFetch())throw new Error("OHLCV deadline");
   let primaryErr: unknown = null;
   let primaryMissing = false;
 
@@ -107,7 +111,7 @@ export async function fetchPoolOhlcv(db: AppDb, pool: string, mint: string, sinc
     const url =
       `https://api.geckoterminal.com/api/v2/networks/solana/pools/${encodeURIComponent(pool)}/ohlcv/${request.timeframe}` +
       `?aggregate=${request.aggregate}&limit=${request.limit}&currency=usd&token=${encodeURIComponent(mint)}`;
-    const response = await providerFetch(db, "geckoterminal", url, { timeoutMs: 8_000, headers: { accept: "application/json;version=20230302" } });
+    const response = await providerFetch(db, "geckoterminal", url, { timeoutMs: 8_000, deadline, headers: { accept: "application/json;version=20230302" } });
     if (response.ok) {
       const candles = parseOhlcv(await response.json());
       if (candles.length > 0) return { candles, request };
@@ -122,13 +126,13 @@ export async function fetchPoolOhlcv(db: AppDb, pool: string, mint: string, sinc
 
   // Fallback 1: CoinGecko Demo Onchain OHLCV (100 RPM)
   const cgKey = process.env.COINGECKO_API_KEY?.trim();
-  if (cgKey && pool) {
+  if (cgKey && pool && canFetch()) {
     try {
       const cgUrl =
         `https://api.coingecko.com/api/v3/onchain/networks/solana/pools/${encodeURIComponent(pool)}/ohlcv/${request.timeframe}` +
         `?aggregate=${request.aggregate}&limit=${request.limit}&currency=usd&token=${encodeURIComponent(mint)}`;
       const res = await providerFetch(db, "coingecko", cgUrl, {
-        timeoutMs: 8_000,
+        timeoutMs: 8_000, deadline,
         headers: { accept: "application/json", "x-cg-demo-api-key": cgKey },
       });
       if (res.ok) {
@@ -142,7 +146,7 @@ export async function fetchPoolOhlcv(db: AppDb, pool: string, mint: string, sinc
 
   // Fallback 2: Birdeye OHLCV by mint (<= 1 RPS)
   const beKey = process.env.BIRDEYE_API_KEY?.trim();
-  if (beKey) {
+  if (beKey && validBirdeyeMint(mint) && canFetch()) {
     try {
       const type = birdeyeInterval(request);
       const timeFrom = Math.max(0, Math.floor(sinceMs / 1000) - Math.ceil(request.bucketMs / 1000));
@@ -150,7 +154,7 @@ export async function fetchPoolOhlcv(db: AppDb, pool: string, mint: string, sinc
       const beUrl =
         `https://public-api.birdeye.so/defi/ohlcv?address=${encodeURIComponent(mint)}&type=${type}&time_from=${timeFrom}&time_to=${timeTo}`;
       const res = await providerFetch(db, "birdeye", beUrl, {
-        timeoutMs: 8_000,
+        timeoutMs: 8_000, deadline,
         headers: { accept: "application/json", "X-API-KEY": beKey, "x-chain": "solana" },
       });
       if (res.ok) {

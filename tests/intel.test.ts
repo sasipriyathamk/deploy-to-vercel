@@ -127,7 +127,7 @@ const W = (n: number) => `Wal${n}`.padEnd(44, "x");
 const A = "AAAA1111111111111111111111111111111111111pump";
 const B = "BBBB1111111111111111111111111111111111111pump";
 const D = "DDDD1111111111111111111111111111111111111pump";
-const OLD = "OLDD1111111111111111111111111111111111111pump";
+const OLD = "QLDD1111111111111111111111111111111111111pump";
 const FAKE = "FAKE1111111111111111111111111111111111111pump";
 const PUMPP = "{6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P,TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA}";
 const PLAIN = "{TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA,11111111111111111111111111111111}";
@@ -194,7 +194,7 @@ describe("Keel Intel capture", () => {
   const cap = async (o: Record<string, unknown> = {}) => { await refreshMultiIntel(db); return captureIntelEntries(db, live(o)); };
   const newTok = (c: string) => `${c}`.repeat(4) + "1".repeat(36) + "pump";
   const A = newTok("A"); const B = newTok("B"); const D = newTok("D"); const FAKE = newTok("F");
-  const LC = newTok("L"); const LM = newTok("M"); const ST = newTok("S"); const T3 = newTok("T"); const OLD = newTok("O"); const OLD2 = newTok("P");
+  const LC = newTok("L"); const LM = newTok("M"); const ST = newTok("S"); const T3 = newTok("T"); const OLD = newTok("V"); const OLD2 = newTok("P");
   const P1 = newTok("Q"); const P2 = newTok("R"); const P3 = newTok("U");
 
   beforeAll(async () => {
@@ -455,8 +455,13 @@ describe("Keel Intel capture", () => {
     const C = newTok("C");
     await tok(C, 83, 15_000);
     await buy(W(1), C, min(-2)); await buy(W(4), C, min(-1));
-    const step = await runMultiIntelStep(db);
+    expect(await runMultiIntelStep(db,Date.now()-1)).toMatchObject({note:"partial; counts deferred"});
+    const step = await runMultiIntelStep(db,Date.now()+20_000);
     expect(step).not.toBeNull();
+    const receipt=asRows(await db.execute(sql`SELECT finished_at FROM pipeline_runs WHERE route='multi-intel-counts'`));
+    expect(receipt).toHaveLength(1);
+    await runMultiIntelStep(db,Date.now()+20_000);
+    expect(asRows(await db.execute(sql`SELECT finished_at FROM pipeline_runs WHERE route='multi-intel-counts'`))).toEqual(receipt);
     const e = (await entry(C))!;
     expect(Number(e.entry_mcap_usd)).toBe(15_000);
     expect((e.snapshot as Record<string, unknown>).conf).toBe(83);
@@ -478,7 +483,7 @@ describe("Keel Intel capture", () => {
   it("watch list: conf 70-79 is flagged watch, 69 is not; entry and alert only at 80+, entry keeps the frozen conf", async () => {
     await db.execute(sql`INSERT INTO keel_notifications (mint, kind, status, attempts, sent_at, notified_at)
       SELECT mint, 'multi:' || wallet_count, 'sent', 1, now(), now() FROM multi_intel ON CONFLICT DO NOTHING`);
-    const WT = newTok("WT"), LO = newTok("LO");
+    const WT = newTok("WT"), LO = newTok("LQ");
     await tok(WT, 72, 30_000); await tok(LO, 69, 30_000);
     for (const m of [WT, LO]) { await buy(W(1), m, min(-9)); await buy(W(2), m, min(-8)); }
     await refreshMultiIntel(db);

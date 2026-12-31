@@ -1,4 +1,4 @@
-import { cronAuthorized, runCronMaybeInBackground, unauthorized } from "@/lib/http";
+import { cronAuthorized, logCronRejection, runCronMaybeInBackground, unauthorized } from "@/lib/http";
 import { runCron } from "@/lib/pipeline";
 import { kickCapture, kickKeelo, kickLive, kickWalletFollow, kickResearch } from "@/lib/capture/kick";
 import { kickSources } from "@/lib/sources/kick";
@@ -12,7 +12,7 @@ export const maxDuration = 240;
 export const preferredRegion = "sin1";
 
 export async function GET(request: Request) {
-  if (!cronAuthorized(request)) return unauthorized();
+  if (!cronAuthorized(request)) { logCronRejection(request, "poll"); return unauthorized(); }
   kickCapture(request);
   kickResearch(request);
   kickLive(request);

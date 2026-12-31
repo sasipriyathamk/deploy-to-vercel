@@ -2,8 +2,7 @@ import { sql, type SQL } from "drizzle-orm";
 import type { AppDb } from "@/lib/db";
 import { asRows } from "@/lib/db/rows";
 import { PRO_STOP_MULTIPLE, PRO_TAKE_PROFIT_MULTIPLE } from "./paper-rules";
-import { PRO_MIN_CONFIDENCE } from "./readings";
-import { captureAt, captureConfidence, captureMc, jsonNumber, proEvidence, proEvidenceOrder } from "./evidence";
+import { captureAt, captureConfidence, captureMc, jsonNumber, proEvidence, proEvidenceOrder, qualifyingConfidence } from "./evidence";
 
 const BATCH_SIZE = 300;
 
@@ -20,8 +19,7 @@ async function refreshBatch(db: Pick<AppDb, "execute">, mints: string[], evidenc
         COALESCE(t.name, entry.name, old.name) AS name,
         (e.mint IS NOT NULL OR COALESCE(old.was_intel, false)) AS was_intel,
         (entry.source = 'capture' OR COALESCE(old.had_snapshot, false) OR EXISTS (
-          SELECT 1 FROM capture_snapshots s WHERE s.mint = w.mint AND ${captureConfidence} BETWEEN ${PRO_MIN_CONFIDENCE} AND 100
-            AND trunc(${captureConfidence}) = ${captureConfidence} AND ${captureAt} <= now()
+          SELECT 1 FROM capture_snapshots s WHERE s.mint = w.mint AND ${qualifyingConfidence(captureConfidence)} AND ${captureAt} <= now()
         )) AS had_snapshot
       FROM (SELECT unnest(ARRAY[${sql.join(mints.map((mint) => sql`${mint}::text`), sql`, `)}]) AS mint) w
       LEFT JOIN tokens t ON t.mint = w.mint

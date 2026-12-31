@@ -79,6 +79,13 @@ export function cronAuthorized(request: Request): boolean {
   return isVercelCron(request) || isInternalCronKick(request, secret);
 }
 
+/** Bounded caller categories only. Never log credentials or arbitrary user agent strings. */
+export function logCronRejection(request: Request, route: "poll" | "cycle"): void {
+  const ua = (request.headers.get("user-agent") ?? "").toLowerCase();
+  const caller = ua.includes("vercel-cron") ? "vercel-cron" : ua.includes("cron-job.org") ? "cron-job.org" : ua.includes("keel-pipeline-schedule") ? "github-pipeline" : "other";
+  console.warn("[keel] cron unauthorized", { route, caller, hasAuthorization: request.headers.has("authorization"), hasKickHeader: request.headers.has(CRON_KICK_HEADER), hasScheduleHeader: request.headers.has("x-vercel-cron-schedule") });
+}
+
 export function webhookAuthorized(request: Request): boolean {
   const secret = process.env.HELIUS_WEBHOOK_SECRET?.trim();
   if (!secret) return true;

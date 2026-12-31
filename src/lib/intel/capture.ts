@@ -146,6 +146,7 @@ export function approxNote(src: IntelSnapshot["src"], lagSec: number | null, sou
 
 export type CaptureOptions = {
   nowMs?: number;
+  deadline?: number;
   /** Tokens that reached x2 before this were alerted under the old rule: entry reconstructed from history, never alerted. */
   gateFromMs?: number;
   /** Gate verdicts already computed this tick (so the entry and the alert agree). Computed here when absent. */
@@ -171,17 +172,20 @@ async function reconstructFromHistory(db: AppDb, mint: string, reachedMs: number
  * moment the gate passed (reconstructed from stored samples for tokens that predate the gate, flagged approximate).
  * Insert-only. Never sends anything.
  */
-export async function captureIntelEntries(db: AppDb, opts: CaptureOptions = {}): Promise<{ entries: number; events: number; pending: number }> {
+export async function captureIntelEntries(db: AppDb, opts: CaptureOptions = {}): Promise<{ entries: number; events: number; pending: number; partial?:boolean;entriesPartial?:boolean }> {
   const nowMs = opts.nowMs ?? Date.now();
   // History reconstruction is off by default: only tokens that pass the gate LIVE get an entry (no retroactive entries).
   const gateFrom = opts.gateFromMs ?? 0;
-  const out = { entries: 0, events: 0, pending: 0 };
+  const out:{entries:number;events:number;pending:number;partial?:boolean;entriesPartial?:boolean} = { entries: 0, events: 0, pending: 0 };
+  const expired=()=>opts.deadline!=null&&Date.now()+1_000>=opts.deadline;
+  if(expired())return {...out,partial:true,entriesPartial:true};
   const missing = asRows<Record<string, unknown>>(await db.execute(sql`
     SELECT m.mint, m.wallets, m.wallet_count, m.reached_at FROM multi_intel m
     WHERE m.wallet_count >= 2 AND NOT EXISTS (SELECT 1 FROM intel_entries e WHERE e.mint = m.mint)
     ORDER BY m.reached_at LIMIT 80`));
   const gate = opts.gate ?? (await evaluateGate(db, missing.map((r) => String(r.mint))));
   for (const row of missing) {
+    if(expired())return {...out,partial:true,entriesPartial:true};
     const mint = String(row.mint);
     const reachedAt = asDate(row.reached_at);
     if (!reachedAt) continue;
@@ -216,6 +220,7 @@ export async function captureIntelEntries(db: AppDb, opts: CaptureOptions = {}):
     out.entries += res.length;
   }
   // Events: counts above the highest one recorded, each at the time that wallet first bought.
+  if(expired())return {...out,partial:true};
   const grown = asRows<Record<string, unknown>>(await db.execute(sql`
     SELECT m.mint, m.wallets, m.wallet_count,
       COALESCE((SELECT max(v.count) FROM intel_events v WHERE v.mint = m.mint), 1) AS recorded
@@ -223,11 +228,13 @@ export async function captureIntelEntries(db: AppDb, opts: CaptureOptions = {}):
     WHERE m.wallet_count >= 2 AND m.wallet_count > COALESCE((SELECT max(v.count) FROM intel_events v WHERE v.mint = m.mint), 1)
     LIMIT 100`));
   for (const row of grown) {
+    if(expired())return {...out,partial:true};
     const mint = String(row.mint);
     const wallets = walletsOf(row.wallets);
     const recorded = asNumber(row.recorded) ?? 1;
     const count = Math.min(asNumber(row.wallet_count) ?? 0, wallets.length);
     for (let k = recorded + 1; k <= count; k += 1) {
+      if(expired())return {...out,partial:true};
       const w = wallets[k - 1]!;
       const at = w.at ? new Date(w.at) : new Date(nowMs);
       const sample = await sampleAround(db, mint, at.getTime());
@@ -249,9 +256,10 @@ export async function captureIntelEntries(db: AppDb, opts: CaptureOptions = {}):
  * INTEL_LOCK_MAX_AGE_MIN of now (no retroactive entries). A token that already has an entry (any source, excluded or
  * not) or was ever announced never enters twice: the multi path just tags it. Insert-only. Never sends anything.
  */
-export async function captureLockEntries(db: AppDb, opts: { nowMs?: number; fromMs?: number } = {}): Promise<{ entries: number }> {
+export async function captureLockEntries(db: AppDb, opts: { nowMs?: number; fromMs?: number; deadline?:number } = {}): Promise<{ entries: number;partial?:boolean }> {
   const nowMs = opts.nowMs ?? Date.now();
   const fromMs = opts.fromMs ?? lockFromMs();
+  if(opts.deadline!=null&&Date.now()+1_000>=opts.deadline)return {entries:0,partial:true};
   const rows = asRows<Record<string, unknown>>(await db.execute(sql`
     SELECT c.mint, c.locked_at, c.entry_confidence, c.entry_mcap_usd, c.entry_price_usd, m.wallets, m.wallet_count
     FROM conf80_locks c
@@ -266,6 +274,7 @@ export async function captureLockEntries(db: AppDb, opts: { nowMs?: number; from
     ORDER BY c.locked_at LIMIT 40`));
   let entries = 0;
   for (const row of rows) {
+    if(opts.deadline!=null&&Date.now()+1_000>=opts.deadline)return {entries,partial:true};
     const mint = String(row.mint);
     const lockedAt = asDate(row.locked_at);
     if (!lockedAt) continue;
@@ -379,13 +388,14 @@ export async function refreshIntelLive(db: AppDb, opts: IntelLiveOptions = {}): 
     const chunk = tracked.slice(i, i + 30).map((t) => t.mint);
     let snaps: Awaited<ReturnType<typeof getDexSnapshots>>;
     try {
-      snaps = await getDexSnapshots(db, chunk, { freshAfter: new Date(now - 20_000) });
+      snaps = await getDexSnapshots(db, chunk, { freshAfter: new Date(now - 20_000), deadline: deadline - 2_000 });
     } catch {
       out.dexLimited = true;
       break;
     }
     if (chunk.some(mint => byMint.get(mint)?.sampling)) await recordIntelBatch(db, snaps);
     for (const [mint, s] of snaps) {
+      if(Date.now()+1_000>=deadline)break;
       const t = byMint.get(mint);
       const price = s.priceUsd ?? null;
       if (!t || price == null || !(price > 0)) continue;
@@ -426,7 +436,7 @@ export async function refreshIntelLive(db: AppDb, opts: IntelLiveOptions = {}): 
         continue;
       }
       try {
-        const res = await fetchPoolOhlcv(db, t.pool, t.mint, t.entryAt, now);
+        const res = await fetchPoolOhlcv(db, t.pool, t.mint, t.entryAt, now, deadline-1_000);
         out.candles += 1;
         if ("missing" in res) {
           await db.execute(sql`UPDATE intel_live SET next_candle_at = ${new Date(now + 30 * MIN)} WHERE mint = ${t.mint}`);

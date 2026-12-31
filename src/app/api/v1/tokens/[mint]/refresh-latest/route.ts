@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { admitManualProvider } from "@/lib/manual-provider-admission";
 import { getDb } from "@/lib/db/index";
 import { isSolanaAddress } from "@/lib/logic/address";
 import { captureResearchSnapshot } from "@/lib/v1/research-snapshots";
@@ -9,11 +10,13 @@ export const preferredRegion = "sin1";
 export const maxDuration = 90;
 
 /** Manual "Refresh latest": fresh FOMO, social, PumpFOMO (when enabled) and AI verdict, saved as a new dated snapshot. */
-export async function POST(_request: Request, ctx: { params: Promise<{ mint: string }> }) {
+export async function POST(request: Request, ctx: { params: Promise<{ mint: string }> }) {
   const { mint } = await ctx.params;
   if (!isSolanaAddress(mint)) return NextResponse.json({ error: "Invalid Solana mint address" }, { status: 400 });
   try {
-    const db = await getDb();
+    const admission = await admitManualProvider(request, getDb);
+    if ("denied" in admission) return admission.denied;
+    const { db } = admission;
     const result = await captureResearchSnapshot(db, mint, "manual");
     const messages: string[] = [];
     if (result.social === "cap_reached" || result.social === "cap_reached_used_stored")

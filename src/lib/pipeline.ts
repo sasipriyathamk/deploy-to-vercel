@@ -1,7 +1,5 @@
 import { flushAlerts } from "@/lib/alerts/telegram";
-import { flushNtfyAlerts } from "@/lib/alerts/ntfy";
-import { multiIntelMints, runMultiIntelStep } from "@/lib/multi-intel";
-import { runAPlusStep } from "@/lib/alerts/a-plus";
+import { multiIntelMints } from "@/lib/multi-intel";
 import { runShadowVerdictBatch } from "@/lib/ai/run";
 import type { AppDb } from "@/lib/db/index";
 import {
@@ -30,7 +28,6 @@ import {
   dropStaleParseRpc,
   requeueStaleParseRpc,
   pendingCountsByType,
-  pruneStorage,
   releaseDrainLease,
   releaseJob,
   requeueVersionedParseFailures,
@@ -78,9 +75,7 @@ import {
 } from "@/lib/logic/funnel";
 import { planDiscovery } from "@/lib/logic/junk";
 import { tradeFollowup } from "@/lib/logic/trade-touch";
-import { runConf80Step } from "@/lib/conf80/book";
-import { holdIfSniperOnly, isSniperHeld, onTradeForHeld, runSniperHoldStep } from "@/lib/sniper-hold";
-import { runGmgnStep, runGmgnWatch } from "@/lib/gmgn/step";
+import { holdIfSniperOnly, isSniperHeld, onTradeForHeld } from "@/lib/sniper-hold";
 import {
   applyExternalTrade,
   coerceWebhookBody,
@@ -95,7 +90,7 @@ import {
 } from "@/lib/logic/parse";
 import { hasStoredSocials } from "@/lib/logic/quality";
 import { PARSE_RPC_CEILING, POLL_WALLET_BUDGET_MS, SIGS_PER_WALLET, STALE_PARSE_RPC_MINUTES, WALLET_POLL_CONCURRENCY, WALLET_POLL_LIMIT, parseRpcRoom, poolMap, signaturePageSize, planWalletPoll, shouldStartWallet } from "@/lib/logic/poll-guard";
-import { CRON_HARD_DEADLINE_MS, RECHECK_WORK_BUDGET_MS, recheckQueueBudgetMs, withCronDeadline } from "@/lib/logic/cron-deadline";
+import { CRON_HARD_DEADLINE_MS, RECHECK_WORK_BUDGET_MS, recheckQueueBudgetMs } from "@/lib/logic/cron-deadline";
 import { newSignatures } from "@/lib/logic/dedupe";
 import { scoreLifeContext, loadScoreContexts } from "@/lib/lifecycle/sync";
 import { scoreToken, type ScoreBreakdown } from "@/lib/logic/score";
@@ -1171,125 +1166,47 @@ export async function drainQueue(db: AppDb, startedAt = Date.now()): Promise<Que
 
 export type CronRoute = "poll" | "recheck" | "gains" | "archive";
 
+/** Native poll only collects. Dedicated parse drains durable jobs; post-poll work has
+ * its own lease and does not hold the wallet lease or consume the gains deadline.
+ * Do not race a mutation against a timer and then release its lease while it is still running. */
 export async function runCron(db: AppDb, route: CronRoute) {
-  await markPipelineRun(db, route, "start");
-  let started = Date.now();
+  const started = Date.now();
   const holder = `${route}:${crypto.randomUUID()}`;
-  // Wallet polling has its own lease (pipeline_lock id 2) and a hard 45s budget, so slow recheck/gains runs holding the shared lease can never skip a wallet poll.
-  let walletPolled: Awaited<ReturnType<typeof pollWallets>> | null = null;
-  if (route === "poll") {
-    const walletHolder = `wallets:${crypto.randomUUID()}`;
-    if (await tryWalletLease(db, walletHolder)) {
-      try {
-        const r = await withCronDeadline(() => pollWallets(db, WALLET_POLL_LIMIT, { deadline: Date.now() + POLL_WALLET_BUDGET_MS }), 130_000);
-        walletPolled = r.timedOut ? null : r.value;
-      } catch (error) {
-        console.warn("[keel] wallet poll failed", error instanceof Error ? error.message.slice(0, 120) : "error");
-      } finally {
-        await releaseWalletLease(db, walletHolder);
-      }
-    }
-  }
-  // Wallet polling now takes up to ~130s; restart the drain clock so poll runs still get their queue budget.
-  if (route === "poll") started = Date.now();
-  const held = await tryDrainLease(db, holder);
-  if (!held) {
-    const queue = await emptyQueueRun(db);
-    queue.heldLease = false;
-    await markPipelineRun(db, route, "finish");
-    return { route, heldLease: false, polled: walletPolled, queue };
-  }
+  const walletOnly = route === "poll";
+  const claimed = walletOnly ? await tryWalletLease(db, holder) : await tryDrainLease(db, holder);
+  if (!claimed) return { route, heldLease: false, skipped: "lease busy" };
   try {
-    const raced = await withCronDeadline(async () => {
-    try { await loadScoreContexts(db); } catch (error) {
-      console.warn("[keel] score context", error instanceof Error ? error.message : "load failed");
+    await markPipelineRun(db, route, "start");
+    if (walletOnly) {
+      const polled = await pollWallets(db, WALLET_POLL_LIMIT, { deadline: started + POLL_WALLET_BUDGET_MS });
+      return { route, heldLease: true, polled };
     }
-    // Prices first, before queue work can eat the budget: Conf80-ready tokens every run, the whole watch list on gains.
+    if (route === "archive") {
+      const archive = await runArchiveAndRevive(db, { deadline: started + 75_000, dueLimit: 40, reviveLimit: 30 });
+      return { route, heldLease: true, archive };
+    }
+    // Price/score context remains unchanged; slow unrelated enrichment is not
+    // admitted to this invocation. Parse already has its own durable job lease.
+    await loadScoreContexts(db);
+    // Full poll runs every five minutes and polls MAIN_WALLET first. Gains/recheck
+    // must not contend for the wallet lease or duplicate the same main-wallet poll.
+    if (route === "gains") {
+      const prices = await refreshGains(db, { limit: 450, deadline: started + 75_000, reserveMs: 12_000 });
+      return { route, heldLease: true, prices };
+    }
     const prices = await refreshPricesFirst(db, route, started);
-    // The main wallet is also polled on gains and recheck (one signature call, cursor-deduped), so its buys land every few minutes, not every 10.
-    const mainPoll = route === "recheck" || route === "gains" ? await pollMainWallet(db) : null;
-    if (route === "recheck") {
-      const queue = await runRecheck(db, started);
-      queue.heldLease = true;
-      const multi = await runMultiIntelStep(db);
-      const conf80 = await runConf80Step(db, started + 90_000);
-      let lifecycle: { synced: number } | null = null;
-      try {
-        const { syncLifecycles } = await import("@/lib/lifecycle/sync");
-        lifecycle = await syncLifecycles(db);
-      } catch (error) {
-        console.warn("[keel] lifecycle", error instanceof Error ? error.message : "sync failed");
-      }
-      const ntfy = await flushNtfyAlerts(db);
-      const aplus = await runAPlusStep(db);
-      // Locked / Intel tokens keep fresh GMGN score rows even off the rank list. Runs last, away from the cron-kick burst.
-      const watch = await runGmgnWatch(db, started + 95_000);
-      // Sub-$5K purge (gated by token_purge_control, no external calls). Recheck is the short run, so the backlog clears here too.
-      const purge = await (await import("@/lib/purge/sub5k")).runPurgeStep(db, started + 75_000);
-      const sniperHold = await sniperHoldStep(db);
-      return { route, heldLease: true, polled: null, mainPoll, prices, multi, queue, conf80, lifecycle, ntfy, aplus, watch, purge, sniperHold };
-    }
-    // Poll is capped at 20s so a backfill can't starve the steps below.
-    const polled = walletPolled;
-    // Additive, shadow-only GMGN fields + sub-scores. No-op without GMGN_API_KEY. Never throws.
-    // Runs before the queue drain: a full queue used to eat the whole budget so GMGN never ran.
-    const gmgn = route === "poll" ? await runGmgnStep(db, Math.max(started + 36_000, Date.now() + 14_000)) : null;
-    const queue = await drainQueue(db, started);
-    queue.heldLease = true;
-    // Multi Intel: buys were just parsed by the queue drain, so recount and alert now (one SQL + at most a few pushes).
-    const multi = route === "poll" || route === "gains" ? await runMultiIntelStep(db) : null;
-    // Live prices + OHLCV peaks run in their own invocation (/api/cron/live, kicked by every cron route), so a
-    // long tick can no longer starve candle reads. Additive: lock/refresh Conf 80+ stats. Never throws.
-    const conf80 = route === "poll" || route === "gains" ? await runConf80Step(db, started + 90_000) : null;
-    let lifecycle: { synced: number } | null = null;
-    if (route === "poll" || route === "gains") {
-      try {
-        const { syncLifecycles } = await import("@/lib/lifecycle/sync");
-        lifecycle = await syncLifecycles(db);
-      } catch (error) {
-        console.warn("[keel] lifecycle", error instanceof Error ? error.message : "sync failed");
-      }
-    }
-    const ntfy = await flushNtfyAlerts(db);
-    const aplus = await runAPlusStep(db);
-    const watch = route === "gains" ? await runGmgnWatch(db, started + 95_000) : null;
-    // Sub-$5K purge: last step of gains, no external calls, off until token_purge_control.enabled. Never throws.
-    const purge = route === "gains" ? await (await import("@/lib/purge/sub5k")).runPurgeStep(db, started + 95_000) : null;
-    const sniperHold = route === "archive" ? null : await sniperHoldStep(db);
-    return { route, heldLease: true, prices, multi, polled, mainPoll, queue, gmgn, conf80, lifecycle, ntfy, aplus, watch, purge, sniperHold };
-    });
-    if (raced.timedOut) {
-      console.warn(`[keel] ${route} hit ${CRON_HARD_DEADLINE_MS}ms hard deadline; releasing lease`);
-      // Do not report a healthy empty queue or erase completed wallet polling.
-      // Work raced against the deadline may still be settling: tallies are unavailable.
-      const queue = await emptyQueueRun(db);
-      return { route, heldLease: true, timedOut: true, polled: walletPolled,
-        queue: { ...queue, heldLease: true, countsIncomplete: true } };
-    }
-    return raced.value;
+    const queue = await runRecheck(db, started);
+    return { route, heldLease: true, prices, queue };
   } finally {
-    await releaseDrainLease(db, holder);
-    await markPipelineRun(db, route, "finish");
-  }
-}
-
-/** Sniper hold lane recheck. Never throws. */
-async function sniperHoldStep(db: AppDb) {
-  try {
-    return await runSniperHoldStep(db, Date.now() + 15_000);
-  } catch (error) {
-    console.warn("[keel] sniper hold step failed", error instanceof Error ? error.message.slice(0, 120) : "error");
-    return null;
-  }
-}
-
-async function pollMainWallet(db: AppDb): Promise<{ signatures: number; queued: number } | null> {
-  try {
-    const r = await pollWallets(db, 1, { deadline: Date.now() + 8_000, only: [MAIN_WALLET] });
-    return { signatures: r.signatures, queued: r.queued };
-  } catch (error) {
-    console.warn(`[keel] main wallet poll failed ${error instanceof Error ? error.message.slice(0, 120) : "error"}`);
-    return null;
+    // The platform ceilings are 240s (wallet) and 120s (others); their leases
+    // outlive those ceilings. A killed invocation cannot release a successor.
+    if (!walletOnly && Date.now() - started >= CRON_HARD_DEADLINE_MS) {
+      console.warn(`[keel] ${route} hit ${CRON_HARD_DEADLINE_MS}ms hard deadline; work settled`);
+    }
+    try { await markPipelineRun(db, route, "finish"); } finally {
+      if (walletOnly) await releaseWalletLease(db, holder);
+      else await releaseDrainLease(db, holder);
+    }
   }
 }
 
@@ -1338,9 +1255,9 @@ export async function runRecheck(
   }
 }
 
-export async function applyRefresh(db: AppDb, mint: string, snap: MarketSnapshot, stage: string, targetAt: Date | null = null): Promise<void> {
+export async function applyRefresh(db: AppDb, mint: string, snap: MarketSnapshot, stage: string, targetAt: Date | null = null): Promise<boolean> {
   const token = await getToken(db, mint);
-  if (!token) return;
+  if (!token) return false;
   const now = new Date();
   const rug = ["gain_refresh","delivery_refresh","hourly"].includes(stage) ? null : await safeRug(db, mint);
   const patch = marketPatch(token, snap, rug, now, { keepPerformance: skipPerformance(token, null) });
@@ -1352,27 +1269,27 @@ export async function applyRefresh(db: AppDb, mint: string, snap: MarketSnapshot
     delete patch.athGainPct;
     delete patch.athAt;
   }
-  await persistMarketCheck(db, mint, patch, {
+  return persistMarketCheck(db, mint, patch, {
     mint,
     stage,
     passed: true,
     flags: { liqUsd: snap.liqUsd, volH1: snap.volH1, priceUsd: snap.priceUsd },
     payload: { snap, score: patch.scoreBreakdown, targetAt },
-  });
+  }, { priceAt: token.priceAt??null, lastCheckedAt: token.lastCheckedAt, observedAt: snap.observedAt ? new Date(snap.observedAt) : null });
 }
 
 export async function refreshGains(
   db: AppDb,
   options?: { limit?: number; deadline?: number; mints?: string[]; reserveMs?: number },
-): Promise<{ updated: number; error?: string }> {
+): Promise<{ updated: number; requested?: number; attempted?: number; deferred?: number; failed?: number; error?: string }> {
   // Reserve time for the provider's inline wait + 8s request timeout and writes.
   const deadline = options?.deadline ?? Date.now() + 30_000;
   const reserve = options?.reserveMs ?? 12_000;
   const canFetch = () => Date.now() + reserve < deadline;
-  if (!canFetch()) return { updated: 0 };
   // Select once: an unsuccessful oldest token must not monopolise this run.
   const mints = options?.mints ?? (await gainRefreshMints(db, options?.limit ?? 200));
-  let updated = 0;
+  if (!canFetch()) return { updated:0, requested:mints.length,attempted:0,deferred:mints.length,failed:0 };
+  let updated = 0, attempted = 0, failed = 0;
   let jupiterAvailable = true;
   for (let index = 0; index < mints.length && canFetch(); index += 30) {
     const batchMints = mints.slice(index, index + 30);
@@ -1380,7 +1297,7 @@ export async function refreshGains(
     let dexLimited = false;
     let dexError: unknown;
     try {
-      const batch = await getDexSnapshots(db, batchMints);
+      const batch = await getDexSnapshots(db, batchMints, { deadline: deadline - 3_000 });
       for (const [mint, snap] of batch) snaps.set(mint, snap);
     } catch (error) {
       dexError = error;
@@ -1391,7 +1308,7 @@ export async function refreshGains(
     if (jupiterAvailable && canFetch()) {
       try {
         const fallbackMints = batchMints.filter(mint => positive(snaps.get(mint)?.priceUsd) == null && positive(snaps.get(mint)?.mcapUsd) == null);
-        const prices = fallbackMints.length ? await getJupiterPrices(db, fallbackMints) : new Map();
+        const prices = fallbackMints.length ? await getJupiterPrices(db, fallbackMints, deadline - 3_000) : new Map();
         for (const [mint, price] of prices) {
           const snap = { ...emptySnapshot("jupiter"), observedAt: price.observedAt };
           snaps.set(mint, { ...snap, priceUsd: price.priceUsd, liqUsd: snap.liqUsd ?? price.liquidity });
@@ -1405,37 +1322,42 @@ export async function refreshGains(
     // after its time budget has expired. Provider gates continue to enforce quotas.
     for (const mint of batchMints) {
       if (Date.now() + 1_000 >= deadline) break;
+      attempted += 1;
       const snap = snaps.get(mint);
       // An empty response is not a successful market observation.
       if (!snap || (positive(snap.priceUsd) == null && positive(snap.mcapUsd) == null)) {
+        failed += 1;
         await insertCheck(db,{mint,stage:"gain_refresh_unavailable",passed:false,flags:{missingQuote:true},payload:{snap:emptySnapshot("unavailable")}});
         continue;
       }
-      await applyRefresh(db, mint, snap, "gain_refresh");
-      updated += 1;
+      if (await applyRefresh(db, mint, snap, "gain_refresh")) updated += 1;
+      else failed += 1;
     }
     await flushAlerts(db, deadline);
     if (dexLimited) break;
   }
-  return { updated };
+  return { updated, requested:mints.length, attempted, deferred:mints.length-attempted, failed };
 }
 
 export async function runArchiveAndRevive(
   db: AppDb,
   options?: { deadline?: number; dueLimit?: number; reviveLimit?: number },
-): Promise<{ archived: number; revived: number; promoted: number }> {
+): Promise<{ archived: number; revived: number; promoted: number;requested:number;attempted:number;failed:number;deferred:number }> {
+  let attempted=0,failed=0;
   let archived = 0;
   let revived = 0;
   let promoted = 0;
   const due = await archiveCandidates(db, options?.dueLimit ?? 40);
   for (const mint of due) {
-    if (options?.deadline != null && Date.now() + 1_000 > options.deadline) break;
+    if (options?.deadline != null && Date.now() + 5_000 > options.deadline) break;
+    attempted+=1;
     const token = await getToken(db, mint);
     if (!token) continue;
     let snap: MarketSnapshot;
     try {
-      snap = await loadMarket(db, mint, false);
+      snap = await loadMarket(db, mint, false, options?.deadline == null ? undefined : options.deadline - 2_000);
     } catch (error) {
+      failed+=1;
       if (error instanceof RateLimitError) break;
       continue;
     }
@@ -1501,13 +1423,15 @@ export async function runArchiveAndRevive(
 
   const archivedMints = await reviveCandidates(db, options?.reviveLimit ?? 30);
   for (const mint of archivedMints) {
-    if (options?.deadline != null && Date.now() + 1_000 > options.deadline) break;
+    if (options?.deadline != null && Date.now() + 5_000 > options.deadline) break;
+    attempted+=1;
     const token = await getToken(db, mint);
     if (!token || token.status !== "archived") continue;
     let snap: MarketSnapshot;
     try {
-      snap = await loadMarket(db, mint, false);
+      snap = await loadMarket(db, mint, false, options?.deadline == null ? undefined : options.deadline - 2_000);
     } catch (error) {
+      failed+=1;
       if (error instanceof RateLimitError) break;
       continue;
     }
@@ -1545,8 +1469,8 @@ export async function runArchiveAndRevive(
     });
     revived += 1;
   }
-  await pruneStorage(db);
-  return { archived, revived, promoted };
+  // Preserve historical rows per owner instruction. Retention is a separate decision.
+  return { archived, revived, promoted,requested:due.length+archivedMints.length,attempted,failed,deferred:due.length+archivedMints.length-attempted };
 }
 
 export async function archiveToken(db: AppDb, mint: string): Promise<TokenRecord | null> {

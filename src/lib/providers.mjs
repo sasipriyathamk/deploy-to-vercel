@@ -1,3 +1,4 @@
+import {keyedFallbackCap,providerCooldown,validBirdeyeMint} from "./provider-failure.mjs";
 import { contexts } from "./research/decision-context.mjs";
 import { compact } from "./research/context-summary.mjs";
 import { policy, researchDepth } from "./rules.mjs";
@@ -17,7 +18,7 @@ async function json(url, options = {}, timeoutMs = 4500, trace) {
   });
   if(trace) trace.status=r.status;
   if (!r.ok) {
-    const error=Error("HTTP "+r.status);
+    const error=Error("HTTP "+r.status);error.status=r.status;error.retryAfter=r.headers?.get("retry-after");
     const raw=r.headers?.get("retry-after");
     const delay=Number(raw)*1000 || Date.parse(raw)-Date.now();
     if(delay>0) error.retryMs=delay;
@@ -269,11 +270,34 @@ export function providers(warn, onAiUsage = null, query = null) {
       return result;
     },
     async backup(m) {
-      if (!env.BIRDEYE_API_KEY) return null;
-      const { data } = await json(
-        "https://public-api.birdeye.so/defi/token_overview?address=" + m,
-        { headers: { "x-chain": "solana", "X-API-KEY": env.BIRDEYE_API_KEY } },
-      );
+      if (!env.BIRDEYE_API_KEY || !validBirdeyeMint(m) || !query) return null;
+      const cap=keyedFallbackCap();
+      if(!cap)return null;
+      // DB-owned paced slot, UTC cap shared with TypeScript fallback. Missing
+      // receipt or DB error suppresses the optional request.
+      const slot=await query(`INSERT INTO provider_slots(provider,next_at) VALUES('birdeye',clock_timestamp()+interval '1100 ms')
+        ON CONFLICT(provider) DO UPDATE SET next_at=clock_timestamp()+interval '1100 ms'
+        WHERE provider_slots.next_at<=clock_timestamp() AND (provider_slots.backoff_until IS NULL OR provider_slots.backoff_until<=clock_timestamp())
+        RETURNING provider`);
+      if(slot?.length!==1)return null;
+      const admission=await query(`INSERT INTO provider_daily_admissions(provider,day_utc,admitted)
+        VALUES('birdeye',(clock_timestamp() AT TIME ZONE 'UTC')::date,1)
+        ON CONFLICT(provider,day_utc) DO UPDATE SET admitted=provider_daily_admissions.admitted+1
+        WHERE provider_daily_admissions.admitted<$1 RETURNING admitted`,[cap]);
+      if(admission?.length!==1)return null;
+      let body;
+      try {body=await json(
+        "https://public-api.birdeye.so/defi/token_overview?address="+encodeURIComponent(m),
+        {headers:{"accept":"application/json","x-chain":"solana","X-API-KEY":env.BIRDEYE_API_KEY}},4500);
+      }catch(error){
+        await query("INSERT INTO provider_calls(provider,status) VALUES('birdeye',$1)",[error.status??0]);
+        const delay=providerCooldown(error.status??0,error.retryAfter);
+        if(delay)await query(`UPDATE provider_slots SET backoff_until=GREATEST(COALESCE(backoff_until,clock_timestamp()),clock_timestamp()+($1*interval '1 millisecond')),
+          next_at=GREATEST(next_at,clock_timestamp()+($1*interval '1 millisecond')) WHERE provider='birdeye'`,[delay]);
+        throw error;
+      }
+      await query("INSERT INTO provider_calls(provider,status) VALUES('birdeye',200)");
+      const {data}=body;
       if (
         data?.address !== m ||
         ![data.price, data.mc ?? data.marketCap, data.liquidity].every(

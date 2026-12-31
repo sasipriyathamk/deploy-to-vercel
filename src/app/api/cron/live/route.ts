@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import { cronAuthorized, cronAuthHeaders, cronOrigin, runCronMaybeInBackground, unauthorized } from "@/lib/http";
 import { runLiveStep } from "@/lib/live/step";
 import { refreshIntelLive } from "@/lib/intel/capture";
-import { CRON_HARD_DEADLINE_MS, withCronDeadline } from "@/lib/logic/cron-deadline";
+import { CRON_HARD_DEADLINE_MS } from "@/lib/logic/cron-deadline";
 import type { AppDb } from "@/lib/db/index";
 import { asRows } from "@/lib/db/rows";
 
@@ -43,22 +43,18 @@ export async function GET(request: Request) {
       }catch{console.warn("[diamond] kick unavailable");}
     }
     try {
-      const raced = await withCronDeadline(async () => {
-        // Cap intel + live under the 100s hard deadline so finally can mark the run finished
-        // before Vercel kills the isolate at 120s.
-        const intel = await refreshIntelLive(db, { maxOhlcv: 5, deadline: started + 20_000 }).catch(() => null);
-        const live = await runLiveStep(db, {
-          maxOhlcv: 12, deadline: Math.min(started + 90_000, Date.now() + 80_000),
-          priceDeadline: started+65_000,
-          afterPrices: kickDiamond,
-        });
-        return { ...live, intel, diamond: kicked ? "accepted" : "not accepted" };
+      // All batches receive cooperative deadlines. Do not release the lease
+      // while a raced (uncancelled) promise is still mutating the database.
+      const intel = await refreshIntelLive(db, { maxOhlcv: 5, deadline: started + 18_000 }).catch(() => null);
+      const live = await runLiveStep(db, {
+        maxOhlcv: 12, deadline: started + 80_000,
+        priceDeadline: started + 58_000,
+        afterPrices: kickDiamond,
       });
-      if (raced.timedOut) {
-        console.warn(`[keel] live hit ${CRON_HARD_DEADLINE_MS}ms hard deadline; marking finish`);
-        return { skipped: "deadline", timedOut: true };
+      if (Date.now() - started >= CRON_HARD_DEADLINE_MS) {
+        console.warn(`[keel] live hit ${CRON_HARD_DEADLINE_MS}ms hard deadline; work settled`);
       }
-      return raced.value;
+      return { ...live, intel, diamond: kicked ? "accepted" : "not accepted" };
     } finally {
       // Attempt the capture even if price refresh failed before its callback.
       await kickDiamond();

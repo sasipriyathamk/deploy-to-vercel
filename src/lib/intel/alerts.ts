@@ -58,19 +58,21 @@ const WF_JOIN = sql`LEFT JOIN LATERAL (
 const LEGACY_N = sql`COALESCE((SELECT max(substring(k.kind from 7)::int) FROM keel_notifications k
     WHERE k.mint = e.mint AND k.kind ~ '^multi:[0-9]+$' AND k.status = 'sent'), 0)`;
 
-export type IntelAlertResult = { claimed: number; sent: number; skipped: number; upgrades: number };
+export type IntelAlertResult = { claimed: number; sent: number; skipped: number; upgrades: number;partial?:boolean };
 
 /**
  * Entry alerts: every Keel Intel entry that has not been announced. Then upgrade alerts. Never throws.
  * The entry itself is created elsewhere (captureIntelEntries for 2+ wallets, captureLockEntries for locks).
  */
-export async function flushIntelAlerts(db: AppDb, options?: { fetcher?: typeof fetch; limit?: number }): Promise<IntelAlertResult> {
+export async function flushIntelAlerts(db: AppDb, options?: { fetcher?: typeof fetch; limit?: number;deadline?:number }): Promise<IntelAlertResult> {
   const out: IntelAlertResult = { claimed: 0, sent: 0, skipped: 0, upgrades: 0 };
   try {
     if (!ntfyEnabled()) return out;
     const limit = Math.max(1, Math.min(20, options?.limit ?? 10));
     const fetcher = options?.fetcher ?? fetch;
     let attempts = 0;
+    const expired=()=>options?.deadline!=null&&Date.now()+4_000>=options.deadline;
+    if(expired())return {...out,partial:true};
 
     // ---- 1. entry alerts: exactly one per token, ever ----
     const due = asRows<Record<string, unknown>>(await db.execute(sql`
@@ -89,6 +91,7 @@ export async function flushIntelAlerts(db: AppDb, options?: { fetcher?: typeof f
       ORDER BY e.entry_at
       LIMIT 60`));
     for (const row of due) {
+      if(expired())return {...out,partial:true};
       const mint = String(row.mint);
       const source = row.entry_source === "lock" ? "lock" : "multi";
       const wallets = Math.max(asNumber(row.wallet_count) ?? 0, source === "multi" ? asNumber(row.entry_count) ?? 0 : 0);
@@ -135,6 +138,7 @@ export async function flushIntelAlerts(db: AppDb, options?: { fetcher?: typeof f
     }
 
     // ---- 2. upgrade alerts: entered tokens that gained wallets, one per tier, upward only ----
+    if(expired())return {...out,partial:true};
     const ups = asRows<Record<string, unknown>>(await db.execute(sql`
       SELECT e.mint, e.entry_count, e.entry_source, m.wallet_count, ${LEGACY_N} AS legacy_n, ${SELECT_COLS}
       FROM intel_entries e
@@ -158,6 +162,7 @@ export async function flushIntelAlerts(db: AppDb, options?: { fetcher?: typeof f
         byMint.set(String(r.mint), list);
       }
       for (const row of ups) {
+        if(expired())return {...out,partial:true};
         if (attempts >= limit) break;
         const mint = String(row.mint);
         const wallets = asNumber(row.wallet_count) ?? 0;
