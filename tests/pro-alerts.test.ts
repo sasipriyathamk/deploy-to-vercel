@@ -130,3 +130,59 @@ it("keeps exact qualification and exposes the selective capture/check indexes to
   expect(JSON.stringify(plan.rows)).toContain("pro_capture_qualifying_idx");
   expect(JSON.stringify(plan.rows)).toContain("pro_market_check_qualifying_idx");
 });
+
+it("preserves every scoped evidence row and the original winner order with historical noise", async () => {
+  const {proEvidence, proEvidenceOrder} = await import("@/lib/pro-alerts/evidence");
+  await db.execute(sql`INSERT INTO capture_snapshots(mint,kind,created_at,status,keel_state,decision,fields)
+    SELECT 'unrelated-history-' || (n % 1000), 'trigger', '2025-01-01'::timestamptz + n * interval '1 second', 'complete',
+      jsonb_build_object('confidence', CASE WHEN n%2=0 THEN 90 ELSE 89 END), '{}', '{}'
+    FROM generate_series(1,50000) n`);
+  await db.execute(sql`INSERT INTO tokens(mint,confidence) SELECT 'unrelated-history-' || n, 89 FROM generate_series(0,999) n`);
+  await db.execute(sql`INSERT INTO token_checks(mint,checked_at,stage,payload)
+    SELECT 'unrelated-history-'  || (n % 1000), '2025-01-01'::timestamptz + n * interval '1 second', 'test',
+      jsonb_build_object('confidence', CASE WHEN n%2=0 THEN 100 ELSE 89 END, 'snap', jsonb_build_object('mcapUsd', 12000))
+    FROM generate_series(1,50000) n`);
+  // Archived, retained, refreshed, invalid, future, wallet, published, lock, score and check evidence
+  // are already represented by the preceding fixtures. Add same-clock source ordering and
+  // a retained missing-MC baseline repaired by an exact source/ref match.
+  await db.execute(sql`INSERT INTO tokens(mint,confidence,last_checked_at,last_mcap_usd)
+    VALUES('scope-tie',90,${at(2)},20000)`);
+  await db.execute(sql`INSERT INTO wallet_follow_tokens(mint,wallet,market_at,confidence,current_mcap_usd,sv_checked_at,sv_confidence,sv_mcap_usd)
+    VALUES ('scope-tie','w',${at(2)},95,22000,${at(2)},99,25000)`);
+  await db.execute(sql`INSERT INTO pro_suggested_alerts(mint,entry_at,confidence,source,rank,ref,entry_mcap,snapshot)
+    VALUES('scope-tie',${at(2)},95,'wallet_follow',7,0,NULL,'{}')`);
+  const mints=["archived","exactly90","temporary","locked","intel","wallet","edge-capture","edge-check","edge-no","scope-tie"];
+  const arr=sql`ARRAY[${sql.join(mints.map(m=>sql`${m}::text`),sql`, `)}]`;
+  const original=await proEvidence(db), scoped=await proEvidence(db,mints);
+  const oldRows=sql`SELECT * FROM (${original}) o WHERE o.mint=ANY(${arr})`;
+  const newRows=sql`SELECT * FROM (${scoped}) o`;
+  const diff=await db.execute(sql`SELECT count(*)::int n FROM (
+    ((${oldRows}) EXCEPT ALL (${newRows})) UNION ALL ((${newRows}) EXCEPT ALL (${oldRows}))
+  ) d`);
+  expect(diff.rows[0]).toEqual({n:0});
+  const oldEntry=await db.execute(sql`SELECT w.mint,entry.* FROM (SELECT unnest(${arr}) mint) w
+    CROSS JOIN LATERAL (SELECT at,confidence,source,rank,ref,mcap,snapshot,symbol,name FROM (${original}) o WHERE o.mint=w.mint ORDER BY ${proEvidenceOrder} LIMIT 1) entry
+    ORDER BY w.mint`);
+  const newEntry=await db.execute(sql`SELECT DISTINCT ON(o.mint) o.mint,at,confidence,source,rank,ref,mcap,snapshot,symbol,name
+    FROM (${scoped}) o ORDER BY o.mint,${proEvidenceOrder}`);
+  expect(newEntry.rows).toEqual(oldEntry.rows);
+  expect(newEntry.rows.find(row=>row.mint==="scope-tie")).toMatchObject({source:"wallet_follow",mcap:22000});
+  expect((await db.execute(sql`SELECT count(*)::int n FROM (${await proEvidence(db,[])}) o`)).rows[0]).toEqual({n:0});
+}, 120_000);
+
+it("completes all selected historical mints across refresh chunks without losing cursor progress", async()=>{
+  const {proEvidence}=await import("@/lib/pro-alerts/evidence");
+  const evidence=await proEvidence(db);
+  const expected=await db.execute(sql`SELECT o.mint FROM (${evidence}) o
+    LEFT JOIN pro_suggested_alerts a ON a.mint=o.mint
+    WHERE a.mint IS NULL OR (o.at,o.rank,o.ref)<(a.entry_at,a.rank,a.ref)
+      OR (o.at,o.rank,o.ref)=(a.entry_at,a.rank,a.ref) AND a.entry_mcap IS NULL AND o.mcap IS NOT NULL
+    GROUP BY o.mint ORDER BY min(o.at),o.mint LIMIT 60`);
+  expect(expected.rows).toHaveLength(60);
+  const result=await sweepProAlerts(db,60);
+  expect(result.discovered).toBe(60);
+  const selected=expected.rows.map(row=>String(row.mint));
+  const arr=sql`ARRAY[${sql.join(selected.map(m=>sql`${m}::text`), sql`, `)}]`;
+  const saved=await db.execute(sql`SELECT count(*)::int n FROM pro_suggested_alerts WHERE mint=ANY(${arr})`);
+  expect(saved.rows[0]).toEqual({n:60});
+},120_000);
