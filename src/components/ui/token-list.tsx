@@ -10,16 +10,17 @@ import { ago, istTime, usd } from "@/lib/ui/format";
 import { Avatar } from "./avatar";
 import { SortTable, type SortCol, type SortRow } from "./sort-table";
 import { ConfBadge, ExtLinks, GainPill, Tag, XBadge } from "./bits";
-import { LiveGain, LiveMc } from "./live";
+import { statusLabel } from "@/lib/ui/phase3";
 
-// Only locked tokens get live quotes; their gain is measured from the lock MC.
-const isLive = (t: TokenItem) => Boolean(t.lock) && t.basis === "lock" && (t.baseMcap ?? 0) > 0;
+
 
 const BASIS: Record<NonNullable<TokenItem["basis"]>, string> = { lock: "since lock", intel: "since Intel", seen: "since first seen" };
 
 function Badges({ t }: { t: TokenItem }) {
   return (
     <span className="badges">
+      <Tag kind={t.status==="rejected_junk"?"loss":"muted"} title={statusLabel(t.status,t.lock).reason}>{statusLabel(t.status,t.lock).label}</Tag>
+      <small className="dim">{statusLabel(t.status,t.lock).reason}</small>
       {t.lock ? <a href={`/tokens/${t.mint}?view=evidence#observations`} aria-label={`Model observations for ${t.symbol}`}><Tag kind="lock" title={`Locked ${istTime(t.lock.at)} IST at conf ${t.lock.conf}`}>Locked {t.lock.conf}</Tag></a> : null}
       {t.lock && !eligibleLockEntry(t.lock.entry, t.lock.relock) ? <Tag kind="muted">{t.lock.relock ? "re-lock" : (t.lock.entry ?? 0) > 600000 ? "log only" : "out of band"}</Tag> : null}
       {t.intel ? <Tag kind="intel" title={`Keel Intel ${istTime(t.intel.at)} IST`}>Intel</Tag> : null}
@@ -35,6 +36,8 @@ type TokenListProps = {
   reviews?: Record<string, DeepnetsReview>;
   socials?: Map<string, TokenSocialRow>;
   mentions?: Record<string, MentionSummary>;
+  fomoByMint?: Record<string,string>;
+  provenanceByMint?: Record<string,string>;
 };
 
 function SocialSummary({ mint, summary, social }: { mint: string; summary?: MentionSummary; social?: TokenSocialRow }) {
@@ -49,7 +52,7 @@ function SocialSummary({ mint, summary, social }: { mint: string; summary?: Ment
   );
 }
 
-export function TokenCards({ items, now, reviews, socials, mentions, lockConfidence }: TokenListProps) {
+export function TokenCards({ items, now, reviews, socials, mentions, lockConfidence, fomoByMint, provenanceByMint }: TokenListProps) {
   return (
     <div className="cards">
       {items.map((t) => (
@@ -61,8 +64,8 @@ export function TokenCards({ items, now, reviews, socials, mentions, lockConfide
               <span className="nm">{t.name ?? "—"}</span>
             </span>
             <span className="tcard-mc">
-              <span className="mc"><LiveMc mint={t.mint} mcap={t.mcap} live={isLive(t)} /></span>
-              {isLive(t) ? <LiveGain mint={t.mint} x={t.nowX} base={t.baseMcap} live /> : <GainPill x={t.nowX} />}
+              <span className="mc">{usd(t.mcap)}</span>
+              <GainPill x={t.nowX} />
             </span>
           </Link>
           <div className="k-signal">
@@ -77,6 +80,8 @@ export function TokenCards({ items, now, reviews, socials, mentions, lockConfide
           </div>
           <details className="k-more">
             <summary>Sources &amp; history</summary>
+            <small className="dim">{provenanceByMint?.[t.mint]||"Source unavailable"}</small>
+            {fomoByMint?.[t.mint]&&<small className="dim">FOMO cached · {istTime(Date.parse(fomoByMint[t.mint]))} IST</small>}
           <div className="tcard-foot">
             <span className="dim">{t.basis ? <>{BASIS[t.basis]} · {usd(t.baseMcap)} · peak <XBadge x={t.peakX} /></> : "no entry MC"}</span>
             <ExtLinks mint={t.mint} review={reviews?.[t.mint]} />
@@ -89,7 +94,7 @@ export function TokenCards({ items, now, reviews, socials, mentions, lockConfide
   );
 }
 
-export function TokenTable({ items, now, reviews, socials, mentions, lockConfidence }: TokenListProps) {
+export function TokenTable({ items, now, reviews, socials, mentions, lockConfidence, fomoByMint, provenanceByMint }: TokenListProps) {
   const cols: SortCol[] = [
     { label: "Token", sort: "text" }, { label: "Age", sort: "num", title: "Time since Keel first saw it" }, { label: "MC", cls: "r", sort: "num" }, { label: "Conf", cls: "c", sort: "num", title: lockConfidence ? "Confidence at lock" : "Current confidence" },
     { label: "Status", sort: "num", title: "Locked tokens first (by lock confidence), then Intel" }, { label: "Entry", cls: "r", sort: "num" }, { label: "Gain", cls: "r", sort: "num" }, { label: "Peak", cls: "r", sort: "num" }, { label: "Links", cls: "r" },
@@ -103,8 +108,8 @@ export function TokenTable({ items, now, reviews, socials, mentions, lockConfide
         <Avatar src={t.image} label={t.symbol} size={32} />
         <span><b>{t.symbol}</b><small>{t.name ?? ""}</small></span>
       </Link>,
-      ago(t.seenAt, now), <LiveMc key="m" mint={t.mint} mcap={t.mcap} live={isLive(t)} />, <ConfBadge key="c" conf={lockConfidence ? t.lock?.conf ?? null : t.confidence} title={lockConfidence ? "Confidence at lock" : "Current confidence"} />, <Badges key="b" t={t} />,
-      <>{usd(t.baseMcap)}<small className="basis">{t.basis ?? ""}</small></>, isLive(t) ? <LiveGain key="g" mint={t.mint} x={t.nowX} base={t.baseMcap} live /> : <GainPill key="g" x={t.nowX} />, <XBadge key="p" x={t.peakX} />, <div key="l"><ExtLinks mint={t.mint} review={reviews?.[t.mint]} />{t.lock && !reviews?.[t.mint] && t.status === "watching" && (t.mcap ?? 0) >= 5000 && <DeepnetsCaptureButton mint={t.mint} symbol={t.symbol} confidence={t.confidence} mc={t.mcap} />}<SocialSummary mint={t.mint} summary={mentions?.[t.mint]} social={socials?.get(t.mint)} /></div>,
+      ago(t.seenAt, now), usd(t.mcap), <ConfBadge key="c" conf={lockConfidence ? t.lock?.conf ?? null : t.confidence} title={lockConfidence ? "Confidence at lock" : "Current confidence"} />, <><Badges key="b" t={t} /><small className="basis">{provenanceByMint?.[t.mint]||"Source unavailable"}</small>{fomoByMint?.[t.mint]&&<small className="dim"> FOMO cached · {istTime(Date.parse(fomoByMint[t.mint]))} IST</small>}</>,
+      <>{usd(t.baseMcap)}<small className="basis">{t.basis ?? ""}</small></>, <GainPill key="g" x={t.nowX} />, <XBadge key="p" x={t.peakX} />, <div key="l"><ExtLinks mint={t.mint} review={reviews?.[t.mint]} />{t.lock && !reviews?.[t.mint] && t.status === "watching" && (t.mcap ?? 0) >= 5000 && <DeepnetsCaptureButton mint={t.mint} symbol={t.symbol} confidence={t.confidence} mc={t.mcap} />}<SocialSummary mint={t.mint} summary={mentions?.[t.mint]} social={socials?.get(t.mint)} /></div>,
     ],
     // Age sorts by first-seen time: high to low is newest first.
     sv: [t.symbol, t.seenAt, t.mcap, lockConfidence ? t.lock?.conf ?? null : t.confidence, t.lock ? 100 + t.lock.conf : t.intel ? 1 : 0, t.baseMcap, t.nowX, t.peakX, null],
@@ -133,8 +138,8 @@ export function Performers({ items, now, socials, mentions }: TokenListProps) {
                 </span>
                 <span className="pcard-x">{t.nowX != null ? `${t.nowX >= 10 ? t.nowX.toFixed(1) : t.nowX.toFixed(2)}x` : "—"}</span>
                 <span className="pcard-bot">
-                  <span>{usd(t.lock?.entry)} → <b><LiveMc mint={t.mint} mcap={t.mcap} live={isLive(t)} /></b></span>
-                  {isLive(t) ? <LiveGain mint={t.mint} x={t.nowX} base={t.baseMcap} live /> : <GainPill x={t.nowX} />}
+                  <span>{usd(t.lock?.entry)} → <b>{usd(t.mcap)}</b></span>
+                  <GainPill x={t.nowX} />
                 </span>
                 <span className="pcard-peak dim">peak <XBadge x={t.peakX} /></span>
               </Link>

@@ -1,0 +1,28 @@
+import {istDateTime,usd} from "@/lib/ui/format";
+import type {SmartObservations} from "@/lib/ui/smart-observations";
+function When({at}:{at:number|null}){return at===null?<>Unknown time</>:<time dateTime={new Date(at).toISOString()}>{istDateTime(at)} IST</time>}
+const pct=(n:number|null)=>n===null?"Not comparable":Math.abs(n)<0.05?"No recorded change":(n>0?"+":"")+n.toFixed(1)+"%";
+function Metric({title,current,previous,delta}:{title:string;current:number|null;previous:number|null;delta:number|null}){return <div><dt>{title}</dt><dd>{current===null?"Unknown":usd(current)}</dd><small>Previous {previous===null?"unknown":usd(previous)} · {pct(delta)}</small></div>}
+export function SmartObservationCard({data}:{data:SmartObservations|null}){
+ return <section className="card pad k-smart-observations" aria-labelledby="smart-observations-heading">
+ <div className="sec-h"><div><span className="k-eyebrow">Token evidence</span><h2 id="smart-observations-heading">Smart observations</h2></div><span className="dim">Stored receipts only</span></div>
+ {!data?<p role="status">Observation receipts unavailable. No chronology or market move inferred.</p>:<>
+ <p className="dim k-smart-note">As of <When at={data.asOf}/> · latest {data.checkCount} check receipts in 72h{data.checkTruncated?" (bounded sample)":" "}. Descriptive only, not a prediction.</p>
+ <div className="k-smart-grid">
+  <section><h3>What happened</h3>{data.events.length?<ol className="k-smart-timeline">{data.events.map((e,i)=><li key={e.label+e.at+i}><strong>{e.label}</strong><small><When at={e.at}/>{e.received!==null&&<> · received <When at={e.received}/></>}</small><p>{e.detail}</p></li>)}</ol>:<p className="dim">No retained dated events.</p>}</section>
+  <section><h3>What's happening now</h3>
+   {data.comparison?<>
+    <p>Recorded market cap {data.comparison.mcChange===null?"not comparable":Math.abs(data.comparison.mcChange)<0.05?"was unchanged":data.comparison.mcChange>0?"rose":"fell"}{data.comparison.mcChange!==null&&Math.abs(data.comparison.mcChange)>=0.05?" "+Math.abs(data.comparison.mcChange).toFixed(1)+"%":""} between two distinct comparable observations. No cause inferred.</p>
+    <dl className="k-smart-metrics"><Metric title="Market cap" current={data.comparison.current.mc} previous={data.comparison.previous.mc} delta={data.comparison.mcChange}/><Metric title="Liquidity" current={data.comparison.current.liq} previous={data.comparison.previous.liq} delta={data.comparison.liqChange}/><Metric title="Rolling 1h volume" current={data.comparison.current.vol60} previous={data.comparison.previous.vol60} delta={data.comparison.volChange}/></dl>
+    <p className="dim k-smart-note">{data.comparison.current.source} · {data.comparison.current.dex} · same pool · current <When at={data.comparison.current.observed}/> (receipt <When at={data.comparison.current.received}/>) · previous <When at={data.comparison.previous.observed}/>.</p>
+    <p>Recorded comparable peak {usd(data.comparison.peak.mc)} at <When at={data.comparison.peak.observed}/> · drawdown from sampled peak {pct(data.comparison.drawdown)}. Sample of {data.comparison.count} same-pool/provider market-cap receipts, not all-time peak or executable return.</p>
+   </>:<><p className="dim">{data.issue??"No trustworthy current comparison."}</p>{data.latestReceiptAt!==null&&<p className="dim">Latest recorded market check · <When at={data.latestReceiptAt}/></p>}{data.latest&&<p className="dim">Latest comparable receipt {usd(data.latest.mc)} · {data.latest.source} · <When at={data.latest.observed}/> (not necessarily current).</p>}{data.comparablePeak&&<p className="dim">Highest retained comparable receipt {usd(data.comparablePeak.mc)} · <When at={data.comparablePeak.observed}/>; drawdown withheld.</p>}</>}
+   <div className="k-smart-wallet"><h4>Tracked-wallet participation</h4>{data.walletCounts?<><p>{data.walletCounts.buys} buys · {data.walletCounts.sells} sells · {data.walletCounts.wallets} distinct wallets, last hour{data.walletCounts.truncated?" (capped retained sample)":""}.</p>{!data.walletCounts.truncated&&<p className="dim">Previous hour: {data.walletCounts.previousBuys} buys · {data.walletCounts.previousSells} sells · {data.walletCounts.previousWallets} distinct wallets.</p>}<small className="dim">Latest recorded transaction <When at={data.walletCounts.latest}/> · latest ingestion <When at={data.walletCounts.latestIngested}/>. Counts are token-level retained observations, not grades or profit evidence.</small></>:<p className="dim">Wallet receipts unavailable.</p>}</div>
+  </section>
+ </div>
+ <details className="k-smart-gaps"><summary>Evidence gaps &amp; comparison rules</summary>
+ <ul><li>{data.issue??"Current comparison uses direct DexScreener pair receipts, matching pool and DEX, explicit market-cap origin and distinct source timestamps."}</li><li>{data.quarantined} known rejected quote timestamp{data.quarantined===1?"":"s"} in retained 72h quarantine sample{data.quarantineTruncated?"; ledger sample capped and comparisons withheld":""}.</li><li>FDV, inferred supply, fallback/mixed-provider, missing-clock and inconsistent observations are not treated as market-cap comparisons.</li><li>{data.recordedMigration?"Provider migration flag recorded; precise migration event time not asserted.":"No retained provider migration flag in this window; actual migration status unknown."}</li><li>{data.thesesUnavailable?"FOMO claim receipts unavailable.":data.thesisReceipts?data.thesisReceipts+" dated FOMO claim receipt(s); claims are not proof of catalysts.":"No dated FOMO claim receipt retained in this window."}</li><li>Missing liquidity or volume is unknown; earlier/late evidence is recorded, not filled forward.</li></ul>
+ </details>
+ </>}
+ </section>
+}

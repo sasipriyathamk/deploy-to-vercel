@@ -1,0 +1,7 @@
+import Link from "next/link";
+import {asDate,asNumber} from "@/lib/db/rows";
+export function Stamp({value}:{value:unknown}){const d=asDate(value);return d?<time dateTime={d.toISOString()}>{d.toLocaleString("en-IN",{timeZone:"Asia/Kolkata",day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit",hour12:false})} IST</time>:<>Unknown</>}
+export function Money({value}:{value:unknown}){const n=asNumber(value);return <>{n===null?"Unknown":new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",maximumFractionDigits:0}).format(n)}</>}
+export function Frame({title,eyebrow,description,children}:{title:string;eyebrow:string;description:string;children:React.ReactNode}){return <main className="phase3"><header className="p3-header"><span className="p3-kicker">{eyebrow} / SOLANA</span><h1>{title}</h1><p>{description}</p><span className="p3-policy">OBSERVATION ONLY · REAL MONEY OFF · 80/85 · $8,500 LIQUIDITY FLOOR</span></header>{children}</main>}
+export function Pager({path,page,more,params}:{path:string;page:number;more:boolean;params:Record<string,string>}){const href=(p:number)=>path+"?"+new URLSearchParams({...params,page:String(p)});return <nav className="p3-pagination" aria-label="Pagination">{page>1&&<Link prefetch={false} href={href(page-1)}>Previous</Link>}<span>Page {page}</span>{more&&page<100&&<Link prefetch={false} href={href(page+1)}>Next</Link>}</nav>}
+export function Empty({children}:{children:React.ReactNode}){return <div className="p3-panel p3-muted" role="status">{children}</div>}

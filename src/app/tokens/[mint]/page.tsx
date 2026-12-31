@@ -1,4 +1,6 @@
 import { recoveryJoin, recoveryProjection, type Recovery } from "@/lib/recovery";
+import { SmartObservationCard } from "@/components/phase3/smart-observations";
+import { loadSmartObservations } from "@/lib/ui/smart-observations";
 import { DetailAnchor } from "@/components/ui/detail-anchor";
 import { detailView, quoteState } from "@/lib/ui/reading";
 import {Ownership} from "@/components/ui/ownership";
@@ -9,7 +11,7 @@ import { loadPumpTheses } from "@/lib/research/pump-theses";
 import { TokenResearchWorkspace } from "@/components/ui/token-research-workspace";
 import { buildQualitativeWorkspace,loadThesisReceipts } from "@/lib/research/qualitative";
 import { readResearchEvidence } from "@/lib/research/collection";
-import { AutoRefresh } from "@/components/ui/auto-refresh";
+
 
 import { BuyerQualityCard } from "@/components/ui/buyer-quality-card";
 import { loadBuyerQuality } from "@/lib/buyer-quality/read";
@@ -66,7 +68,7 @@ export default async function TokenPage({params,searchParams}:{
   const evidence=view==="evidence", timeline=view==="timeline", overview=view==="overview";
   const db=await getDb();
   const [d,life,snaps,report,social,proAlert,quality,research,receipts,pump,recovered]=await Promise.all([
-    loadTokenDetail(db,mint,true,evidence),
+    loadTokenDetail(db,mint,true,false),
     loadLifecycle(db,mint).catch(()=>null),
     timeline ? loadSnapshots(db,mint).catch(()=>null) : [],
     timeline ? null : loadSocialReport(db,mint).catch(()=>null),
@@ -83,9 +85,10 @@ export default async function TokenPage({params,searchParams}:{
   ]);
   if (!d) notFound();
   const t = d.item;
-  const [incidentsRes, forecast] = await Promise.all([
+  const [incidentsRes, forecast, smartObservations] = await Promise.all([
     db.execute(sql`SELECT observed_at,source,reason,price_usd,mcap_usd,baseline_mcap FROM market_quote_quarantine WHERE mint=${mint} ORDER BY observed_at DESC LIMIT 5`),
     overview ? loadTokenForecast(db, mint, t.lock?.at ?? null, d.chart).catch(() => null) : null,
+    overview ? loadSmartObservations(db,mint,{seenAt:t.seenAt,lockAt:t.lock?.at??null,lockMc:t.lock?.entry??null}).catch(()=>null) : null,
   ]);
   const incidents=asRows<{observed_at:string;source:string;reason:string;price_usd:unknown;mcap_usd:unknown;baseline_mcap:unknown}>(incidentsRes);
   // eslint-disable-next-line react-hooks/purity
@@ -101,7 +104,7 @@ export default async function TokenPage({params,searchParams}:{
   return (
     <Shell current={null}>
       <DetailAnchor view={view}/>
-      {overview && <AutoRefresh seconds={60}/>}
+
       <div className="k-detail">
       <div className="k-path"><Link href="/">← Discover</Link>
       <span data-good={quote==="Recent quote"}>{quote}{!t.priceTimeUnknown && t.priceAt && t.priceAt<=now ? " · "+istDateTime(t.priceAt)+" IST":""}</span></div>
@@ -139,6 +142,7 @@ export default async function TokenPage({params,searchParams}:{
         <Stat label="Lock MC" value={usd(t.lock?.entry)} sub={t.lock ? `${istDateTime(t.lock.at)} IST` : "not locked"} />
         <Stat label="Peak since entry" value={xs(t.peakX)} sub={t.lock && d.lockPeakAt ? `at ${istTime(d.lockPeakAt)} IST` : usd(t.baseMcap && t.peakX ? t.baseMcap * t.peakX : null)} toneX={t.peakX} />
         </section>
+        <SmartObservationCard data={smartObservations}/>
         <div className="k-over">
         <section className="card pad">
           <div className="sec-h"><h2>Market cap</h2><span className="dim">{d.chart.length} stored snapshots{d.chart.length ? ` · ${istTime(d.chart[0]!.t)}–${istTime(d.chart[d.chart.length - 1]!.t)} IST` : ""}</span></div>
@@ -175,7 +179,7 @@ export default async function TokenPage({params,searchParams}:{
               <dt>Confidence at lock</dt><dd><ConfBadge conf={t.lock.conf} /></dd>
               <dt>Frozen entry MC</dt><dd>{usd(t.lock.entry)}</dd>
               <dt>Peak MC</dt><dd>{usd(t.lock.peak)} <XBadge x={t.peakX} /></dd>
-              <dt>Hit 2x</dt><dd>{d.lockHit2xAt ? `${istDateTime(d.lockHit2xAt)} IST` : t.lock.hit2x ? "yes" : "not yet"}</dd>
+              <dt>Recorded 2× milestone</dt><dd>{d.lockHit2xAt ? `${istDateTime(d.lockHit2xAt)} IST` : t.lock.hit2x ? "Recorded · time unavailable" : "No recorded milestone"}</dd>
               <dt>Now</dt><dd>{usd(t.mcap)} <GainPill x={t.nowX} /></dd>
               {t.intel ? (<><dt>Keel Intel</dt><dd>{istDateTime(t.intel.at)} IST · {usd(t.intel.entry)}</dd></>) : null}
             </dl>

@@ -1,0 +1,16 @@
+import {CoverageSection} from "@/components/phase3/coverage";
+import {coverageHours} from "@/lib/ui/coverage";
+import {coverageSnapshot} from "@/lib/ui/coverage-cache";
+import {getDb} from "@/lib/db";
+import {loadHealth} from "@/lib/ui/phase3";
+import {asDate} from "@/lib/db/rows";
+import {Empty,Frame,Stamp} from "@/components/phase3/workspace";
+export const dynamic="force-dynamic";
+const expectedMin:Record<string,number>={poll:5,parse:2,cycle:1,omega:10,recheck:15,gains:15,"pro-alerts":10,"buyer-quality":10,archive:360,"research-ai":60};
+function receiptTone(route:string,finished:unknown,started:unknown){const f=asDate(finished),s=asDate(started);if(!f||!s||s>f)return {tone:"watch",text:"Unknown / running"};const age=Date.now()-f.getTime();const expected=expectedMin[route];return expected&&age>Math.max(3*expected,10)*60000?{tone:"reject",text:"Receipt overdue"}:{tone:"watch",text:expected?"Receipt present":"Cadence unknown"}}
+function DataAge({value}:{value:unknown}){const d=asDate(value);if(!d)return <span className="p3-tag watch">Unknown</span>;const minutes=Math.floor((Date.now()-d.getTime())/60000);return <><Stamp value={value}/> <span className="p3-tag watch">{minutes<0?"Clock error":minutes+"m ago"}</span></>}
+
+export default async function System({searchParams}:{searchParams:Promise<{coverage?:string}>}){const hours=coverageHours((await searchParams).coverage);const [h,coverage]=await Promise.all([getDb().then(loadHealth).catch(()=>null),coverageSnapshot(hours).catch(()=>null)]);return <Frame title="System health" eyebrow="Operations" description="Stored receipts only. No provider checks, secret values or write operations are performed by this page.">
+{!h?<Empty>Database read failed. Status unknown.</Empty>:<><section className="p3-grid"><article className="p3-panel"><h2>Last raw event</h2><DataAge value={h.data?.raw}/></article><article className="p3-panel"><h2>Last token capture</h2><DataAge value={h.data?.token}/></article><article className="p3-panel"><h2>Last lock</h2><DataAge value={h.data?.lock}/></article></section><section className="p3-panel"><h2>Pipeline receipts</h2><p className="p3-muted">Completion alone does not prove success. Missing receipts remain unknown.</p>{h.runs.map(r=><div className="p3-row p3-divider" key={r.route}><span>{r.route}<br/><small>Started <Stamp value={r.started_at}/><br/>Finished <Stamp value={r.finished_at}/></small></span><span className={"p3-tag "+receiptTone(r.route,r.finished_at,r.started_at).tone}>{receiptTone(r.route,r.finished_at,r.started_at).text}</span></div>)}</section><section className="p3-panel"><h2>Queue · created in last 24h</h2>{h.queue.map(r=><div className="p3-row p3-divider" key={r.status+r.type}><span>{r.type} · {r.status}</span><strong>{r.n}</strong></div>)}</section><section className="p3-panel"><h2>Provider receipts · last hour</h2><p className="p3-muted">Key validity unknown without separately authorized check; no receipt is not evidence of health.</p>{h.provider.map(r=><div key={r.provider} className="p3-row p3-divider"><span>{r.provider}<br/><small>Last <Stamp value={r.latest}/></small></span><span className={"p3-tag "+(r.errors?"reject":"watch")}>{r.n} calls / {r.errors} errors / {r.unknown} unknown</span></div>)}</section></>}
+<CoverageSection data={coverage} hours={hours} now={Date.now()}/>
+</Frame>}
