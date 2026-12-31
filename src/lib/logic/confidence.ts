@@ -301,7 +301,7 @@ export function buildConfidence(input: ConfidenceInput): ConfidenceResult {
     else if (liq >= 3_000) push("Liquidity holding", 5);
   }
   if (volH1 != null || volM5 != null) {
-    const faded = (volH1 == null || volH1 < 500) && (volM5 == null || volM5 <= 0);
+    const faded = volH1 != null && volH1 >= 0 && volH1 < 500 && volM5 === 0;
     const holding = (volH1 != null && volH1 >= 5_000) || (volM5 != null && input.t5VolM5 != null && volM5 >= input.t5VolM5 && volM5 > 0);
     if (faded) push("Volume faded", 2);
     else if (holding) push("Volume holding", 5);
