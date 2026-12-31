@@ -43,6 +43,7 @@ export type JupStats = { vol: number | null; buys: number | null; sells: number 
 export type JupRow = {
   capOrigin?: string;
   none?: boolean;
+  verifiedAbsence?: boolean;
   mcap: number | null; price: number | null; liq: number | null;
   graduatedPool: string | null; firstPool: string | null; launchpad: string | null;
   s5m: JupStats; s1h: JupStats; s6h: JupStats; s24h: JupStats;
@@ -84,7 +85,10 @@ export function gmgnRowFrom(g: unknown): GmgnRow | null {
   };
 }
 
-const gmgnAge = (g: GmgnRow | null, now: number): number => (g?.at != null ? now - g.at : Infinity);
+const gmgnAge = (g: GmgnRow | null, now: number): number => {
+  const age = g?.at != null && g.at > 0 && Number.isFinite(g.at) ? now - g.at : Infinity;
+  return Number.isFinite(age) && age >= 0 ? age : Infinity;
+};
 
 /** Why a Dex snapshot needs a second opinion. Null = healthy, leave it alone. Pure. */
 export function suspectReason(snap: MarketSnapshot, ctx: TokenCtx, now = Date.now()): "no_data" | "curve_pair" | "mc_diverge" | "partial_null" | "jump" | null {
@@ -215,13 +219,18 @@ export function fillFromJupiter(base: MarketSnapshot, j: JupRow): MarketSnapshot
 
 // ---- IO ----
 
-async function jupiterRows(db: AppDb, mints: string[],deadline:number): Promise<Map<string, JupRow | null>> {
+export async function jupiterRows(db: AppDb, mints: string[],deadline:number): Promise<Map<string, JupRow | null>> {
   const out = new Map<string, JupRow | null>();
   const missing: string[] = [];
   for (const mint of mints) {
     if(Date.now()>=deadline)break;
     const hit = await cacheGet<JupRow>(db, `jupq:${mint}`, JUP_TTL_MS);
     if (hit === undefined) { missing.push(mint); continue; }
+    const age = Date.now() - Date.parse(hit.at);
+    if (!Number.isFinite(age) || age < 0 || age > JUP_TTL_MS ||
+        (hit.none && (hit.verifiedAbsence !== true || age > JUP_MISS_TTL_MS))) {
+      missing.push(mint); continue;
+    }
     out.set(mint, hit.none ? null : hit);
   }
   for (let i = 0; i < missing.length && Date.now()<deadline; i += 100) {
@@ -245,17 +254,26 @@ async function jupiterRows(db: AppDb, mints: string[],deadline:number): Promise<
     } catch {
       continue; // rate limit, timeout, outage: callers keep what Dex gave
     }
+    // An error body, ambiguous ID, or unrelated search result is not evidence of absence.
+    if (!Array.isArray(rows) || rows.some(r => !r || typeof r !== "object" || typeof r.id !== "string" || !r.id)) continue;
     const byId = new Map<string, Record<string, unknown>>();
-    if (Array.isArray(rows)) for (const r of rows) if (r && typeof (r as { id?: unknown }).id === "string") byId.set((r as { id: string }).id, r as Record<string, unknown>);
+    let ambiguous = false;
+    for (const r of rows) {
+      if (byId.has(r.id)) { ambiguous = true; break; }
+      byId.set(r.id, r);
+    }
+    if (ambiguous) continue;
     for (const mint of chunk) {
       const raw = byId.get(mint);
       if (raw) {
         const row = jupRowFrom(raw);
         out.set(mint, row);
         await cachePut(db, `jupq:${mint}`, row);
-      } else {
+      } else if (rows.length === 0) {
+        // Only a well-formed empty search array establishes a confirmed absence here.
+        // A non-empty partial/fuzzy result can be truncated; leave other mints unknown.
         out.set(mint, null);
-        await cachePut(db, `jupq:${mint}`, { none: true });
+        await cachePut(db, `jupq:${mint}`, { none: true, verifiedAbsence: true, at: new Date().toISOString() });
       }
     }
   }

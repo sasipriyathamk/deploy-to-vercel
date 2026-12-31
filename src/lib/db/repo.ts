@@ -927,19 +927,26 @@ export async function recordProviderCall(db: AppDb, provider: string, status: nu
   await db.insert(providerCalls).values({ provider, status });
 }
 
-export async function readCache<T>(db: AppDb, key: string, ttlMs: number): Promise<T | null> {
+export async function readCacheEntry<T>(db: AppDb, key: string, ttlMs: number): Promise<{ payload: T; fetchedAt: number } | null> {
   const result = await db.execute(sql`SELECT payload, fetched_at FROM market_cache WHERE cache_key = ${key}`);
   const row = asRows<{ payload: T; fetched_at: string | Date }>(result)[0];
   if (!row) return null;
-  const fetched = asDate(row.fetched_at);
-  if (!fetched || Date.now() - fetched.getTime() > ttlMs) return null;
-  return row.payload;
+  const fetchedAt = asDate(row.fetched_at)?.getTime();
+  const age = fetchedAt == null ? Infinity : Date.now() - fetchedAt;
+  if (fetchedAt == null || !Number.isFinite(age) || age < 0 || age > ttlMs) return null;
+  return { payload: row.payload, fetchedAt };
 }
 
-export async function writeCache(db: AppDb, key: string, payload: unknown): Promise<void> {
-  await db.execute(sql`INSERT INTO market_cache (cache_key, payload, fetched_at)
-    VALUES (${key}, ${JSON.stringify(payload)}::jsonb, now())
-    ON CONFLICT (cache_key) DO UPDATE SET payload = EXCLUDED.payload, fetched_at = now()`);
+export async function readCache<T>(db: AppDb, key: string, ttlMs: number): Promise<T | null> {
+  return (await readCacheEntry<T>(db, key, ttlMs))?.payload ?? null;
+}
+
+export async function writeCache(db: AppDb, key: string, payload: unknown): Promise<number | null> {
+  const rows = asRows<{fetched_at: Date|string}>(await db.execute(sql`INSERT INTO market_cache (cache_key, payload, fetched_at)
+    VALUES (${key}, ${JSON.stringify(payload)}::jsonb, clock_timestamp())
+    ON CONFLICT (cache_key) DO UPDATE SET payload = EXCLUDED.payload, fetched_at = EXCLUDED.fetched_at
+    RETURNING fetched_at`));
+  return asDate(rows[0]?.fetched_at)?.getTime() ?? null;
 }
 
 /** Rank the complete selected book before limiting; latest-view pagination cannot hide leaders. */

@@ -6,7 +6,7 @@ import { PROTOCOL_VAULT_OWNERS, knownPoolAccounts } from "@/lib/protocol-account
 import {
   countGateCalls,
   noteProviderBackoff,
-  readCache,
+  readCacheEntry,
   recordProviderCall,
   reserveProviderSlot,
   writeCache,
@@ -128,15 +128,16 @@ export function pairDisplay(snap: Partial<MarketSnapshot> | undefined): PairDisp
   };
 }
 
-function remember<T>(key: string, value: T): T {
-  memory.set(key, { at: Date.now(), value });
+function remember<T>(key: string, value: T, fetchedAt: number): T {
+  memory.set(key, { at: fetchedAt, value });
   return value;
 }
 
 function recall<T>(key: string, ttlMs: number): T | undefined {
   const hit = memory.get(key);
   if (!hit) return undefined;
-  if (Date.now() - hit.at > ttlMs) {
+  const age = Date.now() - hit.at;
+  if (!Number.isFinite(age) || age < 0 || age > ttlMs) {
     memory.delete(key);
     return undefined;
   }
@@ -146,15 +147,15 @@ function recall<T>(key: string, ttlMs: number): T | undefined {
 export async function cacheGet<T>(db: AppDb, key: string, ttlMs: number): Promise<T | undefined> {
   const local = recall<T>(key, ttlMs);
   if (local !== undefined) return local;
-  const stored = await readCache<T>(db, key, ttlMs);
+  const stored = await readCacheEntry<T>(db, key, ttlMs);
   if (stored == null) return undefined;
-  remember(key, stored);
-  return stored;
+  return remember(key, stored.payload, stored.fetchedAt);
 }
 
 export async function cachePut(db: AppDb, key: string, value: unknown): Promise<void> {
-  remember(key, value);
-  await writeCache(db, key, value);
+  const fetchedAt = await writeCache(db, key, value);
+  if (fetchedAt != null) remember(key, value, fetchedAt);
+  else memory.delete(key);
 }
 
 async function acquireProvider(db: AppDb, provider: ProviderName, deadline:number): Promise<void> {
@@ -471,7 +472,6 @@ export async function getDexSnapshots(db: AppDb, mints: string[], options?: {fre
     if (dexError != null && snap.source === "dexscreener") continue; // nothing replaced the failed Dex read
     out.set(mint, snap);
     usable += 1;
-    remember(`dex:${mint}`, snap);
   }
   const cacheRows = missing.flatMap(mint => out.has(mint) ? [{key:'dex:'+mint,payload:out.get(mint)}] : []);
   if (cacheRows.length) await db.execute(sql`INSERT INTO market_cache(cache_key,payload,fetched_at)
