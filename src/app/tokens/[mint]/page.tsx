@@ -1,4 +1,6 @@
 import { recoveryJoin, recoveryProjection, type Recovery } from "@/lib/recovery";
+import { WalletBuyHistoryCard } from "@/components/phase3/wallet-buy-history";
+import { loadWalletBuyHistory,walletHistoryDays,walletHistoryPage } from "@/lib/ui/wallet-participation";
 import { SmartObservationCard } from "@/components/phase3/smart-observations";
 import { loadSmartObservations } from "@/lib/ui/smart-observations";
 import { DetailAnchor } from "@/components/ui/detail-anchor";
@@ -29,7 +31,7 @@ import { loadTokenDetail } from "@/lib/ui/data";
 import { loadLifecycle } from "@/lib/lifecycle/sync";
 import { loadSnapshots, SNAP_KIND_LABEL, type SnapRow } from "@/lib/ui/snapshots";
 import { isSolanaAddress } from "@/lib/logic/address";
-import { ago, gainPct, gmgnWallet, istDateTime, istTime, short, usd, xs } from "@/lib/ui/format";
+import { ago, gainPct, istDateTime, istTime, short, usd, xs } from "@/lib/ui/format";
 import { Shell } from "@/components/ui/shell";
 import { Avatar } from "@/components/ui/avatar";
 import { ConfBadge, GainPill, Stat, Tag, TokenLinks, XBadge } from "@/components/ui/bits";
@@ -60,15 +62,16 @@ export async function generateMetadata({ params }: { params: Promise<{ mint: str
 
 export default async function TokenPage({params,searchParams}:{
   params: Promise<{mint:string}>;
-  searchParams: Promise<{view?:string}>;
+  searchParams: Promise<{view?:string;walletWindow?:string;walletPage?:string}>;
 }) {
   const {mint}=await params;
   if (!isSolanaAddress(mint)) notFound();
-  const view=detailView((await searchParams).view);
+  const sp=await searchParams;
+  const view=detailView(sp.view),walletDays=walletHistoryDays(sp.walletWindow),walletPage=walletHistoryPage(sp.walletPage);
   const evidence=view==="evidence", timeline=view==="timeline", overview=view==="overview";
   const db=await getDb();
   const [d,life,snaps,report,social,proAlert,quality,research,receipts,pump,recovered]=await Promise.all([
-    loadTokenDetail(db,mint,true,false),
+    loadTokenDetail(db,mint,true,false,false),
     loadLifecycle(db,mint).catch(()=>null),
     timeline ? loadSnapshots(db,mint).catch(()=>null) : [],
     timeline ? null : loadSocialReport(db,mint).catch(()=>null),
@@ -85,10 +88,11 @@ export default async function TokenPage({params,searchParams}:{
   ]);
   if (!d) notFound();
   const t = d.item;
-  const [incidentsRes, forecast, smartObservations] = await Promise.all([
+  const [incidentsRes, forecast, smartObservations, walletHistory] = await Promise.all([
     db.execute(sql`SELECT observed_at,source,reason,price_usd,mcap_usd,baseline_mcap FROM market_quote_quarantine WHERE mint=${mint} ORDER BY observed_at DESC LIMIT 5`),
     overview ? loadTokenForecast(db, mint, t.lock?.at ?? null, d.chart).catch(() => null) : null,
     overview ? loadSmartObservations(db,mint,{seenAt:t.seenAt,lockAt:t.lock?.at??null,lockMc:t.lock?.entry??null}).catch(()=>null) : null,
+    evidence ? loadWalletBuyHistory(db,mint,walletDays,walletPage).catch(()=>null) : null,
   ]);
   const incidents=asRows<{observed_at:string;source:string;reason:string;price_usd:unknown;mcap_usd:unknown;baseline_mcap:unknown}>(incidentsRes);
   // eslint-disable-next-line react-hooks/purity
@@ -257,25 +261,7 @@ export default async function TokenPage({params,searchParams}:{
         </details>
         {pump ? <>      <PumpThesisCard key={mint+":"+pump.attemptedAt+":"+pump.status} mint={mint} initial={pump} configured={Boolean(process.env.PUMPFOMO_API_KEY?.trim())}/>
         </> : <p role="status">PumpFomo research unavailable.</p>}
-      <section className="card pad">
-        <div className="sec-h"><h2>Tracked wallet buys</h2><span className="dim">{d.walletBuys.length} wallet{d.walletBuys.length === 1 ? "" : "s"}</span></div>
-        {d.walletBuys.length ? (
-          <div className="tbl-wrap">
-            <table className="tbl">
-              <thead><tr><th>Wallet</th><th>First buy (IST)</th><th className="r">SOL</th></tr></thead>
-              <tbody>
-                {d.walletBuys.map((b) => (
-                  <tr key={b.wallet}>
-                    <td><a href={gmgnWallet(b.wallet)} target="_blank" rel="noreferrer"><b>{b.label}</b> <small className="dim mono">{short(b.wallet)}</small></a>{b.wallet === d.sniperWallet ? <Tag kind="muted">first in</Tag> : null}</td>
-                    <td className="dim">{istDateTime(b.at)}</td>
-                    <td className="r num">{b.sol != null ? b.sol.toFixed(2) : "—"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : <p className="dim">No tracked-wallet buys recorded.</p>}
-      </section>
+      <WalletBuyHistoryCard mint={mint} data={walletHistory} days={walletDays} page={walletPage} firstSource={d.sniperWallet}/>
       </>}
       </div>
     </Shell>

@@ -299,7 +299,7 @@ export type TokenDetail = Awaited<ReturnType<typeof ownership>> & {
   chart: ChartPoint[];
 };
 
-export async function loadTokenDetail(db: AppDb, mint: string, showLowMarketCap = false, enrichOwnership = true): Promise<TokenDetail | null> {
+export async function loadTokenDetail(db: AppDb, mint: string, showLowMarketCap = false, enrichOwnership = true, includeLegacyWalletBuys = true): Promise<TokenDetail | null> {
   const r = asRows<Record<string, unknown>>(await db.execute(sql.raw(`
     SELECT ${ITEM_SELECT}, t.last_liq_usd, t.last_vol_h1, t.last_vol_h24, t.gmgn,t.gmgn_at,
       (t.last_price_usd IS NOT NULL AND t.price_at IS NULL) AS price_time_unknown,
@@ -312,10 +312,10 @@ export async function loadTokenDetail(db: AppDb, mint: string, showLowMarketCap 
   if (!showLowMarketCap && r.locked_at == null) { const cur = itemFromRow(r).mcap; if (cur != null && cur < DEAD_MC_USD) return null; }
   const [hist, buys] = await Promise.all([
     db.execute(sql`SELECT observed_at, mcap_usd FROM token_score_history WHERE mint = ${mint} AND mcap_usd > 0 ORDER BY observed_at DESC LIMIT 400`),
-    db.execute(sql`SELECT r.wallet, COALESCE(w.label, '') AS label, min(COALESCE(r.block_time, r.ingested_at)) AS at, sum(abs(r.sol_delta)) AS sol
+    includeLegacyWalletBuys ? db.execute(sql`SELECT r.wallet, COALESCE(w.label, '') AS label, min(COALESCE(r.block_time, r.ingested_at)) AS at, sum(abs(r.sol_delta)) AS sol
       FROM raw_events r JOIN wallets w ON w.address = r.wallet
       WHERE r.mint = ${mint} AND r.side = 'buy' AND NOT COALESCE(r.err, false)
-      GROUP BY r.wallet, w.label ORDER BY at ASC LIMIT 20`),
+      GROUP BY r.wallet, w.label ORDER BY at ASC LIMIT 20`) : [],
   ]);
   const chart = asRows<Record<string, unknown>>(hist)
     .map((h) => ({ t: ms(h.observed_at) ?? 0, mc: asNumber(h.mcap_usd) ?? 0 }))
