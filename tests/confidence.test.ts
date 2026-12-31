@@ -280,6 +280,12 @@ describe("confidence and cap regime", () => {
       freezeRevoked: true,
       rugcheckNormalised: 15,
       alertPath: stampCheckpoint(null, "t15", 20),
+      checkpointObservations: { t15: {
+        state: "observed" as const, anchorAt: alertAt.toISOString(),
+        targetAt: new Date(+alertAt+15*60000).toISOString(),
+        observedAt: new Date(+alertAt+15*60000).toISOString(), recordedAt: now.toISOString(),
+        basis: "price" as const, sourceVerified: true as const, gainPct: 20,
+      } },
     };
     const held = buildConfidence({
       ...base,
@@ -293,6 +299,7 @@ describe("confidence and cap regime", () => {
       athPriceUsd: 0.016,
       athMcapUsd: 640_000,
       alertPath: stampCheckpoint(stampCheckpoint(null, "t5", -10), "t15", -60),
+      checkpointObservations: { t15: { ...base.checkpointObservations.t15, gainPct: -60 } },
     });
     expect(held.sinceAlertGainPct).toBe(40);
     expect(held.athVsAlertPct).toBe(60);

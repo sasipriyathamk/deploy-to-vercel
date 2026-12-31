@@ -289,9 +289,13 @@ function marketPatch(
   const checkpoint = options.stage ? checkpointObservation({
     stage: options.stage, now, anchorAt:alert.firstAlertAt, anchorPrice:alert.firstAlertPriceUsd,
     anchorMcap:alert.firstAlertMcapUsd, prior:token.checkpointObservations,
+    sourceVerified:!!verified&&monotone,
     snap: verified && monotone ? {...snap,mcapUsd:trueMarketCap(verified),observedAt:new Date(verified.observedAt).toISOString(),priceObservedAt:verified.fields.price==null?null:new Date(verified.observedAt).toISOString()} : {...snap,priceUsd:null,mcapUsd:null},
   }) : null;
-  const alertPath = options.stage && options.stage !== "t0" && checkpoint
+  // Only a genuinely observed nominal receipt stamps the nominal T15/T60 path.
+  // Keep older path marks and late/raw attempts as history, never overwrite them.
+  const alertPath = options.stage && options.stage !== "t0" && checkpoint?.receipt.sourceVerified &&
+    (options.stage === "t5" || checkpoint.receipt.state === "observed")
     ? stampCheckpoint(token.alertPath, options.stage, checkpoint.gain) : null;
   const confidence = buildConfidence({
     now,
@@ -311,6 +315,7 @@ function marketPatch(
     freezeRevoked: rug?.freezeRevoked ?? token.freezeRevoked,
     rugcheckNormalised: rug?.normalised ?? token.rugcheckNormalised,
     alertPath: alertPath ?? token.alertPath,
+    checkpointObservations: checkpoint?.receipts ?? token.checkpointObservations,
   });
   let publishedConfidence = publishReading({
     established: token.confidence != null,

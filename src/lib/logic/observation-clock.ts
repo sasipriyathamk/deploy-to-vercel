@@ -10,6 +10,10 @@ export type CheckpointReceipt = {
   observedAt: string | null;
   recordedAt: string;
   basis: GainResult["basis"];
+  /** Set only for a genuine canonical market source receipt; legacy rows stay unknown. */
+  sourceVerified?: true;
+  /** Descriptive gain at the actual observation clock, not a nominal-horizon imputation. */
+  gainPct?: number | null;
 };
 export type CheckpointReceipts = Partial<Record<ObservationStage, CheckpointReceipt>>;
 
@@ -41,6 +45,7 @@ export function postAnchorQuote(snap: MarketSnapshot, anchorAt: Date, now: Date)
 export function checkpointObservation(input: {
   stage: ObservationStage; snap: MarketSnapshot; now: Date; anchorAt: Date | null;
   anchorPrice: number | null; anchorMcap: number | null; prior?: CheckpointReceipts | null;
+  sourceVerified?: boolean;
 }): { receipt: CheckpointReceipt; gain: number | null; receipts: CheckpointReceipts } {
   const {stage,snap,now,anchorAt,prior}=input;
   const previous = prior ?? {};
@@ -57,7 +62,10 @@ export function checkpointObservation(input: {
     : +observed <= latestPrior ? "duplicate"
     : +observed < +target ? (+now >= +target ? "missed" : "early")
     : +observed > +target ? "late" : "observed";
-  const receipt: CheckpointReceipt = {state,anchorAt:anchorAt?.toISOString()??null,targetAt:target?.toISOString()??null,observedAt:observed?.toISOString()??null,recordedAt:now.toISOString(),basis:g.basis};
+  const isActual=state==="observed"||state==="late"||state==="baseline";
+  const receipt: CheckpointReceipt = {state,anchorAt:anchorAt?.toISOString()??null,targetAt:target?.toISOString()??null,observedAt:observed?.toISOString()??null,recordedAt:now.toISOString(),basis:g.basis,
+    ...(input.sourceVerified&&isActual?{sourceVerified:true as const,gainPct:stage==="t0"?null:g.gainPct}:{}),
+  };
   // First evidence of each stage is durable; later retry may fill an invalid slot
   // only with a new accepted reading. Keep raw attempt receipts independently.
   const old=previous[stage];
