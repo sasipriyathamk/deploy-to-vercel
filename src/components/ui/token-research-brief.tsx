@@ -14,6 +14,8 @@ const pct=(v:number|null|undefined)=>v==null?"—":(v*100).toFixed(1)+"%";
 type Props={ detail:TokenDetail; workspace:QualitativeWorkspace; research:ResearchEvidence|null; quality:Awaited<ReturnType<typeof loadBuyerQuality>>|null; available:boolean; cacheAt:number|null; life:LifePublic|null; now:number;aiOverride?:ResearchAiView|null;pumpSavedAt?:number|null; walletHistory:WalletBuyHistory|null; walletDays:WalletHistoryDays };
 export function TokenResearchBrief({detail:d,workspace:w,research,quality,available,cacheAt,life,now,aiOverride,pumpSavedAt,walletHistory,walletDays}:Props){
   const t=d.item, q=quality?.latest, lock=t.lock, ai=aiOverride??research?.ai;
+  const peakClock=d.storedClockEvidence?.peakMcapAt;
+  const exactPeakClock=lock?.peak!=null&&lock.peak>0&&peakClock!=null&&Number.isFinite(peakClock)&&peakClock>0&&peakClock<=now?peakClock:null;
   const authors=new Set(w.theses.filter(x=>x.handle.toLowerCase()!=="unknown").map(x=>x.handle.toLowerCase())).size;
   const links=w.links.filter(l=>l.kind!=="explorer");
   const keywords=[...w.keywords].sort((a,b)=>b.authors-a.authors||b.posts-a.posts||a.keyword.localeCompare(b.keyword)).slice(0,6);
@@ -31,7 +33,7 @@ export function TokenResearchBrief({detail:d,workspace:w,research,quality,availa
     <div className={s.metrics} aria-label="Market context, separate from qualitative judgment">
       <div><small>Frozen lock MC</small><strong>{usd(lock?.entry)}</strong><small>{lock?stamp(lock.at):"No active lock"}</small></div>
       <div><small>Latest reported MC</small><strong>{usd(t.mcap)}</strong><small>{stamp(t.priceAt)} · stored update</small></div>
-      <div><small>Observed lock peak</small><strong>{lock?xs(t.peakX):"—"}</strong><small>{lock?usd(lock.peak):"No active lock"}</small></div>
+      <div><small>Stored lock peak cap</small><strong>{usd(lock?.peak)}</strong><small>{!lock?"No active lock":exactPeakClock?"Observed "+stamp(exactPeakClock):"Exact peak clock unknown"}</small></div>
       <div><small>Buyer quality</small><strong>{q?.score!=null?q.score+"/60":"—"}</strong><small>{q? q.coverage+"/6 inputs · "+(q.stale?"Stale · ":"")+stamp(q.at):"Not collected"}</small></div>
     </div>
     <div className={s.panel}>
@@ -103,6 +105,7 @@ export function TokenResearchBrief({detail:d,workspace:w,research,quality,availa
         <p className={s.note}>Separate market context; not inputs to narrative judgment.</p>
         <dl className={s.facts}>
           <dt>Liquidity (last reported)</dt><dd>{usd(d.liq)}</dd>
+          <dt>Stored peak ratio</dt><dd>{xs(t.peakX)}</dd>
           <dt>Holder growth</dt><dd>{pct(q?.factors.find(f=>f.label==="Holder growth")?.value)}</dd>
           <dt>Buy share · 1h</dt><dd>{pct(q?.current.buy)}</dd>
           <dt>Bot share</dt><dd>{pct(q?.current.bots)}</dd>
@@ -112,7 +115,7 @@ export function TokenResearchBrief({detail:d,workspace:w,research,quality,availa
           <dt>Tracked buy receipts · {buyers.days}d</dt><dd>{buyers.buys}</dd>
           <dt>Current enabled non-sniper buyers · {buyers.days}d</dt><dd>{buyers.enabledNonSniper}</dd>
         </dl>
-        <p className={s.note}>Rank observation: {stamp(q?.at)}{q?.stale?" · Stale":""}. Amounts and holder counts may use different observation times.</p>
+        <p className={s.note}>Stored peak ratio uses the stated entry basis; it is not tied to the stored peak cap or an exact observation clock. Rank observation: {stamp(q?.at)}{q?.stale?" · Stale":""}. Amounts and holder counts may use different observation times.</p>
         {q?.warnings.length?<div className={s.timing}><b>Recorded warnings</b><p>{q.warnings.join(" · ")}</p></div>:null}
         <p className={s.note}>Dated retained buy receipts, successful only, in the selected event-time window. As of {stamp(buyers.asOf)}. Not current holdings or all market trades. {walletHistory?.truncated?"Receipt sample capped; totals are lower bounds. ":""}{walletHistory?.unknownEvidence?`${walletHistory.unknownEvidence} sampled receipts excluded for missing or invalid dated evidence. `:""}{!buyers.available?"Buyer history unavailable; no count inferred. ":""}{buyers.available&&!buyers.earliest&&walletHistory?.totalWallets?"Earliest event not asserted on this page or capped sample.":""}</p>
         <a href="#tracked-wallet-buys">Full tracked buyer evidence ↓</a>
