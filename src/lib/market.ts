@@ -1,3 +1,4 @@
+import { stampSnapshotReceipt, marketReceiptPatch } from "@/lib/logic/market-receipt.mjs";
 import {keyedFallbackCap,providerCooldown} from "@/lib/provider-failure.mjs";
 import { guardQuotes } from "@/lib/logic/quote-integrity";
 import { isPumpfunCurveDex, latestPairList, onlyPumpfunCurve, replaceDeadCurvePairs } from "@/lib/curve-pair";
@@ -242,6 +243,9 @@ export async function providerFetch(db: AppDb, provider: ProviderName, url: stri
 type DexToken = { address?: string; name?: string; symbol?: string };
 
 export type DexPair = {
+  chainId?:string;
+  /** Local source receipt time, not a market trade timestamp. */
+  receiptAt?:number;
   dexId?: string;
   baseToken?: DexToken;
   quoteToken?: DexToken;
@@ -295,27 +299,30 @@ const PUMP_SUPPLY = 1_000_000_000;
 function mcapOf(best: DexPair, pool: DexPair[], mint: string, price: number | null): Pick<MarketSnapshot,"mcapUsd"|"capOrigin"> {
   const own = num(best.marketCap) ?? num(best.fdv);
   if (own != null && own > 0) return {mcapUsd:own, capOrigin:num(best.marketCap)==null?"dexscreener.fdv":"dexscreener.marketCap"};
-  for (const p of pool) {
-    const v = num(p.marketCap) ?? num(p.fdv);
-    if (v != null && v > 0) return {mcapUsd:v, capOrigin:num(p.marketCap)==null?"dexscreener.fdv":"dexscreener.marketCap"};
-  }
   return price != null && price > 0 && mint.endsWith("pump")
     ? {mcapUsd:price * PUMP_SUPPLY, capOrigin:"dexscreener.estimatedSupply"} : {mcapUsd:null};
 }
 
 export function snapshotFromPairs(mint: string, pairs: DexPair[]): MarketSnapshot {
   const related = pairs.filter(
-    (pair) => pair.baseToken?.address === mint || pair.quoteToken?.address === mint,
+    (pair) => (pair.chainId==null||pair.chainId==="solana")&&(pair.baseToken?.address === mint || pair.quoteToken?.address === mint),
   );
   if (related.length === 0) return emptySnapshot("dexscreener");
   const based = related.filter((pair) => pair.baseToken?.address === mint);
-  const pool = based.length > 0 ? based : related;
+  if (based.length === 0) {
+    // Quote-side token metadata is useful, but the other token's cap/price/volume/liq are not ours.
+    const identity=related[0]?.quoteToken;
+    return {...emptySnapshot("dexscreener"),pairCount:related.length,baseMint:null,symbol:blankToNull(identity?.symbol),name:blankToNull(identity?.name)};
+  }
+  const pool = based;
   const best = pool.reduce((left, right) =>
     (right.liquidity?.usd ?? 0) > (left.liquidity?.usd ?? 0) ? right : left,
   );
   const identity = best.baseToken?.address === mint ? best.baseToken : best.quoteToken;
   const price = best.baseToken?.address === mint ? num(best.priceUsd) : null;
   return {
+    baseMint: mint,
+    observedAt:best.receiptAt?new Date(best.receiptAt).toISOString():undefined,
     priceUsd: price,
     ...mcapOf(best, pool, mint, price),
     liqUsd: num(best.liquidity?.usd),
@@ -333,9 +340,9 @@ export function snapshotFromPairs(mint: string, pairs: DexPair[]): MarketSnapsho
     imageUrl: imageForBase(based),
     dexId: best.dexId ?? null,
     source: "dexscreener",
-    socials: socialsFromPairs(related),
+    socials: socialsFromPairs(based),
     priceChangeH1: num(best.priceChange?.h1),
-    pairCreatedAt: pairCreatedIso(pool),
+    pairCreatedAt: pairCreatedIso([best]),
     poolAddress: blankToNull(best.pairAddress) ?? null,
   };
 }
@@ -405,12 +412,13 @@ async function graduatedMints(db: AppDb, mints: string[]): Promise<Set<string>> 
  * For mints whose v1 answer is curve-only, read /latest/dex/tokens (all pairs) and use its non-curve pools.
  */
 export async function preferGraduatedPools(db: AppDb, mints: string[], pairs: DexPair[],deadline=Date.now()+12_000): Promise<DexPair[]> {
+  const received=Date.now();pairs=pairs.map(p=>({...p,receiptAt:p.receiptAt??received}));
   const curveOnly = mints.filter((m) => onlyPumpfunCurve(m, pairs));
   if (!curveOnly.length) return pairs;
   let latest: DexPair[] | null = null;
   try {
     const res = await providerFetch(db, "dexscreener", `https://api.dexscreener.com/latest/dex/tokens/${curveOnly.join(",")}`, { timeoutMs: 6_000,deadline });
-    if (res.ok) latest = latestPairList<DexPair>(await res.json());
+    if (res.ok) {const body=await res.json();const at=Date.now();latest=latestPairList<DexPair>(body).map(p=>({...p,receiptAt:at}));}
   } catch {
     latest = null;
   }
@@ -425,11 +433,24 @@ export async function getDexSnapshots(db: AppDb, mints: string[], options?: {fre
   const missing: string[] = [];
   // A batch needs one database cache read, not up to 30 serial network round trips.
   const keys = unique.map(m => 'dex:' + m);
-  const cached = asRows<{cache_key:string;payload:MarketSnapshot}>(await db.execute(sql`
-    SELECT cache_key,payload FROM market_cache WHERE cache_key IN
+  const cached = asRows<{cache_key:string;payload:MarketSnapshot;fetched_at:Date|string}>(await db.execute(sql`
+    SELECT cache_key,payload,fetched_at FROM market_cache WHERE cache_key IN
     (SELECT jsonb_array_elements_text(${JSON.stringify(keys)}::jsonb))
-    AND fetched_at >= now()-interval '90 seconds'`));
-  const byKey = new Map(cached.map(r => [r.cache_key,r.payload]));
+    AND fetched_at BETWEEN now()-interval '90 seconds' AND now()`));
+  const cacheNow = Date.now();
+  const byKey = new Map<string,MarketSnapshot>();
+  for (const row of cached) {
+    const mint = row.cache_key.slice(4), fetchedAt = new Date(row.fetched_at).getTime();
+    if (!unique.includes(mint) || !Number.isFinite(fetchedAt) || fetchedAt <= 0 || fetchedAt > cacheNow || cacheNow-fetchedAt > 90_000) continue;
+    const hit = row.payload, receipt = marketReceiptPatch(hit,mint,cacheNow).marketReceipt;
+    // A partial but genuine source tuple retains explicit nulls; malformed or legacy
+    // receipts, mismatched mint/source/pool/clocks, and all-empty rows are unknown.
+    if (!receipt || receipt.receivedAt > fetchedAt || hit.baseMint!==mint || hit.source!==receipt.source ||
+        (hit.poolAddress??null)!==receipt.pool || Date.parse(hit.observedAt??"")!==receipt.observedAt ||
+        hit.volH1!==receipt.fields.volH1 || (hit.priceChangeH1??null)!==receipt.fields.changeH1 ||
+        (receipt.fields.price===null&&receipt.fields.mc===null)) continue;
+    byKey.set(row.cache_key,hit);
+  }
   // A cached pumpfun curve reading is not trusted for a graduated token (it may be the dead curve pair).
   const cachedCurve = unique.filter((m) => {
     const hit = byKey.get('dex:' + m);
@@ -443,6 +464,7 @@ export async function getDexSnapshots(db: AppDb, mints: string[], options?: {fre
     else missing.push(mint);
   }
   await guardQuotes(db,out,"dexscreener");
+  missing.splice(0,missing.length,...unique.filter(mint=>!out.has(mint)));
   if (missing.length === 0) return out;
   const { reconcileSnapshots } = await import("@/lib/market-fallback");
   const fresh = new Map<string, MarketSnapshot>();
@@ -456,9 +478,9 @@ export async function getDexSnapshots(db: AppDb, mints: string[], options?: {fre
     if (!response.ok) throw new Error(`DexScreener HTTP ${response.status}`);
     const body = (await response.json()) as unknown;
     if (!Array.isArray(body)) throw new Error("DexScreener returned an unexpected payload");
-    let pairs = body as DexPair[];
+    let pairs: DexPair[] = (body as DexPair[]).map(p=>({...p,receiptAt:Date.now()}));
     pairs = await preferGraduatedPools(db, missing, pairs,deadline);
-    for (const mint of missing) fresh.set(mint, { ...snapshotFromPairs(mint, pairs), observedAt: new Date().toISOString() });
+    for (const mint of missing){const snap=snapshotFromPairs(mint,pairs);fresh.set(mint,stampSnapshotReceipt(snap,mint,"pool",snap.observedAt?Date.parse(snap.observedAt):Date.now()));}
   } catch (error) {
     dexError = error; // Dex down, 429 or bad payload: the fallback chain below takes over
   }
@@ -477,26 +499,33 @@ export async function getDexSnapshots(db: AppDb, mints: string[], options?: {fre
   if (cacheRows.length) await db.execute(sql`INSERT INTO market_cache(cache_key,payload,fetched_at)
     SELECT key,payload,now() FROM jsonb_to_recordset(${JSON.stringify(cacheRows)}::jsonb) AS q(key text,payload jsonb)
     ON CONFLICT(cache_key) DO UPDATE SET payload=EXCLUDED.payload,fetched_at=EXCLUDED.fetched_at
-    WHERE COALESCE(market_cache.payload->>'observedAt','') <= COALESCE(EXCLUDED.payload->>'observedAt','')`);
+    WHERE market_cache.fetched_at > now() OR COALESCE(market_cache.payload->>'observedAt','') > ${new Date().toISOString()}
+       OR COALESCE(market_cache.payload->>'observedAt','') <= COALESCE(EXCLUDED.payload->>'observedAt','')`);
   if (dexError != null && usable === 0) throw dexError;
   return out;
 }
 
 type JupiterPrice = { usdPrice?: number; liquidity?: number; decimals?: number };
+type JupiterPriceObservation = { mint:string; priceUsd:number; liquidity:number|null; observedAt:string };
 
 export async function getJupiterPrices(
   db: AppDb,
   mints: string[],deadline=Date.now()+12_000,
 ): Promise<Map<string, { priceUsd: number; liquidity: number | null; observedAt?: string }>> {
   const unique = [...new Set(mints)].slice(0, 50);
-  const out = new Map<string, { priceUsd: number; liquidity: number | null; observedAt?: string }>();
+  const out = new Map<string, JupiterPriceObservation>();
   const missing: string[] = [];
   for (const mint of unique) {
-    const hit = await cacheGet<{ priceUsd: number; liquidity: number | null; observedAt?: string }>(db, `jup:${mint}`, 90_000);
-    if (hit?.observedAt) out.set(mint, hit);
+    const hit = await cacheGet<JupiterPriceObservation>(db, `jup:${mint}`, 90_000);
+    const at = hit?.observedAt ? Date.parse(hit.observedAt) : NaN, now=Date.now();
+    if (hit?.mint===mint && Number.isFinite(at) && at>0 && at<=now && now-at<=90_000 &&
+        typeof hit.priceUsd==="number"&&Number.isFinite(hit.priceUsd)&&hit.priceUsd>0&&
+        (hit.liquidity===null||typeof hit.liquidity==="number"&&Number.isFinite(hit.liquidity)&&hit.liquidity>=0)) out.set(mint, hit);
     else missing.push(mint);
   }
-  if (missing.length === 0) return guardQuotes(db,out,"jupiter");
+  await guardQuotes(db,out,"jupiter");
+  missing.splice(0,missing.length,...unique.filter(mint=>!out.has(mint)));
+  if (missing.length === 0) return out;
   const headers: Record<string, string> = {};
   const apiKey = process.env.JUPITER_API_KEY?.trim();
   if (apiKey) headers["x-api-key"] = apiKey;
@@ -507,14 +536,19 @@ export async function getJupiterPrices(
   const body = (await response.json()) as Record<string, JupiterPrice>;
   for (const mint of missing) {
     const row = body[mint];
-    const price = num(row?.usdPrice);
-    const value = price == null ? null : { priceUsd: price, liquidity: num(row?.liquidity), observedAt: new Date().toISOString() };
+    const price = num(row?.usdPrice),liq=num(row?.liquidity);
+    // Response map key is the exact requested mint. Known zero liquidity remains zero.
+    // An invalid/absent price is not a successful quote or a negative cache.
+    const value = price == null || price<=0 ? null : { mint, priceUsd: price, liquidity: liq!=null&&liq>=0?liq:null, observedAt: new Date().toISOString() };
     if (value) {
       out.set(mint, value);
-      await cachePut(db, `jup:${mint}`, value);
+
     }
   }
-  return guardQuotes(db,out,"jupiter");
+  const fresh=new Map(missing.flatMap(mint=>out.has(mint)?[[mint,out.get(mint)!] as const]:[]));
+  await guardQuotes(db,fresh,"jupiter");
+  for(const mint of missing){const value=fresh.get(mint);if(value){out.set(mint,value);await cachePut(db,`jup:${mint}`,value);}else out.delete(mint);}
+  return out;
 }
 
 export type RugReport = {
@@ -789,14 +823,15 @@ export async function loadGecko(db: AppDb, mint: string,deadline=Date.now()+8_00
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(`GeckoTerminal HTTP ${response.status}`);
   const body = (await response.json()) as {
-    data?: { attributes?: Record<string, unknown> };
+    data?: { id?: string; attributes?: Record<string, unknown> };
   };
   const attributes = body.data?.attributes;
-  if (!attributes) {
+  if (!attributes || !(body.data?.id === "solana_"+mint || attributes.address === mint)) {
       return null;
   }
   const volume = (attributes.volume_usd ?? {}) as Record<string, unknown>;
   const snap: MarketSnapshot = {
+    baseMint:mint,
     priceUsd: num(attributes.price_usd),
     capOrigin: num(attributes.market_cap_usd)!=null ? "geckoterminal.marketCap" : num(attributes.fdv_usd)!=null ? "geckoterminal.fdv" : undefined,
     mcapUsd: num(attributes.market_cap_usd) ?? num(attributes.fdv_usd),
@@ -820,8 +855,9 @@ export async function loadGecko(db: AppDb, mint: string,deadline=Date.now()+8_00
     priceChangeH1: null,
     pairCreatedAt: null,
   };
-  await cachePut(db, `gecko:${mint}`, snap);
-  return snap;
+  const receipt=stampSnapshotReceipt(snap,mint,"token");
+  await cachePut(db, `gecko:${mint}`, receipt);
+  return receipt;
 }
 
 function applyPublicMeta(snap: MarketSnapshot, meta: PublicTokenMeta, allowPair: boolean): MarketSnapshot {

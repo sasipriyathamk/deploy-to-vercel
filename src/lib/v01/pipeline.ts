@@ -1,3 +1,4 @@
+import {stampSnapshotReceipt,trueMarketCap,marketReceiptPatch} from "@/lib/logic/market-receipt.mjs";
 /**
  * Pipzo V0.1 own pipeline (pipzo schema only for writes).
  *
@@ -20,7 +21,7 @@ export const PIPZO_SMOKE_MINT = "9Dhqtqn6CbMobNBcEZVDD6MUNJjsxdx4RNrtKWAUSoLC";
 const DEX_BATCH = 30;
 const MAX_POLL_MINTS = 300;
 
-const HOLDERS_KNOWN_SQL = "(t.top10_pct IS NOT NULL AND (COALESCE(t.rug_insiders, 0) = 0 OR t.insider_supply_pct IS NOT NULL OR t.rug_full_at IS NOT NULL))";
+import { HOLDERS_KNOWN_SQL } from "@/lib/conf80/book";
 
 /** Selected-wallet buys with the earliest buy per mint, restricted to buys after each wallet's effective start. */
 const BUYS_CTE = `
@@ -94,13 +95,15 @@ export async function pollPipzoPrices(db: AppDb, deadline: number): Promise<{ po
     if (Date.now() + 2_000 >= deadline) {failed+=batch.length;break;}
     const at = new Date().toISOString();
     const rows = batch.map((mint) => {
-      const s: Snap = snapshotFromPairs(mint, pairs);
+      const raw: Snap = snapshotFromPairs(mint, pairs);
+      const s=stampSnapshotReceipt(raw,mint,"pool",raw.observedAt?Date.parse(raw.observedAt):Date.parse(at));
+      const r=marketReceiptPatch(s,mint);
       return {
         mint,
-        price: (s.priceUsd ?? 0) > 0 ? s.priceUsd : null,
-        mcap: (s.mcapUsd ?? 0) > 0 ? s.mcapUsd : null,
-        liq: (s.liqUsd ?? 0) > 0 ? s.liqUsd : null,
-        at,
+        price:r.marketReceipt?.fields.price??null,
+        mcap:trueMarketCap(r.marketReceipt),
+        liq:r.marketReceipt?.fields.liq??null,receipt:r.marketReceipt,
+        at:s.observedAt??at,
       };
     });
     const priced = rows.filter((r) => r.price != null || r.mcap != null);
@@ -109,22 +112,22 @@ export async function pollPipzoPrices(db: AppDb, deadline: number): Promise<{ po
     const json = JSON.stringify(priced);
     await db.execute(sql`
       UPDATE pipzo.tokens p SET
-        last_price_usd = COALESCE(v.price, p.last_price_usd),
-        last_mcap_usd = COALESCE(v.mcap, p.last_mcap_usd),
-        last_liq_usd = COALESCE(v.liq, p.last_liq_usd),
+        last_price_usd = v.price,
+        last_mcap_usd = v.mcap,
+        last_liq_usd = v.liq,
         price_at = v.at,
-        price_source = 'dexscreener',
+        price_source = 'dexscreener', market_receipt=v.receipt,
         first_buy_mcap_usd = COALESCE(p.first_buy_mcap_usd, v.mcap),
         first_buy_price_usd = COALESCE(p.first_buy_price_usd, v.price),
-        peak_mcap_usd = CASE WHEN p.locked_at IS NOT NULL AND v.mcap IS NOT NULL THEN GREATEST(COALESCE(p.peak_mcap_usd, 0), v.mcap) ELSE p.peak_mcap_usd END,
-        peak_at = CASE WHEN p.locked_at IS NOT NULL AND v.mcap IS NOT NULL AND v.mcap > COALESCE(p.peak_mcap_usd, 0) THEN v.at ELSE p.peak_at END,
-        min_mcap_usd = CASE WHEN p.locked_at IS NOT NULL AND v.mcap IS NOT NULL THEN LEAST(COALESCE(p.min_mcap_usd, v.mcap), v.mcap) ELSE p.min_mcap_usd END,
-        hit_2x_at = CASE WHEN p.locked_at IS NOT NULL AND p.hit_2x_at IS NULL AND p.entry_mcap_usd > 0
-                          AND GREATEST(COALESCE(p.peak_mcap_usd, 0), COALESCE(v.mcap, 0)) >= 2 * p.entry_mcap_usd THEN v.at ELSE p.hit_2x_at END,
+        peak_mcap_usd = CASE WHEN p.locked_at IS NOT NULL AND v.at>p.locked_at AND v.mcap IS NOT NULL THEN GREATEST(COALESCE(p.peak_mcap_usd, 0), v.mcap) ELSE p.peak_mcap_usd END,
+        peak_at = CASE WHEN p.locked_at IS NOT NULL AND v.at>p.locked_at AND v.mcap IS NOT NULL AND v.mcap > COALESCE(p.peak_mcap_usd, 0) THEN v.at ELSE p.peak_at END,
+        min_mcap_usd = CASE WHEN p.locked_at IS NOT NULL AND v.at>p.locked_at AND v.mcap IS NOT NULL THEN LEAST(COALESCE(p.min_mcap_usd, v.mcap), v.mcap) ELSE p.min_mcap_usd END,
+        hit_2x_at = CASE WHEN p.locked_at IS NOT NULL AND v.at>p.locked_at AND p.hit_2x_at IS NULL AND p.entry_mcap_usd > 0
+                          AND v.mcap >= 2 * p.entry_mcap_usd THEN v.at ELSE p.hit_2x_at END,
         below_5k_at = CASE WHEN v.mcap IS NULL THEN p.below_5k_at WHEN v.mcap < 5000 THEN COALESCE(p.below_5k_at, v.at) ELSE NULL END,
         updated_at = now()
-      FROM jsonb_to_recordset(${json}::jsonb) AS v(mint text, price float8, mcap float8, liq float8, at timestamptz)
-      WHERE p.mint = v.mint
+      FROM jsonb_to_recordset(${json}::jsonb) AS v(mint text, price float8, mcap float8, liq float8, at timestamptz,receipt jsonb)
+      WHERE p.mint = v.mint AND (p.price_at IS NULL OR p.price_at<v.at)
     `);
     await db.execute(sql`
       INSERT INTO pipzo.quotes (mint, observed_at, price_usd, mcap_usd, liq_usd, source)
@@ -139,7 +142,20 @@ export async function pollPipzoPrices(db: AppDb, deadline: number): Promise<{ po
 
 /** Our own Conf80-equivalent lock, using OUR fresh MC. Mirrors Keel's syncConf80 conditions. */
 export async function evaluatePipzoLocks(db: AppDb): Promise<number> {
-  const freshOwn = `(p.last_mcap_usd > 0 AND p.price_at > now() - interval '${CONF80_MCAP_FRESH_MIN} minutes')`;
+  const freshOwn = `(CASE WHEN p.market_receipt->>'status'='valid' AND p.market_receipt->>'v'='1'
+    AND p.market_receipt->>'mint'=p.mint AND p.market_receipt->>'baseMint'=p.mint AND p.market_receipt->>'scope'='pool'
+    AND NULLIF(p.market_receipt->>'pool','') IS NOT NULL AND p.market_receipt->>'capOrigin'='dexscreener.marketCap'
+    AND jsonb_typeof(p.market_receipt->'observedAt')='number' AND jsonb_typeof(p.market_receipt->'receivedAt')='number'
+    AND jsonb_typeof(p.market_receipt#>'{fields,mc}')='number'
+    AND jsonb_typeof(p.market_receipt#>'{fields,price}') IN ('number','null')
+    AND jsonb_typeof(p.market_receipt#>'{fields,liq}') IN ('number','null')
+    THEN p.last_mcap_usd>0
+    AND p.last_mcap_usd=(p.market_receipt#>>'{fields,mc}')::float8
+    AND p.last_price_usd IS NOT DISTINCT FROM (p.market_receipt#>>'{fields,price}')::float8
+    AND p.last_liq_usd IS NOT DISTINCT FROM (p.market_receipt#>>'{fields,liq}')::float8
+    AND p.price_at BETWEEN now()-interval '${CONF80_MCAP_FRESH_MIN} minutes' AND now()
+    AND abs(extract(epoch from p.price_at)*1000-(p.market_receipt->>'observedAt')::numeric)<1
+    AND p.market_receipt->>'observedAt'=p.market_receipt->>'receivedAt' ELSE false END)`;
   const base = `p.locked_at IS NULL
     AND t.confidence > 80
     AND (p.last_mcap_usd IS NULL OR p.last_mcap_usd <= ${MAX_MCAP_USD})
@@ -150,7 +166,7 @@ export async function evaluatePipzoLocks(db: AppDb): Promise<number> {
       locked_at = now(),
       entry_mcap_usd = p.last_mcap_usd,
       entry_price_usd = p.last_price_usd,
-      entry_liq_usd = p.last_liq_usd,
+      entry_liq_usd = p.last_liq_usd, entry_market_receipt=p.market_receipt,
       entry_confidence = t.confidence,
       entry_momentum = CASE WHEN t.gmgn ? 'momentum' THEN (t.gmgn->>'momentum')::float8 END,
       lock_mcap_source = 'pipzo_poll',

@@ -1,3 +1,5 @@
+import { canonicalMarketClockFence } from "@/lib/db/market-cas";
+import { marketReceiptPatch, trueMarketCap } from "@/lib/logic/market-receipt.mjs";
 import { PSEUDO_DEX } from "@/lib/market-fallback";
 import { orderPriceTargets } from "./price-order";
 import { captureResearchQuotes } from "@/lib/research/collection";
@@ -47,6 +49,7 @@ export type LiveRun = {
 
 type Target = {
   mint: string;
+  rowRevision?:string;
   anchorAt: Date;
   entryAnchorAt: Date;
   lockedAt: Date | null;
@@ -101,7 +104,7 @@ export async function loadLiveTargets(db: AppDb, mints?: string[]): Promise<Targ
         AND NOT EXISTS(SELECT 1 FROM conf80_lock_ledger l WHERE l.mint=w.mint)
       ORDER BY z.price_at ASC NULLS FIRST,w.enrolled_at LIMIT 30
     )
-    SELECT t.mint, r.radar_at, rd.reference_at research_at, t.entry_at, t.first_alert_at, t.entry_price_usd, t.entry_mcap_usd, t.first_alert_price_usd, t.first_alert_mcap_usd,
+    SELECT t.mint,t.xmin::text AS token_revision, r.radar_at, rd.reference_at research_at, t.entry_at, t.first_alert_at, t.entry_price_usd, t.entry_mcap_usd, t.first_alert_price_usd, t.first_alert_mcap_usd,
       t.gain_pct, t.gain_basis, t.ath_price_usd, t.ath_mcap_usd, t.ath_at, t.last_price_usd, t.last_mcap_usd,t.price_at,
       c.locked_at, f.locked_at::text AS fresh_key,
       p.pool_address, p.status, p.last_candle_at, p.high_usd, p.high_at, p.lock_high_usd, p.lock_high_at, p.ohlcv_checked_at, p.next_try_at
@@ -131,7 +134,7 @@ export async function loadLiveTargets(db: AppDb, mints?: string[]): Promise<Targ
     const anchorAt = lockedAt && entryAnchorAt ? (lockedAt < entryAnchorAt ? lockedAt : entryAnchorAt) : (lockedAt ?? entryAnchorAt ?? radarAt ?? researchAt);
     if (!anchorAt) continue;
     out.push({
-      mint: String(r.mint),
+      mint: String(r.mint),rowRevision:typeof r.token_revision==="string"?r.token_revision:undefined,
       anchorAt,
       entryAnchorAt: entryAnchorAt ?? lockedAt ?? radarAt ?? researchAt!,
       researchOnly:!!researchAt&&!lockedAt&&!radarAt&&(!entryAnchorAt||Date.now()-entryAnchorAt.getTime()>LIVE_WATCH_WINDOW_H*3600000),
@@ -220,15 +223,16 @@ async function pricePhase(
     const identities: Record<string,unknown>[] = [];
     for (const t of batch) {
       const snap = snaps.get(t.mint);
-      const price = positive(snap?.priceUsd);
       if (!snap) continue;
+      const receipt=marketReceiptPatch(snap,t.mint);
+      const price=positive(receipt.marketReceipt?.fields.price);
       const identity = {mint:t.mint,symbol:snap.symbol,name:snap.name,image:snap.imageUrl};
-      if (price == null || positive(snap.mcapUsd)==null || !snap.observedAt) {
+      if (price == null || trueMarketCap(receipt.marketReceipt)==null || !snap.observedAt) {
         if (identity.symbol || identity.name || identity.image) identities.push(identity);
         continue;
       }
       if (snap.poolAddress) pools.set(t.mint, snap.poolAddress);
-      const mcap = positive(snap.mcapUsd);
+      const mcap = trueMarketCap(receipt.marketReceipt);
       const observed = snap.observedAt ? new Date(snap.observedAt) : now;
       if (!Number.isFinite(observed.getTime()) || observed.getTime()>Date.now() || (t.lastPricedAt && observed<t.lastPricedAt)) continue;
       researchReadings.push({mint:t.mint,observed_at:observed.toISOString(),source:snap.source,capOrigin:snap.capOrigin,
@@ -250,14 +254,12 @@ async function pricePhase(
       });
       // Keep the snapshot clock for analytics. Only the token price uses the price source clock.
       const priceTime = snap.priceObservedAt === null ? null : new Date(snap.priceObservedAt ?? snap.observedAt);
-      if (priceTime && priceTime.getTime()>0 && priceTime.getTime()<=Date.now()) updates.push({
-        mint: t.mint, price, mc: mcap, liq: positive(snap.liqUsd), symbol:snap.symbol,name:snap.name,image:snap.imageUrl, observed: priceTime.toISOString(),
+      if (receipt.marketReceipt && priceTime && priceTime.getTime()>0 && priceTime.getTime()<=Date.now()) updates.push({
+        mint: t.mint,revision:t.rowRevision??null,price, mc: receipt.marketReceipt.fields.mc, liq: receipt.marketReceipt.fields.liq, receipt:receipt.marketReceipt, mcap_at:receipt.mcapAt?.toISOString()??null, symbol:snap.symbol,name:snap.name,image:snap.imageUrl, observed: priceTime.toISOString(),
         gain: gainPct, basis: gainBasis, high: ath.athPriceUsd, high_mc: ath.athMcapUsd,
         high_at: ath.athAt?.toISOString() ?? null, high_gain: ath.athGainPct,
         dex: snap.dexId && !PSEUDO_DEX.has(snap.dexId) ? snap.dexId : null, pairs: snap.pairCount || null,
       });
-      priced += 1;
-      if (t.lockedAt) lockMints.push(t.mint);
       if (t.radarAt) {
         if (snap.observedAt && mcap && observed>=t.radarAt && observed.getTime()<=Date.now()) {
           const age=observed.getTime()-t.radarAt.getTime();
@@ -287,11 +289,12 @@ async function pricePhase(
           OR COALESCE(NULLIF(t.image_url,''),q.image) IS DISTINCT FROM t.image_url
         )`);
     // One Neon round trip per 30-token batch. A later quote always wins.
-    if (updates.length) await db.execute(sql`
+    if (updates.length) {
+      const saved=asRows<{mint:string}>(await db.execute(sql`
       UPDATE tokens t SET
         symbol=COALESCE(NULLIF(t.symbol,''),u.symbol),name=COALESCE(NULLIF(t.name,''),u.name),image_url=COALESCE(NULLIF(t.image_url,''),u.image),
-        last_price_usd = u.price, last_mcap_usd = COALESCE(u.mc,t.last_mcap_usd),
-        last_liq_usd = COALESCE(u.liq,t.last_liq_usd), price_at = u.observed,
+        last_price_usd = u.price, last_mcap_usd = u.mc,
+        last_liq_usd = u.liq, price_at = u.observed, market_receipt=u.receipt,mcap_at=u.mcap_at,market_source=u.receipt->>'source',
         gain_pct = COALESCE(u.gain,t.gain_pct), gain_basis = COALESCE(u.basis,t.gain_basis),
         ath_price_usd = GREATEST(t.ath_price_usd,u.high),
         ath_mcap_usd = GREATEST(t.ath_mcap_usd,u.high_mc),
@@ -300,9 +303,9 @@ async function pricePhase(
           THEN COALESCE(u.high_gain,t.ath_gain_pct) ELSE t.ath_gain_pct END,
         dex_id = COALESCE(u.dex, t.dex_id), pair_count = COALESCE(u.pairs, t.pair_count)
       FROM jsonb_to_recordset(${JSON.stringify(updates)}::jsonb)
-        AS u(mint text,price float8,mc float8,liq float8,symbol text,name text,image text,observed timestamptz,gain float8,basis text,
-             high float8,high_mc float8,high_at timestamptz,high_gain float8,dex text,pairs int)
-      WHERE t.mint=u.mint AND (t.price_at IS NULL OR t.price_at<=u.observed)
+        AS u(mint text,revision text,price float8,mc float8,liq float8,symbol text,name text,image text,observed timestamptz,gain float8,basis text,
+             high float8,high_mc float8,high_at timestamptz,high_gain float8,dex text,pairs int,receipt jsonb,mcap_at timestamptz)
+      WHERE t.mint=u.mint AND t.xmin::text=u.revision AND ${canonicalMarketClockFence({receipt:sql`t.market_receipt`,priceAt:sql`t.price_at`,mcapAt:sql`t.mcap_at`,incomingReceipt:sql`u.receipt`,incomingAt:sql`u.observed`})}
         AND (
           t.price_at IS NULL
           OR (t.status <> 'archived' AND u.observed > t.price_at + interval '2 minutes')
@@ -318,7 +321,11 @@ async function pricePhase(
           OR GREATEST(t.ath_mcap_usd,u.high_mc) IS DISTINCT FROM t.ath_mcap_usd
           OR COALESCE(u.dex, t.dex_id) IS DISTINCT FROM t.dex_id
           OR COALESCE(u.pairs, t.pair_count) IS DISTINCT FROM t.pair_count
-        )`);
+        ) RETURNING t.mint`));
+      priced+=saved.length;
+      const applied=new Set(saved.map(r=>r.mint));
+      for(const t of batch)if(t.lockedAt&&applied.has(t.mint))lockMints.push(t.mint);
+    }
     if(researchReadings.length && process.env.VERCEL_ENV==="production") {
       try {
         await db.execute(sql`INSERT INTO bq_research_quotes(mint,observed_at,source,evidence)
@@ -359,31 +366,30 @@ async function pricePhase(
 /** Write the candle highs into tokens (since entry) and conf80_locks (since lock). Returns how many rows rose. */
 async function applyPeaks(db: AppDb, t: Target, high: number | null, highAt: Date | null, lockHigh: number | null, lockHighAt: Date | null): Promise<number> {
   let raised = 0;
-  const supply = supplyOf(t.mint, t.lastMcap, t.lastPrice);
-  if (high != null && highAt) {
-    const mcap = supply != null ? high * supply : null;
+  // A completed post-anchor candle proves a price high within its bucket, not
+  // the exact instant or contemporaneous market cap. Never manufacture cap or
+  // exact hit2x from current supply or a historical candle high.
+  if (high != null && highAt && highAt >= t.entryAnchorAt) {
     const rows = asRows<{ mint: string }>(await db.execute(sql`UPDATE tokens SET
         ath_price_usd = ${high},
-        ath_mcap_usd = GREATEST(ath_mcap_usd, ${mcap}::float8),
         ath_at = ${highAt.toISOString()}::timestamptz,
         ath_gain_pct = CASE
           WHEN (CASE WHEN entry_at IS NOT NULL THEN entry_price_usd ELSE first_alert_price_usd END) > 0
             THEN (${high}::float8 / (CASE WHEN entry_at IS NOT NULL THEN entry_price_usd ELSE first_alert_price_usd END) - 1) * 100
-          WHEN (CASE WHEN entry_at IS NOT NULL THEN entry_mcap_usd ELSE first_alert_mcap_usd END) > 0 AND ${mcap}::float8 IS NOT NULL
-            THEN (GREATEST(ath_mcap_usd, ${mcap}::float8) / (CASE WHEN entry_at IS NOT NULL THEN entry_mcap_usd ELSE first_alert_mcap_usd END) - 1) * 100
           ELSE ath_gain_pct END
       WHERE mint = ${t.mint} AND ${high}::float8 > COALESCE(ath_price_usd, 0)
-        AND COALESCE(entry_at, first_alert_at) IS NOT NULL
+        AND ${highAt.toISOString()}::timestamptz >= COALESCE(entry_at, first_alert_at)
       RETURNING mint`));
     raised += rows.length;
   }
-  if (t.lockedAt && lockHigh != null && lockHighAt) {
-    const mcap = supply != null ? lockHigh * supply : null;
+  if (t.lockedAt && lockHigh != null && lockHighAt && lockHighAt >= t.lockedAt) {
     const rows = asRows<{ mint: string }>(await db.execute(sql`UPDATE conf80_locks SET
         peak_price_usd = ${lockHigh},
-        peak_mcap_usd = GREATEST(peak_mcap_usd, ${mcap}::float8),
-        peak_at = ${lockHighAt.toISOString()}::timestamptz
+        peak_gain_pct = CASE WHEN entry_price_usd > 0 THEN (${lockHigh}::float8 / entry_price_usd - 1)*100 ELSE peak_gain_pct END,
+        peak_at = ${lockHighAt.toISOString()}::timestamptz,
+        peak_price_observed_at = NULL
       WHERE mint = ${t.mint} AND ${lockHigh}::float8 > COALESCE(peak_price_usd, 0)
+        AND ${lockHighAt.toISOString()}::timestamptz >= locked_at
       RETURNING mint`));
     raised += rows.length;
   }
@@ -465,10 +471,10 @@ export async function runLiveStep(db: AppDb, opts: LiveOptions = {}): Promise<Li
         continue;
       }
       const { candles, request } = res;
-      const entryPeak = peakSince(candles, t.entryAnchorAt.getTime(), request.bucketMs);
+      const entryPeak = peakSince(candles.filter(c=>c.t+request.bucketMs<=now.getTime()), t.entryAnchorAt.getTime(), request.bucketMs, { strictAfter:true });
       // Lock peak: only candles that START at/after the lock. The lock-minute candle can carry up to a minute of
       // pre-lock price; that minute is covered by the sampled lock price instead.
-      const lockPeak = t.lockedAt ? peakSince(candles, t.lockedAt.getTime(), request.bucketMs, { strictAfter: true }) : null;
+      const lockPeak = t.lockedAt ? peakSince(candles.filter(c=>c.t+request.bucketMs<=now.getTime()), t.lockedAt.getTime(), request.bucketMs, { strictAfter: true }) : null;
       const newest = candles.length ? new Date(candles[candles.length - 1]!.t) : null;
       await saveTracker(db, t, {
         pool, status: "ok", lastCandleAt: newest,
@@ -477,11 +483,11 @@ export async function runLiveStep(db: AppDb, opts: LiveOptions = {}): Promise<Li
         nextTryAt: candles.length ? null : new Date(now.getTime() + minutes(5)), failed: false,
         note: candles.length ? null : "no candles yet", candles: candles.length, now,
       });
-      // Apply the best of what is stored (this run's window may be only the newest candles).
-      const high = Math.max(t.high ?? 0, entryPeak?.high ?? 0) || null;
-      const highAt = entryPeak && entryPeak.high >= (t.high ?? 0) ? new Date(entryPeak.at) : t.highAt;
-      const lockHigh = Math.max(t.lockHigh ?? 0, lockPeak?.high ?? 0) || null;
-      const lockHighAt = lockPeak && lockPeak.high >= (t.lockHigh ?? 0) ? new Date(lockPeak.at) : t.lockHighAt;
+      // Only the completed, strictly post-anchor candle validated this run
+      // can modify a peak; the old tracker is not re-certified.
+      const high=entryPeak?.high??null, highAt=entryPeak?new Date(entryPeak.at):null;
+      const lockHigh=lockPeak?.high??null, lockHighAt=lockPeak?new Date(lockPeak.at):null;
+
       const raised = await applyPeaks(db, t, high, highAt, lockHigh, lockHighAt);
       run.peaksRaised += raised;
       if (t.lockedAt) touchedLocks.push(t.mint);

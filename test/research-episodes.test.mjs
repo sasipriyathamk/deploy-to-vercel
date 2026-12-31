@@ -16,7 +16,7 @@ const query = async (sql, args = []) => (await db.query(sql, args)).rows;
 const at = 1798266000000;
 const mint = "JBfA7XS64uQ2dxY2MqMCCFSgsyoAnwBtPkFnSZ8Bpump";
 const market = {
-  mint,
+  mint,pair:"fixture-pool",
   price: 1,
   mc: 30000,
   liq: 25000,
@@ -406,7 +406,7 @@ test("live before DB, never overwrite real fields or hit cache on success", asyn
   assert.equal(event.facts.ownershipTop10, 20);
   assert.equal(event.facts.ownershipSource, "rugcheck_ex_pool");
 });
-test("NO_PAIR, 429, freshest bounded cached row, true zero depth and old pools", async () => {
+test("NO_PAIR, 429, mint-only cached rows cannot establish market core or liquidity", async () => {
   const event = await checkQuote(
     null,
     async () => {
@@ -418,9 +418,9 @@ test("NO_PAIR, 429, freshest bounded cached row, true zero depth and old pools",
       { mint, origin: "tokens", liq: 90000, ms: at + 1 },
     ],
   );
-  assert.equal(event.reason, "Thin liquidity");
-  assert.equal(event.facts.cache_age_sec, 40);
-  assert.equal(event.facts.field_sources.liq, "diamond_market_samples");
+  assert.equal(event.reason, "Incomplete quote");
+  assert.equal(event.facts.cache_age_sec, null);
+  assert.equal(event.facts.field_sources.liq, "unverified");
   assert.equal(event.facts.secondary_error, "RATE_LIMIT");
   const old = await checkQuote(
     null,
@@ -444,30 +444,17 @@ test("stale or mismatched cache and wrong live pool cannot repair missing change
   assert.equal(event.facts.used_cache, false);
   assert.deepEqual(event.facts.missing_fields, ["change"]);
 });
-test("batch SQL uses separate GMGN timestamp and latest Diamond sample", async () => {
-  await db.exec(`create table tokens(mint text primary key,last_checked_at timestamptz,last_price_usd float8,
- last_mcap_usd float8,last_liq_usd float8,last_vol_h1 float8,last_buys_m5 int,last_sells_m5 int,
- last_price_change_h1 float8,pair_created_at timestamptz,gmgn_at timestamptz,gmgn jsonb);
- create table diamond_market_samples(mint text, observed_at timestamptz,price float8,mc float8,liq float8,
- vol60 float8,buys int,sells int)`);
-  await query(`insert into tokens values ($1,$2,1,12345,5,5000,12,10,10,$3,$4,'{"change5m":5}')`, [
-    mint,
-    new Date(at - 30000),
-    new Date(at - 1800000),
-    new Date(at - 121000),
-  ]);
-  await query("insert into diamond_market_samples values ($1,$2,1,12345,0,5000,12,11)", [
-    mint,
-    new Date(at - 5000),
-  ]);
-  const api = { cached: providers(() => {}, null, query).cached };
-  const read = async () => (await candidateQuotes([candidate], {}, {}, api, at)).get(mint);
-  const result = await read();
-  assert.equal(result.age, undefined); // Mint-only DB age cannot verify a pool.
-  assert.equal(result.liq, 0);
-  assert.deepEqual(result.missing_fields, ["age", "change"]);
-  await query("update tokens set gmgn_at=$1", [new Date(at - 20000)]);
-  assert.equal((await read()).change, 5);
+test("batch SQL only permits clock-and-pool-proven receipt context, never a core entry fill", async () => {
+  await db.exec("create table tokens(mint text primary key, mcap_at timestamptz, market_receipt jsonb)");
+  const receipt={v:1,status:"valid",mint,baseMint:mint,pool:"fixture-pool",scope:"pool",source:"dexscreener",clockKind:"provider_received",observedAt:at-30000,receivedAt:at-30000,capOrigin:"dexscreener.marketCap",fields:{price:1,mc:12345,liq:0,volH1:5000,changeH1:10}};
+  await query("insert into tokens values ($1,$2,$3)",[mint,new Date(at-30000),JSON.stringify(receipt)]);
+  const api={cached:providers(()=>{},null,query).cached};
+  const rows=await api.cached([mint],at);
+  assert.equal(rows[0].pair,"fixture-pool");assert.equal(rows[0].liq,null);
+  assert.equal(rows[0].origin,"tokens.market_receipt");
+  const result=(await candidateQuotes([candidate],{}, {},api,at)).get(mint);
+  assert.equal(result.liq,null);assert.equal(result.market_provenance,"unverified");
+  assert.ok(result.missing_fields.includes("price"));
 });
 
 test("PumpSwap liquidity accounts, AMM/locker metadata, and protocol owners are excluded", () => {

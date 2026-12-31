@@ -1,3 +1,4 @@
+import { stampSnapshotReceipt } from "@/lib/logic/market-receipt.mjs";
 import {validBirdeyeMint} from "@/lib/provider-failure.mjs";
 /**
  * Market-data fallback chain (CRY-50). DexScreener is first. It is replaced or topped up only when it is clearly
@@ -44,12 +45,18 @@ export type JupRow = {
   capOrigin?: string;
   none?: boolean;
   verifiedAbsence?: boolean;
+  mint?: string;
+  /** Null only when the provider explicitly reports no graduated pool. */
+  migrationKnown?: boolean;
   mcap: number | null; price: number | null; liq: number | null;
   graduatedPool: string | null; firstPool: string | null; launchpad: string | null;
   s5m: JupStats; s1h: JupStats; s6h: JupStats; s24h: JupStats;
   at: string;
 };
 export type GmgnRow = {
+  capOrigin?: string;
+  quoteMint?: string;
+  quoteReceivedAt?: number;
   at: number | null; mcap: number | null; liq: number | null; vol1h: number | null; price: number | null; exchange: string | null;
   buys1h: number | null; sells1h: number | null; change1h: number | null;
 };
@@ -67,6 +74,8 @@ function stats(raw: unknown): JupStats {
 
 export function jupRowFrom(raw: Record<string, unknown>, nowIso = new Date().toISOString()): JupRow {
   return {
+    mint: typeof raw.id === "string" ? raw.id : undefined,
+    migrationKnown: raw.graduatedPool === null || (typeof raw.graduatedPool === "string" && raw.graduatedPool.length > 0),
     capOrigin: pos(raw.mcap) ? "jupiter.marketCap" : pos(raw.fdv) ? "jupiter.fdv" : undefined,
     mcap: pos(raw.mcap) ?? pos(raw.fdv), price: pos(raw.usdPrice), liq: asNumber(raw.liquidity),
     graduatedPool: typeof raw.graduatedPool === "string" && raw.graduatedPool ? raw.graduatedPool : null,
@@ -80,6 +89,9 @@ export function gmgnRowFrom(g: unknown): GmgnRow | null {
   if (!g || typeof g !== "object") return null;
   const o = g as Record<string, unknown>;
   return {
+    capOrigin:o.src==="rank"?"gmgn.marketCap":o.src==="info"||o.src==="watch"?"gmgn.estimatedSupply":"gmgn.unverifiedCap",
+    quoteMint:typeof o.quoteMint==="string"?o.quoteMint:undefined,
+    quoteReceivedAt:typeof o.quoteReceivedAt==="number"&&Number.isSafeInteger(o.quoteReceivedAt)?o.quoteReceivedAt:undefined,
     at: asNumber(o.at), mcap: pos(o.mcapUsd), liq: asNumber(o.liqUsd), vol1h: asNumber(o.volume1h), price: pos(o.priceUsd),
     exchange: typeof o.exchange === "string" ? o.exchange : null, buys1h: asNumber(o.buys1h), sells1h: asNumber(o.sells1h), change1h: asNumber(o.change1h),
   };
@@ -100,7 +112,7 @@ export function suspectReason(snap: MarketSnapshot, ctx: TokenCtx, now = Date.no
     const thr = ctx.prevSource === "jupiter" || ctx.prevSource === "gmgn" || ctx.prevSource === "dex_pair" ? DIVERGE_BACK : DIVERGE;
     if (Math.abs(pos(snap.mcapUsd)! / g.mcap - 1) > thr) return "mc_diverge";
   }
-  if (snap.liqUsd == null || snap.liqUsd === 0 || snap.volH1 == null) return "partial_null";
+  if (snap.liqUsd == null || snap.volH1 == null || snap.priceUsd==null || snap.mcapUsd==null) return "partial_null";
   return null;
 }
 
@@ -129,7 +141,7 @@ export function planFallback(reason: NonNullable<ReturnType<typeof suspectReason
       return jup && (jm || jup.price) ? { kind: "jupiter", note: "dex shows curve pair, token migrated" } : gmgnPlan("dex shows curve pair, token migrated");
     }
     // Still on the curve, or no evidence either way. Only an explicit "no graduated pool" from Jupiter clears a stale graduated flag.
-    return { kind: "keep", migrated: jup && !jup.none && !migratedByGmgn ? false : null, note: "curve pair confirmed" };
+    return { kind: "keep", migrated: jup && !jup.none && jup.migrationKnown === true && !!(jup.price || jup.mcap) && !migratedByGmgn ? false : null, note: "curve pair confirmed" };
   }
   if(reason==="jump"){
     if(jup?.price&&snap.priceUsd&&Math.abs(jup.price/snap.priceUsd-1)<=DIVERGE)return {kind:"keep",note:"extreme move second opinion obtained"};
@@ -144,77 +156,57 @@ export function planFallback(reason: NonNullable<ReturnType<typeof suspectReason
     }
     return { kind: "keep", note: "sources disagree, dex kept" };
   }
-  // partial_null: fill only from the same pool, judged by MC agreement.
-  if (jup && jm && pos(snap.mcapUsd) && Math.abs(jm / pos(snap.mcapUsd)! - 1) <= DIVERGE) return { kind: "fill", note: "dex null liq/vol" };
+  // Missing core data: prefer a whole valid alternate tuple, not a hybrid set of fields.
+  if(jup?.price&&jm&&jup.capOrigin==="jupiter.marketCap"&&(snap.priceUsd==null||snap.mcapUsd==null))return {kind:"jupiter",note:"dex core unavailable"};
+  // Other partial data: pool-specific vs token-aggregate cannot be safely mixed.
+  if (jup && jm && pos(snap.mcapUsd) && Math.abs(jm / pos(snap.mcapUsd)! - 1) <= DIVERGE) return { kind: "fill", note: "dex null liq/vol; token aggregate cannot fill pool fields" };
   return { kind: "keep", note: "nothing to fill" };
 }
 
-function mergeFrom(base: MarketSnapshot, j: JupRow, source: string): MarketSnapshot {
-  return {
-    ...base,
-    priceObservedAt: j.price != null ? j.at : priceClock(base),
-    capOrigin: j.mcap != null ? j.capOrigin : base.capOrigin,
-    priceUsd: j.price ?? base.priceUsd,
-    mcapUsd: j.mcap ?? base.mcapUsd,
-    liqUsd: j.liq ?? base.liqUsd,
-    volM5: j.s5m.vol ?? base.volM5,
-    volH1: j.s1h.vol ?? base.volH1,
-    volH6: j.s6h.vol ?? base.volH6,
-    volH24: j.s24h.vol ?? base.volH24,
-    buysM5: j.s5m.buys ?? base.buysM5,
-    sellsM5: j.s5m.sells ?? base.sellsM5,
-    buysH1: j.s1h.buys ?? base.buysH1,
-    sellsH1: j.s1h.sells ?? base.sellsH1,
-    priceChangeH1: j.s1h.chg ?? base.priceChangeH1,
-    pairCount: Math.max(1, base.pairCount),
-    source,
-    poolAddress: j.graduatedPool ?? base.poolAddress ?? null,
-    // Jupiter shows no graduated pool for a token Dex still lists on a curve: it is still on the curve (clears a stale graduated flag).
-    migrated: j.graduatedPool ? true : isCurveDex(base.dexId) ? false : base.migrated ?? null,
-    observedAt: j.at,
+function mergeFrom(base: MarketSnapshot, j: JupRow, source: string, mint: string): MarketSnapshot {
+  // Whole-token fallback is a separate tuple, not an excuse to inherit stale pool data.
+  const at=Date.parse(j.at);
+  if(!Number.isFinite(at)||at>Date.now()||Date.now()-at>JUP_TTL_MS) return base;
+  const out:MarketSnapshot={
+    ...emptySnapshot(source), symbol:base.symbol,name:base.name,imageUrl:base.imageUrl,socials:base.socials,
+    baseMint:mint, priceUsd:j.price,mcapUsd:j.mcap,capOrigin:j.capOrigin,liqUsd:j.liq,
+    volM5:j.s5m.vol,volH1:j.s1h.vol,volH6:j.s6h.vol,volH24:j.s24h.vol,
+    buysM5:j.s5m.buys,sellsM5:j.s5m.sells,buysH1:j.s1h.buys,sellsH1:j.s1h.sells,priceChangeH1:j.s1h.chg,
+    pairCount:Math.max(1,base.pairCount),poolAddress:null,
+    migrated:j.graduatedPool?true:j.migrationKnown===true&&isCurveDex(base.dexId)&&!!(j.price||j.mcap)?false:base.migrated??null,
+    dexId:j.graduatedPool?"migrated_pool":base.dexId,
   };
+  return stampSnapshotReceipt(out,mint,"token",at,at);
+}
+export function snapshotFromJupiter(base: MarketSnapshot,j:JupRow,mint=base.baseMint??""): MarketSnapshot {
+  return mergeFrom(base,j,"jupiter",mint);
+}
+export function snapshotFromGmgn(base:MarketSnapshot,g:GmgnRow,mint=base.baseMint??""):MarketSnapshot {
+  if(g.at==null||g.at>Date.now()||Date.now()-g.at>GMGN_FRESH_MS)return base;
+  const migrated=!!g.exchange&&!isCurveExchange(g.exchange);
+  const out:MarketSnapshot={...emptySnapshot("gmgn"),symbol:base.symbol,name:base.name,imageUrl:base.imageUrl,socials:base.socials,
+    baseMint:mint,priceUsd:g.price,mcapUsd:g.mcap,capOrigin:g.mcap!=null?(g.capOrigin??"gmgn.unverifiedCap"):undefined,
+    liqUsd:g.liq,volH1:g.vol1h,buysH1:g.buys1h,sellsH1:g.sells1h,priceChangeH1:g.change1h,
+    pairCount:Math.max(1,base.pairCount),poolAddress:null,migrated:migrated?true:base.migrated??null,
+    dexId:migrated?"migrated_pool":base.dexId};
+  // Old row persistence time is not a provider receipt. Preserve contextual display
+  // values, but no canonical observation/entry clock until the normal writer returns
+  // actual exact-mint proof. Never manufacture a fresh receipt from a cache read.
+  if(g.quoteMint!==mint||g.quoteReceivedAt==null||g.quoteReceivedAt<=0||g.quoteReceivedAt>g.at||g.quoteReceivedAt>Date.now())
+    return {...out,marketReceipt:null,observedAt:new Date(g.at).toISOString(),priceObservedAt:null};
+  return stampSnapshotReceipt(out,mint,"token",g.quoteReceivedAt,g.quoteReceivedAt);
+}
+/** Jupiter token statistics cannot prove a specific Dex pool's missing liquidity/volume.
+ * Keep the available pair observation unchanged, including measured zero. */
+export function fillFromJupiter(base: MarketSnapshot, _j: JupRow):MarketSnapshot {
+  return base;
 }
 
-export function snapshotFromJupiter(base: MarketSnapshot, j: JupRow): MarketSnapshot {
-  const out = mergeFrom(base, j, "jupiter");
-  // A curve pair's dex id would label a migrated token as still on the curve. The real exchange is unknown here.
-  if (isCurveDex(base.dexId) || !base.dexId || PSEUDO_DEX.has(base.dexId)) out.dexId = j.graduatedPool ? "migrated_pool" : base.dexId;
-  return out;
-}
-
-export function snapshotFromGmgn(base: MarketSnapshot, g: GmgnRow): MarketSnapshot {
-  const migrated = !!g.exchange && !isCurveExchange(g.exchange);
-  return {
-    ...base,
-    priceObservedAt: g.price == null ? priceClock(base) : g.at == null ? null : new Date(g.at).toISOString(),
-    capOrigin: g.mcap != null ? "gmgn.marketCap" : base.capOrigin,
-    priceUsd: g.price ?? base.priceUsd,
-    mcapUsd: g.mcap ?? base.mcapUsd,
-    liqUsd: g.liq ?? base.liqUsd,
-    volH1: g.vol1h ?? base.volH1,
-    buysH1: g.buys1h ?? base.buysH1,
-    sellsH1: g.sells1h ?? base.sellsH1,
-    priceChangeH1: g.change1h ?? base.priceChangeH1,
-    pairCount: Math.max(1, base.pairCount),
-    source: "gmgn",
-    migrated: migrated ? true : base.migrated ?? null,
-    dexId: migrated && (isCurveDex(base.dexId) || !base.dexId) ? "migrated_pool" : base.dexId,
-    observedAt: g.at != null ? new Date(g.at).toISOString() : new Date().toISOString(),
-  };
-}
-
-/** Fill only what Dex left empty (null, or a 0 liquidity next to a real MC). A real Dex number is never overwritten. */
-export function fillFromJupiter(base: MarketSnapshot, j: JupRow): MarketSnapshot {
-  const liq = (base.liqUsd == null || base.liqUsd === 0) && (j.liq ?? 0) > 500 ? j.liq : base.liqUsd;
-  const fill = <T,>(cur: T | null | undefined, next: T | null): T | null => (cur ?? next ?? null);
-  return {
-    ...base,
-    liqUsd: liq ?? null,
-    volM5: fill(base.volM5, j.s5m.vol), volH1: fill(base.volH1, j.s1h.vol), volH6: fill(base.volH6, j.s6h.vol), volH24: fill(base.volH24, j.s24h.vol),
-    buysM5: fill(base.buysM5, j.s5m.buys), sellsM5: fill(base.sellsM5, j.s5m.sells), buysH1: fill(base.buysH1, j.s1h.buys), sellsH1: fill(base.sellsH1, j.s1h.sells),
-    priceChangeH1: fill(base.priceChangeH1, j.s1h.chg),
-    source: "dex+jupiter",
-  };
+/** A real exact-mint positive observation; null ancillary values stay unknown. */
+function validJupRow(row:JupRow,mint:string):boolean {
+  return row.mint===mint && (pos(row.price)!=null || pos(row.mcap)!=null || !!row.graduatedPool) &&
+    [row.s5m,row.s1h,row.s6h,row.s24h].every(s=>s&&[s.vol,s.buys,s.sells,s.chg].every(v=>v===null||typeof v==="number"&&Number.isFinite(v))) &&
+    [row.price,row.mcap,row.liq].every(v=>v===null||typeof v==="number"&&Number.isFinite(v)&&v>=0);
 }
 
 // ---- IO ----
@@ -228,7 +220,7 @@ export async function jupiterRows(db: AppDb, mints: string[],deadline:number): P
     if (hit === undefined) { missing.push(mint); continue; }
     const age = Date.now() - Date.parse(hit.at);
     if (!Number.isFinite(age) || age < 0 || age > JUP_TTL_MS ||
-        (hit.none && (hit.verifiedAbsence !== true || age > JUP_MISS_TTL_MS))) {
+        (hit.none ? (hit.verifiedAbsence !== true || age > JUP_MISS_TTL_MS) : !validJupRow(hit,mint))) {
       missing.push(mint); continue;
     }
     out.set(mint, hit.none ? null : hit);
@@ -267,6 +259,7 @@ export async function jupiterRows(db: AppDb, mints: string[],deadline:number): P
       const raw = byId.get(mint);
       if (raw) {
         const row = jupRowFrom(raw);
+        if (!validJupRow(row,mint)) continue; // ID-only rows prove neither market data nor absence/nonmigration
         out.set(mint, row);
         await cachePut(db, `jupq:${mint}`, row);
       } else if (rows.length === 0) {
@@ -293,17 +286,12 @@ async function pairSnapshot(db: AppDb, mint: string, pool: string, base: MarketS
     const res = await providerFetch(db, "dexscreener", `https://api.dexscreener.com/latest/dex/pairs/solana/${encodeURIComponent(pool)}`, { timeoutMs: 6_000,deadline });
     if (!res.ok) return null;
     const body = (await res.json()) as { pairs?: DexPair[] | null };
-    const pairs = (body.pairs ?? []).filter((p) => p.baseToken?.address === mint || p.quoteToken?.address === mint);
+    const pairs = (body.pairs ?? []).filter((p) => p.baseToken?.address === mint && p.pairAddress === pool);
     if (pairs.length === 0) return null;
     const snap = snapshotFromPairs(mint, pairs);
     if (snap.pairCount === 0 || (pos(snap.priceUsd) == null && pos(snap.mcapUsd) == null)) return null;
     if (j?.mcap && pos(snap.mcapUsd) && Math.abs(pos(snap.mcapUsd)! / j.mcap - 1) > DIVERGE) return null;
-    return {
-      ...snap,
-      socials: snap.socials ?? base.socials ?? null, symbol: snap.symbol ?? base.symbol, name: snap.name ?? base.name, imageUrl: snap.imageUrl ?? base.imageUrl,
-      pairCreatedAt: base.pairCreatedAt ?? snap.pairCreatedAt ?? null,
-      source: "dex_pair", poolAddress: pool, migrated: true, observedAt: new Date().toISOString(),
-    };
+    return stampSnapshotReceipt({...snap, socials:snap.socials??base.socials??null,symbol:snap.symbol??base.symbol,name:snap.name??base.name,imageUrl:snap.imageUrl??base.imageUrl,source:"dex_pair",poolAddress:pool,migrated:true},mint,"pool");
   } catch {
     return null;
   }
@@ -338,7 +326,9 @@ async function fallbackQuoteFromFreeKeys(db: AppDb, mint: string, base: MarketSn
       if (res.ok) {
         const body = (await res.json()) as {
           data?: {
+            id?:string;
             attributes?: {
+              address?:unknown;
               price_usd?: unknown;
               market_cap_usd?: unknown;
               fdv_usd?: unknown;
@@ -349,25 +339,14 @@ async function fallbackQuoteFromFreeKeys(db: AppDb, mint: string, base: MarketSn
             };
           };
         };
-        const attr = body?.data?.attributes;
+        const attr = body?.data?.id==="solana_"+mint||body?.data?.attributes?.address===mint?body?.data?.attributes:undefined;
         const price = pos(attr?.price_usd);
         const mcap = pos(attr?.market_cap_usd) ?? pos(attr?.fdv_usd);
         if (price != null || mcap != null) {
-          const snap: MarketSnapshot = {
-            ...base,
-            priceObservedAt: price != null ? nowIso : priceClock(base),
-            priceUsd: price ?? base.priceUsd,
-            mcapUsd: mcap ?? base.mcapUsd,
-            capOrigin: !mcap ? base.capOrigin : pos(attr?.market_cap_usd) ? "coingecko.marketCap" : "coingecko.fdv",
-            liqUsd: pos(attr?.total_reserve_in_usd) ?? base.liqUsd,
-            volH24: pos(attr?.volume_usd?.h24) ?? base.volH24,
-            symbol: typeof attr?.symbol === "string" && attr.symbol ? base.symbol ?? attr.symbol : base.symbol,
-            name: typeof attr?.name === "string" && attr.name ? base.name ?? attr.name : base.name,
-            source: "coingecko",
-            observedAt: nowIso,
-          };
-          await cachePut(db, `freeq:${mint}`, snap);
-          return snap;
+          const snap=stampSnapshotReceipt({...emptySnapshot("coingecko"),baseMint:mint,priceUsd:price,mcapUsd:mcap,
+            capOrigin:pos(attr?.market_cap_usd)?"coingecko.marketCap":"coingecko.fdv",liqUsd:asNumber(attr?.total_reserve_in_usd),
+            volH24:asNumber(attr?.volume_usd?.h24),symbol:base.symbol,name:base.name,imageUrl:base.imageUrl,socials:base.socials,pairCount:1},mint,"token");
+          await cachePut(db,`freeq:${mint}`,snap);return snap;
         }
       }
     } catch {
@@ -388,15 +367,8 @@ async function fallbackQuoteFromFreeKeys(db: AppDb, mint: string, base: MarketSn
         const entry = body?.[mint];
         const price = pos(entry?.usdPrice ?? entry?.price);
         if (price != null) {
-          const snap: MarketSnapshot = {
-            ...base,
-            priceObservedAt: nowIso,
-            priceUsd: price,
-            source: "jupiter",
-            observedAt: nowIso,
-          };
-          await cachePut(db, `freeq:${mint}`, snap);
-          return snap;
+          const snap=stampSnapshotReceipt({...emptySnapshot("jupiter"),baseMint:mint,priceUsd:price,symbol:base.symbol,name:base.name,imageUrl:base.imageUrl,socials:base.socials,pairCount:1},mint,"token");
+          await cachePut(db,`freeq:${mint}`,snap);return snap;
         }
       }
     } catch {
@@ -420,6 +392,7 @@ async function fallbackQuoteFromFreeKeys(db: AppDb, mint: string, base: MarketSn
       if (res.ok) {
         const body = (await res.json()) as {
           data?: {
+            address?: unknown;
             price?: unknown;
             mc?: unknown;
             fdv?: unknown;
@@ -430,26 +403,14 @@ async function fallbackQuoteFromFreeKeys(db: AppDb, mint: string, base: MarketSn
             name?: unknown;
           };
         };
-        const d = body?.data;
+        const d = body?.data?.address===mint?body.data:undefined;
         const price = pos(d?.price);
         const mcap = pos(d?.mc) ?? pos(d?.fdv);
         if (price != null || mcap != null) {
-          const snap: MarketSnapshot = {
-            ...base,
-            priceObservedAt: price != null ? nowIso : priceClock(base),
-            priceUsd: price ?? base.priceUsd,
-            mcapUsd: mcap ?? base.mcapUsd,
-            liqUsd: pos(d?.liquidity) ?? base.liqUsd,
-            volH1: pos(d?.v1hUSD) ?? base.volH1,
-            volH24: pos(d?.v24hUSD) ?? base.volH24,
-            symbol: typeof d?.symbol === "string" && d.symbol ? base.symbol ?? d.symbol : base.symbol,
-            name: typeof d?.name === "string" && d.name ? base.name ?? d.name : base.name,
-            capOrigin: !mcap ? base.capOrigin : pos(d?.mc) ? "birdeye.marketCap" : "birdeye.fdv",
-            source: "birdeye",
-            observedAt: nowIso,
-          };
-          await cachePut(db, `freeq:${mint}`, snap);
-          return snap;
+          const snap=stampSnapshotReceipt({...emptySnapshot("birdeye"),baseMint:mint,priceUsd:price,mcapUsd:mcap,
+            capOrigin:pos(d?.mc)?"birdeye.marketCap":"birdeye.fdv",liqUsd:asNumber(d?.liquidity),volH1:asNumber(d?.v1hUSD),volH24:asNumber(d?.v24hUSD),
+            symbol:base.symbol,name:base.name,imageUrl:base.imageUrl,socials:base.socials,pairCount:1},mint,"token");
+          await cachePut(db,`freeq:${mint}`,snap);return snap;
         }
       }
     } catch {
@@ -482,9 +443,9 @@ export async function reconcileSnapshots(db: AppDb, snaps: Map<string, MarketSna
       const j = jup.get(mint) ?? null;
       const plan = planFallback(reason, base, j, c, now);
       let next: MarketSnapshot | null = null;
-      if (plan.kind === "pool") next = (await pairSnapshot(db, mint, plan.pool, base, j,deadline)) ?? (j ? snapshotFromJupiter(base, j) : null);
-      else if (plan.kind === "jupiter" && j) next = snapshotFromJupiter(base, j);
-      else if (plan.kind === "gmgn" && c.gmgn) next = snapshotFromGmgn(base, c.gmgn);
+      if (plan.kind === "pool") next = (await pairSnapshot(db, mint, plan.pool, base, j,deadline)) ?? (j ? snapshotFromJupiter(base, j, mint) : null);
+      else if (plan.kind === "jupiter" && j) next = snapshotFromJupiter(base, j, mint);
+      else if (plan.kind === "gmgn" && c.gmgn) next = snapshotFromGmgn(base, c.gmgn, mint);
       else if (plan.kind === "fill" && j) next = fillFromJupiter(base, j);
       else if (plan.kind === "keep" && plan.migrated === false) next = { ...base, migrated: false };
       if ((!next || (next.priceUsd == null && next.mcapUsd == null)) && (reason === "no_data" || (base.priceUsd == null && base.mcapUsd == null))) {

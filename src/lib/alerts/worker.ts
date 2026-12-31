@@ -38,7 +38,9 @@ async function executeAlertWorker(
       for (const {mint} of stale) {
         if (Date.now()+10000>=deadline) break;
         const market = quotes.get(mint);
-        if (market && (positiveNumber(market.priceUsd)!=null || positiveNumber(market.mcapUsd)!=null)) await applyRefresh(db,mint,market,"delivery_refresh");
+        if (market && (positiveNumber(market.priceUsd)!=null || positiveNumber(market.mcapUsd)!=null)) {
+          if(!await applyRefresh(db,mint,market,"delivery_refresh"))await insertCheck(db,{mint,stage:"delivery_refresh_unavailable",passed:false,flags:{marketWriteDeferred:true},payload:{snap:emptySnapshot("unavailable"),rejectedMarket:market}});
+        }
         else await insertCheck(db,{mint,stage:"delivery_refresh_unavailable",passed:false,flags:{missingQuote:true},payload:{snap:emptySnapshot("unavailable")}});
       }
     } catch {
@@ -77,7 +79,7 @@ async function executeAlertWorker(
       )
         throw new Error("No usable quote");
       at = new Date();
-      await applyRefresh(db,alert.mint,market,"hourly",asDate(alert.target_at));
+      if(!await applyRefresh(db,alert.mint,market,"hourly",asDate(alert.target_at)))throw new Error("Market write deferred");
       await finishHourly(db, alert, at);
       observed++;
     } catch {

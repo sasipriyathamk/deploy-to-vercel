@@ -568,3 +568,16 @@ it("does not relabel a cached old quote as a fresh post-alert observation",async
   const rows=asRows<{observed_at:Date|string}>(await db.execute(sql`SELECT observed_at FROM alert_observations WHERE event_key='old-cache'`));
   expect(new Date(rows[0].observed_at).getTime()).toBe(old.getTime());
 });
+// Append to tests/telegram-alerts.test.ts after reviewing.
+it("a rejected canonical delivery refresh never advances a pending alert or milestone",async()=>{
+  await seed();await check();credentials();
+  await db.execute(sql`UPDATE telegram_alerts SET snapshot_at=now()-interval '10 minutes'`);
+  const before=(await alerts())[0];
+  const marketModule=await import('@/lib/market'),pipeline=await import('@/lib/pipeline');
+  vi.spyOn(marketModule,'getDexSnapshots').mockResolvedValue(new Map([[mint,{...market,priceUsd:1000,observedAt:new Date().toISOString()}]]));
+  vi.spyOn(pipeline,'applyRefresh').mockResolvedValue(false);
+  const fetcher=vi.fn().mockResolvedValue(ok());await runAlertWorker(db,{fetcher});
+  const after=(await alerts())[0];expect(after.entry_value).toBe(before.entry_value);expect(new Date(after.snapshot_at).getTime()).toBe(new Date(before.snapshot_at).getTime());
+  expect(fetcher).not.toHaveBeenCalled();expect(asRows(await db.execute(sql`SELECT id FROM token_checks WHERE stage='delivery_refresh_unavailable' AND payload->'snap'->>'priceUsd' IS NULL`))).toHaveLength(1);
+  expect(asRows(await db.execute(sql`SELECT id FROM telegram_alert_milestones`))).toHaveLength(0);
+});

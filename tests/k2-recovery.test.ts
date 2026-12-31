@@ -12,18 +12,19 @@ it("keeps quote retrieval time on partial fallbacks and never manufactures price
   const base = {...emptySnapshot("dexscreener"),priceUsd:1, observedAt:old};
   const mixed = snapshotFromJupiter(base,jupRowFrom({fdv:2000}));
   expect(mixed.capOrigin).toBe("jupiter.fdv");
-  expect(observedPricePatch(mixed)).toEqual({lastPriceUsd:1,priceAt:new Date(old)});
+  expect(mixed.priceUsd).toBeNull();
+  expect(observedPricePatch(mixed)).toEqual({});
   for (const priceObservedAt of [null,"invalid","2999-01-01"]) {
     expect(observedPricePatch({...base,priceObservedAt})).toEqual({});
   }
   expect(observedPricePatch({...base,priceUsd:0})).toEqual({});
 });
 
-it("preserves cap precedence and identifies provider even when the alternate pool supplies FDV", () => {
+it("preserves cap precedence and does not borrow cap from alternate pool", () => {
   const pair={baseToken:{address:"A"},fdv:200,marketCap:100};
   expect(snapshotFromPairs("A",[pair])).toMatchObject({mcapUsd:100,capOrigin:"dexscreener.marketCap"});
   expect(snapshotFromPairs("A",[{baseToken:pair.baseToken,liquidity:{usd:200}}, {...pair,marketCap:null}]))
-    .toMatchObject({mcapUsd:200,capOrigin:"dexscreener.fdv"});
+    .toMatchObject({mcapUsd:null});
   expect(parseDex("A",[pair]).cap_origin).toBe("dexscreener.marketCap");
   expect(parseJupToken({id:"A",fdv:123}).cap_origin).toBe("jupiter.fdv");
   expect(parsePumpCoin({fdv:210})).toMatchObject({capOrigin:"pump.fun.fdv"});

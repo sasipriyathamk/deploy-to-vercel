@@ -154,7 +154,8 @@ describe("live peaks step", () => {
     expect(run.ohlcvCalls).toBe(1);
     const l = await lock(SP);
     expect(Number(l.peak_price_usd)).toBeCloseTo(0.00027, 8);
-    expect(Number(l.peak_mcap_usd)).toBeCloseTo(270_000, 0);
+    expect(Number(l.peak_mcap_usd)).toBeCloseTo(190_000, 0); // candle price high is not an observed MC
+    expect(l.peak_price_observed_at).toBeNull(); // bucket time, not exact high time
     expect(Number(l.peak_gain_pct)).toBeCloseTo((0.00027 / 0.00004 - 1) * 100, 3);
     const t = await token(SP);
     expect(Number(t.ath_price_usd)).toBeCloseTo(0.00027, 8);

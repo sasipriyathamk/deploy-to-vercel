@@ -7,6 +7,7 @@ import { enqueueJob, getToken } from "@/lib/db/repo";
 import * as schema from "@/lib/db/schema";
 import * as market from "@/lib/market";
 import { processQueue, reviveToken, runArchiveAndRevive } from "@/lib/pipeline";
+import { stampSnapshotReceipt } from "@/lib/logic/market-receipt.mjs";
 import { buildConfidence } from "@/lib/logic/confidence";
 
 const client = new PGlite();
@@ -38,8 +39,8 @@ async function seedArchived(mint: string, opts: { firstAlertAt?: Date | null; pr
       0.0009, 180000, 30000, 50000, 20, true, true, 10)`);
 }
 
-function mockMarket(snap = strong) {
-  vi.spyOn(market, "loadMarket").mockResolvedValue(snap);
+function mockMarket(snap = strong, verified=true) {
+  vi.spyOn(market, "loadMarket").mockImplementation(async (_db,mint)=>verified?stampSnapshotReceipt({...snap,baseMint:mint,poolAddress:"fixture-pool",capOrigin:"dexscreener.marketCap"},mint,"pool"):snap);
   vi.spyOn(market, "loadRug").mockResolvedValue(null);
 }
 
@@ -110,6 +111,14 @@ describe("revive stamps a missing first alert", () => {
     expect(t?.entryAt).toBeNull();
   });
 
+  it("unverified revive remains visible; later coherent quote fills anchor and entry exactly once",async()=>{
+    mockMarket(strong,false);await seedArchived("DelayedProof111");await tradeRecheck("DelayedProof111");
+    let t=await getToken(db,"DelayedProof111");expect(t?.status).toBe("watching");expect(t?.firstAlertAt).toBeNull();expect(t?.entryAt).toBeNull();
+    mockMarket();await tradeRecheck("DelayedProof111");
+    t=await getToken(db,"DelayedProof111");expect(t?.firstAlertAt).toBeTruthy();expect(t?.entryAt?.getTime()).toBe(t?.firstAlertAt?.getTime());expect(t?.entryPriceUsd).toBe(.001);
+    const first=t?.entryAt?.getTime();mockMarket({...strong,priceUsd:.002,mcapUsd:400000});await tradeRecheck("DelayedProof111");
+    t=await getToken(db,"DelayedProof111");expect(t?.entryAt?.getTime()).toBe(first);expect(t?.entryPriceUsd).toBe(.001);
+  });
   it("does not revive (or stamp) an archived token under the $5K revive gate", async () => {
     mockMarket({ ...strong, liqUsd: 1000, volH1: 1000 });
     await seedArchived("Weak111");

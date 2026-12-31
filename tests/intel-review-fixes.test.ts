@@ -11,14 +11,15 @@ const card = (o: Partial<IntelCard>): IntelCard => ({
 describe("pair MC fallback", () => {
   const mint = "R".repeat(40) + "pump";
   const base = { baseToken: { address: mint, symbol: "R", name: "R" }, quoteToken: { address: "So11111111111111111111111111111111111111112" } };
-  it("uses price x 1B for a pump mint when no pair reports an MC, and another pair's MC when one does", () => {
+  it("uses price x 1B for a pump mint when no pair reports an MC, but never borrows a different pool's reported MC", () => {
     const noMc = snapshotFromPairs(mint, [{ ...base, dexId: "pumpswap", priceUsd: "0.000003", liquidity: { usd: 2000 } } as never]);
     expect(noMc.mcapUsd).toBeCloseTo(3000);
     const other = snapshotFromPairs(mint, [
       { ...base, dexId: "pumpswap", pairAddress: "a", priceUsd: "0.000003", liquidity: { usd: 2000 } },
       { ...base, dexId: "meteora", pairAddress: "b", priceUsd: "0.0000035", marketCap: 3512, liquidity: { usd: 1 } },
     ] as never);
-    expect(other.mcapUsd).toBe(3512);
+    expect(other.mcapUsd).toBeCloseTo(3000);
+    expect(other.capOrigin).toBe("dexscreener.estimatedSupply");
     const notPump = snapshotFromPairs("X".repeat(44), [{ baseToken: { address: "X".repeat(44) }, quoteToken: { address: "So1" }, priceUsd: "1", liquidity: { usd: 5 } } as never]);
     expect(notPump.mcapUsd).toBeNull();
   });

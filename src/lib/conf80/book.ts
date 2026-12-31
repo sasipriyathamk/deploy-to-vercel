@@ -22,64 +22,64 @@ function median(values: number[]): number | null {
   return sorted.length % 2 === 1 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
 }
 
-export const GAIN_SQL = `CASE
-  WHEN c.entry_price_usd IS NOT NULL AND c.entry_price_usd > 0 AND t.last_price_usd IS NOT NULL
-    THEN (t.last_price_usd / c.entry_price_usd - 1) * 100
-  WHEN c.entry_mcap_usd IS NOT NULL AND c.entry_mcap_usd > 0 AND t.last_mcap_usd IS NOT NULL
-    THEN (t.last_mcap_usd / c.entry_mcap_usd - 1) * 100
-  ELSE c.gain_pct
-END`;
-
-export const PEAK_GAIN_SQL = `CASE
-  WHEN c.entry_price_usd IS NOT NULL AND c.entry_price_usd > 0 AND COALESCE(
-    CASE WHEN t.last_price_usd IS NOT NULL AND (c.peak_price_usd IS NULL OR t.last_price_usd > c.peak_price_usd) THEN t.last_price_usd ELSE c.peak_price_usd END,
-    t.last_price_usd
-  ) IS NOT NULL
-    THEN (COALESCE(
-      CASE WHEN t.last_price_usd IS NOT NULL AND (c.peak_price_usd IS NULL OR t.last_price_usd > c.peak_price_usd) THEN t.last_price_usd ELSE c.peak_price_usd END,
-      t.last_price_usd
-    ) / c.entry_price_usd - 1) * 100
-  WHEN c.entry_mcap_usd IS NOT NULL AND c.entry_mcap_usd > 0 AND COALESCE(
-    CASE WHEN t.last_mcap_usd IS NOT NULL AND (c.peak_mcap_usd IS NULL OR t.last_mcap_usd > c.peak_mcap_usd) THEN t.last_mcap_usd ELSE c.peak_mcap_usd END,
-    t.last_mcap_usd
-  ) IS NOT NULL
-    THEN (COALESCE(
-      CASE WHEN t.last_mcap_usd IS NOT NULL AND (c.peak_mcap_usd IS NULL OR t.last_mcap_usd > c.peak_mcap_usd) THEN t.last_mcap_usd ELSE c.peak_mcap_usd END,
-      t.last_mcap_usd
-    ) / c.entry_mcap_usd - 1) * 100
-  ELSE c.peak_gain_pct
-END`;
-
-/**
- * peak_at = when the peak price was observed: the sampled price's own timestamp (never before the lock).
- * Price is the primary peak; MC only decides when there is no price. Candle peaks write the candle time (live/step.ts).
+/** Canonical receipt clock and field equality: NULL/legacy/mixed/pre-lock
+ * observations cannot change post-lock performance. No job time substitution.
+ * Keep the two basis clocks separate and only advance a ledger from a newer receipt.
  */
+export const MARKET_RECEIPT_PROVENANCE_SQL = `(t.market_receipt->>'status' = 'valid' AND t.market_receipt->>'v'='1' AND t.market_receipt->>'mint' = t.mint
+  AND t.market_receipt->>'baseMint' = t.mint
+  AND ((t.market_receipt->>'scope'='pool' AND NULLIF(t.market_receipt->>'pool','') IS NOT NULL)
+    OR (t.market_receipt->>'scope'='token' AND t.market_receipt->'pool'='null'::jsonb))
+  AND NULLIF(t.market_receipt->>'source','') IS NOT NULL
+  AND t.market_receipt->>'clockKind' IN ('provider_received','provider_observed')
+  AND CASE WHEN jsonb_typeof(t.market_receipt->'receivedAt')='number'
+    AND jsonb_typeof(t.market_receipt->'observedAt')='number' THEN
+    (t.market_receipt->>'receivedAt')::numeric >= (t.market_receipt->>'observedAt')::numeric
+    AND (t.market_receipt->>'receivedAt')::numeric <= extract(epoch from now())*1000
+    AND (t.market_receipt->>'clockKind'<>'provider_received' OR t.market_receipt->>'receivedAt'=t.market_receipt->>'observedAt') ELSE false END)`;
+const canonicalField = (field: string, value: string, time: string) => `(
+  ${MARKET_RECEIPT_PROVENANCE_SQL}
+  AND t.market_receipt->'fields'->'${field}' = to_jsonb(${value})
+  AND t.market_receipt->'observedAt' = to_jsonb(floor(extract(epoch from ${time})*1000)::bigint)
+  AND ${value} > 0 AND ${time} > c.locked_at AND ${time} <= now()
+  AND (c.current_receipt_at IS NULL OR ${time} > c.current_receipt_at))`;
+export const PRICE_OBS_SQL = canonicalField("price","t.last_price_usd","t.price_at");
+export const MCAP_OBS_SQL = `(${canonicalField("mc","t.last_mcap_usd","t.mcap_at")} AND t.market_receipt->>'capOrigin' LIKE '%.marketCap')`;
+const PRICE_PEAK_SQL = `(${PRICE_OBS_SQL} AND (c.peak_price_usd IS NULL OR t.last_price_usd > c.peak_price_usd))`;
+const MCAP_PEAK_SQL = `(${MCAP_OBS_SQL} AND (c.peak_mcap_usd IS NULL OR t.last_mcap_usd > c.peak_mcap_usd))`;
+
+export const GAIN_SQL = `CASE
+  WHEN ${PRICE_OBS_SQL} AND c.entry_price_usd > 0 THEN (t.last_price_usd / c.entry_price_usd - 1) * 100
+  WHEN ${MCAP_OBS_SQL} AND (c.entry_price_usd IS NULL OR c.entry_price_usd<=0) AND c.entry_mcap_usd > 0 THEN (t.last_mcap_usd / c.entry_mcap_usd - 1) * 100
+  ELSE c.gain_pct END`;
+export const GAIN_AT_SQL = `CASE
+  WHEN ${PRICE_OBS_SQL} AND c.entry_price_usd>0 THEN t.price_at
+  WHEN ${MCAP_OBS_SQL} AND (c.entry_price_usd IS NULL OR c.entry_price_usd<=0) AND c.entry_mcap_usd>0 THEN t.mcap_at
+  ELSE c.gain_observed_at END`;
+export const GAIN_BASIS_SQL = `CASE
+  WHEN ${PRICE_OBS_SQL} AND c.entry_price_usd>0 THEN 'price'
+  WHEN ${MCAP_OBS_SQL} AND (c.entry_price_usd IS NULL OR c.entry_price_usd<=0) AND c.entry_mcap_usd>0 THEN 'mcap'
+  ELSE c.gain_basis END`;
+export const PEAK_GAIN_SQL = `CASE
+  WHEN ${PRICE_PEAK_SQL} AND c.entry_price_usd > 0 THEN (t.last_price_usd / c.entry_price_usd - 1) * 100
+  WHEN ${MCAP_PEAK_SQL} AND (c.entry_price_usd IS NULL OR c.entry_price_usd <= 0) AND c.entry_mcap_usd > 0
+    THEN (t.last_mcap_usd / c.entry_mcap_usd - 1) * 100
+  ELSE c.peak_gain_pct END`;
 const PEAK_AT_SQL = `CASE
-  WHEN t.last_price_usd IS NOT NULL AND (c.peak_price_usd IS NULL OR t.last_price_usd > c.peak_price_usd)
-    THEN GREATEST(c.locked_at, COALESCE(t.price_at, now()))
-  WHEN t.last_price_usd IS NULL AND t.last_mcap_usd IS NOT NULL AND (c.peak_mcap_usd IS NULL OR t.last_mcap_usd > c.peak_mcap_usd)
-    THEN GREATEST(c.locked_at, COALESCE(t.price_at, now()))
-  ELSE c.peak_at
-END`;
+  WHEN ${PRICE_PEAK_SQL} AND c.entry_price_usd > 0 THEN t.price_at
+  WHEN ${MCAP_PEAK_SQL} AND (c.entry_price_usd IS NULL OR c.entry_price_usd <= 0) THEN t.mcap_at
+  ELSE c.peak_at END`;
+const CURRENT_RECEIPT_SQL = `CASE WHEN ${PRICE_OBS_SQL} AND ${MCAP_OBS_SQL} THEN GREATEST(t.price_at,t.mcap_at)
+  WHEN ${PRICE_OBS_SQL} THEN t.price_at WHEN ${MCAP_OBS_SQL} THEN t.mcap_at ELSE c.current_receipt_at END`;
+export const HIT_2X_SQL = `CASE WHEN c.hit_2x_at IS NOT NULL THEN c.hit_2x_at
+  WHEN ${PRICE_OBS_SQL} AND c.entry_price_usd > 0 AND t.last_price_usd >= 2*c.entry_price_usd THEN t.price_at
+  WHEN ${MCAP_OBS_SQL} AND c.entry_mcap_usd > 0 AND t.last_mcap_usd >= 2*c.entry_mcap_usd THEN t.mcap_at
+  ELSE NULL END`;
 
 /** GMGN snapshot no older than 15 min (shadow sub-scores captured at lock). */
 const FRESH_SQL = `(t.gmgn ? 'safety' AND (t.gmgn->>'at')::bigint BETWEEN (extract(epoch from now()) * 1000 - 900000) AND extract(epoch from now()) * 1000)`;
 
 
-
-/** First time a lock's after-entry peak hits 2× the frozen entry, stamp it. Never cleared. */
-async function stampConf80Hit2x(db: AppDb): Promise<void> {
-  await db.execute(sql`
-    UPDATE conf80_locks
-    SET hit_2x_at = COALESCE(hit_2x_at, peak_at, last_updated_at, now())
-    WHERE hit_2x_at IS NULL
-      AND (
-        (entry_mcap_usd IS NOT NULL AND entry_mcap_usd > 0
-          AND GREATEST(COALESCE(peak_mcap_usd, 0), COALESCE(cur_mcap_usd, 0)) >= 2 * entry_mcap_usd)
-        OR (entry_price_usd IS NOT NULL AND entry_price_usd > 0
-          AND GREATEST(COALESCE(peak_price_usd, 0), COALESCE(cur_price_usd, 0)) >= 2 * entry_price_usd)
-      )`);
-}
 
 /** Refresh locks from tokens already in the DB. No external API calls. Never throws. */
 export async function runConf80Step(db: AppDb, deadline = Date.now() + 15_000): Promise<{ locked: number; updated: number; holders?: number; note?: string }> {
@@ -107,27 +107,42 @@ export async function runConf80Step(db: AppDb, deadline = Date.now() + 15_000): 
   }
 }
 
-/** Token MC is fresh when the token's price/MC was observed within CONF80_MCAP_FRESH_MIN. */
-const TOKEN_MCAP_FRESH_SQL = `(t.last_mcap_usd > 0 AND GREATEST(t.last_checked_at, t.price_at) > now() - interval '${CONF80_MCAP_FRESH_MIN} minutes')`;
-/**
- * MC used for the Conf80 $11K minimum: the token's own MC (what the lock freezes) when fresh,
- * else the newest capture snapshot MC from the same window. NULL = unknown/stale → wait, never lock.
- */
-export const CONF80_EFF_MCAP_SQL = `(CASE WHEN ${TOKEN_MCAP_FRESH_SQL} THEN t.last_mcap_usd ELSE (
-  SELECT (s.fields->'mcap_usd'->>'v')::float8 FROM capture_snapshots s
-  WHERE s.mint = t.mint AND s.completed_at > now() - interval '${CONF80_MCAP_FRESH_MIN} minutes'
-    AND jsonb_typeof(s.fields->'mcap_usd'->'v') = 'number' AND (s.fields->'mcap_usd'->>'v')::float8 > 0
-  ORDER BY s.completed_at DESC LIMIT 1) END)`;
-/** Every Conf80 condition except the $11K minimum and the holder-data hold. */
+/** A token's new receipt is immutable source evidence, not job freshness.
+ * Legacy rows and completion-only capture fields have no exact identity/clock proof. */
+const RECEIPT_MC_SQL = "(t.market_receipt#>>'{fields,mc}')::float8";
+const RECEIPT_PRICE_SQL = "(t.market_receipt#>>'{fields,price}')::float8";
+const RECEIPT_LIQ_SQL = "(t.market_receipt#>>'{fields,liq}')::float8";
+const TOKEN_MCAP_FRESH_SQL = `(CASE WHEN
+  t.market_receipt->>'status'='valid' AND t.market_receipt->>'v'='1'
+  AND t.market_receipt->>'mint'=t.mint AND t.market_receipt->>'baseMint'=t.mint
+  AND ((t.market_receipt->>'scope'='pool' AND NULLIF(t.market_receipt->>'pool','') IS NOT NULL)
+       OR (t.market_receipt->>'scope'='token' AND t.market_receipt->'pool'='null'::jsonb))
+  AND t.market_receipt->>'clockKind' IN ('provider_received','provider_observed')
+  AND NULLIF(t.market_receipt->>'source','') IS NOT NULL
+  AND t.market_receipt->>'capOrigin' LIKE '%.marketCap'
+  AND jsonb_typeof(t.market_receipt->'observedAt')='number' AND jsonb_typeof(t.market_receipt->'receivedAt')='number'
+  AND jsonb_typeof(t.market_receipt#>'{fields,mc}')='number'
+  AND jsonb_typeof(t.market_receipt#>'{fields,price}') IN ('number','null')
+  AND jsonb_typeof(t.market_receipt#>'{fields,liq}') IN ('number','null')
+  THEN t.mcap_at BETWEEN now()-interval '${CONF80_MCAP_FRESH_MIN} minutes' AND now()
+  AND abs(extract(epoch from t.mcap_at)*1000 - (t.market_receipt->>'observedAt')::numeric)<1
+  AND (t.market_receipt->>'receivedAt')::numeric >= (t.market_receipt->>'observedAt')::numeric
+  AND (t.market_receipt->>'clockKind'<>'provider_received' OR t.market_receipt->>'receivedAt'=t.market_receipt->>'observedAt')
+  AND (t.market_receipt->>'receivedAt')::numeric <= extract(epoch from now())*1000
+  AND ${RECEIPT_MC_SQL}>0 AND ${RECEIPT_MC_SQL}=t.last_mcap_usd
+  AND (${RECEIPT_PRICE_SQL} IS NULL OR (${RECEIPT_PRICE_SQL}>0 AND ${RECEIPT_PRICE_SQL}=t.last_price_usd AND t.price_at=t.mcap_at))
+  AND (${RECEIPT_LIQ_SQL} IS NULL OR (${RECEIPT_LIQ_SQL}>=0 AND ${RECEIPT_LIQ_SQL}=t.last_liq_usd))
+  ELSE false END)`;
+export const CONF80_EFF_MCAP_SQL = `(CASE WHEN ${TOKEN_MCAP_FRESH_SQL} THEN ${RECEIPT_MC_SQL} END)`;
+/** Existing published confidence and safety vetoes are unchanged. Source-coherent effective cap checked below. */
 const CONF80_BASE_SQL = `t.confidence > 80
           AND (t.last_mcap_usd IS NULL OR t.last_mcap_usd <= ${MAX_MCAP_USD})
           AND ${CONF80_LOCK_VETO_SQL}
           AND NOT EXISTS (SELECT 1 FROM conf80_locks c WHERE c.mint = t.mint)`;
-/**
- * Holder data is known: RugCheck top-10 landed, and if RugCheck saw insiders we also know their supply share
- * (or the full report landed and had none). Missing data is "pending", never a pass.
- */
-export const HOLDERS_KNOWN_SQL = `(t.top10_pct IS NOT NULL AND (COALESCE(t.rug_insiders, 0) = 0 OR t.insider_supply_pct IS NOT NULL OR t.rug_full_at IS NOT NULL))`;
+/** A full-response timestamp is not evidence of measured insider share when count >=80. */
+export const HOLDERS_KNOWN_SQL = `(t.top10_pct IS NOT NULL AND
+  (t.insider_supply_pct IS NOT NULL OR
+   (COALESCE(t.rug_insiders,0)<${INSIDER_COUNT_NEEDS_SHARE} AND (COALESCE(t.rug_insiders,0)=0 OR t.rug_full_at IS NOT NULL))))`;
 /** How long a lock waits for holder data before it locks anyway, tagged "unverified". */
 export const HOLDERS_HOLD_MIN = 10;
 
@@ -146,19 +161,19 @@ export async function syncConf80(db: AppDb): Promise<{ locked: number; updated: 
           peak_price_usd, peak_mcap_usd, peak_gain_pct, peak_at, min_confidence, last_updated_at,
           entry_safety, entry_momentum, entry_flow, entry_gmgn_at, a_plus_at_lock,
           ready_at, mcap_crossed_at, mcap_source,
-          first_locked_at, first_entry_mcap_usd, relock, holders_unverified, pre_graduation
+          first_locked_at, first_entry_mcap_usd, relock, holders_unverified, pre_graduation, entry_market_receipt, current_receipt_at, peak_price_observed_at, peak_mcap_observed_at, gain_observed_at, gain_basis
         )
         SELECT
-          t.mint, t.symbol, now(), t.confidence, t.last_price_usd, cand.eff_mcap, t.last_liq_usd,
-          t.confidence, t.last_price_usd, COALESCE(t.last_mcap_usd, cand.eff_mcap), 0,
-          t.last_price_usd, COALESCE(t.last_mcap_usd, cand.eff_mcap), 0, now(), t.confidence, now(),
+          t.mint, t.symbol, now(), t.confidence, ${RECEIPT_PRICE_SQL}, cand.eff_mcap, ${RECEIPT_LIQ_SQL},
+          t.confidence, ${RECEIPT_PRICE_SQL}, cand.eff_mcap, 0,
+          ${RECEIPT_PRICE_SQL}, cand.eff_mcap, 0, now(), t.confidence, now(),
           CASE WHEN ${FRESH_SQL} THEN (t.gmgn->>'safety')::int END,
           CASE WHEN ${FRESH_SQL} THEN (t.gmgn->>'momentum')::int END,
           CASE WHEN ${FRESH_SQL} THEN (t.gmgn->>'flow')::int END,
           CASE WHEN ${FRESH_SQL} THEN to_timestamp((t.gmgn->>'at')::bigint / 1000.0) END,
           (SELECT e.qualified FROM a_plus_evals e WHERE e.mint=t.mint AND e.evaluated_at BETWEEN now() - interval '15 minutes' AND now()),
           r.ready_at, CASE WHEN r.mint IS NOT NULL THEN now() END,
-          CASE WHEN cand.token_fresh THEN 'token' ELSE 'capture_snapshot' END,
+          'token',
           COALESCE(lg.first_locked_at, now()), COALESCE(lg.first_entry_mcap_usd, cand.eff_mcap), lg.mint IS NOT NULL,
           NOT cand.holders_known,
           (t.graduated IS FALSE
@@ -171,12 +186,12 @@ export async function syncConf80(db: AppDb): Promise<{ locked: number; updated: 
               FROM token_checks ch WHERE ch.mint=t.mint AND ch.checked_at BETWEEN now()-interval '15 minutes' AND now()
                 AND ch.payload->'snap'->>'dexId' IS NOT NULL
               ORDER BY ch.checked_at DESC LIMIT 1
-            ),false))
+            ),false)), t.market_receipt, t.mcap_at, CASE WHEN ${RECEIPT_PRICE_SQL} IS NOT NULL THEN t.mcap_at END, t.mcap_at, t.mcap_at, CASE WHEN ${RECEIPT_PRICE_SQL} IS NOT NULL THEN 'price' ELSE 'mcap' END
         FROM cand
         JOIN tokens t ON t.mint = cand.mint
         LEFT JOIN conf80_ready r ON r.mint = cand.mint AND r.locked_at IS NULL
         LEFT JOIN conf80_lock_ledger lg ON lg.mint = cand.mint
-        WHERE cand.eff_mcap >= ${CONF80_MIN_MCAP_USD}
+        WHERE cand.eff_mcap BETWEEN ${CONF80_MIN_MCAP_USD} AND ${MAX_MCAP_USD}
           AND (cand.holders_known OR (r.holders_pending_at <= now() - interval '${HOLDERS_HOLD_MIN} minutes'
             AND COALESCE(t.rug_insiders, 0) < ${INSIDER_COUNT_NEEDS_SHARE}))
         RETURNING mint, locked_at, entry_mcap_usd, entry_price_usd, entry_liq_usd, entry_confidence, pre_graduation
@@ -223,6 +238,7 @@ export async function syncConf80(db: AppDb): Promise<{ locked: number; updated: 
         e.m, now(), true, CASE WHEN ${HOLDERS_KNOWN_SQL} THEN NULL ELSE now() END
       FROM tokens t CROSS JOIN LATERAL (SELECT ${CONF80_EFF_MCAP_SQL} AS m) e
       WHERE ${CONF80_BASE_SQL}
+        AND (e.m IS NULL OR e.m <= ${MAX_MCAP_USD})
         AND (e.m IS NULL OR e.m < ${CONF80_MIN_MCAP_USD} OR NOT ${HOLDERS_KNOWN_SQL})
       ON CONFLICT (mint) DO UPDATE SET
         symbol = COALESCE(EXCLUDED.symbol, conf80_ready.symbol),
@@ -254,19 +270,23 @@ export async function syncConf80(db: AppDb): Promise<{ locked: number; updated: 
         UPDATE conf80_locks c SET
           symbol = COALESCE(t.symbol, c.symbol),
           cur_confidence = t.confidence,
-          cur_price_usd = t.last_price_usd,
-          cur_mcap_usd = t.last_mcap_usd,
-          gain_pct = ${GAIN_SQL},
+          cur_price_usd = CASE WHEN ${PRICE_OBS_SQL} THEN t.last_price_usd ELSE c.cur_price_usd END,
+          cur_mcap_usd = CASE WHEN ${MCAP_OBS_SQL} THEN t.last_mcap_usd ELSE c.cur_mcap_usd END,
+          gain_pct = ${GAIN_SQL}, gain_observed_at=${GAIN_AT_SQL}, gain_basis=${GAIN_BASIS_SQL},
           peak_price_usd = CASE
-            WHEN t.last_price_usd IS NOT NULL AND (c.peak_price_usd IS NULL OR t.last_price_usd > c.peak_price_usd) THEN t.last_price_usd
+            WHEN ${PRICE_PEAK_SQL} THEN t.last_price_usd
             ELSE c.peak_price_usd
           END,
           peak_mcap_usd = CASE
-            WHEN t.last_mcap_usd IS NOT NULL AND (c.peak_mcap_usd IS NULL OR t.last_mcap_usd > c.peak_mcap_usd) THEN t.last_mcap_usd
+            WHEN ${MCAP_PEAK_SQL} THEN t.last_mcap_usd
             ELSE c.peak_mcap_usd
           END,
           peak_gain_pct = ${PEAK_GAIN_SQL},
           peak_at = ${PEAK_AT_SQL},
+          current_receipt_at = ${CURRENT_RECEIPT_SQL},
+          peak_price_observed_at = CASE WHEN ${PRICE_PEAK_SQL} THEN t.price_at ELSE c.peak_price_observed_at END,
+          peak_mcap_observed_at = CASE WHEN ${MCAP_PEAK_SQL} THEN t.mcap_at ELSE c.peak_mcap_observed_at END,
+          hit_2x_at = ${HIT_2X_SQL},
           min_confidence = CASE
             WHEN t.confidence IS NULL THEN c.min_confidence
             WHEN c.min_confidence IS NULL THEN t.confidence
@@ -278,14 +298,13 @@ export async function syncConf80(db: AppDb): Promise<{ locked: number; updated: 
           AND (
             COALESCE(t.symbol, c.symbol) IS DISTINCT FROM c.symbol
             OR t.confidence IS DISTINCT FROM c.cur_confidence
-            OR t.last_price_usd IS DISTINCT FROM c.cur_price_usd
-            OR t.last_mcap_usd IS DISTINCT FROM c.cur_mcap_usd
+            OR ${PRICE_OBS_SQL}
+            OR ${MCAP_OBS_SQL}
             OR (${GAIN_SQL}) IS DISTINCT FROM c.gain_pct
-            OR (t.last_price_usd IS NOT NULL AND (c.peak_price_usd IS NULL OR t.last_price_usd > c.peak_price_usd))
-            OR (t.last_mcap_usd IS NOT NULL AND (c.peak_mcap_usd IS NULL OR t.last_mcap_usd > c.peak_mcap_usd))
+            OR ${PRICE_PEAK_SQL}
+            OR ${MCAP_PEAK_SQL}
             OR (${PEAK_GAIN_SQL}) IS DISTINCT FROM c.peak_gain_pct
             OR (t.confidence IS NOT NULL AND (c.min_confidence IS NULL OR t.confidence < c.min_confidence))
-            OR (c.locked_at >= now() - interval '6 hours' AND t.price_at IS NOT NULL AND (c.last_updated_at IS NULL OR t.price_at > c.last_updated_at))
           )
         RETURNING c.mint,c.locked_at,c.peak_mcap_usd,c.peak_price_usd,c.peak_at
       ), fresh AS (
@@ -296,7 +315,6 @@ export async function syncConf80(db: AppDb): Promise<{ locked: number; updated: 
       SELECT COUNT(*)::int AS n FROM upd
     `)),
   );
-  await stampConf80Hit2x(db);
   await recordEvidence(db).catch(() => console.warn("Desk observation skipped"));
   return { locked: inserted.length, updated: num(updated[0]?.n) ?? 0, ready: ready.length };
 }
@@ -353,30 +371,33 @@ export async function refreshLockStats(db: AppDb, mints: string[]): Promise<numb
   const rows = asRows<{ n: unknown }>(await db.execute(sql.raw(`
     WITH upd AS (
       UPDATE conf80_locks c SET
-        cur_price_usd = COALESCE(t.last_price_usd, c.cur_price_usd),
-        cur_mcap_usd = COALESCE(t.last_mcap_usd, c.cur_mcap_usd),
-        gain_pct = ${GAIN_SQL},
+        cur_price_usd = CASE WHEN ${PRICE_OBS_SQL} THEN t.last_price_usd ELSE c.cur_price_usd END,
+        cur_mcap_usd = CASE WHEN ${MCAP_OBS_SQL} THEN t.last_mcap_usd ELSE c.cur_mcap_usd END,
+        gain_pct = ${GAIN_SQL}, gain_observed_at=${GAIN_AT_SQL}, gain_basis=${GAIN_BASIS_SQL},
         peak_price_usd = CASE
-          WHEN t.last_price_usd IS NOT NULL AND (c.peak_price_usd IS NULL OR t.last_price_usd > c.peak_price_usd) THEN t.last_price_usd
+          WHEN ${PRICE_PEAK_SQL} THEN t.last_price_usd
           ELSE c.peak_price_usd
         END,
         peak_mcap_usd = CASE
-          WHEN t.last_mcap_usd IS NOT NULL AND (c.peak_mcap_usd IS NULL OR t.last_mcap_usd > c.peak_mcap_usd) THEN t.last_mcap_usd
+          WHEN ${MCAP_PEAK_SQL} THEN t.last_mcap_usd
           ELSE c.peak_mcap_usd
         END,
         peak_gain_pct = ${PEAK_GAIN_SQL},
         peak_at = ${PEAK_AT_SQL},
+          current_receipt_at = ${CURRENT_RECEIPT_SQL},
+          peak_price_observed_at = CASE WHEN ${PRICE_PEAK_SQL} THEN t.price_at ELSE c.peak_price_observed_at END,
+          peak_mcap_observed_at = CASE WHEN ${MCAP_PEAK_SQL} THEN t.mcap_at ELSE c.peak_mcap_observed_at END,
+          hit_2x_at = ${HIT_2X_SQL},
         last_updated_at = now()
       FROM tokens t
       WHERE t.mint = c.mint AND c.mint IN (${list})
         AND (
-          COALESCE(t.last_price_usd, c.cur_price_usd) IS DISTINCT FROM c.cur_price_usd
-          OR COALESCE(t.last_mcap_usd, c.cur_mcap_usd) IS DISTINCT FROM c.cur_mcap_usd
+          ${PRICE_OBS_SQL}
+          OR ${MCAP_OBS_SQL}
           OR (${GAIN_SQL}) IS DISTINCT FROM c.gain_pct
-          OR (t.last_price_usd IS NOT NULL AND (c.peak_price_usd IS NULL OR t.last_price_usd > c.peak_price_usd))
-          OR (t.last_mcap_usd IS NOT NULL AND (c.peak_mcap_usd IS NULL OR t.last_mcap_usd > c.peak_mcap_usd))
+          OR ${PRICE_PEAK_SQL}
+          OR ${MCAP_PEAK_SQL}
           OR (${PEAK_GAIN_SQL}) IS DISTINCT FROM c.peak_gain_pct
-          OR (c.locked_at >= now() - interval '6 hours' AND t.price_at IS NOT NULL AND (c.last_updated_at IS NULL OR t.price_at > c.last_updated_at))
         )
       RETURNING c.mint,c.locked_at,c.peak_mcap_usd,c.peak_price_usd,c.peak_at
     ), fresh AS (
@@ -385,7 +406,6 @@ export async function refreshLockStats(db: AppDb, mints: string[]): Promise<numb
       FROM upd u WHERE f.mint=u.mint AND f.locked_at=u.locked_at RETURNING f.mint
     )
     SELECT COUNT(*)::int AS n FROM upd`)));
-  await stampConf80Hit2x(db);
   return num(rows[0]?.n) ?? 0;
 }
 

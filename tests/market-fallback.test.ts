@@ -188,7 +188,7 @@ describe("getDexSnapshots fallback chain", () => {
     expect(pairCalls()).toBe(0);
   });
 
-  it("partial nulls on a healthy pool are topped up from Jupiter and tagged", async () => {
+  it("pool-specific missing fields cannot be topped up by token-level Jupiter aggregate", async () => {
     const m = "PartialNull11111111111111111111111111111pump";
     net((u) => {
       if (u.includes("tokens/v1/solana")) return json([pair(m, { liquidity: null, volume: {} })]);
@@ -196,7 +196,7 @@ describe("getDexSnapshots fallback chain", () => {
       return null;
     });
     const s = (await getDexSnapshots(db, [m])).get(m)!;
-    expect(s).toMatchObject({ source: "dex+jupiter", liqUsd: 18_000, volH1: 3_000, mcapUsd: 100_000 });
+    expect(s).toMatchObject({ source: "dexscreener", liqUsd: null, volH1: null, mcapUsd: 100_000 });
   });
 
   it("Dex down (HTTP 500): Jupiter carries the token; credits: one extra keyless call, cached for 5 min", async () => {

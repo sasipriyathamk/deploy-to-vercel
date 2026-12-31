@@ -23,6 +23,8 @@ CREATE TABLE IF NOT EXISTS pipzo.tokens (
   last_liq_usd double precision,
   price_at timestamptz,
   price_source text,
+  market_receipt jsonb,
+  entry_market_receipt jsonb,
   last_poll_at timestamptz,
   ready_at timestamptz,
   ready_reason text,
@@ -42,6 +44,8 @@ CREATE TABLE IF NOT EXISTS pipzo.tokens (
   below_5k_at timestamptz,
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE pipzo.tokens ADD COLUMN IF NOT EXISTS market_receipt jsonb;
+ALTER TABLE pipzo.tokens ADD COLUMN IF NOT EXISTS entry_market_receipt jsonb;
 CREATE INDEX IF NOT EXISTS idx_pipzo_tokens_first_buy ON pipzo.tokens (first_buy_at DESC);
 
 CREATE TABLE IF NOT EXISTS pipzo.quotes (

@@ -63,6 +63,12 @@ describe("Conf80 lock integrity (pglite)", () => {
   const JOB = mk("Job"), HEAVY = mk("Heavy"), PEND = mk("Pend"), RE = mk("Relock"), CURVE = mk("Curve"), UNKNOWN = mk("Uncertain"), CONFLICT = mk("Conflict");
   const lock = async (mint: string) => asRows<Record<string, unknown>>(await db.execute(sql`SELECT * FROM conf80_locks WHERE mint = ${mint}`))[0];
   const ready = async (mint: string) => asRows<Record<string, unknown>>(await db.execute(sql`SELECT * FROM conf80_ready WHERE mint = ${mint}`))[0];
+  const seedReceipt = async (mint:string) => db.execute(sql`UPDATE tokens SET mcap_at=price_at,market_receipt=jsonb_build_object(
+    'v',1,'mint',mint,'baseMint',mint,'pool','fixture-pool','scope','pool','source','dexscreener',
+    'observedAt',floor(extract(epoch from price_at)*1000)::bigint,'receivedAt',floor(extract(epoch from price_at)*1000)::bigint,
+    'clockKind','provider_received','status','valid','capOrigin','dexscreener.marketCap','fields',jsonb_build_object(
+      'price',last_price_usd,'mc',last_mcap_usd,'liq',last_liq_usd,'volH1',last_vol_h1,'changeH1',last_price_change_h1))
+    WHERE mint=${mint}`);
   beforeAll(async () => {
     await applyMigrations(db);
     const rows: [string, number | null, number | null, number | null, boolean][] = [
@@ -80,6 +86,7 @@ describe("Conf80 lock integrity (pglite)", () => {
           pair_created_at, top10_pct, rug_insiders, insider_supply_pct, total_holders, rug_full_at, graduated)
         VALUES (${mint}, ${mint.slice(0, 5)}, 'watching', 90, 85, 20000, 0.00002, now(), now(), now() - interval '5 hours',
           ${top10}, ${ins}, ${pct}, 7897, ${pct == null ? null : new Date().toISOString()}::timestamptz, ${grad})`);
+      await seedReceipt(mint);
     }
     await db.execute(sql`UPDATE tokens SET dex_id='pumpfun' WHERE mint IN (${CURVE},${UNKNOWN},${CONFLICT})`);
     await db.execute(sql`UPDATE tokens SET gmgn='{"exchange":"pump_amm"}'::jsonb WHERE mint=${CONFLICT}`);
@@ -115,6 +122,7 @@ describe("Conf80 lock integrity (pglite)", () => {
     const M = mk("Many");
     await db.execute(sql`INSERT INTO tokens (mint, symbol, status, score, confidence, last_mcap_usd, last_price_usd, last_checked_at, price_at, pair_created_at, top10_pct, rug_insiders, graduated)
       VALUES (${M}, 'MANY', 'watching', 90, 85, 20000, 0.00002, now(), now(), now() - interval '5 hours', 15, 385, true)`);
+    await seedReceipt(M);
     await syncConf80(db);
     await db.execute(sql`UPDATE conf80_ready SET holders_pending_at = now() - interval '30 minutes' WHERE mint = ${M}`);
     await syncConf80(db);
@@ -129,6 +137,7 @@ describe("Conf80 lock integrity (pglite)", () => {
     const M = mk("Late");
     await db.execute(sql`INSERT INTO tokens (mint, symbol, status, score, confidence, last_mcap_usd, last_price_usd, last_checked_at, price_at, pair_created_at, graduated)
       VALUES (${M}, 'LATE', 'watching', 90, 85, 20000, 0.00002, now(), now(), now() - interval '5 hours', true)`);
+    await seedReceipt(M);
     await syncConf80(db);
     expect(await lock(M)).toBeUndefined();
     await db.execute(sql`UPDATE tokens SET top10_pct = 22, rug_insiders = 0 WHERE mint = ${M}`);
@@ -175,6 +184,7 @@ describe("Conf80 lock integrity (pglite)", () => {
     const S = mk("Stale");
     await db.execute(sql`INSERT INTO tokens (mint, symbol, status, score, confidence, last_mcap_usd, last_price_usd, last_checked_at, price_at, pair_created_at, top10_pct, graduated)
       VALUES (${S}, 'STALE', 'watching', 90, 85, 20000, 0.00002, now() - interval '8 minutes', now() - interval '8 minutes', now() - interval '5 hours', 20, true)`);
+    await seedReceipt(S);
     await syncConf80(db);
     expect(await lock(S)).toBeUndefined();
     expect((await ready(S))!.reason).toBe("mcap_unknown");

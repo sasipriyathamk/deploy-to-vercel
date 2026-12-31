@@ -1,3 +1,4 @@
+import {marketReceipt,validMarketReceipt} from "./logic/market-receipt.mjs";
 // Only fill holes. Never replace a measured zero with a healthier fallback.
 const fields = ["price", "mc", "liq", "age", "buys", "sells", "volume", "change", "hour"];
 const finite = Number.isFinite;
@@ -8,33 +9,29 @@ const ttl = 120000;
 // independent observation clock, even if last_checked_at just advanced.
 export const cachedMarketsSql = `
 with requested as (select unnest($1::text[]) mint, to_timestamp($2::float8/1000) cutoff)
-select r.mint,'tokens' as origin, extract(epoch from t.last_checked_at)*1000 as ms,
- t.last_price_usd price,t.last_mcap_usd mc,t.last_liq_usd liq,t.last_vol_h1 volume,
- t.last_buys_m5 buys,t.last_sells_m5 sells,t.last_price_change_h1 as hour,
- null::float8 age, null::text as change
+select r.mint,'tokens.market_receipt' as origin,
+ (t.market_receipt->>'observedAt')::float8 as ms,
+ t.market_receipt->>'pool' as pair,
+ t.market_receipt as receipt,
+ null::float8 price,null::float8 mc,null::float8 liq,
+ (t.market_receipt#>>'{fields,volH1}')::float8 volume,
+ null::float8 buys,null::float8 sells,(t.market_receipt#>>'{fields,changeH1}')::float8 AS "hour",
+ null::float8 age,null::float8 change
 from requested r join public.tokens t using(mint)
-where t.last_checked_at between cutoff-interval '120 seconds' and cutoff
-union all
-select r.mint,'diamond_market_samples',extract(epoch from d.observed_at)*1000,
- d.price,d.mc,d.liq,d.vol60,d.buys,d.sells,null,null,null
-from requested r cross join lateral (
- select observed_at,price,mc,liq,vol60,buys,sells from public.diamond_market_samples
- where mint=r.mint and observed_at between cutoff-interval '120 seconds' and cutoff
- order by observed_at desc limit 1
-) d
-union all
-select r.mint,'tokens.gmgn',extract(epoch from t.gmgn_at)*1000,
- null,null,null,null,null,null,null,null,t.gmgn->>'change5m'
-from requested r join public.tokens t using(mint)
-where t.gmgn_at between cutoff-interval '120 seconds' and cutoff`;
+where t.market_receipt->>'scope'='pool' AND t.market_receipt->>'mint'=r.mint
+ AND t.market_receipt->>'baseMint'=r.mint
+ AND t.mcap_at between cutoff-interval '120 seconds' and cutoff`;
 
 export async function candidateQuotes(list, quotes, diagnostics, api, now) {
   const result = new Map();
   const needed = [];
   for (const c of list) {
     const dex = quotes[c.mint];
-    const q = { ...dex, mint: c.mint, field_sources: {}, used_cache: false, cache_age_sec: null };
-    for (const k of fields) if (finite(q[k])) q.field_sources[k] = "dexscreener";
+    const q = { ...dex, mint: c.mint, field_sources: {}, field_receipts:{}, used_cache: false, cache_age_sec: null };
+    const received=Date.now();
+    // Network result from the exact provider request. A missing pool is not verified pair identity.
+    q.market_receipt=dex?.pair&&dex.mint===c.mint?marketReceipt({mint:c.mint,baseMint:dex.mint,pool:dex.pair,source:"dexscreener",observedAt:dex.receivedAt??received,receivedAt:dex.receivedAt??received,capOrigin:"dexscreener.marketCap",price:q.price,mc:q.mc,liq:q.liq,volH1:q.volume,changeH1:q.hour}):null;
+    for (const k of fields) if (finite(q[k])) {q.field_sources[k] = "dexscreener";if(q.market_receipt)q.field_receipts[k]=provenance(q.market_receipt);}
     result.set(c.mint, q);
     const code = diagnostics[c.mint] || "NO_PAIR";
     if (c.source === "sniper_source" || c.status === "Review") continue;
@@ -46,9 +43,20 @@ export async function candidateQuotes(list, quotes, diagnostics, api, now) {
       needed.push(q);
     }
   }
+  function provenance(r){return {source:r.source,mint:r.mint,pool:r.pool,observedAt:r.observedAt,receivedAt:r.receivedAt,clockKind:r.clockKind,status:"valid"};}
   function fill(q, row, source, age) {
-    if (!row || row.mint !== q.mint || (q.pair && row.pair && q.pair !== row.pair)) return;
+    if (!row || row.mint !== q.mint || typeof row.pair!=="string" || !row.pair || (q.pair && q.pair !== row.pair)) return;
+    const rawNum=k=>typeof row[k]==="number"||typeof row[k]==="string"&&row[k].trim()?Number(row[k]):null;
+    const observed=row.receivedAt??Date.now();
+    const rr=age==null?marketReceipt({mint:q.mint,baseMint:row.mint,pool:row.pair,source,observedAt:observed,receivedAt:observed,capOrigin:source+".marketCap",price:rawNum("price"),mc:rawNum("mc"),liq:rawNum("liq"),volH1:rawNum("volume"),changeH1:rawNum("hour")}):row.receipt;
+    if(!validMarketReceipt(rr,q.mint,Date.now(),age==null?120000:ttl)||rr.pool!==row.pair)return;
+    // One source must supply the whole core tuple; cached evidence never authorizes an entry.
+    if(!q.market_receipt&&age==null&&rr.fields.price>0&&rr.fields.mc>0&&rr.fields.liq!==null){
+      for(const k of ["price","mc","liq"]){q[k]=rr.fields[k];q.field_sources[k]=source;q.field_receipts[k]=provenance(rr);}
+      q.market_receipt=rr;
+    }
     for (const k of missing(q)) {
+      if(["price","mc","liq"].includes(k))continue;
       // A mint can migrate between pools. A mint-only timestamp cannot age a live pair.
       if (k === "age" && (age != null || !row.pair || (!q.pair && q.field_sources.price === "dexscreener"))) continue;
       const raw = row[k];
@@ -56,7 +64,7 @@ export async function candidateQuotes(list, quotes, diagnostics, api, now) {
       if (typeof raw !== "number" && !(typeof raw === "string" && raw.trim())) continue;
       if (!finite(+raw)) continue;
       q[k] = +raw;
-      q.field_sources[k] = source;
+      q.field_sources[k] = source; q.field_receipts[k]=provenance(rr);
       if (age != null) {
         q.used_cache = true;
         q.cache_age_sec = Math.max(q.cache_age_sec ?? 0, age);
@@ -92,6 +100,12 @@ export async function candidateQuotes(list, quotes, diagnostics, api, now) {
       for (const mint of ids) result.get(mint).cache_error = "UNAVAILABLE";
     }
   }
-  for (const q of result.values()) q.missing_fields = missing(q);
+  for (const q of result.values()) {
+    const r=q.market_receipt;
+    const valid=validMarketReceipt(r,q.mint,Date.now(),120000)&&r.pool===q.pair&&r.fields.price===q.price&&r.fields.mc===q.mc&&r.fields.liq===q.liq;
+    q.market_provenance=valid?"verified":"unverified";
+    if(!valid){q.liq=null;q.field_sources.liq="unverified";delete q.field_receipts.liq;} // gate sees explicit missing, never fabricated 0
+    q.missing_fields=missing(q);
+  }
   return result;
 }

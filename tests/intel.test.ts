@@ -181,13 +181,21 @@ describe("Keel Intel capture", () => {
     await db.execute(sql`INSERT INTO token_score_history (mint, observed_at, source, confidence, safety, momentum, flow, price_usd, mcap_usd, liq_usd, smart_degen_count, renowned_count, change_1h, metrics)
       VALUES (${mint}, ${at}, 'info', ${conf}, 70, 40, 50, ${mcap / 1e9}, ${mcap}, ${extra.liq ?? 9000}, ${extra.smart ?? 7}, 2, 12.5, ${JSON.stringify({ buys1h: 30, sells1h: 20, volume1h: 5000 })}::jsonb)`);
   };
+  const sourceReceipt=async(mint:string)=>db.execute(sql`UPDATE tokens SET mcap_at=price_at,market_receipt=jsonb_build_object(
+    'v',1,'mint',mint,'baseMint',mint,'pool','fixture-pool','scope','pool','source','dexscreener',
+    'observedAt',floor(extract(epoch from price_at)*1000)::bigint,'receivedAt',floor(extract(epoch from price_at)*1000)::bigint,
+    'clockKind','provider_received','status','valid','capOrigin','dexscreener.marketCap','fields',jsonb_build_object(
+      'price',last_price_usd,'mc',last_mcap_usd,'liq',last_liq_usd,'volH1',last_vol_h1,'changeH1',last_price_change_h1))
+    WHERE mint=${mint}`);
   /** A token row with Keel conf and a market cap observed `ageMin` minutes ago (fresh = within 5 min). */
   const tok = async (mint: string, conf: number | null, mcap: number, ageMin = 0) => {
     await db.execute(sql`INSERT INTO tokens (mint, symbol, name, status, score, confidence, last_mcap_usd, last_liq_usd, price_at, last_checked_at)
       VALUES (${mint}, ${mint.slice(0, 4)}, ${`Name ${mint.slice(0, 4)}`}, 'watching', 50, ${conf}, ${mcap}, 9000, ${min(-ageMin)}, ${min(-ageMin)})`);
+    await sourceReceipt(mint);
   };
   const setTok = async (mint: string, conf: number, mcap: number, ageMin = 0) => {
     await db.execute(sql`UPDATE tokens SET confidence = ${conf}, last_mcap_usd = ${mcap}, price_at = ${min(-ageMin)}, last_checked_at = ${min(-ageMin)} WHERE mint = ${mint}`);
+    await sourceReceipt(mint);
   };
   const entry = async (mint: string) => asRows<Record<string, unknown>>(await db.execute(sql`SELECT * FROM intel_entries WHERE mint = ${mint}`))[0];
   const live = (o: Record<string, unknown> = {}) => ({ gateFromMs: 0, ...o });
@@ -383,7 +391,7 @@ describe("Keel Intel capture", () => {
     delete process.env.NTFY_TOPIC;
   });
 
-  it("live refresh: current MC moves, peak only ever rises, candle highs set the peak", async () => {
+  it("live refresh: observed MC peak is monotone; candle prices do not synthesize MC peak", async () => {
     await tok(B, 80, 99_999);
     await buy(W(1), B, min(-4)); await buy(W(2), B, min(-3));
     await tok(D, 80, 20_000);
@@ -410,7 +418,7 @@ describe("Keel Intel capture", () => {
     candles = { [A]: [[t, 0.00005, 0.00012, 0.00005, 0.00006, 10]] };
     const withCandles = await refreshIntelLive(db, { maxOhlcv: 30, nowMs: Date.now() + 120_000, deadline: Date.now() + 30_000 });
     expect(withCandles.candles).toBeGreaterThan(0);
-    expect(await peak(A)).toBeCloseTo(120_000, 0);
+    expect(await peak(A)).toBe(60_000); // candle price alone is not a true same-time MC receipt
   });
 
   it("dead tokens (drained pool) are a loss everywhere; entry stays frozen", async () => {

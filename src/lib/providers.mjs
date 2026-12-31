@@ -160,6 +160,7 @@ export function pairs(data) {
       age: Number.isFinite(x.pairCreatedAt) && x.pairCreatedAt > 0
         ? Math.floor((Date.now() - x.pairCreatedAt) / 60000) : NaN,
       pair: x.pairAddress || null,
+      receivedAt: x.receiptAt ?? Date.now(),
       dexId: x.dexId || null,
     };
   }
@@ -228,7 +229,7 @@ export function providers(warn, onAiUsage = null, query = null) {
       const v1Results = await Promise.all(
         v1Chunks.map((chunk) =>
           json(dex + "/tokens/v1/solana/" + chunk.join(","))
-            .then(latestPairList)
+            .then(body=>{const at=Date.now();return latestPairList(body).map(p=>({...p,receiptAt:at}));})
             .catch((error) => {
               if (v1Chunks.length === 1) throw error;
               for (const mint of chunk) diagnostics[mint] = providerCode(error);
@@ -253,7 +254,7 @@ export function providers(warn, onAiUsage = null, query = null) {
       const latestLists = await Promise.all(
         chunks.map((chunk) =>
           json(dex + "/latest/dex/tokens/" + chunk.join(","))
-            .then(latestPairList)
+            .then(body=>{const at=Date.now();return latestPairList(body).map(p=>({...p,receiptAt:at}));})
             .catch((error) => {
               for (const mint of chunk) diagnostics[mint] = providerCode(error);
               return [];
@@ -327,7 +328,7 @@ export function providers(warn, onAiUsage = null, query = null) {
       if (!p) return null;
       const created = typeof p.pool_created_at === "string" ? Date.parse(p.pool_created_at) : NaN;
       const age = created > 0 && created <= observedAt ? Math.floor((observedAt-created)/60000) : null;
-      return {mint:m,pair:p.address,price:p.base_token_price_usd,mc:p.market_cap_usd,
+      return {mint:m,pair:p.address,receivedAt:Date.now(),price:p.base_token_price_usd,mc:p.market_cap_usd,
         liq:p.reserve_in_usd,volume:p.volume_usd?.h1,buys:p.transactions?.m5?.buys,
         sells:p.transactions?.m5?.sells,change:p.price_change_percentage?.m5,
         hour:p.price_change_percentage?.h1,age};

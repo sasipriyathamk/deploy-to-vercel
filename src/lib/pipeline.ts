@@ -33,7 +33,6 @@ import {
   requeueVersionedParseFailures,
   rescueStuckSeenTokens,
   reviveCandidates,
-  copyFirstAlertToEntry,
   sweepStaleJobs,
   tryDrainLease,
   tryWalletLease,
@@ -59,9 +58,9 @@ import {
   isClearDeadMarket,
   isWeakTick,
   publishReading,
+  READING_JUMP,
   reviewCandidate,
   stampCheckpoint,
-  type CheckpointStage,
 } from "@/lib/logic/confidence";
 import {
   decideArchive,
@@ -73,6 +72,8 @@ import {
   shouldRevive,
   type MarketSnapshot,
 } from "@/lib/logic/funnel";
+import { checkpointObservation, postAnchorQuote, type ObservationStage } from "@/lib/logic/observation-clock";
+import { marketReceiptPatch, receiptClock, trueMarketCap, stampSnapshotReceipt } from "@/lib/logic/market-receipt.mjs";
 import { planDiscovery } from "@/lib/logic/junk";
 import { tradeFollowup } from "@/lib/logic/trade-touch";
 import { holdIfSniperOnly, isSniperHeld, onTradeForHeld } from "@/lib/sniper-hold";
@@ -144,29 +145,21 @@ function performanceOf(
   athGainPct: number | null;
   athAt: Date | null;
 } {
-  const price = positive(snap.priceUsd);
-  const mcap = positive(snap.mcapUsd);
-  const gain = resolveGain({
-    lastPrice: price,
-    entryPrice: anchor.priceUsd,
-    lastMcap: mcap,
-    entryMcap: anchor.mcapUsd,
-  });
-  const kept =
-    gain.gainPct == null && token.gainPct != null
-      ? { gainPct: token.gainPct, basis: token.gainBasis }
-      : gain;
-  const ath = updateAth({
-    entryAt: anchor.at,
-    entryPriceUsd: anchor.priceUsd,
-    entryMcapUsd: anchor.mcapUsd,
-    athPriceUsd: token.athPriceUsd,
-    athMcapUsd: token.athMcapUsd,
-    athAt: token.athAt,
-    priceUsd: price,
-    mcapUsd: mcap,
-    observedAt: now,
-  });
+  const verified = marketReceiptPatch(snap, token.mint, +now).marketReceipt;
+  const quote = verified ? postAnchorQuote({...snap,mcapUsd:trueMarketCap(verified),observedAt:new Date(verified.observedAt).toISOString(),priceObservedAt:verified.fields.price==null?null:new Date(verified.observedAt).toISOString()}, anchor.at, now) : {priceAt:null,mcapAt:null,price:null,mcap:null};
+  const price = quote.priceAt && (!token.priceAt || quote.priceAt >= token.priceAt) ? quote.price : null;
+  const mcap = quote.mcapAt && (!token.mcapAt || quote.mcapAt >= token.mcapAt) ? quote.mcap : null;
+  const gain = resolveGain({lastPrice:price,entryPrice:anchor.priceUsd,lastMcap:mcap,entryMcap:positive(anchor.priceUsd)==null?anchor.mcapUsd:null});
+  const kept = gain.gainPct == null ? {gainPct:token.gainPct,basis:token.gainBasis} : gain;
+  // Preserve historical peaks, but only admit a new peak on a real post-anchor
+  // basis clock. Price and MC can have different source times.
+  let ath = {athPriceUsd:token.athPriceUsd, athMcapUsd:token.athMcapUsd, athAt:token.athAt, athGainPct:token.athGainPct};
+  if (price != null && quote.priceAt) ath = updateAth({...ath,entryAt:anchor.at,entryPriceUsd:anchor.priceUsd,entryMcapUsd:anchor.mcapUsd,priceUsd:price,mcapUsd:null,observedAt:quote.priceAt});
+  if (mcap != null && quote.mcapAt) {
+    const prior = ath;
+    ath = updateAth({...ath,entryAt:anchor.at,entryPriceUsd:anchor.priceUsd,entryMcapUsd:anchor.mcapUsd,priceUsd:null,mcapUsd:mcap,observedAt:quote.mcapAt});
+    if (anchor.priceUsd == null && mcap > (prior.athMcapUsd ?? 0)) ath.athAt = quote.mcapAt;
+  }
   return { gain: kept, ...ath };
 }
 
@@ -236,16 +229,40 @@ export function marketSwitched(token: Pick<TokenRecord, "marketSource" | "dexId"
   return Boolean(token.dexId && dex && token.dexId !== dex);
 }
 
+/** A competing writer invalidated a precomputed market reading. Defer current work to
+ * a later natural queue tick instead of re-fetching or publishing a stale result. */
+class MarketWriteConflict extends Error {constructor(){super("market write deferred: newer token state");this.name="MarketWriteConflict";}}
+class MarketEvidenceUnavailable extends Error {constructor(reason="unverified current market receipt"){super(reason);this.name="MarketEvidenceUnavailable";}}
+async function updateReading(db:AppDb,mint:string,patch:TokenPatch,token:TokenRecord):Promise<void>{
+ if(token.marketReceipt&&patch.marketReceipt===null)throw new MarketEvidenceUnavailable();
+ if(!await updateToken(db,mint,patch,token))throw new MarketWriteConflict();
+}
+function entryIfWatching(token:TokenRecord,patch:TokenPatch){
+ if(patch.status!=="watching"||token.entryAt)return;
+ const at=token.firstAlertAt??patch.firstAlertAt;if(!at)return;
+ patch.entryAt=at;patch.entryPriceUsd=token.firstAlertAt?token.firstAlertPriceUsd:patch.firstAlertPriceUsd??null;
+ patch.entryMcapUsd=token.firstAlertAt?token.firstAlertMcapUsd:patch.firstAlertMcapUsd??null;
+}
+function staleReceipt(token: TokenRecord,snap: MarketSnapshot, now: Date): boolean {
+  const incoming=receiptClock(marketReceiptPatch(snap,token.mint,+now).marketReceipt), prior=receiptClock(token.marketReceipt);
+  return incoming!=null && prior!=null && incoming<prior;
+}
+
 function marketPatch(
   token: TokenRecord,
   snap: MarketSnapshot,
   rug: RugReport | null,
   now: Date,
-  options: { keepPerformance: boolean; alert?: FirstAlertFields | null; stage?: CheckpointStage },
+  options: { keepPerformance: boolean; alert?: FirstAlertFields | null; stage?: ObservationStage },
 ): TokenPatch {
   const venue = mergeVenue(token.venue, token.graduated, snap.dexId, snap.migrated);
   const switched = marketSwitched(token, snap);
-  const alert = alertFields(token, options.alert ?? null);
+  const receiptPatch = marketReceiptPatch(snap, token.mint, +now);
+  const verified = receiptPatch.marketReceipt;
+  const anchorQuote=verifiedAnchorQuote(snap,token.mint,now);
+  const newAlert=!token.firstAlertAt&&!token.entryAt&&["seen","candidate","watching"].includes(token.status)
+    ? reviveFirstAlert(token,anchorQuote,now):null;
+  const alert = alertFields(token, options.alert ?? newAlert);
   const anchor = performanceAnchor({
     entryAt: token.entryAt,
     entryPriceUsd: token.entryPriceUsd,
@@ -256,7 +273,7 @@ function marketPatch(
   const entryForScore = token.entryAt ?? alert.firstAlertAt;
   const athPrice = priced?.athPriceUsd ?? token.athPriceUsd;
   const score = scoreFrom(token, snap, rug, now, entryForScore, athPrice);
-  const publishedScore = publishReading({
+  let publishedScore = publishReading({
     established: token.scoreBreakdown != null,
     current: token.score,
     pending: token.scorePending,
@@ -265,13 +282,17 @@ function marketPatch(
   });
   const observedPrice = positive(snap.priceUsd);
   const observedMcap = positive(snap.mcapUsd);
-  const sinceAlertGain = resolveGain({
-    lastPrice: observedPrice,
-    entryPrice: alert.firstAlertPriceUsd,
-    lastMcap: observedMcap,
-    entryMcap: alert.firstAlertMcapUsd,
-  }).gainPct;
-  const alertPath = options.stage ? stampCheckpoint(token.alertPath, options.stage, sinceAlertGain) : null;
+  const clock = receiptClock(verified);
+  const priorClock = receiptClock(token.marketReceipt);
+  const monotone = clock != null && (priorClock == null || clock >= priorClock);
+  if (verified && !monotone) throw new MarketEvidenceUnavailable("market observation older than accepted receipt");
+  const checkpoint = options.stage ? checkpointObservation({
+    stage: options.stage, now, anchorAt:alert.firstAlertAt, anchorPrice:alert.firstAlertPriceUsd,
+    anchorMcap:alert.firstAlertMcapUsd, prior:token.checkpointObservations,
+    snap: verified && monotone ? {...snap,mcapUsd:trueMarketCap(verified),observedAt:new Date(verified.observedAt).toISOString(),priceObservedAt:verified.fields.price==null?null:new Date(verified.observedAt).toISOString()} : {...snap,priceUsd:null,mcapUsd:null},
+  }) : null;
+  const alertPath = options.stage && options.stage !== "t0" && checkpoint
+    ? stampCheckpoint(token.alertPath, options.stage, checkpoint.gain) : null;
   const confidence = buildConfidence({
     now,
     firstAlertAt: alert.firstAlertAt,
@@ -291,13 +312,19 @@ function marketPatch(
     rugcheckNormalised: rug?.normalised ?? token.rugcheckNormalised,
     alertPath: alertPath ?? token.alertPath,
   });
-  const publishedConfidence = publishReading({
+  let publishedConfidence = publishReading({
     established: token.confidence != null,
     current: token.confidence ?? confidence.confidence,
     pending: token.confidencePending,
     next: confidence.confidence,
     force: switched,
   });
+  // Reusing the same immutable source receipt may not confirm a pending jump.
+  const distinct = clock != null && priorClock != null && clock > priorClock;
+  if (!distinct && !switched && token.scorePending != null && publishedScore.value !== token.score && Math.abs(score.total-token.score)>READING_JUMP)
+    publishedScore={value:token.score,pending:token.scorePending};
+  if (!distinct && !switched && token.confidence != null && token.confidencePending != null && publishedConfidence.value !== token.confidence && Math.abs(confidence.confidence-token.confidence)>READING_JUMP)
+    publishedConfidence={value:token.confidence,pending:token.confidencePending};
   const commitConfidence = token.confidence == null || publishedConfidence.pending == null;
   const freshAlert = !token.firstAlertAt && alert.firstAlertAt ? alert : null;
   return defined({
@@ -310,11 +337,13 @@ function marketPatch(
     pairCount: snap.pairCount || token.pairCount,
     lastBuyersEstimate: snap.buysM5 ?? token.lastBuyersEstimate,
     lastCheckedAt: now,
-    firstSeenPriceUsd: token.firstSeenPriceUsd ?? positive(snap.priceUsd),
-    firstSeenMcapUsd: token.firstSeenMcapUsd ?? positive(snap.mcapUsd),
+    firstSeenQuoteAt: token.firstSeenQuoteAt ?? (token.firstSeenPriceUsd == null && token.firstSeenMcapUsd == null && verified && clock != null && (anchorQuote.priceUsd!=null||anchorQuote.mcapUsd!=null) ? new Date(clock) : undefined),
+    firstSeenPriceUsd: token.firstSeenPriceUsd ?? anchorQuote.priceUsd,
+    firstSeenMcapUsd: token.firstSeenMcapUsd ?? anchorQuote.mcapUsd,
     sniperBuyPriceUsd: token.sniperBuyPriceUsd ?? positive(snap.priceUsd),
     sniperBuyMcapUsd: token.sniperBuyMcapUsd ?? positive(snap.mcapUsd),
     weakSince: nextWeakSince(token.weakSince, snap.liqUsd ?? token.lastLiqUsd, snap.volH1 ?? token.lastVolH1, now),
+    ...((verified && monotone) ? receiptPatch : {marketReceipt:null,mcapAt:null}),
     ...observedPricePatch(snap),
     lastMcapUsd: snap.mcapUsd,
     lastLiqUsd: snap.liqUsd,
@@ -352,11 +381,17 @@ function marketPatch(
     firstAlertAt: freshAlert?.firstAlertAt,
     firstAlertPriceUsd: freshAlert?.firstAlertPriceUsd,
     firstAlertMcapUsd: freshAlert?.firstAlertMcapUsd,
+    // Watching may have been reached while proof was missing. First genuine later anchor
+    // becomes its entry once, atomically in this patch; no historical backfill.
+    entryAt: token.status==="watching"&&!token.entryAt&&freshAlert?freshAlert.firstAlertAt:undefined,
+    entryPriceUsd: token.status==="watching"&&!token.entryAt&&freshAlert?freshAlert.firstAlertPriceUsd:undefined,
+    entryMcapUsd: token.status==="watching"&&!token.entryAt&&freshAlert?freshAlert.firstAlertMcapUsd:undefined,
     confidence: publishedConfidence.value,
     confidencePending: publishedConfidence.pending,
     confidenceReasons: commitConfidence ? confidence.reasons : undefined,
     capRegime: confidence.regime,
     alertPath: alertPath ?? undefined,
+    checkpointObservations: checkpoint?.receipts,
   });
 }
 
@@ -432,7 +467,7 @@ async function followups(db: AppDb, mint: string, jobs: { type: string; delayMs:
   }
 }
 
-async function discover(db: AppDb, event: NormalizedEvent, watched: Set<string>): Promise<void> {
+async function discover(db: AppDb, event: NormalizedEvent, watched: Set<string>, receivedAt: Date): Promise<void> {
   if (!shouldDiscoverToken(event, watched) || !event.mint) return;
   const plan = planDiscovery(event.mint);
   if (plan.action === "ignore") return;
@@ -446,6 +481,7 @@ async function discover(db: AppDb, event: NormalizedEvent, watched: Set<string>)
       archiveReason: plan.reason,
       score: 0,
       firstSeenAt: seenAt,
+      firstSeenReceivedAt: receivedAt,
       sniperBuyTx: isBuy ? event.signature : null,
       sniperBuyAt: isBuy ? seenAt : null,
       sniperBuySol: spent,
@@ -470,6 +506,7 @@ async function discover(db: AppDb, event: NormalizedEvent, watched: Set<string>)
     status: "seen",
     score: 50,
     firstSeenAt: seenAt,
+    firstSeenReceivedAt: receivedAt,
     sniperBuyTx: isBuy ? event.signature : null,
     sniperBuyAt: isBuy ? seenAt : null,
     sniperBuySol: spent,
@@ -549,7 +586,7 @@ async function runParse(db: AppDb, signature: string): Promise<void> {
     venue: venueFromPrograms(row.programs ?? []),
     raw: row.rawJson,
   };
-  await discover(db, event, watched);
+  await discover(db, event, watched, row.ingestedAt);
 }
 
 function tradeResolved(event: NormalizedEvent | null): boolean {
@@ -620,7 +657,7 @@ async function runParseRpc(db: AppDb, signature: string): Promise<void> {
   }
   await updateRawFromRpc(db, event);
   const watched = await watchedAddressSet(db);
-  if (!event.err) await discover(db, event, watched);
+  if (!event.err) await discover(db, event, watched, row.ingestedAt);
   if (event.mint && event.tokenAfter != null && !event.err && isTradeSide(event.side)) {
     await updateToken(db, event.mint, { sniperStillHolding: event.tokenAfter > 0 });
   }
@@ -631,6 +668,10 @@ async function runParseRpc(db: AppDb, signature: string): Promise<void> {
  * leaves confidence capped at 80. Give the revive quote as the first alert, but only when it has a real
  * price or MC. Tokens that already have a first alert keep it unchanged.
  */
+export function verifiedAnchorQuote(snap:MarketSnapshot,mint:string,now:Date):Pick<MarketSnapshot,"priceUsd"|"mcapUsd"> {
+  const r=marketReceiptPatch(snap,mint,+now).marketReceipt;
+  return {priceUsd:r?.fields.price??null,mcapUsd:trueMarketCap(r)};
+}
 export function reviveFirstAlert(
   token: Pick<TokenRecord, "firstAlertAt">,
   snap: Pick<MarketSnapshot, "priceUsd" | "mcapUsd">,
@@ -668,29 +709,21 @@ async function runT0(db: AppDb, mint: string, retried: boolean): Promise<void> {
     return;
   }
   if (decision.action === "reject") {
-    await updateToken(db, mint, { status: "rejected_junk", archiveReason: decision.reason, lastCheckedAt: now, pairCount: 0 });
+    await updateReading(db, mint, { status: "rejected_junk", archiveReason: decision.reason, lastCheckedAt: now, pairCount: 0,marketReceipt:null },token);
     await insertCheck(db, { mint, stage: "t0", passed: false, flags: { reason: decision.reason }, payload: snap });
     return;
   }
-  const alert =
-    token.status === "seen"
-      ? stampFirstAlert(
-          {
-            firstAlertAt: token.firstAlertAt,
-            firstAlertPriceUsd: token.firstAlertPriceUsd,
-            firstAlertMcapUsd: token.firstAlertMcapUsd,
-          },
-          { at: now, priceUsd: snap.priceUsd, mcapUsd: snap.mcapUsd },
-        )
-      : null;
+  const alert=token.status==="seen"?reviveFirstAlert(token,verifiedAnchorQuote(snap,mint,now),now):null;
   const patch = marketPatch(token, snap, rug, now, {
     keepPerformance: skipPerformance(token, alert),
     alert,
+    stage: "t0",
   });
   patch.status = token.status === "seen" ? "candidate" : token.status;
-  await updateToken(db, mint, patch);
+  entryIfWatching(token,patch);
+  await updateReading(db,mint,patch,token);
   await followups(db, mint, decision.followups);
-  await insertCheck(db, { mint, stage: "t0", passed: true, flags: { pairCount: snap.pairCount }, payload: snap });
+  await insertCheck(db, { mint, stage: "t0", passed: true, flags: { pairCount: snap.pairCount, checkpoint: patch.checkpointObservations?.t0 ?? null }, payload: snap });
 }
 
 async function runT5(db: AppDb, mint: string, retried: boolean): Promise<void> {
@@ -717,29 +750,21 @@ async function runT5(db: AppDb, mint: string, retried: boolean): Promise<void> {
       passed = false;
     }
   }
-  await updateToken(db, mint, patch);
+  entryIfWatching(token,patch);
+  await updateReading(db,mint,patch,token);
   if (decision.action !== "archive" && patch.status !== "archived") await followups(db, mint, decision.followups);
   await insertCheck(db, {
     mint,
     stage: "t5",
     passed,
     flags: decision.flags,
-    payload: { snap, score: patch.scoreBreakdown },
+    payload: { snap, score: patch.scoreBreakdown, checkpoint: patch.checkpointObservations?.t5 ?? null },
   });
 }
 
-async function maybeFillEntryPrice(db: AppDb, mint: string, snap: MarketSnapshot): Promise<MarketSnapshot> {
-  if (positive(snap.priceUsd)) return snap;
-  try {
-    const prices = await getJupiterPrices(db, [mint]);
-    const price = prices.get(mint);
-    if (!price) return snap;
-    return { ...snap, priceObservedAt: price.observedAt ?? null, priceUsd: price.priceUsd, liqUsd: snap.liqUsd ?? price.liquidity };
-  } catch (error) {
-    if (error instanceof RateLimitError) throw error;
-    return snap;
-  }
-}
+// An independent token-level price cannot fill a pool tuple. Keep its missing
+// value explicit; the normal market provider chain already attempts whole-source fallbacks.
+async function maybeFillEntryPrice(_db:AppDb,_mint:string,snap:MarketSnapshot):Promise<MarketSnapshot>{return snap;}
 
 async function runT15(db: AppDb, mint: string): Promise<void> {
   const token = await getToken(db, mint);
@@ -789,15 +814,15 @@ async function runT15(db: AppDb, mint: string): Promise<void> {
     patch.promotionHits = decision.hits.join(",");
     promoted = true;
   }
-  await updateToken(db, mint, patch);
-  if (promoted && !token.entryAt) await copyFirstAlertToEntry(db, mint);
+  entryIfWatching(token,patch);
+  await updateReading(db,mint,patch,token);
   if (patch.status !== "archived") await followups(db, mint, decision.followups);
   await insertCheck(db, {
     mint,
     stage: "t15",
     passed: decision.passed && !review.demote,
     flags: { hits: decision.hits.join(","), needsPrice: decision.needsPrice, promoted, demoted: review.demote },
-    payload: { snap, score: patch.scoreBreakdown },
+    payload: { snap, score: patch.scoreBreakdown, checkpoint: patch.checkpointObservations?.t15 ?? null },
   });
 }
 
@@ -837,15 +862,15 @@ async function runT60(db: AppDb, mint: string): Promise<void> {
       if (decision.promote) {
         patch.status = "watching";
         patch.promotionHits = decision.hits.join(",");
-        await updateToken(db, mint, patch);
-        if (!token.entryAt) await copyFirstAlertToEntry(db, mint);
+        entryIfWatching(token,patch);
+        await updateReading(db,mint,patch,token);
         await maybeHold(db, token, now);
         await insertCheck(db, {
           mint,
           stage: "t60",
           passed: true,
           flags: { promoted: true, hits: decision.hits.join(",") },
-          payload: { snap, score: patch.scoreBreakdown },
+          payload: { snap, score: patch.scoreBreakdown, checkpoint: patch.checkpointObservations?.t60 ?? null },
         });
         return;
       }
@@ -876,14 +901,15 @@ async function runT60(db: AppDb, mint: string): Promise<void> {
       reason = archive.reason;
     }
   }
-  await updateToken(db, mint, patch);
+  entryIfWatching(token,patch);
+  await updateReading(db,mint,patch,token);
   await maybeHold(db, token, now);
   await insertCheck(db, {
     mint,
     stage: "t60",
     passed,
     flags: { reason, lifeless: isLifeless(snap) },
-    payload: { snap, score: patch.scoreBreakdown },
+    payload: { snap, score: patch.scoreBreakdown, checkpoint: patch.checkpointObservations?.t60 ?? null },
   });
 }
 
@@ -896,45 +922,31 @@ async function runHold(_db: AppDb, _mint: string): Promise<void> {
 }
 
 async function runTradeRecheck(db: AppDb, mint: string): Promise<void> {
-  const token = await getToken(db, mint);
-  if (!token || token.status === "rejected_junk") return;
-  if (token.status === "seen") {
-    await runT0(db, mint, false);
-    return;
+ const token=await getToken(db,mint);
+ if(!token||token.status==="rejected_junk")return;
+ if(token.status==="seen"){await runT0(db,mint,false);return;}
+ const snap=await loadMarket(db,mint,true),now=new Date();
+ if(staleReceipt(token,snap,now))throw new MarketEvidenceUnavailable("market observation older than accepted receipt");
+ if(token.marketReceipt&&!marketReceiptPatch(snap,mint,+now).marketReceipt)throw new MarketEvidenceUnavailable();
+ if(token.status==="archived"){
+  if(!shouldRevive(snap.volH1,snap.liqUsd)){
+   await updateReading(db,mint,{lastCheckedAt:now,...marketReceiptPatch(snap,mint,+now),...observedPricePatch(snap),lastMcapUsd:snap.mcapUsd,lastLiqUsd:snap.liqUsd,lastVolH1:snap.volH1,lastVolM5:snap.volM5,...missingMetadata(token,snap)},token);return;
   }
-  const snap = await loadMarket(db, mint, true);
-  const now = new Date();
-  if (token.status === "archived") {
-    if (!shouldRevive(snap.volH1, snap.liqUsd)) {
-      await updateToken(db, mint, {
-        lastCheckedAt: now,
-        ...observedPricePatch(snap),
-        lastMcapUsd: snap.mcapUsd,
-        lastLiqUsd: snap.liqUsd,
-        lastVolH1: snap.volH1,
-        lastVolM5: snap.volM5,
-        ...missingMetadata(token, snap),
-      });
-      return;
-    }
-    await updateToken(db, mint, {
-      status: "watching",
-      reviveCount: token.reviveCount + 1,
-      revivedAt: now,
-      ...firstAlertPatch(reviveFirstAlert(token, snap, now)),
-    });
-    if (!token.entryAt) await copyFirstAlertToEntry(db, mint);
-    await applyRefresh(db, mint, snap, "trade_recheck");
-    await insertCheck(db, {
-      mint,
-      stage: "revive",
-      passed: true,
-      flags: { volH1: snap.volH1, liqUsd: snap.liqUsd, entryReset: false, trigger: "wallet_trade" },
-      payload: snap,
-    });
-    return;
+  // Same existing RugCheck fetch, but atomically apply the original anchor + status + market reading.
+  const rug=await safeRug(db,mint),alert=reviveFirstAlert(token,verifiedAnchorQuote(snap,mint,now),now);
+  const patch=marketPatch(token,snap,rug,now,{keepPerformance:skipPerformance(token,alert),alert});
+  patch.status="watching";patch.reviveCount=token.reviveCount+1;patch.revivedAt=now;entryIfWatching(token,patch);
+  if(patch.marketReceipt){
+   if(!await persistMarketCheck(db,mint,patch,{mint,stage:"trade_recheck",passed:true,flags:{liqUsd:snap.liqUsd,volH1:snap.volH1,priceUsd:snap.priceUsd},payload:{snap,score:patch.scoreBreakdown,targetAt:null}},
+      {priceAt:token.priceAt??null,lastCheckedAt:token.lastCheckedAt,observedAt:snap.observedAt?new Date(snap.observedAt):null,rowRevision:token.rowRevision}))throw new MarketWriteConflict();
+  }else{
+   // Legacy context may revive visibly, but missing receipt cannot erase canonical state.
+   await updateReading(db,mint,patch,token);
+   await insertCheck(db,{mint,stage:"trade_recheck",passed:null,flags:{unverifiedMarket:true},payload:{snap}});
   }
-  await applyRefresh(db, mint, snap, "trade_recheck");
+  await insertCheck(db,{mint,stage:"revive",passed:true,flags:{volH1:snap.volH1,liqUsd:snap.liqUsd,entryReset:false,trigger:"wallet_trade"},payload:snap});return;
+ }
+ if(!await applyRefresh(db,mint,snap,"trade_recheck"))throw new MarketWriteConflict();
 }
 
 async function dispatch(db: AppDb, job: ClaimedJob): Promise<void> {
@@ -1063,6 +1075,13 @@ async function runClaimed(
         tally(job.type, "done");
         done += 1;
       } catch (error) {
+        if(error instanceof MarketWriteConflict){await deferJob(db,job.id,new Date(Date.now()+240_000));tally(job.type,"released");released++;continue;}
+        if(error instanceof MarketEvidenceUnavailable){
+          const mint=typeof job.payload.mint==="string"?job.payload.mint:"";
+          if(mint)await insertCheck(db,{mint,stage:"market_evidence_unavailable",passed:false,flags:{jobType:job.type,reason:error.message},payload:{snap:emptySnapshot("unavailable")}});
+          const delay=retryDelay(error,job.attempts);await failJob(db,job.id,job.attempts,error.message,delay==null?null:new Date(Date.now()+Math.max(delay,240_000)));
+          tally(job.type,"failed");failed++;continue;
+        }
         if (error instanceof RateLimitError) {
           const retryAt = new Date(Date.now() + Math.max(0, error.retryAfterMs));
           await deferJob(db, job.id, retryAt);
@@ -1279,6 +1298,7 @@ export async function applyRefresh(db: AppDb, mint: string, snap: MarketSnapshot
   const token = await getToken(db, mint);
   if (!token) return false;
   const now = new Date();
+  if (staleReceipt(token,snap,now)) return false;
   const rug = ["gain_refresh","delivery_refresh","hourly"].includes(stage) ? null : await safeRug(db, mint);
   const patch = marketPatch(token, snap, rug, now, { keepPerformance: skipPerformance(token, null) });
   if (!token.entryAt && !token.firstAlertAt) {
@@ -1295,7 +1315,7 @@ export async function applyRefresh(db: AppDb, mint: string, snap: MarketSnapshot
     passed: true,
     flags: { liqUsd: snap.liqUsd, volH1: snap.volH1, priceUsd: snap.priceUsd },
     payload: { snap, score: patch.scoreBreakdown, targetAt },
-  }, { priceAt: token.priceAt??null, lastCheckedAt: token.lastCheckedAt, observedAt: snap.observedAt ? new Date(snap.observedAt) : null });
+  }, { priceAt: token.priceAt??null, lastCheckedAt: token.lastCheckedAt, observedAt: snap.observedAt ? new Date(snap.observedAt) : null,rowRevision:token.rowRevision });
 }
 
 export async function refreshGains(
@@ -1330,8 +1350,10 @@ export async function refreshGains(
         const fallbackMints = batchMints.filter(mint => positive(snaps.get(mint)?.priceUsd) == null && positive(snaps.get(mint)?.mcapUsd) == null);
         const prices = fallbackMints.length ? await getJupiterPrices(db, fallbackMints, deadline - 3_000) : new Map();
         for (const [mint, price] of prices) {
-          const snap = { ...emptySnapshot("jupiter"), observedAt: price.observedAt };
-          snaps.set(mint, { ...snap, priceUsd: price.priceUsd, liqUsd: snap.liqUsd ?? price.liquidity });
+          const snap = { ...emptySnapshot("jupiter"), baseMint:mint, observedAt:price.observedAt, priceUsd:price.priceUsd, liqUsd:price.liquidity };
+          const at=Date.parse(price.observedAt??"");
+          if (Number.isFinite(at) && at>0 && at<=Date.now()) snaps.set(mint,stampSnapshotReceipt(snap,mint,"token",at,at));
+          else snaps.set(mint,snap);
         }
       } catch {
         jupiterAvailable = false;
@@ -1382,6 +1404,7 @@ export async function runArchiveAndRevive(
       continue;
     }
     const now = new Date();
+    if (staleReceipt(token,snap,now)) { failed++; continue; }
     const patch = marketPatch(token, snap, null, now, { keepPerformance: skipPerformance(token, null) });
     if (token.status === "candidate") {
       const review = noteCandidate(token, snap, patch, now, true);
@@ -1389,7 +1412,7 @@ export async function runArchiveAndRevive(
         patch.status = "archived";
         patch.archiveReason = review.reason;
         patch.archivedAt = now;
-        archived += 1;
+
       } else {
         const decision = decideT15({
           liqUsd: snap.liqUsd,
@@ -1408,7 +1431,7 @@ export async function runArchiveAndRevive(
         if (decision.promote) {
           patch.status = "watching";
           patch.promotionHits = decision.hits.join(",");
-          promoted += 1;
+
         }
       }
     } else {
@@ -1433,12 +1456,13 @@ export async function runArchiveAndRevive(
         patch.status = "archived";
         patch.archiveReason = lifeless ? "stale_1h" : archive.reason;
         patch.archivedAt = now;
-        archived += 1;
+
       }
     }
-    const copyEntry = patch.status === "watching" && token.status !== "watching" && !token.entryAt;
-    await updateToken(db, mint, patch);
-    if (copyEntry) await copyFirstAlertToEntry(db, mint);
+    entryIfWatching(token,patch);
+    if(!await updateToken(db,mint,patch,token)){failed++;continue;}
+    if(patch.status==="archived"&&token.status!=="archived")archived++;
+    if(patch.status==="watching"&&token.status!=="watching")promoted++;
   }
 
   const archivedMints = await reviveCandidates(db, options?.reviveLimit ?? 30);
@@ -1455,31 +1479,36 @@ export async function runArchiveAndRevive(
       if (error instanceof RateLimitError) break;
       continue;
     }
+    if (staleReceipt(token,snap,new Date())) {failed++;continue;}
     if (!shouldRevive(snap.volH1, snap.liqUsd)) {
-      await updateToken(db, mint, {
+      if(!await updateToken(db, mint, {
         lastCheckedAt: new Date(),
         lastLiqUsd: snap.liqUsd,
         lastVolH1: snap.volH1,
+        ...marketReceiptPatch(snap,mint,Date.now()),
+        lastMcapUsd:snap.mcapUsd,
         ...observedPricePatch(snap),
         ...missingMetadata(token, snap),
-      });
+      },token))failed++;
       continue;
     }
     const now = new Date();
-    await updateToken(db, mint, {
+    const revivePatch:TokenPatch={
       status: "watching",
       reviveCount: token.reviveCount + 1,
       revivedAt: now,
       lastCheckedAt: now,
+      ...marketReceiptPatch(snap, mint, +now),
       ...observedPricePatch(snap),
       lastMcapUsd: snap.mcapUsd,
       lastLiqUsd: snap.liqUsd,
       lastVolH1: snap.volH1,
       lastVolM5: snap.volM5,
       ...missingMetadata(token, snap),
-      ...firstAlertPatch(reviveFirstAlert(token, snap, now)),
-    });
-    if (!token.entryAt) await copyFirstAlertToEntry(db, mint);
+      ...firstAlertPatch(reviveFirstAlert(token, verifiedAnchorQuote(snap,mint,now), now)),
+    };
+    entryIfWatching(token,revivePatch);
+    if(!await updateToken(db,mint,revivePatch,token)){failed++;continue;}
     await insertCheck(db, {
       mint,
       stage: "revive",
@@ -1498,7 +1527,7 @@ export async function archiveToken(db: AppDb, mint: string): Promise<TokenRecord
   if (!token) return null;
   if (token.status === "rejected_junk") return token;
   const now = new Date();
-  await updateToken(db, mint, { status: "archived", archiveReason: "manual", archivedAt: now });
+  if(!await updateToken(db,mint,{status:"archived",archiveReason:"manual",archivedAt:now},token))return getToken(db,mint);
   await insertCheck(db, { mint, stage: "archive", passed: true, flags: { reason: "manual" }, payload: null });
   return getToken(db, mint);
 }
@@ -1513,8 +1542,8 @@ export async function reviveToken(db: AppDb, mint: string): Promise<TokenRecord 
     if (!(error instanceof RateLimitError)) console.warn("[keel] revive market fetch failed", error);
   }
   const now = new Date();
-  const reviveSnap = snap.pairCount > 0 ? snap : { ...snap, priceObservedAt: null, priceUsd: token.lastPriceUsd, mcapUsd: token.lastMcapUsd, liqUsd: token.lastLiqUsd, volH1: token.lastVolH1, volM5: token.lastVolM5, buysM5: token.lastBuysM5, sellsM5: token.lastSellsM5, buysH1: token.lastBuysH1, sellsH1: token.lastSellsH1 };
-  const alert = reviveFirstAlert(token, reviveSnap, now);
+  const reviveSnap = snap.pairCount > 0 ? snap : { ...snap, marketReceipt: undefined, priceObservedAt: null, priceUsd: token.lastPriceUsd, mcapUsd: token.lastMcapUsd, liqUsd: token.lastLiqUsd, volH1: token.lastVolH1, volM5: token.lastVolM5, buysM5: token.lastBuysM5, sellsM5: token.lastSellsM5, buysH1: token.lastBuysH1, sellsH1: token.lastSellsH1 };
+  const alert = reviveFirstAlert(token, verifiedAnchorQuote(reviveSnap,mint,now), now);
   const patch = marketPatch(token, reviveSnap, null, now, {
     keepPerformance: skipPerformance(token, alert),
     alert,
@@ -1530,8 +1559,10 @@ export async function reviveToken(db: AppDb, mint: string): Promise<TokenRecord 
     delete patch.athGainPct;
     delete patch.athAt;
   }
-  await updateToken(db, mint, patch);
-  if (!token.entryAt) await copyFirstAlertToEntry(db, mint);
+  entryIfWatching(token,patch);
+  // User manual status change does not rewrite existing canonical data during outage.
+  const manualPatch=token.marketReceipt&&!patch.marketReceipt?{status:"watching",reviveCount:token.reviveCount+1,revivedAt:now}:patch;
+  if(!await updateToken(db,mint,manualPatch,token))return getToken(db,mint);
   await insertCheck(db, {
     mint,
     stage: "revive",

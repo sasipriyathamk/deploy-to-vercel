@@ -157,7 +157,7 @@ async function historyObs(db: AppDb, mint: string, base: LifeObs): Promise<LifeO
 
 async function loadRow(db: AppDb, mint: string): Promise<Record<string, unknown> | null> {
   const rows = asRows<Record<string, unknown>>(await db.execute(sql`SELECT
-      t.mint, t.symbol, t.confidence, t.first_seen_at, t.first_seen_mcap_usd, t.last_mcap_usd, t.ath_mcap_usd, t.ath_at,
+      t.mint,t.xmin::text AS token_revision,t.symbol, t.confidence, t.first_seen_at, t.first_seen_mcap_usd, t.last_mcap_usd, t.ath_mcap_usd, t.ath_at,
       t.last_vol_h1, t.last_vol_h24, t.last_vol_m5, t.last_buys_m5, t.last_sells_m5,
       t.last_buys_h1, t.last_sells_h1, t.sniper_buy_sol, t.sniper_still_holding, t.gmgn, t.pair_created_at,
       t.last_liq_usd, t.last_price_usd, t.ath_price_usd, t.entry_at, t.entry_mcap_usd,
@@ -267,7 +267,7 @@ async function maybeRescoreFromLifecycle(db: AppDb, mint: string, row: Record<st
       score_pending = ${published.pending},
       score_breakdown = CASE WHEN ${published.pending}::integer IS NULL
         THEN ${JSON.stringify(score)}::jsonb ELSE score_breakdown END
-    WHERE mint = ${mint} AND score IS NOT DISTINCT FROM ${num(row.score)}::integer
+    WHERE mint = ${mint} AND xmin::text=${typeof row.token_revision==="string"?row.token_revision:null} AND score IS NOT DISTINCT FROM ${num(row.score)}::integer
       AND score_pending IS NOT DISTINCT FROM ${num(row.score_pending)}::integer`);
 }
 
