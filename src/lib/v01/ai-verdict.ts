@@ -1,3 +1,4 @@
+import {reserveAiModel,backoffAiModel} from "@/lib/ai/model-admission-db";
 import { callFreeLlmFallback } from "@/lib/ai/free-llm-fallback";
 /**
  * Pipzo V0.1 Snapshot-Level AI Judgement via Vercel AI Gateway.
@@ -213,8 +214,10 @@ export async function generateV01AiVerdict(
   let lastErr = "AI Gateway call failed";
 
   for (const modelId of modelsToTry) {
+    if(!await reserveAiModel(db,"vercel-ai-gateway",modelId))continue;
     try {
       const result = await generateText({
+        maxRetries:0,
         model: gateway(modelId),
         system: SYSTEM_PROMPT,
         prompt: promptText,
@@ -247,7 +250,7 @@ export async function generateV01AiVerdict(
   }
 
   if (!parsed) {
-    const freeRes = await callFreeLlmFallback({
+    const freeRes = await callFreeLlmFallback({db,
       system: SYSTEM_PROMPT,
       prompt: promptText,
       temperature: 0.2,

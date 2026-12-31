@@ -235,7 +235,7 @@ describe("verdict prompt and stats", () => {
     expect(loadVerdictConfig({ AI_VERDICT_DAILY_CAP: "0" }).dailyCap).toBe(0);
     expect(loadVerdictConfig({ AI_VERDICT_DAILY_CAP: "nope" }).dailyCap).toBe(60);
     expect(loadVerdictConfig({ AI_VERDICT_MODEL: "google/gemini-3.6-flash" }).model).toBe("google/gemini-3.6-flash");
-    expect(modelChain("google/gemini-2.5-flash")).toEqual(["google/gemini-2.5-flash", "google/gemini-3.6-flash"]);
+    expect(modelChain("google/gemini-2.5-flash")).toEqual(["google/gemini-2.5-flash", "openai/gpt-4.1-mini", "openai/gpt-4o-mini"]);
     expect(hashInputs({ b: 1, a: 2 })).toBe(hashInputs({ a: 2, b: 1 }));
   });
 });
@@ -315,6 +315,13 @@ function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 }
 
+// Gateway SDK v4 returns structured language-model results, not the old
+// OpenAI chat-completions envelope. Exercise the actual SDK with injected HTTP.
+function gatewayResult(text:string,input=1,output=1,cost=0.0001) {
+ return jsonResponse({content:[{type:"text",text}],finishReason:{unified:"stop",raw:"stop"},
+  usage:{inputTokens:{total:input,noCache:input},outputTokens:{total:output,text:output}},
+  providerMetadata:{gateway:{cost}},warnings:[]});
+}
 describe("model gateway", () => {
   it("retries once on invalid JSON and records usage", async () => {
     let calls = 0;
@@ -322,11 +329,8 @@ describe("model gateway", () => {
       timeoutMs: 1000,
       fetchImpl: async () => {
         calls += 1;
-        if (calls === 1) return jsonResponse({ choices: [{ message: { content: "nope" } }], usage: { prompt_tokens: 1, completion_tokens: 1 } });
-        return jsonResponse({
-          choices: [{ message: { content: JSON.stringify(goodBody) } }],
-          usage: { prompt_tokens: 9, completion_tokens: 8, cost: 0.0001 },
-        });
+        if (calls === 1) return gatewayResult("nope");
+        return gatewayResult(JSON.stringify(goodBody),9,8);
       },
     });
     expect(calls).toBe(2);
@@ -340,14 +344,14 @@ describe("model gateway", () => {
     const models: string[] = [];
     const fallback = await requestVerdict(configured, [{ role: "user", content: "judge" }], {
       fetchImpl: async (_url, init) => {
-        const body = JSON.parse(String(init?.body)) as { model: string };
-        models.push(body.model);
-        if (body.model === "google/gemini-2.5-flash") return jsonResponse({ error: { message: "model_not_found" } }, 404);
-        return jsonResponse({ choices: [{ message: { content: JSON.stringify(goodBody) } }] });
+        const model = new Headers(init?.headers).get("ai-language-model-id")!;
+        models.push(model);
+        if (model === "google/gemini-2.5-flash") return jsonResponse({ error: { message: "model_not_found", type:"model_not_found",param:{modelId:model} } }, 404);
+        return gatewayResult(JSON.stringify(goodBody));
       },
     });
-    expect(models).toEqual(["google/gemini-2.5-flash", "google/gemini-3.6-flash"]);
-    expect(fallback.ok && fallback.model).toBe("google/gemini-3.6-flash");
+    expect(models).toEqual(["google/gemini-2.5-flash", "openai/gpt-4.1-mini"]);
+    expect(fallback.ok && fallback.model).toBe("openai/gpt-4.1-mini");
 
     let called = false;
     const missing = await requestVerdict({ ...configured, apiKey: null }, [{ role: "user", content: "judge" }], {
@@ -385,7 +389,7 @@ describe("model gateway", () => {
       deadlineMs: Date.now() - 1,
       fetchImpl: async () => {
         calls += 1;
-        return jsonResponse({ choices: [{ message: { content: JSON.stringify(goodBody) } }] });
+        return gatewayResult(JSON.stringify(goodBody));
       },
     });
     expect(calls).toBe(0);
@@ -398,7 +402,7 @@ describe("model gateway", () => {
         calls += 1;
         if (calls === 1) {
           await new Promise((resolve) => setTimeout(resolve, 500));
-          return jsonResponse({ choices: [{ message: { content: "nope" } }] });
+          return gatewayResult("nope");
         }
         throw new Error("retry should not run after the deadline is too close");
       },

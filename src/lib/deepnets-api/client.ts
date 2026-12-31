@@ -6,7 +6,7 @@ import { deepnetsUrl, isAllowedQuote, SOLANA_MAINNET } from "./payment";
 import type { DeepnetsEndpoint } from "./types";
 
 export function deepnetsEnabled() {
-  return Boolean(process.env.DEEPNETS_X402_PRIVATE_KEY?.trim() && process.env.KEEL_WRITE_PASSCODE?.trim());
+  return process.env.KEEL_DEEPNETS_PAID_ENABLED==="1" && Boolean(process.env.DEEPNETS_X402_PRIVATE_KEY?.trim() && process.env.KEEL_WRITE_PASSCODE?.trim());
 }
 
 async function readJson(response: Response): Promise<unknown> {
@@ -32,7 +32,7 @@ async function readJson(response: Response): Promise<unknown> {
 
 export async function fetchDeepnetsPaid(mint: string, endpoint: DeepnetsEndpoint): Promise<unknown> {
   const secret = process.env.DEEPNETS_X402_PRIVATE_KEY?.trim();
-  if (!secret) throw new Error("Deepnets payment wallet not configured");
+  if (!deepnetsEnabled()||!secret) throw new Error("Deepnets paid access disabled");
   const url = deepnetsUrl(mint, endpoint);
   const signal = AbortSignal.timeout(40_000);
   const init: RequestInit = { method: "GET", redirect: "error", cache: "no-store", signal };

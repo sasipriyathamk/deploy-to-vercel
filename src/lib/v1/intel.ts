@@ -1,3 +1,4 @@
+import {providerFetch} from "@/lib/market";
 /**
  * Pipzo V1 Token Age & Dev History Intelligence (Free sources, cached in pipzo schema).
  *
@@ -129,24 +130,17 @@ type JupTokenV2Resp = {
   } | null;
 };
 
-async function fetchJupiterTokenV2(mint: string): Promise<JupTokenV2Resp | null> {
+async function fetchJupiterTokenV2(db:AppDb,mint: string): Promise<JupTokenV2Resp | null> {
   const jupKey = process.env.JUPITER_API_KEY?.trim();
-  const urls: { url: string; headers: Record<string, string> }[] = [];
-  if (jupKey) {
-    urls.push({
-      url: `https://api.jup.ag/tokens/v2/search?query=${encodeURIComponent(mint)}`,
-      headers: { Accept: "application/json", "x-api-key": jupKey },
-    });
-  }
-  urls.push({
-    url: `https://lite-api.jup.ag/tokens/v2/search?query=${encodeURIComponent(mint)}`,
-    headers: { Accept: "application/json" },
-  });
+  const urls:{url:string;headers:Record<string,string>;keyed:boolean}[]=[{
+    url:`https://lite-api.jup.ag/tokens/v2/search?query=${encodeURIComponent(mint)}`,
+    headers:{Accept:"application/json"},keyed:false}];
+  if(jupKey)urls.push({url:`https://api.jup.ag/tokens/v2/search?query=${encodeURIComponent(mint)}`,headers:{Accept:"application/json","x-api-key":jupKey},keyed:true});
   for (const target of urls) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 5_500);
     try {
-      const res = await fetch(target.url, { signal: ctrl.signal, headers: target.headers, cache: "no-store" });
+      const res = await providerFetch(db,target.keyed?"jupiter":"jupiter_lite",target.url,{timeoutMs:5500,headers:target.headers,cache:"no-store",keyedFallback:target.keyed});
       if (!res.ok) continue;
       const arr = (await res.json()) as JupTokenV2Resp[];
       if (Array.isArray(arr)) {
@@ -165,7 +159,7 @@ async function fetchJupiterTokenV2(mint: string): Promise<JupTokenV2Resp | null>
 let lastBirdeyeHolderAt = 0;
 type BirdeyeHolderSummary = { top10HoldPercent: number | null; totalHolders: number | null };
 
-async function fetchBirdeyeHolders(mint: string): Promise<BirdeyeHolderSummary | null> {
+async function fetchBirdeyeHolders(db:AppDb,mint: string): Promise<BirdeyeHolderSummary | null> {
   const beKey = process.env.BIRDEYE_API_KEY?.trim();
   if (!beKey) return null;
   const now = Date.now();
@@ -175,10 +169,10 @@ async function fetchBirdeyeHolders(mint: string): Promise<BirdeyeHolderSummary |
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 5_500);
   try {
-    const res = await fetch(
+    const res = await providerFetch(db,"birdeye",
       `https://public-api.birdeye.so/defi/v3/token/holder?address=${encodeURIComponent(mint)}&limit=10`,
       {
-        signal: ctrl.signal,
+        timeoutMs:5500,
         headers: { Accept: "application/json", "X-API-KEY": beKey, "x-chain": "solana" },
         cache: "no-store",
       },
@@ -328,7 +322,7 @@ export async function ensureV1TokenIntel(
   }
 
   // 2. Live free fetch from Rugcheck + Jupiter Tokens v2 (+ Birdeye holders fallback) once per mint
-  const [rc, jupV2] = await Promise.all([fetchRugcheck(mint), fetchJupiterTokenV2(mint)]);
+  const [rc, jupV2] = await Promise.all([fetchRugcheck(mint), fetchJupiterTokenV2(db,mint)]);
   const rcDetectedMs = rc?.detectedAt ? Date.parse(rc.detectedAt) : NaN;
   const validRcDetected = Number.isFinite(rcDetectedMs) && rcDetectedMs > 1_500_000_000_000 ? rcDetectedMs : null;
   const jupCreatedMs = jupV2?.firstPool?.createdAt ? Date.parse(jupV2.firstPool.createdAt) : NaN;
@@ -374,7 +368,7 @@ export async function ensureV1TokenIntel(
   const effectiveCreatorCreated = gmgnCreatorCreated ?? jupDevMints;
   const birdeyeHolders =
     asNumber(jupV2?.audit?.topHoldersPercentage) == null && asNumber(jupV2?.holderCount) == null
-      ? await fetchBirdeyeHolders(mint)
+      ? await fetchBirdeyeHolders(db,mint)
       : null;
 
   await db.execute(sql`

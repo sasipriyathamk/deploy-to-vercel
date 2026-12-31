@@ -77,3 +77,21 @@ it("expires stale reservations without deleting evidence or reusing their daily 
     expect((await fetchPumpTheses(db,"stale","test",call)).limited).toBe(true);
   }finally{vi.unstubAllEnvs();await pg.close();}
 },60000);
+
+it("limits paid fallback candidates to verified recent empty FOMO observations, missing schema fails closed",async()=>{
+ const pg=new PGlite();const db=drizzle(pg,{schema});
+ try{
+  await pg.exec("CREATE TABLE tokens(mint text PRIMARY KEY); CREATE TABLE conf80_locks(mint text,locked_at timestamptz)");
+  for(const path of ["0069_manual_pump_theses.sql","0070_pump_milestone_research.sql","0071_pump_lock_research.sql"])await pg.exec(readFileSync("db/migrations/"+path,"utf8"));
+  await pg.exec(`INSERT INTO tokens VALUES ('empty'),('nonempty'),('failed'),('stale'),('unknown'),('future'),('missing');
+    INSERT INTO conf80_locks SELECT mint,now()-interval '1 hour' FROM tokens;`);
+  expect(await pumpLockCandidates(db,10,false)).toHaveLength(7);
+  await expect(pumpLockCandidates(db,10,true)).rejects.toThrow();
+  await pg.exec(`CREATE TABLE keel_research_watch(mint text PRIMARY KEY,last_attempt_at timestamptz,status text,thesis_count integer);
+    INSERT INTO keel_research_watch VALUES
+      ('empty',now()-interval '5 minutes','ok',0),('nonempty',now(),'ok',1),
+      ('failed',now(),'provider_error',0),('stale',now()-interval '2 hours','ok',0),
+      ('unknown',now(),'ok',NULL),('future',now()+interval '3 minutes','ok',0);`);
+  expect((await pumpLockCandidates(db,10,true)).map(row=>row.mint)).toEqual(["empty"]);
+ }finally{await pg.close();}
+},60000);

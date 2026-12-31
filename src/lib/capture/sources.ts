@@ -203,7 +203,9 @@ export async function gmgnGate(db: AppDb): Promise<GmgnGate> {
   if (total >= HOURLY_CAP - GMGN_HEADROOM) return { ok: false, reason: `GMGN hourly cap (${total}/${HOURLY_CAP} used)` };
   const mineRows = asRows<{ n: unknown }>(await db.execute(sql`SELECT count(*)::int AS n FROM capture_sources
     WHERE source IN ('gmgn_info', 'gmgn_holders') AND http_status IS NOT NULL AND fetched_at >= ${hour.toISOString()}::timestamptz`));
-  const mine = Number(mineRows[0]?.n ?? 0) || 0;
+  if(mineRows[0]?.n==null||!Number.isSafeInteger(Number(mineRows[0].n))||Number(mineRows[0].n)<0||!Number.isSafeInteger(total)||total<0)
+    return {ok:false,reason:"GMGN cap evidence unavailable"};
+  const mine=Number(mineRows[0].n);
   if (mine >= CAPTURE_GMGN_HOURLY) return { ok: false, reason: `capture GMGN budget (${mine}/${CAPTURE_GMGN_HOURLY} this hour)` };
   return { ok: true, reason: null };
 }
@@ -215,6 +217,13 @@ async function gmgnCall(db: AppDb, path: string, query: Record<string, string>):
   lastGmgnAt = Date.now();
   const started = Date.now();
   try {
+    const raw=process.env.KEEL_CAPTURE_GMGN_DAILY_CAP??"0",cap=/^\d{1,3}$/.test(raw)?Number(raw):0;
+    if(cap<=0||cap>100)return {data:null,status:0,reason:"GMGN capture paid cap disabled",latencyMs:0};
+    const rows=asRows(await db.execute(sql`INSERT INTO provider_daily_admissions(provider,day_utc,admitted)
+      VALUES('gmgn-capture',(clock_timestamp() AT TIME ZONE 'UTC')::date,1)
+      ON CONFLICT(provider,day_utc) DO UPDATE SET admitted=provider_daily_admissions.admitted+1
+      WHERE provider_daily_admissions.admitted<${cap} RETURNING admitted`));
+    if(rows.length!==1)return {data:null,status:0,reason:"GMGN capture daily cap",latencyMs:0};
     const data = await gmgnGet(db, key, path, query);
     return { data, status: 200, reason: null, latencyMs: Date.now() - started };
   } catch (error) {

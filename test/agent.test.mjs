@@ -119,7 +119,7 @@ test("cap, outage and veto prevent entry and failed model does not burn cap", as
   };
   assert.equal((await cycle(s, now, batch, mock)).state.open.length, 0);
 });
-test("AI fallback uses KEEL_AI_API_KEY, rejects bad JSON/placeholders, logs usage", async (t) => {
+test("AI fallback uses free models first, then KEEL_AI_API_KEY, rejects bad JSON/placeholders, logs usage", async (t) => {
   const old = { ...process.env };
   delete process.env.VERCEL_OIDC_TOKEN;
   delete process.env.VERCEL;
@@ -153,6 +153,7 @@ test("AI fallback uses KEEL_AI_API_KEY, rejects bad JSON/placeholders, logs usag
           usage: { prompt_tokens: 100, completion_tokens: 20 },
         });
       }
+      if (calls === 3) return new Response("", {status:503});
       return Response.json({
         choices: [
           {
@@ -173,18 +174,22 @@ test("AI fallback uses KEEL_AI_API_KEY, rejects bad JSON/placeholders, logs usag
     });
     const errors = [];
     const logged = [];
+    const starts=[];
     const result = await providers(
       (e) => errors.push(e),
       (entry) => logged.push(entry),
+      async(sql,args)=>{if(sql.includes("INSERT INTO provider_daily_admissions")){starts.push(args[0]);return [{admitted:1}];}return [];}
     ).think({ ...q, score: 90, rug: 5 });
     assert.equal(result.action, "VETO");
-    assert.equal(authHeaders[0], "Bearer fixture-keel");
-    assert.deepEqual(errors, ["Gateway", "Groq"]);
-    assert.equal(logged.length, 3);
-    assert.equal(logged[0].ok, false);
-    assert.equal(logged[1].ok, false);
-    assert.equal(logged[2].ok, true);
-    assert.equal(logged[2].feature, "agent_review");
+    assert.deepEqual(authHeaders,["Bearer fixture-groq","Bearer fixture-or","Bearer fixture-or","Bearer fixture-keel"]);
+    assert.deepEqual(errors,["Groq","OpenRouter","OpenRouter GLM"]);
+    assert.equal(starts.length,4);
+    assert.equal(logged.length,4);
+    assert.equal(logged[0].ok,false);
+    assert.equal(logged[1].ok,false);
+    assert.equal(logged[2].ok,false);
+    assert.equal(logged[3].ok,true);
+    assert.equal(logged[3].feature,"agent_review");
     assert.throws(() =>
       parseReviewResponse(
         JSON.stringify({
@@ -463,14 +468,18 @@ test("AI failure diagnostics persist shared cooldown and redact provider bodies"
  assert.equal(JSON.parse(opts.body).response_format.type,"json_schema")
  return Response.json({choices:[{finish_reason:url.includes("groq")?"stop":"length",message:{content:"sensitive"}}]})
  })
- const make=(warn)=>({...mock(),think:providers(warn).think})
+ const starts=[];const backoffs=[];
+ const query=async(sql,args)=>{if(sql.includes("INSERT INTO provider_daily_admissions")){starts.push(args[0]);return [{admitted:1}];}if(sql.includes("UPDATE provider_slots"))backoffs.push(args);return [];};
+ const make=(warn)=>({...mock(),think:providers(warn,null,query).think})
  const {state,log}=await cycle({},now,batch,make)
  assert.equal(state.open.length,0)
  assert.equal(state.used,0)
- assert.deepEqual(log[0].facts.routesLog.map(x=>[x.status,x.code]),[[200,"TRUNCATED_REVIEW"],[200,"INVALID_RESPONSE"],[429,"RATE_LIMIT"],[null,"COOLDOWN"]])
+ assert.deepEqual(log[0].facts.routesLog.map(x=>[x.status,x.code]),[[200,"INVALID_RESPONSE"],[429,"RATE_LIMIT"],[null,"COOLDOWN"],[200,"TRUNCATED_REVIEW"]])
  assert.doesNotMatch(JSON.stringify(state),/sensitive|fake-key/)
  await cycle(state,now+610000,batch,make)
  assert.equal(requests,5)
+ assert.equal(starts.length,5)
+ assert.equal(backoffs.length,5)
  }finally{for(const k of ["VERCEL_OIDC_TOKEN","GROQ_API_KEY","OPENROUTER_API_KEY"])if(old[k]==null)delete process.env[k];else process.env[k]=old[k]}
 })
 

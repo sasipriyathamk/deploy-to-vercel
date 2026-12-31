@@ -48,7 +48,7 @@ function setup(steps, options = {}) {
 }
 
 test("fixed $25 ExactIn using SOL, then all quoted tokens back to SOL", async () => {
-  const { quote, requests } = setup([buy, sell], { apiKey: " free-key " });
+  const { quote, requests } = setup([buy, sell], { apiKey: " fixture-key ",reserveKeyed:async()=>true });
   const result = await quote(input);
   assert.equal(result.quality, "Verified quote");
   assert.deepEqual(
@@ -61,10 +61,10 @@ test("fixed $25 ExactIn using SOL, then all quoted tokens back to SOL", async ()
   for (const r of requests) {
     assert.equal(r.endpoint, "https://api.jup.ag/swap/v1/quote");
     assert.equal(r.opts.cache, "no-store");
-    assert.equal(r.opts.headers["x-api-key"], "free-key");
+    assert.equal(r.opts.headers["x-api-key"], "fixture-key");
     assert.equal(r.opts.redirect, "error");
   }
-  assert.ok(!JSON.stringify(result).includes("free-key"));
+  assert.ok(!JSON.stringify(result).includes("fixture-key"));
   assert.equal(result.effectiveBuyPriceUsd, 0.05);
   assert.equal(result.effectiveSellPriceUsd, 0.0495);
   assert.equal(result.roundTripImpactPct, 1);
@@ -218,4 +218,12 @@ test("HTTP date and missing retry-after both suppress further calls", async () =
     assert.equal((await quote(input)).reason, "cooldown");
     assert.equal(requests.length, 1);
   }
+});
+
+test("research quote never attaches configured key without durable admission",async()=>{
+  const {quote,requests}=setup([buy,sell],{apiKey:"unknown-tier",reserveKeyed:async()=>false});
+  const result=await quote(input);
+  assert.equal(result.quality,"Verified quote");
+  assert.equal(requests.length,2);
+  for(const r of requests)assert.equal(r.opts.headers["x-api-key"],undefined);
 });

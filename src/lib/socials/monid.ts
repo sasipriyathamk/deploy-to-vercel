@@ -169,7 +169,7 @@ export async function searchMentions(key: string, platform: Platform, query: str
     if (value === undefined) throw new Error("Monid search requires an unsupported parameter");
     input[key] = value;
   }
-  const run = runSchema.parse(await monid("/run", key, { provider, endpoint, input }, timeoutMs, fetchImpl));
+  const run = runSchema.parse(await monid("/run", key, { provider, endpoint, input, maxCost:0 }, timeoutMs, fetchImpl));
   if (run.status !== "COMPLETED" || !run.providerResponse) throw new Error("Monid search did not complete");
   if (run.output == null && run.resultCount === 0) return [];
   return run.output;

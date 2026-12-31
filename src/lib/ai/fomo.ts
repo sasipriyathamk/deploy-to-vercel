@@ -1,3 +1,5 @@
+import type {AppDb} from "@/lib/db";
+import {fomoGet} from "@/lib/fomo/client";
 import type { HolderThesis } from "@/lib/ai/types";
 
 const API = "https://prod-api.fomo.family";
@@ -240,6 +242,7 @@ async function requestFeed(
 export async function readHolderTheses(
   mint: string,
   options: {
+    db?: AppDb;
     fetchImpl?: typeof fetch;
     env?: NodeJS.ProcessEnv;
     token?: string | null;
@@ -249,6 +252,14 @@ export async function readHolderTheses(
     deadlineMs?: number;
   } = {},
 ): Promise<FomoRead> {
+  if(options.db){
+    const result=await fomoGet(options.db,"/feed/token/thesis",{tokenAddress:mint,networkId:SOLANA_NETWORK_ID,limit:40,threshold:0},options.deadlineMs??Date.now()+15_000);
+    if(!result.ok)return {ok:false,reason:result.reason==="rate_limited"?"fomo_429":result.reason==="auth"||result.reason==="missing_env"?"fomo_auth":result.reason==="unauthorized"?"fomo_401":result.reason==="blocked"?"fomo_html":"fomo_error"};
+    if(!Array.isArray((result.json as {responseObject?:{items?:unknown}})?.responseObject?.items))return {ok:false,reason:"fomo_error"};
+    return {ok:true,theses:parseThesisFeed(result.json,mint,options.limit??8)};
+  }
+  // Legacy injected fetch/token is retained only for unit fixtures.
+  if(!options.fetchImpl)return {ok:false,reason:"fomo_auth"};
   const fetchImpl = options.fetchImpl ?? fetch;
   const env = options.env ?? process.env;
   const path = `/feed/token/thesis?tokenAddress=${encodeURIComponent(mint)}&networkId=${SOLANA_NETWORK_ID}&limit=40&threshold=0`;

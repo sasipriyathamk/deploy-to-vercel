@@ -156,41 +156,11 @@ function memo(key: string, entry: CacheEntry) {
 
 /** Generate (or reuse) the commentary for one token's forecast. Always resolves; never throws. */
 export async function loadCommentary(f: TokenForecastV3): Promise<{ verdict: Verdict; commentary: Commentary } | null> {
-  const verdict = computeVerdict(f);
-  if (!verdict) return null;
-  const input = commentaryInput(f, verdict);
-  const key = commentaryCacheKey(f.mint, input);
-  const fallback = (): Commentary => ({ text: templateCommentary(f, verdict), source: "template", model: null, modelLabel: null });
-  const ok = (e: CacheEntry, source: "ai" | "cache"): Commentary => ({
-    text: e.text, source, model: e.model, modelLabel: COMMENTARY_MODEL_LABEL[e.model] ?? e.model,
-  });
-
-  const local = mem.get(key);
-  if (local && Date.now() - local.at < COMMENTARY_TTL_S * 1000) return { verdict, commentary: ok(local, "cache") };
-  if ((failUntil.get(key) ?? 0) > Date.now()) return { verdict, commentary: fallback() };
-
-  try {
-    // Shared Next.js data cache across serverless instances (no DB table needed).
-    // Failures throw inside the cached function so a failed call is never stored for the TTL.
-    const cached = unstable_cache(async () => {
-      const e = await callModel(input, f.mint);
-      if (!e) throw new CommentaryUnavailable();
-      return e;
-    }, ["forecast-commentary-v1", key], { revalidate: COMMENTARY_TTL_S });
-    let entry: CacheEntry | null = null;
-    try {
-      entry = await cached();
-    } catch {
-      entry = null;
-    }
-    const source: "ai" | "cache" = "cache";
-    if (!entry) {
-      failUntil.set(key, Date.now() + 120_000);
-      return { verdict, commentary: fallback() };
-    }
-    memo(key, entry);
-    return { verdict, commentary: ok(entry, source) };
-  } catch {
-    return { verdict, commentary: fallback() };
-  }
+  const at=f.forecastAt?Date.parse(f.forecastAt):NaN;
+  if(f.status!=="ok"||!Number.isFinite(at)||at>Date.now()||Date.now()-at>15*60_000||f.risk6h===null||f.obsCount<=0)return null;
+  const verdict=computeVerdict(f);
+  if(!verdict)return null;
+  // Public render is deterministic and read-only. Explicit separately
+  // approved worker may produce durable commentary in a later release.
+  return {verdict,commentary:{text:templateCommentary(f,verdict),source:"template",model:null,modelLabel:null}};
 }

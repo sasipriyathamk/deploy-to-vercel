@@ -19,7 +19,7 @@ async function CommentaryText({ forecast, verdict }: { forecast: TokenForecastV3
     return (
       <>
         <p className="keel-fc-verdict-text">{c?.text ?? templateCommentary(forecast, verdict)}</p>
-        <span className="keel-fc-verdict-tag">Rule summary · AI commentary unavailable</span>
+        <span className="keel-fc-verdict-tag">Rule summary · no provider request</span>
       </>
     );
   }
@@ -34,6 +34,8 @@ async function CommentaryText({ forecast, verdict }: { forecast: TokenForecastV3
 /** Verdict banner at the top of the forecast card. The pill is deterministic and renders immediately;
  *  the AI commentary streams in via Suspense, with the rule-based sentence as placeholder/fallback. */
 export function ForecastVerdictBanner({ forecast }: { forecast: TokenForecastV3 }) {
+  const at=forecast.forecastAt?Date.parse(forecast.forecastAt):NaN;
+  if(forecast.status!=="ok"||!Number.isFinite(at)||at>Date.now()||Date.now()-at>15*60_000||forecast.risk6h===null||forecast.obsCount<=0)return <p className="keel-fc-verdict-text">Historical or insufficient forecast data · current assessment unknown.</p>;
   const verdict = computeVerdict(forecast);
   if (!verdict) return null;
   return (
@@ -45,7 +47,7 @@ export function ForecastVerdictBanner({ forecast }: { forecast: TokenForecastV3 
             fallback={
               <>
                 <p className="keel-fc-verdict-text keel-fc-verdict-pending">{templateCommentary(forecast, verdict)}</p>
-                <span className="keel-fc-verdict-tag">Rule summary · AI commentary loading…</span>
+                <span className="keel-fc-verdict-tag">Rule summary</span>
               </>
             }
           >

@@ -1,3 +1,5 @@
+import {reserveAiModel, backoffAiModel} from "@/lib/ai/model-admission-db";
+import type {AppDb} from "@/lib/db";
 /**
  * One cheap AI Gateway call per manual fetch. The note cites posts from the evidence and does not score.
  * Same default model as token-page AI: google/gemini-2.5-flash-lite via AI_GATEWAY_API_KEY.
@@ -80,7 +82,7 @@ function clean(text: string, allowed: ReadonlySet<string>): string {
   return stripUnknownLinks(text, allowed);
 }
 
-export async function writeSocialStory(evidence: StoryEvidence): Promise<{ story: SocialStory | null; error: string | null; costUsd: number | null; model: string; promptTokens: number | null; completionTokens: number | null }> {
+export async function writeSocialStory(evidence: StoryEvidence, db?: Pick<AppDb,"execute">): Promise<{ story: SocialStory | null; error: string | null; costUsd: number | null; model: string; promptTokens: number | null; completionTokens: number | null }> {
   const gw = aiGatewayClient();
   const allowed = new Set(evidence.allowedUrls);
   const posts = evidence.posts.filter((post) => !post.tickerOnly && post.cls !== "spam").slice(0, 24);
@@ -123,6 +125,8 @@ export async function writeSocialStory(evidence: StoryEvidence): Promise<{ story
     story.fomoAgreement ||= "Not stated in the AI note.";
     return { story, error: null, costUsd, model: SOCIAL_AI_MODEL, promptTokens: usage?.inputTokens ?? null, completionTokens: usage?.outputTokens ?? null };
   };
+  const denied = {story:null,error:"AI evidence or admission unavailable",costUsd:null,model:SOCIAL_AI_MODEL,promptTokens:null,completionTokens:null};
+  if(!db || (!posts.length && !evidence.fomoLines.length) || !await reserveAiModel(db,"gateway",SOCIAL_AI_MODEL)) return denied;
   let firstError = "";
   try {
     const result = await generateObject({
@@ -130,7 +134,7 @@ export async function writeSocialStory(evidence: StoryEvidence): Promise<{ story
       schema: StorySchema,
       temperature: 0.2,
       maxOutputTokens: 1400,
-      maxRetries: 1,
+      maxRetries: 0,
       abortSignal: AbortSignal.timeout(18_000),
       system,
       prompt,
@@ -143,8 +147,10 @@ export async function writeSocialStory(evidence: StoryEvidence): Promise<{ story
       if (salvaged) return finish(salvaged, usageCost((error as { providerMetadata?: unknown }).providerMetadata));
     }
     firstError = reason(error);
+    await backoffAiModel(db,"gateway",SOCIAL_AI_MODEL,/429|rate.limit/i.test(String(error)));
   }
   try {
+    if(!await reserveAiModel(db,"gateway",SOCIAL_AI_MODEL))return denied;
     const retry = await generateText({
       model: gw(SOCIAL_AI_MODEL),
       temperature: 0,

@@ -1,3 +1,4 @@
+import {reserveAiModel, backoffAiModel} from "./model-admission-db";
 import { parseReport } from "../ui/deepnets-report";
 import { loadDeepnetsReviews } from "../ui/deepnets-data";
 /**
@@ -260,11 +261,12 @@ function usageOf(r: { usage?: { inputTokens?: number; outputTokens?: number }; p
   return { promptTokens: r.usage?.inputTokens ?? null, completionTokens: r.usage?.outputTokens ?? null, costUsd: cost != null && Number.isFinite(cost) ? cost : null };
 }
 
-export async function generateStoryText(ctx: Ctx): Promise<{ text: string; model: string; usage: AiUsage }> {
+export async function generateStoryText(ctx: Ctx, db?: Db): Promise<{ text: string; model: string; usage: AiUsage }> {
   const gw = aiGatewayClient();
   const p = storyPrompt(ctx);
   let lastErr: unknown;
   for (const model of tokenAiModelChain()) {
+    if (!db || !await reserveAiModel(db,"gateway",model)) continue;
     try {
       const r = await generateText({
         model: gw(model),
@@ -284,16 +286,18 @@ export async function generateStoryText(ctx: Ctx): Promise<{ text: string; model
       return { text, model, usage: usageOf(r) };
     } catch (e) {
       lastErr = e;
+      if(db) await backoffAiModel(db,"gateway",model,/429|rate.limit/i.test(String(e)));
     }
   }
   throw lastErr ?? new Error("story generation failed");
 }
 
-export async function generateVerdictBody(ctx: Ctx, story: string | null): Promise<{ body: VerdictBody; model: string; usage: AiUsage }> {
+export async function generateVerdictBody(ctx: Ctx, story: string | null, db?: Db): Promise<{ body: VerdictBody; model: string; usage: AiUsage }> {
   const gw = aiGatewayClient();
   const prompt = verdictPrompt(ctx, story);
   let lastErr: unknown;
   for (const model of tokenAiModelChain()) {
+    if (!db || !await reserveAiModel(db,"gateway",model)) continue;
     try {
       const r = await generateObject({
         model: gw(model),
@@ -312,6 +316,7 @@ export async function generateVerdictBody(ctx: Ctx, story: string | null): Promi
       return { body: r.object, model, usage: usageOf(r) };
     } catch (e) {
       lastErr = e;
+      if(db) await backoffAiModel(db,"gateway",model,/429|rate.limit/i.test(String(e)));
     }
   }
   throw lastErr ?? new Error("verdict generation failed");
@@ -369,7 +374,7 @@ export async function ensureStory(db: Db, ctx: Ctx, force = false): Promise<Stor
     if (!force && !storyDue(cached, count)) return cached ? { ok: true, story: cached, generated: false } : { ok: false, reason: "unavailable" };
     if (recentlyFailed("story", ctx.mint)) return cached ? { ok: true, story: cached, generated: false } : { ok: false, reason: "unavailable" };
     try {
-      const { text, model, usage } = await generateStoryText(ctx);
+      const { text, model, usage } = await generateStoryText(ctx, db);
       await db.execute(sql`INSERT INTO token_ai_story (mint, model, thesis_count, text, prompt_tokens, completion_tokens, cost_usd)
         VALUES (${ctx.mint}, ${model}, ${count}, ${text}, ${usage.promptTokens}, ${usage.completionTokens}, ${usage.costUsd})`);
       await logAiUsage(db, { feature: "token-ai-story", mint: ctx.mint, model, promptTokens: usage.promptTokens, completionTokens: usage.completionTokens, costUsd: usage.costUsd, ok: true });
@@ -390,13 +395,15 @@ export async function ensureVerdict(db: Db, ctx: Ctx, story: StoryRow | null, fo
   if (hit) return hit;
   const run = (async (): Promise<VerdictOutcome> => {
     const cached = await readVerdict(db, ctx.mint);
+    const last = ctx.path.at(-1);
+    if (!last || !Number.isFinite(last.mc) || last.mc<=0 || !Number.isFinite(last.t) || Date.now()-last.t>15*60_000 || last.t>Date.now() || !Number.isFinite(ctx.d.liq) || (ctx.d.liq??0)<=0) return {ok:false,reason:"unavailable"};
     const hash = inputsHash(ctx, story?.createdAt ?? null);
     const old = cached && Date.now() - cached.createdAt >= AI_GAP_MS;
     const serve = (): VerdictOutcome => ({ ok: true, verdict: { ...cached!, stale: Boolean(old && cached!.hash !== hash) }, generated: false });
     if (cached && !force && !(ctx.deepnets && ctx.deepnets.at > cached.createdAt) && (!old || cached.hash === hash)) return serve();
     if (recentlyFailed("verdict", ctx.mint)) return cached ? serve() : { ok: false, reason: "unavailable" };
     try {
-      const { body, model, usage } = await generateVerdictBody(ctx, story?.text ?? null);
+      const { body, model, usage } = await generateVerdictBody(ctx, story?.text ?? null, db);
       const mc = ctx.path.length ? ctx.path[ctx.path.length - 1]!.mc : ctx.d.item.mcap;
       await db.execute(sql`INSERT INTO token_ai_verdict (mint, model, inputs_hash, stance, confidence, body, mcap_usd, prompt_tokens, completion_tokens, cost_usd, source)
         VALUES (${ctx.mint}, ${model}, ${hash}, ${body.stance}, ${body.confidence}, ${JSON.stringify(body)}::jsonb, ${mc}, ${usage.promptTokens}, ${usage.completionTokens}, ${usage.costUsd}, ${source})`);

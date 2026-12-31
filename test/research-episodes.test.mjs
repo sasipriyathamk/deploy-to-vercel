@@ -344,11 +344,13 @@ test("known LP addresses and owners excluded, rerank real wallets, unknown owner
 });
 
 test("RugCheck and optional GMGN start together, wrong mint never used", async (t) => {
-  const prior = process.env.GMGN_API_KEY;
+  const prior = process.env.GMGN_API_KEY, priorCap=process.env.KEEL_AGENT_GMGN_DAILY_CAP;
   process.env.GMGN_API_KEY = "fixture";
+  process.env.KEEL_AGENT_GMGN_DAILY_CAP="3";
   t.after(() => {
     if (prior === undefined) delete process.env.GMGN_API_KEY;
     else process.env.GMGN_API_KEY = prior;
+    if(priorCap==null)delete process.env.KEEL_AGENT_GMGN_DAILY_CAP;else process.env.KEEL_AGENT_GMGN_DAILY_CAP=priorCap;
   });
   let resolve,
     address = mint,
@@ -362,12 +364,14 @@ test("RugCheck and optional GMGN start together, wrong mint never used", async (
     }
     return Response.json({ code: 0, data: { data: { address, stat: { top_10_holder_rate: "0.24" } } } });
   });
-  const promise = providers(() => {}).safety(mint);
+  const query=async sql=>sql.includes("INSERT INTO provider_daily_admissions")?[{admitted:1}]:[];
+  const promise = providers(() => {},null,query).safety(mint);
+  await new Promise(resolve=>setImmediate(resolve));
   assert.equal(calls, 2);
   resolve();
   assert.equal((await promise).gmgnTop10Rate, 0.24);
   address = "wrong";
-  assert.equal((await providers(() => {}).safety(mint)).gmgnTop10Rate, null);
+  assert.equal((await providers(() => {},null,query).safety(mint)).gmgnTop10Rate, null);
 });
 
 async function checkQuote(primary, secondary, cached) {

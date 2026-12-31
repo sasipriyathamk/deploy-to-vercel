@@ -21,7 +21,7 @@ export function summarizeTheses(items:{text:string}[],authors:number):string {
   return `${items.length} retained thesis records · ${authors} known authors. ${found.length?"Claim themes: "+found.map(t=>t.label+" ("+t.n+")").join(", ")+". ":"No tracked theme keywords. "}Poster claims unverified; publication and receipt differ.`;
 }
 export const RESEARCH_BATCH=2;
-export const RESEARCH_DAILY_LIMIT=600;
+export const RESEARCH_DAILY_LIMIT=40;
 export async function enrollResearchWatch(db:AppDb) {
   // Only existing tracked tokens. PRO reference is historical; enrolled_at is the actual receipt.
   await db.execute(sql`INSERT INTO keel_research_watch(mint,reference_at,reference_mc,reference_confidence,reference_source,first_lock_present)
@@ -86,6 +86,8 @@ export async function selectResearchCandidates(db:AppDb,slots:number) {
 }
 
 export async function runResearchCollection(db:AppDb) {
+  if(process.env.FOMO_COLLECTION_ENABLED!=="1"||process.env.FOMO_PROVIDER_ENABLED!=="1")return {skipped:"FOMO collection disabled"};
+  const deadline=Date.now()+35_000;
   const lease=asRows(await db.execute(sql`INSERT INTO pipeline_runs(route,started_at,finished_at)
     VALUES('unified-research',now(),NULL) ON CONFLICT(route) DO UPDATE SET started_at=now(),finished_at=NULL
     WHERE pipeline_runs.started_at<now()-interval '4 minutes' AND
@@ -100,16 +102,19 @@ export async function runResearchCollection(db:AppDb) {
       count(*)::int n, coalesce(bool_or(status IN ('rate_limited','blocked','auth','unauthorized')
       AND attempted_at>now()-interval '30 minutes'),false) paused
       FROM keel_research_fomo_runs WHERE attempted_at>now()-interval '24 hours'`));
-    if(budget?.paused)return {skipped:"provider cooldown"};
-    const slots=Math.min(RESEARCH_BATCH,Math.max(0,RESEARCH_DAILY_LIMIT-Number(budget?.n??0)));
+    if(!budget||budget.n==null||!Number.isSafeInteger(Number(budget.n))||Number(budget.n)<0||typeof budget.paused!=="boolean")return {skipped:"budget evidence unavailable"};
+    if(budget.paused)return {skipped:"provider cooldown"};
+    const slots=Math.min(RESEARCH_BATCH,Math.max(0,RESEARCH_DAILY_LIMIT-Number(budget.n)));
     if(!slots)return {skipped:"daily budget"};
     const rows=await selectResearchCandidates(db,slots);
     for(const {mint} of rows){
+      if(Date.now()>=deadline)break;
       // Reserve before contacting upstream, so failed attempts also count.
       const [reservation]=asRows<{attempted_at:string}>(await db.execute(sql`INSERT INTO keel_research_fomo_runs(mint,status)
         VALUES(${mint},'pending') RETURNING attempted_at::text`));
+      if(!reservation?.attempted_at)break;
       await db.execute(sql`UPDATE keel_research_watch SET last_attempt_at=now(),status='pending' WHERE mint=${mint}`);
-      const result=await refreshResearchTheses(db,mint).catch(()=>({ok:false as const,reason:"http_error" as const}));
+      const result=await refreshResearchTheses(db,mint,deadline).catch(()=>({ok:false as const,reason:"http_error" as const}));
       if(!result.ok){
         failed++;
         await db.execute(sql`UPDATE keel_research_watch SET status=${result.reason} WHERE mint=${mint}`);

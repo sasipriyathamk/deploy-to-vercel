@@ -1,4 +1,5 @@
 import {keyedFallbackCap,providerCooldown,validBirdeyeMint} from "./provider-failure.mjs";
+import {claimModel,modelBackoff} from "./ai/model-admission.mjs";
 import { contexts } from "./research/decision-context.mjs";
 import { compact } from "./research/context-summary.mjs";
 import { policy, researchDepth } from "./rules.mjs";
@@ -334,10 +335,34 @@ export function providers(warn, onAiUsage = null, query = null) {
     async safety(m) {
       const key = env.GMGN_API_KEY?.trim();
       const params = new URLSearchParams({chain:"sol",address:m,timestamp:String(Math.floor(Date.now()/1000)),client_id:crypto.randomUUID()});
+      const gmgnRead=async()=>{
+        const raw=env.KEEL_AGENT_GMGN_DAILY_CAP??"0",cap=/^\d{1,3}$/.test(raw)?Number(raw):0;
+        if(!key||!query||cap<=0||cap>100)return null;
+        try{
+          const admitted=await query(`WITH slot AS(
+            INSERT INTO provider_slots(provider,next_at) VALUES('gmgn-agent',clock_timestamp()+interval '1300 ms')
+            ON CONFLICT(provider) DO UPDATE SET next_at=clock_timestamp()+interval '1300 ms'
+            WHERE provider_slots.next_at<=clock_timestamp() AND (provider_slots.backoff_until IS NULL OR provider_slots.backoff_until<=clock_timestamp()) RETURNING provider)
+            INSERT INTO provider_daily_admissions(provider,day_utc,admitted)
+            SELECT 'gmgn-agent',(clock_timestamp() AT TIME ZONE 'UTC')::date,1 FROM slot
+            ON CONFLICT(provider,day_utc) DO UPDATE SET admitted=provider_daily_admissions.admitted+1
+            WHERE provider_daily_admissions.admitted<$1 RETURNING admitted`,[cap]);
+          if(admitted?.length!==1)return null;
+          const result=await json("https://openapi.gmgn.ai/v1/token/info?"+params,{headers:{"X-APIKEY":key}},2500);
+          await query("INSERT INTO provider_calls(provider,status) VALUES('gmgn-agent',200)");
+          return result;
+        }catch(error){
+          try{
+            const status=error.status??0,delay=providerCooldown(status,error.retryAfter);
+            await query("INSERT INTO provider_calls(provider,status) VALUES('gmgn-agent',$1)",[status]);
+            if(delay)await query(`UPDATE provider_slots SET backoff_until=GREATEST(COALESCE(backoff_until,clock_timestamp()),clock_timestamp()+($1*interval '1 millisecond')) WHERE provider='gmgn-agent'`,[delay]);
+          }catch{}
+          return null;
+        }
+      };
       const [report, gmgn] = await Promise.all([
         json("https://api.rugcheck.xyz/v1/tokens/" + m + "/report"),
-        key ? json("https://openapi.gmgn.ai/v1/token/info?"+params,
-          {headers:{"X-APIKEY":key}},2500).catch(()=>null) : null,
+        gmgnRead(),
       ]);
       const info=gmgn?.data?.data ?? gmgn?.data;
       const rate=info?.address===m && Number(gmgn.code??0)===0 &&
@@ -395,6 +420,7 @@ export function providers(warn, onAiUsage = null, query = null) {
         ],
       ];
 
+      if(!researchKey){const gatewayRoute=routes.shift();if(gatewayRoute)routes.push(gatewayRoute);}
       const { mint, symbol, ...facts } = q;
       const threshold = (q.wallets || 0) >= 2 ? 80 : 85;
       const prompt = [
@@ -423,6 +449,7 @@ export function providers(warn, onAiUsage = null, query = null) {
         }
         const remaining=deadline-Date.now();
         if(remaining<1000){trace.code="TIME_BUDGET";continue}
+        if(query||env.NODE_ENV!=="test"){if(!await claimModel(query,providerSlug,model)){trace.code="MODEL_CAP_OR_COOLDOWN";continue;}}
         let promptTokens = null;
         let completionTokens = null;
         let usageCost = null;
@@ -493,6 +520,7 @@ export function providers(warn, onAiUsage = null, query = null) {
           };
         } catch (e) {
           trace.code=providerCode(e);
+          if(query)await modelBackoff(query,providerSlug,model,trace.status);
           if(trace.status===429 || trace.status>=500 || trace.code==="TIMEOUT"){
             const delay=e.retryMs || (trace.status===429? 900000:60000);
             trace.until=cooldowns[providerSlug]=Date.now()+Math.min(86400000,delay);
