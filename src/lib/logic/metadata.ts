@@ -11,7 +11,7 @@ export function httpsUrl(value: unknown): string | null {
   if (typeof value !== "string") return null;
   try {
     const url = new URL(value.trim());
-    if (url.protocol !== "https:") return null;
+    if (url.protocol !== "https:" || url.username || url.password) return null;
     return url.toString();
   } catch {
     return null;
@@ -34,7 +34,7 @@ export function missingMetadata(current: TokenIdentity, incoming: TokenIdentity)
   const patch: Partial<TokenIdentity> = {};
   const symbol = fillMissingText(current.symbol, incoming.symbol);
   const name = fillMissingText(current.name, incoming.name);
-  const imageUrl = fillMissingText(current.imageUrl, httpsUrl(incoming.imageUrl));
+  const imageUrl = httpsUrl(current.imageUrl) ? undefined : httpsUrl(incoming.imageUrl);
   if (symbol) patch.symbol = symbol;
   if (name) patch.name = name;
   if (imageUrl) patch.imageUrl = imageUrl;

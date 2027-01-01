@@ -69,7 +69,7 @@ async function readLocks(db: AppDb, date: string, now: number, mint?: string) {
  select * from locks where ${scope}
  and at_lock<=${new Date(now).toISOString()}::timestamptz
  )
- select c.*,t.first_seen_at,prior.at prior_at,prior.liq prior_liq,prior.src prior_src,t.symbol ticker,t.confidence current_conf,t.price_at,t.last_mcap_usd,case when t.score_breakdown->>'total'=t.score::text then t.score end score,
+ select c.*,t.first_seen_at,prior.at prior_at,prior.liq prior_liq,prior.src prior_src,t.symbol ticker,t.name,t.image_url,t.confidence current_conf,t.price_at,t.last_mcap_usd,case when t.score_breakdown->>'total'=t.score::text then t.score end score,
  d.review_status,d.manual_score,d.fomo_score,d.deepnets_intel_count,dn.status dn_status,dn.wallet_supply_pct,dn.safe_liquidity,s.cto_at,s.orders,
  t.last_liq_usd,life.stage,l.price_at intel_price_at,l.mcap_usd intel_mc,l.liq_usd intel_depth,
  e.entry_at intel_at,e.snapshot->>'smart' smart,coalesce(e.snapshot->>'momentum',(select momentum::text from token_score_history where mint=c.mint and momentum is not null and observed_at<=now() order by observed_at desc limit 1)) momentum,e.snapshot->>'flow' flow,
@@ -199,6 +199,7 @@ async function readLocks(db: AppDb, date: string, now: number, mint?: string) {
         ...entry,
         mint: String(r.mint),
         symbol: String(r.ticker || r.symbol || String(r.mint).slice(0, 6)),
+        name:typeof r.name==="string"?r.name:null,image_url:typeof r.image_url==="string"?r.image_url:null,
         demand: Number(r.demand),
         current: n(r.current_conf),
         token: n(r.score),

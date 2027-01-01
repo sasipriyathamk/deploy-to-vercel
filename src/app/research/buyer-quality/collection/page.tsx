@@ -1,3 +1,5 @@
+import {readTokenIdentities} from "@/lib/ui/token-identity";
+import {TokenIdentity} from "@/components/ui/token-identity";
 import Link from "next/link";
 import { Shell } from "@/components/ui/shell";
 import { AutoRefresh } from "@/components/ui/auto-refresh";
@@ -8,6 +10,7 @@ const ist=(s:string|number|null)=>s?new Date(s).toLocaleString("en-IN",{timeZone
 const multiple=(n:number|null)=>n===null?"—":n.toFixed(2)+"×";
 export default async function Collection(){
   const {status,rows}=await researchCoverage(await getDb());
+  const identities=await readTokenIdentities(rows.slice(0,100).map(r=>r.mint));
   return <Shell current="quality"><AutoRefresh seconds={60}/><section className="study">
     <h1>Buyer Quality · Research collection</h1>
     <p><Link href="/research/buyer-quality">Original scoring studies</Link> · 10-day enrollment, 7-day follow-up. No scoring changes.</p>
@@ -26,7 +29,7 @@ export default async function Collection(){
     <p>Same-source baselines {baselines.join("/")}m; numbers are prospective receipts only. No quote or source does not mean zero activity. Wallet counts are parsed tracked-wallet events known before lock (last hour); no wallet identities shown.</p>
     <p>Showing latest {Math.min(rows.length,100)} of {rows.length} enrolled.</p>
     {rows.slice(0,100).map(r=><details key={r.mint} className="card" style={{padding:14,marginBottom:8,overflowWrap:"anywhere"}}>
-      <summary>{r.symbol||r.mint.slice(0,8)} · ${Math.round(r.entryMc).toLocaleString("en-US")} · {ist(r.at)} IST · {r.quoteCount} quotes</summary>
+      <summary><TokenIdentity row={{...r,...identities.get(r.mint)}}/> · ${Math.round(r.entryMc).toLocaleString("en-US")} · {ist(r.at)} IST · {r.quoteCount} quotes</summary>
       <p><Link href={"/tokens/"+encodeURIComponent(r.mint)}>Token details</Link> · {r.mint}</p>
       <p>Entry: {r.entry.map(s=>s.source+": "+(s.fresh?`${s.fields}/6 factors; baselines ${baselines.filter((_,i)=>s.windows[i]).join("/")||"none"}; shadow ${s.score??"—"}` : s.reason)).join(" · ")}</p>
       {r.followups.map(f=><p key={f.minutes}>+{f.minutes}m: {f.pending?"Pending":f.sources.map(s=>s.source+" "+(s.fresh?`${s.fields}/6; ${s.score??"unscored"}` : s.reason)).join(" · ")}</p>)}

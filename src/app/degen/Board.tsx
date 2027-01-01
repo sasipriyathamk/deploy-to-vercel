@@ -1,4 +1,5 @@
 "use client";
+import {TokenIdentity} from "@/components/ui/token-identity";
 import { CodexLink } from "@/components/ui/codex-link";
 import { DeepnetsCaptureButton } from "@/components/ui/deepnets-capture-button";
 import { useState, useEffect } from "react";
@@ -599,7 +600,7 @@ export default function Board({
               >
                 <div className={s.bar}>
                   <div>
-                    <h2>{r.symbol}</h2>
+                    <h2><TokenIdentity row={r} size={40}/></h2>
                     <small>
                       {r.mint.slice(0, 5)}…{r.mint.slice(-4)} · {clock(r.at)}
                     </small>

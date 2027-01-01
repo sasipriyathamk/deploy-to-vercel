@@ -1,3 +1,5 @@
+import {readTokenIdentities} from "@/lib/ui/token-identity";
+import {TokenIdentity} from "@/components/ui/token-identity";
 import Link from "next/link";
 import { unstable_cache } from "next/cache";
 import { Shell } from "@/components/ui/shell";
@@ -15,6 +17,7 @@ const labels=["15 min","1 hour","6 hours","24 hours"];
 export default async function Recoveries(){
   let data:Awaited<ReturnType<typeof load>>;
   try{data=await load();}catch(error){console.error("[recovery-study]",error);return <Shell current="history"><div className={s.wrap}><Link href="/research/history">← History</Link><h1>Recovery study</h1><p>Stored recovery evidence is temporarily unavailable. Existing locks and monitoring are unaffected.</p></div></Shell>;}
+  const identities=await readTokenIdentities(data.rows.map(r=>r.mint));
   return <Shell current="history"><div className={s.wrap}>
     <header><Link prefetch={false} href="/research/history">← Historical research</Link><h1>Post-lock recovery study</h1><p>Original locks remain unchanged. Recovery milestones are independent retrospective observations, not new locks or trades.</p><small>Evidence read {stamp(data.asOf)} IST · cached for 2 minutes · no external provider calls</small></header>
     <div className={s.stats}>
@@ -28,7 +31,7 @@ export default async function Recoveries(){
       return <article key={h.minutes}><span>{labels[i]} · +{h.grace}m window</span><strong>{observed}/{observed+missing}</strong><small>Observed / resolved · {missing} missing · {pending} pending</small></article>;
     })}</div><p>Returns are market-cap multiples relative to each recovery, not executable prices. Quotes must be observed and received within the checkpoint window and must not be quarantined. Missing data is not counted as a loss. Lifecycle events may be reconstructed after the fact; ordinal counts refer to retained, distinct events only.</p></section>
     <div className={s.tableWrap}><table><thead><tr><th>Token / current stage</th><th>Original lock</th><th>Recovery</th>{labels.map(l=><th key={l}>{l}</th>)}</tr></thead><tbody>{data.rows.map(r=><tr key={r.mint+r.at}>
-      <td data-label="Token"><Link prefetch={false} href={"/tokens/"+encodeURIComponent(r.mint)}>{r.symbol||r.mint.slice(0,8)+"…"}</Link><small>{r.stage||"Stage unavailable"}</small></td>
+      <td data-label="Token"><Link prefetch={false} href={"/tokens/"+encodeURIComponent(r.mint)}><TokenIdentity row={{...r,...identities.get(r.mint)}}/></Link><small>{r.stage||"Stage unavailable"}</small></td>
       <td data-label="Original lock">{money(r.entryMc)}<small>{stamp(r.lockedAt)} IST</small></td>
       <td data-label="Recovery">#{r.ordinal} · {money(r.mc)}<small>{stamp(r.at)} IST · {(r.mc/r.entryMc).toFixed(2)}× lock</small></td>
       {r.checkpoints.map((p,i)=><td key={p.minutes} data-label={labels[i]}><span className={p.multiple===null?s.muted:p.multiple>=1?s.up:s.down}>{p.multiple===null?p.status:p.multiple.toFixed(2)+"×"}</span>{p.observedAt&&p.receivedAt&&<small>Obs {stamp(p.observedAt)}<br/>Rec {stamp(p.receivedAt)} IST</small>}</td>)}

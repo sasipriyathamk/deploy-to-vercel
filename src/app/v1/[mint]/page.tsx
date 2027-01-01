@@ -1,3 +1,4 @@
+import {Avatar} from "@/components/ui/avatar";
 import {Ownership} from "@/components/ui/ownership";
 import "../v1.css";
 import Link from "next/link";
@@ -46,7 +47,7 @@ export default async function PipzoV1TokenPage({ params }: { params: Promise<{ m
             <Link href="/v1" className="v1-back" aria-label="Back to V1 feed">
               <span aria-hidden="true">←</span> V1
             </Link>
-            <div className="v1-dtitle">
+            <Avatar src={t.image} label={t.symbol} size={44}/><div className="v1-dtitle">
               <h1>{t.symbol}</h1>
               {t.name ? <span className="v1-dname">{t.name}</span> : null}
             </div>

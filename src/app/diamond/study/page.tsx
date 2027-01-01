@@ -1,3 +1,5 @@
+import {readTokenIdentities} from "@/lib/ui/token-identity";
+import {TokenIdentity} from "@/components/ui/token-identity";
 import Link from "next/link";
 import { unstable_cache } from "next/cache";
 import { Shell } from "@/components/ui/shell";
@@ -23,6 +25,7 @@ export default async function StudyPage(){
     return <Shell current="/diamond"><section className={s.study}><Link href="/diamond">← Diamond Radar</Link><h1>Forward study</h1><div role="alert" className={s.box}>Study data unavailable. Database read will retry automatically. No outcome counts are inferred.</div><StudyRefresh/></section></Shell>;
   }
   const {rows,pairs,builtAt}=result;
+  const identities=await readTokenIdentities(rows.map(r=>r.mint));
   const status=await readStatus().catch(()=>undefined);
   const stale=Date.now()-builtAt>120_000;
   const journalDelayed=status && Date.now()-new Date(status.attempted_at).getTime()>10*60_000;
@@ -50,7 +53,7 @@ export default async function StudyPage(){
     <h2>Frozen evidence</h2>
     <p>15m, 1h, 6h and 24h use the first quote within 5, 10, 30 and 60 minutes after each checkpoint. Drawdown measures the largest sampled decline from a running peak. These observations exclude execution costs.</p>
     {rows.map(r=><details className={s.box} key={r.mint+r.kind}>
-      <summary><strong>{r.symbol}</strong> · {r.kind} · {usd(r.entry_mc)} · {istDateTime(r.captured)} · Peak {x(r.peakX)}</summary>
+      <summary><strong><TokenIdentity row={{...r,...identities.get(r.mint)}}/></strong> · {r.kind} · {usd(r.entry_mc)} · {istDateTime(r.captured)} · Peak {x(r.peakX)}</summary>
       <p>{r.reason} · {r.snapshot.source} at {istDateTime(r.observed)}</p>
       <p>Liquidity {usd(r.snapshot.liq)} · Holders {r.snapshot.holders??"—"} · Tracked buyers {r.snapshot.wallets??"—"} · {r.snapshot.social||"No social evidence"}</p>
       <p>{r.checkpoints.map(c=>c.minutes+"m "+(c.due?x(c.multiple):"pending")).join(" · ")}</p>

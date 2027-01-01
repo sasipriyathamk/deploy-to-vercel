@@ -1,3 +1,5 @@
+import {readTokenIdentities} from "@/lib/ui/token-identity";
+import {TokenIdentity} from "@/components/ui/token-identity";
 import Link from "next/link";
 import { ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, BarChart3, Database, History, Search, ShieldCheck, Waves } from "lucide-react";
 import { Shell } from "@/components/ui/shell";
@@ -48,9 +50,9 @@ function Source({ origin }: { origin: string }) {
   return <span title={origin} className={s.source}>{({ "fragrant-voice-97386557": "Current · Dec 18", "spring-night-10471406": "Archive · Dec 17", "winter-hat-22866185": "Archive · Dec 15", "gentle-pine-36911440": "Archive · Dec 14", "patient-pine-09259648": "Archive · Dec 13", "delicate-truth-75582619": "Archive · Dec 10", "winter-bread-08177512": "Archive · Nov 18", "gentle-dream-30818462": "Archive · Dec 8" } as Record<string, string>)[origin] || origin.replaceAll("_", " ")}</span>;
 }
 
-function Token({ row }: { row: Row }) {
+function Token({ row }: { row: Row & {name?:string|null;image_url?:string|null} }) {
   return <div className={s.token}>
-    <Link prefetch={false} href={"/tokens/" + encodeURIComponent(row.mint)} className={s.tokenName}>{row.symbol || "Unnamed token"} <ArrowUpRight size={14} aria-hidden /></Link>
+    <Link prefetch={false} href={"/tokens/" + encodeURIComponent(row.mint)} className={s.tokenName}><TokenIdentity row={row}/> <ArrowUpRight size={14} aria-hidden /></Link>
     <span className={s.mint} title={row.mint}>{row.mint}</span>
     <a className={s.external} href={"https://dexscreener.com/solana/" + encodeURIComponent(row.mint)} target="_blank" rel="noopener noreferrer">DEX <ArrowUpRight size={12} aria-hidden /></a>
   </div>;
@@ -127,7 +129,7 @@ function WavesSection({ data }: { data: HistoryData }) {
   </article>;
 }
 
-function EvidenceTable({ rows }: { rows: Row[] }) {
+function EvidenceTable({ rows }: { rows: (Row & {name?:string|null;image_url?:string|null})[] }) {
   if (!rows.length) return <p className={s.emptyState}>No matching first locks. Try another token name or full mint.</p>;
   return <div className={s.evidenceWrap}>
     <table className={s.evidence}>
@@ -174,6 +176,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<Par
   const requested = Number(asString(params.page) || "1");
   const page = Number.isSafeInteger(requested) ? Math.min(pages, Math.max(1, requested)) : 1;
   const start = (page - 1) * PAGE_SIZE;
+  const displayed=matched.slice(start,start+PAGE_SIZE);
+  const identities=await readTokenIdentities(displayed.map(r=>r.mint));
   const pageLink = (p: number) => "/research/history?" + new URLSearchParams({ ...(search ? { q: search } : {}), ...(status ? { status } : {}), ...(pattern ? { pattern } : {}), page: String(p) }).toString();
 
   return <Shell current="history">
@@ -214,7 +218,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Par
             <option value="">All first locks</option><option value="qualifying">Qualifying cohort</option><option value="recorded">Recorded 2×</option><option value="unconfirmed">Unconfirmed qualifying</option><option value="reviewed">Deepnets reviewed</option>
           </select></label><button className={s.primary} type="submit">Search</button>{(search || status || pattern) && <Link prefetch={false} className={s.secondary} href="/research/history">Clear</Link>}
         </form>
-        <EvidenceTable rows={matched.slice(start, start + PAGE_SIZE)} />
+        <EvidenceTable rows={displayed.map(r=>({...r,name:identities.get(r.mint)?.name,image_url:identities.get(r.mint)?.image_url}))} />
         <div className={s.pagination}><span>{matched.length ? `${number(start + 1)}–${number(Math.min(start + PAGE_SIZE, matched.length))} of ${number(matched.length)}` : "0 results"}</span>
           <div>{page > 1 ? <Link prefetch={false} href={pageLink(page - 1)} className={s.secondary} aria-label="Previous page"><ArrowLeft size={16} /></Link> : <button type="button" disabled className={s.secondary} aria-label="Previous page"><ArrowLeft size={16} /></button>}<span>Page {page} / {pages}</span>{page < pages ? <Link prefetch={false} href={pageLink(page + 1)} className={s.secondary} aria-label="Next page"><ArrowRight size={16} /></Link> : <button type="button" disabled className={s.secondary} aria-label="Next page"><ArrowRight size={16} /></button>}</div>
         </div>

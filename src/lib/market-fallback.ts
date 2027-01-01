@@ -9,6 +9,7 @@ import {validBirdeyeMint} from "@/lib/provider-failure.mjs";
  * Top-up of a good Dex row (null liquidity or volume filled from Jupiter) is source "dex+jupiter".
  * Nothing here changes a healthy Dex answer, a real curve token, or a genuine zero.
  */
+import {blankToNull,httpsUrl} from "@/lib/logic/metadata";
 import { suspiciousQuote } from "@/lib/logic/quote-integrity";
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
@@ -46,6 +47,7 @@ export type JupRow = {
   none?: boolean;
   verifiedAbsence?: boolean;
   mint?: string;
+  symbol?: string|null; name?: string|null; imageUrl?: string|null;
   /** Null only when the provider explicitly reports no graduated pool. */
   migrationKnown?: boolean;
   mcap: number | null; price: number | null; liq: number | null;
@@ -75,6 +77,7 @@ function stats(raw: unknown): JupStats {
 export function jupRowFrom(raw: Record<string, unknown>, nowIso = new Date().toISOString()): JupRow {
   return {
     mint: typeof raw.id === "string" ? raw.id : undefined,
+    symbol:blankToNull(typeof raw.symbol==="string"?raw.symbol:null),name:blankToNull(typeof raw.name==="string"?raw.name:null),imageUrl:httpsUrl(raw.icon),
     migrationKnown: raw.graduatedPool === null || (typeof raw.graduatedPool === "string" && raw.graduatedPool.length > 0),
     capOrigin: pos(raw.mcap) ? "jupiter.marketCap" : pos(raw.fdv) ? "jupiter.fdv" : undefined,
     mcap: pos(raw.mcap) ?? pos(raw.fdv), price: pos(raw.usdPrice), liq: asNumber(raw.liquidity),
@@ -83,6 +86,13 @@ export function jupRowFrom(raw: Record<string, unknown>, nowIso = new Date().toI
     launchpad: typeof raw.launchpad === "string" ? raw.launchpad : null,
     s5m: stats(raw.stats5m), s1h: stats(raw.stats1h), s6h: stats(raw.stats6h), s24h: stats(raw.stats24h), at: nowIso,
   };
+}
+
+/** Only use the verified same-mint identity; no price, receipt or score changes. */
+export function withJupiterIdentity(current:MarketSnapshot,j:JupRow|null,mint:string):MarketSnapshot{
+  if(j?.mint!==mint)return current;
+  return {...current,symbol:blankToNull(current.symbol)??blankToNull(j.symbol),
+    name:blankToNull(current.name)??blankToNull(j.name),imageUrl:httpsUrl(current.imageUrl)??httpsUrl(j.imageUrl)};
 }
 
 export function gmgnRowFrom(g: unknown): GmgnRow | null {
@@ -451,6 +461,10 @@ export async function reconcileSnapshots(db: AppDb, snaps: Map<string, MarketSna
       if ((!next || (next.priceUsd == null && next.mcapUsd == null)) && (reason === "no_data" || (base.priceUsd == null && base.mcapUsd == null))) {
         const freeQuote = await fallbackQuoteFromFreeKeys(db, mint, next ?? base,deadline);
         if (freeQuote) next = freeQuote;
+      }
+      // Identity is independent of price-source choice. Reuse the exact-mint search already made.
+      if (j?.mint===mint && (next||snaps.has(mint))) {
+        next=withJupiterIdentity(next??base,j,mint);
       }
       if (next) snaps.set(mint, next);
     }

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
+import {jupRowFrom,withJupiterIdentity} from "@/lib/market-fallback";
 import { snapshotFromPairs } from "@/lib/market";
 import {
   fillMissingText,
+  httpsUrl,
   gmgnTokenUrl,
   missingMetadata,
   tokenSubtitle,
@@ -83,6 +85,17 @@ describe("token metadata", () => {
     ).toEqual({ name: "Bonk" });
   });
 
+  it("repairs invalid stored images without overwriting an existing valid logo",()=>{
+    expect(httpsUrl("https://user:pass@example.com/icon")).toBeNull();
+    expect(missingMetadata({symbol:"X",name:"X",imageUrl:"not-a-url"},{symbol:"X",name:"X",imageUrl:"https://cdn.example/x.png"})).toEqual({imageUrl:"https://cdn.example/x.png"});
+    expect(missingMetadata({symbol:"X",name:"X",imageUrl:"https://cdn.example/old.png"},{symbol:"X",name:"X",imageUrl:"https://cdn.example/new.png"})).toEqual({});
+  });
+  it("reuses exact-mint Jupiter identity without altering its market evidence",()=>{
+    const before=snapshotFromPairs(MINT,[{baseToken:{address:MINT,symbol:"BASE"},priceUsd:"0.1",marketCap:100000,liquidity:{usd:9000}}]);
+    const j=jupRowFrom({id:MINT,symbol:"JUP",name:"Token",icon:"https://cdn.example/token.png",usdPrice:11,mcap:2});
+    expect(withJupiterIdentity(before,j,"wrong")).toBe(before);
+    expect(withJupiterIdentity(before,j,MINT)).toEqual({...before,name:"Token",imageUrl:"https://cdn.example/token.png"});
+  });
   it("labels a token with real metadata or a shortened mint", () => {
     expect(tokenTitle("BONK", "Bonk", MINT)).toBe("BONK");
     expect(tokenSubtitle("BONK", "Bonk")).toBeNull();
