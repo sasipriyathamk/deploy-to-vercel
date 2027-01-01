@@ -132,6 +132,8 @@ export function withLockPeak(obs: LifeObs[], lockPeakMcap: number | null, lockPe
   return idx === -1 ? [...obs, row] : [...obs.slice(0, idx), row, ...obs.slice(idx)];
 }
 
+/** Frozen legacy score-context replay; full display/evidence replay is wave-evidence.ts.
+ * Do not feed the new research lifecycle into score or lock eligibility without validation. */
 async function historyObs(db: AppDb, mint: string, base: LifeObs): Promise<LifeObs[]> {
   const rows = asRows<{ observed_at: unknown; confidence: unknown; mcap_usd: unknown }>(
     await db.execute(sql`SELECT observed_at, confidence, mcap_usd
@@ -199,7 +201,7 @@ async function save(db: AppDb, mint: string, state: LifeState): Promise<void> {
       drawdown_from_peak_pct = EXCLUDED.drawdown_from_peak_pct, ended_at = EXCLUDED.ended_at,
       vol_wakeup_x = EXCLUDED.vol_wakeup_x, wallet_conviction = EXCLUDED.wallet_conviction,
       wallet_hold = EXCLUDED.wallet_hold, flow = EXCLUDED.flow, thesis = EXCLUDED.thesis,
-      memory = EXCLUDED.memory, updated_at = now()`);
+      memory = EXCLUDED.memory || CASE WHEN token_lifecycle.memory ? 'wave_v2' THEN jsonb_build_object('wave_v2',token_lifecycle.memory->'wave_v2') ELSE '{}'::jsonb END, updated_at = now()`);
 }
 
 export async function syncTokenLifecycle(db: AppDb, mint: string, opts: { rescore?: boolean } = {}): Promise<LifePublic | null> {
@@ -400,14 +402,14 @@ export function scoreLifeContext(mint: string): ScoreLifeContext | null {
 /** Load last known lifecycle context so live scoring can apply post-entry + dead caps. */
 export async function loadScoreContexts(db: AppDb): Promise<number> {
   const rows = asRows<Record<string, unknown>>(await db.execute(sql`
-    SELECT l.mint, l.stage, l.memory, c.mint IS NOT NULL AS locked
+    SELECT l.mint, l.stage, l.memory->'recentVolM5' AS recent_vol, c.mint IS NOT NULL AS locked
     FROM token_lifecycle l
     LEFT JOIN conf80_locks c ON c.mint = l.mint`));
   scoreCtx.clear();
   for (const row of rows) {
-    const mem = (asJson(row.memory) ?? {}) as MemoryBlob;
-    const recent = Array.isArray(mem.recentVolM5)
-      ? mem.recentVolM5.filter((n): n is number => typeof n === "number" && Number.isFinite(n)).slice(-4)
+    const vol = asJson(row.recent_vol);
+    const recent = Array.isArray(vol)
+      ? vol.filter((n): n is number => typeof n === "number" && Number.isFinite(n)).slice(-4)
       : [];
     const mint = String(row.mint ?? "");
     if (!mint) continue;

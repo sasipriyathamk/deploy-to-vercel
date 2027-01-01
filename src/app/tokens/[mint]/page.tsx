@@ -31,7 +31,8 @@ import { sql } from "drizzle-orm";
 import { asRows,asNumber } from "@/lib/db/rows";
 import { getDb } from "@/lib/db/index";
 import { loadTokenDetail } from "@/lib/ui/data";
-import { loadLifecycle } from "@/lib/lifecycle/sync";
+import { readWaveEvidence } from "@/lib/lifecycle/wave-evidence";
+import { WaveEvidencePanel } from "@/components/ui/wave-evidence";
 import { loadSnapshots, SNAP_KIND_LABEL, type SnapRow } from "@/lib/ui/snapshots";
 import { isSolanaAddress } from "@/lib/logic/address";
 import { ago, gainPct, istDateTime, istTime, short, usd, xs } from "@/lib/ui/format";
@@ -74,9 +75,9 @@ export default async function TokenPage({params,searchParams}:{
   const view=detailView(sp.view),walletDays=walletHistoryDays(sp.walletWindow),walletPage=walletHistoryPage(sp.walletPage);
   const evidence=view==="evidence", timeline=view==="timeline", overview=view==="overview";
   const db=await getDb();
-  const [d,life,snaps,report,social,proAlert,quality,research,receipts,pump,recovered]=await Promise.all([
+  const [d,wave,snaps,report,social,proAlert,quality,research,receipts,pump,recovered]=await Promise.all([
     loadTokenDetail(db,mint,true,false,false),
-    loadLifecycle(db,mint).catch(()=>null),
+    readWaveEvidence(db,mint),
     timeline ? loadSnapshots(db,mint).catch(()=>null) : [],
     timeline ? null : loadSocialReport(db,mint).catch(()=>null),
     evidence ? loadSocial(db,mint).catch(()=>null) : null,
@@ -92,6 +93,7 @@ export default async function TokenPage({params,searchParams}:{
   ]);
   if (!d) notFound();
   const t = d.item;
+  const life=wave.evidence?.life??null;
   const entryNow=Date.now();
   const [incidentsRes, smartObservations, walletHistory, researchObservation,entryAssessment,entryAlerts] = await Promise.all([
     db.execute(sql`SELECT observed_at,source,reason,price_usd,mcap_usd,baseline_mcap FROM market_quote_quarantine WHERE mint=${mint} ORDER BY observed_at DESC LIMIT 5`),
@@ -131,7 +133,7 @@ export default async function TokenPage({params,searchParams}:{
               {t.lock ? <Tag kind="lock">Locked {t.lock.conf}</Tag> : null}
               {t.intel ? <Tag kind="intel">Keel Intel</Tag> : null}
               {t.graduated ? <Tag kind="grad">Graduated</Tag> : d.preGrad ? <Tag kind="muted">Pre-grad at lock</Tag> : null}
-              {life ? <Tag kind={life.lifecycleStage === "dead" ? "dead" : "muted"}>{life.stageLabel}</Tag> : null}
+              {life ? <Tag kind={life.lifecycleStage === "dead" ? "dead" : "muted"}>{life.stageLabel}{wave.status!=="current"?" (stored)":""}</Tag> : null}
               </div><div className="terminal-identity-actions"><MintCopy mint={t.mint}/><span className="ext"><TokenLinks mint={t.mint} /></span>
             </div>
           </div>
@@ -175,6 +177,7 @@ export default async function TokenPage({params,searchParams}:{
           <p className="dim">Stored provider market flow, not tracked-wallet buys. Individual flow observation time is not recorded separately; token price clock is shown for context only.</p>
           <Link href={tokenPath+"?view=evidence#tracked-wallet-buys"} prefetch={false}>Inspect tracked wallet evidence →</Link>
         </aside></div>
+        <WaveEvidencePanel read={wave} now={now} mint={mint} compact/>
         <details className="card pad k-fold terminal-diagnostics"><summary>Advanced market evidence &amp; lifecycle observations</summary>
         <ResearchOverview data={researchObservation}/>
         <SmartObservationCard data={smartObservations}/>
@@ -184,6 +187,7 @@ export default async function TokenPage({params,searchParams}:{
 
       </>}
       {timeline && <div id="market-history">
+        <WaveEvidencePanel read={wave} now={now} mint={mint}/>
         <div className="k-path"><Link href={"/research/history?mint="+mint} prefetch={false}>Historical research ↗</Link>
         </div>
       <div className="two">

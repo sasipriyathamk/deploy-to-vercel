@@ -18,7 +18,7 @@ import {
   failJob,
   finishJob,
   gainRefreshMints,
-  conf80ReadyMints,
+  conf80ReadyMints, prioritizeMomentumRechecks,
   getRawEvent,
   getToken,
   insertCheck,
@@ -1270,7 +1270,7 @@ async function refreshPricesFirst(db: AppDb, route: CronRoute, started: number):
     // so the lock fires on the first tick their MC crosses the minimum.
     // Multi Intel tokens (2+ tracked wallets bought) ride the same priority refresh, first.
     const multi = await multiIntelMints(db, 40);
-    const mints = [...new Set([...multi, ...(await conf80ReadyMints(db))])].slice(0, 60);
+    const mints = await prioritizeMomentumRechecks(db,[...new Set([...multi, ...(await conf80ReadyMints(db))])].slice(0,60));
     if (!mints.length) return { updated: 0, ready: 0 };
     const r = await refreshGains(db, { mints, deadline: Date.now() + 12_000, reserveMs: 4_000 });
     return { updated: r.updated, ready: mints.length };
