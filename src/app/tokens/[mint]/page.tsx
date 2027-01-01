@@ -1,3 +1,5 @@
+import { graduationForMint } from "@/lib/graduation/watch";
+import { GraduationDetail } from "@/components/ui/graduation-watch";
 import {TokenEntrySummary} from "@/components/ui/token-entry-summary";
 import {entryForMint,inbox} from "@/lib/signals/store";
 import { recoveryJoin, recoveryProjection, type Recovery } from "@/lib/recovery";
@@ -75,9 +77,10 @@ export default async function TokenPage({params,searchParams}:{
   const view=detailView(sp.view),walletDays=walletHistoryDays(sp.walletWindow),walletPage=walletHistoryPage(sp.walletPage);
   const evidence=view==="evidence", timeline=view==="timeline", overview=view==="overview";
   const db=await getDb();
-  const [d,wave,snaps,report,social,proAlert,quality,research,receipts,pump,recovered]=await Promise.all([
+  const [d,wave,graduation,snaps,report,social,proAlert,quality,research,receipts,pump,recovered]=await Promise.all([
     loadTokenDetail(db,mint,true,false,false),
     readWaveEvidence(db,mint),
+    overview||timeline?graduationForMint(db,mint).catch(()=>null):null,
     timeline ? loadSnapshots(db,mint).catch(()=>null) : [],
     timeline ? null : loadSocialReport(db,mint).catch(()=>null),
     evidence ? loadSocial(db,mint).catch(()=>null) : null,
@@ -177,6 +180,7 @@ export default async function TokenPage({params,searchParams}:{
           <p className="dim">Stored provider market flow, not tracked-wallet buys. Individual flow observation time is not recorded separately; token price clock is shown for context only.</p>
           <Link href={tokenPath+"?view=evidence#tracked-wallet-buys"} prefetch={false}>Inspect tracked wallet evidence →</Link>
         </aside></div>
+        {graduation&&<GraduationDetail item={graduation} now={now}/>}
         <WaveEvidencePanel read={wave} now={now} mint={mint} compact/>
         <details className="card pad k-fold terminal-diagnostics"><summary>Advanced market evidence &amp; lifecycle observations</summary>
         <ResearchOverview data={researchObservation}/>
@@ -187,6 +191,7 @@ export default async function TokenPage({params,searchParams}:{
 
       </>}
       {timeline && <div id="market-history">
+        {graduation&&<GraduationDetail item={graduation} now={now}/>}
         <WaveEvidencePanel read={wave} now={now} mint={mint}/>
         <div className="k-path"><Link href={"/research/history?mint="+mint} prefetch={false}>Historical research ↗</Link>
         </div>

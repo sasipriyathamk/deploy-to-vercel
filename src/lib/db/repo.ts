@@ -1,3 +1,4 @@
+import {graduationRecheckMints} from "@/lib/graduation/watch";
 import { isProConfidence, recordProConfidence } from "@/lib/pro-alerts/readings";
 import { alertsEnabled, recordCheckAlert, captureObservation } from "@/lib/alerts/store";
 import { and, asc, desc, eq, sql, getTableColumns } from "drizzle-orm";
@@ -1161,8 +1162,12 @@ export async function momentumRecheckMints(db: AppDb, limit: number): Promise<st
 /** Preserve the original number of requests; use at most six near-lock slots. */
 export async function prioritizeMomentumRechecks(db:AppDb,base:string[]):Promise<string[]>{
   if(base.length<5)return base;
-  const early=await momentumRecheckMints(db,Math.min(6,Math.floor(base.length*.2))).catch(()=>[]);
-  return [...new Set([...early,...base])].slice(0,base.length);
+  const slots=Math.min(6,Math.floor(base.length*.2));
+  const [early,graduated]=await Promise.all([momentumRecheckMints(db,slots).catch(()=>[]),graduationRecheckMints(db,Math.min(3,slots)).catch(()=>[])]);
+  // Reserve migration slots within, never in addition to, the existing priority budget.
+  const reserved=Math.min(graduated.length,Math.floor(slots/2));
+  const chosen=[...new Set([...early.slice(0,slots-reserved),...graduated,...early])].slice(0,slots);
+  return [...new Set([...chosen,...base])].slice(0,base.length);
 }
 
 /** Conf80-ready tokens first, then stalest watching tokens (gain refresh order). */
