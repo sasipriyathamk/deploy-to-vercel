@@ -1136,6 +1136,35 @@ export async function watchingFreshness(db: AppDb) {
   };
 }
 
+/** A rank-market jump is only a scheduling hint; a direct quote and the existing
+ * safety/lock gates still decide whether anything qualifies. Reuse existing slots. */
+export async function momentumRecheckMints(db: AppDb, limit: number): Promise<string[]> {
+  if(limit<=0)return [];
+  const result=await db.execute(sql`SELECT t.mint FROM tokens t
+    WHERE t.status IN ('watching','candidate') AND t.confidence BETWEEN 70 AND 79
+      AND t.first_seen_at BETWEEN now()-interval '24 hours' AND now()
+      AND NOT t.sniper_hold
+      AND NOT EXISTS(SELECT 1 FROM conf80_locks c WHERE c.mint=t.mint)
+      AND (t.last_checked_at IS NULL OR t.last_checked_at<now()-interval '5 minutes')
+      AND t.gmgn_at BETWEEN now()-interval '12 minutes' AND now()
+      AND t.gmgn->>'src' IN ('rank','info','watch')
+      AND CASE WHEN jsonb_typeof(t.gmgn->'at')='number' THEN (t.gmgn->>'at')::numeric BETWEEN extract(epoch FROM now()-interval '12 minutes')*1000 AND extract(epoch FROM now())*1000 ELSE false END
+      AND CASE WHEN jsonb_typeof(t.gmgn->'mcapUsd')='number' THEN (t.gmgn->>'mcapUsd')::numeric BETWEEN 11000 AND 15000000 ELSE false END
+      AND CASE WHEN jsonb_typeof(t.gmgn->'liqUsd')='number' THEN (t.gmgn->>'liqUsd')::numeric>=8500 ELSE false END
+      AND CASE WHEN jsonb_typeof(t.gmgn->'momentum')='number' THEN (t.gmgn->>'momentum')::numeric>=75 ELSE false END
+      AND EXISTS(SELECT 1 FROM raw_events r JOIN wallets w ON w.address=r.wallet AND w.enabled
+        WHERE r.mint=t.mint AND r.side='buy' AND NOT COALESCE(r.err,false))
+    ORDER BY t.last_checked_at ASC NULLS FIRST,t.confidence DESC,t.mint LIMIT ${limit}`);
+  return asRows<{mint:string}>(result).map(r=>r.mint);
+}
+
+/** Preserve the original number of requests; use at most six near-lock slots. */
+export async function prioritizeMomentumRechecks(db:AppDb,base:string[]):Promise<string[]>{
+  if(base.length<5)return base;
+  const early=await momentumRecheckMints(db,Math.min(6,Math.floor(base.length*.2))).catch(()=>[]);
+  return [...new Set([...early,...base])].slice(0,base.length);
+}
+
 /** Conf80-ready tokens first, then stalest watching tokens (gain refresh order). */
 export async function gainRefreshMints(db: AppDb, limit: number): Promise<string[]> {
   // Reserve most of the existing budget for active markets; a fair oldest-first
@@ -1157,7 +1186,7 @@ export async function gainRefreshMints(db: AppDb, limit: number): Promise<string
     LIMIT greatest(0,${limit}-(SELECT count(*) FROM hot))
   )
   SELECT mint FROM hot UNION ALL SELECT mint FROM tail`);
-  return asRows<{ mint: string }>(result).map((row) => row.mint);
+  return prioritizeMomentumRechecks(db,asRows<{ mint: string }>(result).map((row) => row.mint));
 }
 
 export async function archiveCandidates(db: AppDb, limit: number): Promise<string[]> {

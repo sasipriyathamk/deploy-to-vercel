@@ -1,5 +1,5 @@
 import type { AppDb } from "@/lib/db";
-import { tryWalletLease,releaseWalletLease,tryDrainLease,releaseDrainLease,conf80ReadyMints } from "@/lib/db/repo";
+import { tryWalletLease,releaseWalletLease,tryDrainLease,releaseDrainLease,conf80ReadyMints, prioritizeMomentumRechecks } from "@/lib/db/repo";
 import { pollWallets,processQueue,refreshGains } from "@/lib/pipeline";
 import { POLL_WALLET_BUDGET_MS } from "@/lib/logic/poll-guard";
 import { runResearchCollection } from "@/lib/research/collection";
@@ -59,7 +59,7 @@ export async function runStageWork(db:AppDb, stage:Stage):Promise<Record<string,
       if (!(await tryDrainLease(db,holder))) throw new Error("drain lease busy");
       try {
         await loadScoreContexts(db);
-        const mints=[...new Set([...(await multiIntelMints(db,40)),...(await conf80ReadyMints(db))])].slice(0,60);
+        const mints=await prioritizeMomentumRechecks(db,[...new Set([...(await multiIntelMints(db,40)),...(await conf80ReadyMints(db))])].slice(0,60));
         const ready=mints.length ? await refreshGains(db,{mints,deadline:Date.now()+15_000,reserveMs:4_000,flush:false}) : {updated:0};
         const gains=await refreshGains(db,{limit:450,deadline:Date.now()+55_000,reserveMs:12_000,flush:false});
         const queue=await processQueue(db,12,35_000,{types:TRACK_TYPES,maintenance:false,flush:false});

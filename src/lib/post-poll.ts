@@ -3,9 +3,10 @@ import type { AppDb } from "@/lib/db";
 import { asRows } from "@/lib/db/rows";
 import { markPipelineRun, tryDrainLease, releaseDrainLease } from "@/lib/db/repo";
 import { loadScoreContexts, syncLifecycles } from "@/lib/lifecycle/sync";
+import { refreshWaveEvidenceBatch } from "@/lib/lifecycle/wave-evidence";
 import { runConf80Step } from "@/lib/conf80/book";
 import { multiIntelMints, runMultiIntelStep } from "@/lib/multi-intel";
-import { conf80ReadyMints } from "@/lib/db/repo";
+import { conf80ReadyMints, prioritizeMomentumRechecks } from "@/lib/db/repo";
 import { refreshGains, runArchiveAndRevive } from "@/lib/pipeline";
 import { runAPlusStep } from "@/lib/alerts/a-plus";
 import { runGmgnStep, runGmgnWatch } from "@/lib/gmgn/step";
@@ -21,7 +22,7 @@ const stages: Stage[] = ([
     if(!(await tryDrainLease(db,holder)))return {note:"lease busy"};
     try {
     await loadScoreContexts(db);
-    const mints=[...new Set([...(await multiIntelMints(db,40)),...(await conf80ReadyMints(db))])].slice(0,60);
+    const mints=await prioritizeMomentumRechecks(db,[...new Set([...(await multiIntelMints(db,40)),...(await conf80ReadyMints(db))])].slice(0,60));
     return mints.length?await refreshGains(db,{mints,deadline,reserveMs:4_000}):{updated:0,requested:0,attempted:0,deferred:0,failed:0};
     } finally {await releaseDrainLease(db,holder)}
   }},
@@ -30,7 +31,11 @@ const stages: Stage[] = ([
   { name:"gmgn", intervalMs:5*MIN, budgetMs:22_000, work:runGmgnStep },
   { name:"gmgn-watch", intervalMs:15*MIN, budgetMs:18_000, work:runGmgnWatch },
   { name:"sniper-hold", intervalMs:5*MIN, budgetMs:18_000, work:runSniperHoldStep },
-  { name:"lifecycle", intervalMs:10*MIN, budgetMs:18_000, work:(db,deadline)=>syncLifecycles(db,200,deadline) },
+  { name:"lifecycle", intervalMs:10*MIN, budgetMs:18_000, work:async(db,deadline)=>{
+    const waves=await refreshWaveEvidenceBatch(db,Math.min(deadline-9000,Date.now()+8000)).catch(()=>({requested:0,attempted:0,updated:0,deferred:0,error:"wave cache deferred"}));
+    const legacy=await syncLifecycles(db,200,deadline);
+    return {...legacy,waves};
+  } },
   { name:"a-plus", intervalMs:15*MIN, budgetMs:12_000, work:(db,deadline)=>runAPlusStep(db,{deadline}) },
   { name:"archive-revive", intervalMs:5*MIN, budgetMs:18_000, work:async(db,deadline)=>{
     const holder="post-archive:"+crypto.randomUUID();

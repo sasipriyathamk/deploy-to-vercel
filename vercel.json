@@ -20,7 +20,8 @@
       "fix/running-top30-20270101": false,
       "fix/runner-alert-priority-20270101": false,
       "fix/runner-safety-prewarm-20270101": false,
-      "fix/frozen-workspace-ui-20270101": false
+      "fix/frozen-workspace-ui-20270101": false,
+      "fix/lifecycle-wave-evidence-20270101": false
     }
   },
   "regions": [
