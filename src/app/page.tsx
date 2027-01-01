@@ -18,6 +18,7 @@ import {
   listPageOf,
   listScope,
   LIVE_FRESH_MS,
+  RUNNER_LIMIT,
   confOf,
   loadCounts,
   loadList,
@@ -33,7 +34,7 @@ import { istTime } from "@/lib/ui/format";
 import { Shell } from "@/components/ui/shell";
 import { entryBandOf, ENTRY_BANDS, type EntryBand } from "@/lib/ui/entry-bands";
 import { Chip, EntryBands } from "@/components/ui/bits";
-import { Performers, TokenCards, TokenTable } from "@/components/ui/token-list";
+import { TokenCards, TokenTable } from "@/components/ui/token-list";
 import { loadMentionSummaries } from "@/lib/socials/mention-store";
 import { loadSocials } from "@/lib/socials/store";
 
@@ -43,6 +44,7 @@ import {ResearchDesk} from "@/components/phase3/research-desk";
 import {loadResearchDesk,researchFilters} from "@/lib/ui/research-desk";
 import {loadHeld,loadFomoFeed,pageOf} from "@/lib/ui/phase3";
 import {Empty,Frame,Money,Pager,Stamp} from "@/components/phase3/workspace";
+import {RunnersBoard, RunnersPreview} from "@/components/ui/runners";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -57,11 +59,11 @@ const TAB_LABEL: Record<Tab, string> = {
 async function buildOverview() {
   const db = await getDb();
   const [counts, performers, bars] = await Promise.all([
-    loadCounts(db, 0), loadPerformers(db), loadActivity(db).catch(() => null),
+    loadCounts(db, 0), loadPerformers(db,RUNNER_LIMIT), loadActivity(db).catch(() => null),
   ]);
   return { counts, performers, bars, overviewAt:Date.now() };
 }
-const overviewData = unstable_cache(buildOverview, ["keel-discovery-overview-v3-quote-time"], { revalidate: 20 });
+const overviewData = unstable_cache(buildOverview, ["keel-discovery-overview-v4-top30-runners"], { revalidate: 20 });
 // One cached bundle per filter combination: the page opens without running seven Neon queries, and every
 // visitor within the window shares it. Stored quotes are served with their observed timestamp; no browser provider polling.
 type PageArgs = [Tab, ConfStep, string, DnFilter, number, EntryBand];
@@ -70,7 +72,7 @@ async function buildPage([tab, conf, q, dn, page, mc]: PageArgs, freshOverview =
   const [{ items: shown, total }, { counts, performers, bars, overviewAt }] = await Promise.all([
     loadList(db, tab, conf, q, dn, page, mc), freshOverview ? buildOverview() : overviewData(),
   ]);
-  const mints = [...new Set([...shown, ...performers].map((item) => item.mint))];
+  const mints = [...new Set(shown.map((item) => item.mint))];
   // Optional enrichment must not prevent a fresh market/list snapshot from being returned.
   const [rv,so,me,pr,fo] = await Promise.allSettled([
     loadDeepnetsReviews(db, shown.map((t) => t.mint)),
@@ -87,7 +89,7 @@ async function buildPage([tab, conf, q, dn, page, mc]: PageArgs, freshOverview =
 const pageData = (...args: PageArgs) =>
   unstable_cache(
     () => withDbRetry(() => buildPage(args)),
-    ["keel-home-v4-exact-filter-total", args[0], String(args[1]), args[2], args[3], String(args[4]), args[5]],
+    ["keel-home-v5-top30-runners", args[0], String(args[1]), args[2], args[3], String(args[4]), args[5]],
     { revalidate: 20 },
   )();
 
@@ -138,6 +140,10 @@ export default async function Home({
   searchParams: Promise<Record<string, string | undefined>>;
 }) {
   const sp = await searchParams;
+  if(sp.lane==="runners"){
+    const rows=await getDb().then(db=>loadPerformers(db,RUNNER_LIMIT)).catch(()=>null);
+    return <RunnersBoard rows={rows} now={Date.now()}/>;
+  }
   if(sp.lane==="research"){
     const filters=researchFilters(sp),data=await getDb().then(db=>loadResearchDesk(db)).catch(()=>null);
     return <ResearchDesk data={data} filters={filters} page={pageOf(sp.page)}/>;
@@ -195,6 +201,7 @@ export default async function Home({
       <div className="k-heading">
         <div className="terminal-heading"><span className="k-eyebrow">SOLANA / MARKET INTELLIGENCE</span><h1>Live feed</h1><span className="terminal-clock"><i aria-hidden/> Stored snapshot · {istTime(builtAt)} IST</span></div>
         <nav className="k-shortcuts" aria-label="Research workspaces">
+          <Link prefetch={false} href="/?lane=runners">Running now</Link>
           <Link prefetch={false} href="/?lane=research">Research desk</Link>
           <Link prefetch={false} href="/?lane=held">Held backlog</Link>
           <Link prefetch={false} href="/?lane=fomo">FOMO receipts</Link>
@@ -261,6 +268,7 @@ export default async function Home({
           <small className="dim">As of {istTime(overviewAt)} IST · ingestion time, not trade time; delayed receipts may be included.</small>
         </div>
       </section>
+      <RunnersPreview rows={performers} now={now}/>
       <section className="list discovery terminal-discovery" aria-label="Token results">
         <div className="terminal-filterbar">
         <div className="toolbar">
@@ -370,24 +378,7 @@ export default async function Home({
           </nav>
         )}
       </section>
-      <div className="terminal-secondary">      <details className="leaders">
-        <summary>
-          Above stored lock{" "}
-          <span>
-            {performers.slice(0, 3).map((t) => (
-              <span key={t.mint}>
-                {t.symbol} <b>{t.nowX?.toFixed(2)}×</b>
-              </span>
-            ))}
-          </span>
-        </summary>
-        <Performers
-          items={performers}
-          now={now}
-          socials={socials}
-          mentions={mentions}
-        />
-      </details>
+      <div className="terminal-secondary">
       <details className="filters"><summary>Specialized views · retained during migration</summary><div className="tools">{[["/fresh","Fresh"],["/diamond","Diamond"],["/pumpfomo","FOMO"],["/omega","Omega"],["/agent","Agent"],["/desk","Trader desk"],["/degen","Activity"],["/chankeel","Directory"],["/v1","V1"],["/v01","V0.1 archive"]].map(([path,label])=><Chip key={path} href={path} on={false}>{label}</Chip>)}</div><p className="dim">These original views remain while their evidence is consolidated. They are not part of the new read-only render guarantee.</p></details>
 </div>
       <p className="terminal-note">WATCH is an observation label. STRONG awaits validation. Stored gain and peak ratios are not executable returns.</p>
