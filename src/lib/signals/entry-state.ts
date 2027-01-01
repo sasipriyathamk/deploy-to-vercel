@@ -10,14 +10,21 @@ export function entryState(e:Entry,now:number){
 }
 
 export function safetyRefreshCandidate(entries:EntryView[],now:number){
-  const candidates=entries.filter(e=>e.score!=null&&e.score>=65&&e.qualification!=null&&
-    e.reasons.includes("Incomplete or stale safety checks")&&
-    !(e.cooldownUntil!=null&&now<e.cooldownUntil)&&
-    e.reasons.every(s=>s==="Incomplete or stale safety checks"||s==="Score below 80")&&
-    (e.safetyAt===0||now-e.safetyAt>=30*60000))
-    .sort((a,b)=>(b.score??0)-(a.score??0)||a.safetyAt-b.safetyAt||a.mint.localeCompare(b.mint));
+  const candidates=entries.filter(e=>{
+    if(e.score==null||e.score<65||e.qualification==null||
+      !e.reasons.includes("Incomplete or stale safety checks")||
+      (e.cooldownUntil!=null&&now<e.cooldownUntil)||
+      (e.safetyAt!==0&&now-e.safetyAt<30*60000))return false;
+    // Prewarm one near-ready market condition, never relax the actual entry gate.
+    const remaining=e.reasons.filter(s=>s!=="Incomplete or stale safety checks"&&s!=="Score below 80");
+    return remaining.length===0||(remaining.length===1&&(
+      (remaining[0]==="Move declining, extended or inconsistent"&&e.move!=null&&e.move>=-10&&e.move<=0)||
+      (remaining[0]==="5m volume below pace or missing"&&e.pace!=null&&e.pace>=.5)||
+      (remaining[0]==="Need 10 swaps and 52% buys over 5m"&&e.trades>=6&&e.share!=null&&e.share>=.45)
+    ));
+  }).sort((a,b)=>(b.score??0)-(a.score??0)||Number(b.runnerMultiple!=null)-Number(a.runnerMultiple!=null)||a.safetyAt-b.safetyAt||a.mint.localeCompare(b.mint));
   // Rotate the strongest five so a provider failure cannot monopolize the next run.
-  return candidates[Math.floor(now/120000)%Math.min(5,candidates.length)];
+  return candidates.length?candidates[Math.floor(now/120000)%Math.min(5,candidates.length)]:undefined;
 }
 
 // The server recorded an immutable qualifying event; a later sample cannot erase it.

@@ -6,7 +6,7 @@ import {applyMigrations} from "@/lib/db/migrate";
 import {candidates,inbox} from "@/lib/signals/store";
 import {archiveConfirmedDormant,quietPair} from "@/lib/signals/dormancy";
 import {marketReceipt} from "@/lib/logic/market-receipt.mjs";
-import {entryState,notifyRecorded} from "@/lib/signals/entry-state";
+import {entryState,notifyRecorded,safetyRefreshCandidate} from "@/lib/signals/entry-state";
 import {gainRefreshMints,reviveCandidates} from "@/lib/db/repo";
 import {omegaWindow,entryQuoteTargets} from "@/lib/omega/refresh";
 
@@ -52,6 +52,12 @@ it("covers 203 runners independently of confidence or quote readiness, excludes 
   expect(await inbox(db)).toEqual([]);
   const e=rows[0];
   expect(entryState({...e,reasons:["Incomplete or stale safety checks"]},now)).toBe("Data pending");
+  const near={...e,at:now-2000,score:70,qualification:"Tracked buyers",move:-2,safetyAt:now-7200000,reasons:["Incomplete or stale safety checks","Move declining, extended or inconsistent","Score below 80"]};
+  expect(safetyRefreshCandidate([near],now)?.mint).toBe(e.mint);
+  expect(safetyRefreshCandidate([{...near,move:-35}],now)).toBeUndefined();
+  expect(safetyRefreshCandidate([{...near,reasons:[...near.reasons,"Risk check · insider concentration"]}],now)).toBeUndefined();
+  expect(safetyRefreshCandidate([{...near,cooldownUntil:now+10000}],now)).toBeUndefined();
+  expect(near.ready).toBe(false);
   const event={at:now-1000,entry:{...e,at:now-2000},followup:null};
   expect(notifyRecorded(event,now,now-3000,0)).toBe(true);
   expect(notifyRecorded(event,now,now-3000,event.at)).toBe(false);

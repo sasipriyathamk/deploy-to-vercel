@@ -117,7 +117,7 @@ export async function scanEntries(db:AppDb){
   const locked=entries.filter(e=>e.lockCap!=null).length;
   const runners=entries.filter(e=>e.runnerMultiple!=null).length;
   const reasons:Record<string,number>={};for(const e of entries)for(const reason of e.reasons)reasons[reason]=(reasons[reason]??0)+1;
-  const coverage={locked,unlocked:entries.length-locked,runners,runnerTotal:entries[0]?.runnerTotal??null,capReached:runners>=RUNNER_LIMIT||locked-runners>=OTHER_LIMIT||entries.length-locked>=OTHER_LIMIT,reasons};
+  const coverage={safetyAttempted:Number(!!retry),locked,unlocked:entries.length-locked,runners,runnerTotal:entries[0]?.runnerTotal??null,capReached:runners>=RUNNER_LIMIT||locked-runners>=OTHER_LIMIT||entries.length-locked>=OTHER_LIMIT,reasons};
   const ready=entries.filter(e=>e.ready).map(({name,imageUrl,runnerTotal,...e})=>e);
   if(!ready.length)return {checked:entries.length,surfaced:0,safetyRefresh,...coverage};
   // Recheck quote, prior alert and atomically claim a rolling 24h slot.
