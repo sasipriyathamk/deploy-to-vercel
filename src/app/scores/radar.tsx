@@ -103,7 +103,7 @@ export default function Radar({rows,signals,now}:{rows:EntryView[]|null;signals:
   return <main className="er">
     <header className="er-head"><div><div className="er-kicker"><Radio size={15}/> KEEL &nbsp; / &nbsp; ENTRY DESK</div>
       <h1>Entry signals</h1><p>Snapshot {clock(now)} IST · Updates every 45s while visible</p></div>
-      <div className="er-actions"><Link prefetch={false} href="/scores/history"><History size={16}/> Lock history</Link>
+      <div className="er-actions"><Link prefetch={false} href="/research/fomo">FOMO coverage</Link><Link prefetch={false} href="/scores/history"><History size={16}/> Lock history</Link>
       <button onClick={toggle} aria-pressed={enabled}>{enabled?<BellRing size={16}/>:<Bell size={16}/>}{enabled?"Alerts on":"Browser alerts"}</button></div></header>
     {note&&<p role="status">{note}</p>}
     <div className="er-stats">{[["Ready now",rows?ready.length:"—"],["Watching",rows?all.filter(e=>state(e,time)==="Watching").length:"—"],["Blocked / stale",rows?all.filter(e=>state(e,time)==="Blocked").length:"—"],["Alerts · 24h",signals?log.filter(s=>time-s.at<86400000).length:"—"]].map(([key,v])=><div key={key}><small>{key}</small><strong>{v}</strong></div>)}</div>

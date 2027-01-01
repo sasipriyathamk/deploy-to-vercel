@@ -17,6 +17,7 @@ function LinkItem({item}:{item:VerifyLink}){return <a className={s.linkItem} hre
 </a>;}
 export function TokenResearchWorkspace({workspace:w,research,cacheAt,available,lockAt,aiOverride}:{workspace:QualitativeWorkspace;research:ResearchEvidence|null;cacheAt:number|null;available:boolean;lockAt:number|null;aiOverride?:ResearchAiView|null}){
   const ai=aiOverride??research?.ai, result=ai?.result, mainLinks=w.links.filter(l=>l.kind==="project"||l.kind==="profile"), lookups=w.links.filter(l=>l.kind==="explorer"), references=w.links.filter(l=>!["project","profile","explorer"].includes(l.kind));
+  const fomoOnly=research?.referenceSource.startsWith("FOMO queue:")===true;
   const authors=new Set(w.theses.filter(t=>t.handle.toLowerCase()!=="unknown").map(t=>t.handle.toLowerCase())).size;
   const publishedBefore=lockAt==null?null:w.theses.filter(t=>t.publishedAt!=null&&t.publishedAt<=lockAt).length;
   const receivedBefore=lockAt==null?null:w.theses.filter(t=>t.receivedAt!=null&&t.receivedAt<=lockAt).length;
@@ -25,7 +26,7 @@ export function TokenResearchWorkspace({workspace:w,research,cacheAt,available,l
       <a href="#observations"><Sparkles size={16}/>Observations</a><a href="#keywords"><Tags size={16}/>Keywords</a><a href="#verification"><FileCheck2 size={16}/>Verification</a><a href="#theses"><BookOpen size={16}/>Theses</a><a href="#pump-theses"><BookOpen size={16}/>PumpFOMO</a><a href="#social-evidence"><MessageSquareText size={16}/>Social evidence</a><a href="#market-history"><Clock3 size={16}/>Market history</a>
     </nav>
     <section id="observations" className={s.observations}>
-      <header className={s.sectionHead}><div><span className={s.eyebrow}><Sparkles size={15}/> QUALITATIVE RESEARCH</span><h2>Model observations</h2></div><span className={s.status}>{result?labels[result.classification]:(research||ai)?"Awaiting review":"Not in research queue"}</span></header>
+      <header className={s.sectionHead}><div><span className={s.eyebrow}><Sparkles size={15}/> QUALITATIVE RESEARCH</span><h2>Model observations</h2></div><span className={s.status}>{result?labels[result.classification]:fomoOnly?"FOMO-only queue":(research||ai)?"Awaiting review":"Not in research queue"}</span></header>
       <p className={s.description}>Narrative, identity, community claims and source evidence only. Market cap, volume and trading scores are excluded from this judgment.</p>
       {result?<><div className={s.summary}><h3>Research interpretation</h3><p>{result.summary}</p></div>
       <div className={s.observationGrid}>
@@ -34,7 +35,7 @@ export function TokenResearchWorkspace({workspace:w,research,cacheAt,available,l
       </div>
       <div className={s.timeline}><Clock3 size={16}/><div><b>Narrative chronology</b><p>{result.milestones}</p></div></div>
       <footer className={s.footer}>Evidence collected {date(ai?.asOf)} · Generated {date(ai?.generatedAt)} · {ai?.model??"Gateway"} · Latest attempt: {ai?.status??"unknown"}</footer>
-      </>:<div className={s.pending}><Clock3 size={22}/><div><b>{(research||ai)?"Waiting for a qualitative review":"No automated review enrolled"}</b><p>{(research||ai)?"The hourly queue will process this token when due. Evidence below is available now; no model conclusion has been inferred.":"Stored evidence below remains available. Automatic reviews are limited to the existing research cohort."}</p>{ai?.attemptAt&&<small>Latest attempt {date(ai.attemptAt)} · {ai.status}</small>}</div></div>}
+      </>:<div className={s.pending}><Clock3 size={22}/><div><b>{fomoOnly?"FOMO collection only":(research||ai)?"Waiting for a qualitative review":"No automated review enrolled"}</b><p>{fomoOnly?"Free FOMO collection does not enroll this token into the AI review queue.":(research||ai)?"The hourly queue will process this token when due. Evidence below is available now; no model conclusion has been inferred.":"Stored evidence below remains available. Automatic reviews are limited to the existing research cohort."}</p>{ai?.attemptAt&&<small>Latest attempt {date(ai.attemptAt)} · {ai.status}</small>}</div></div>}
       <div className={s.coverage}>
         <div><small>Retained FOMO theses</small><strong>{available||w.theses.length?w.theses.length:"—"}</strong></div>
         <div><small>Known FOMO authors</small><strong>{available||w.theses.length?authors:"—"}</strong></div>
@@ -59,6 +60,7 @@ export function TokenResearchWorkspace({workspace:w,research,cacheAt,available,l
     </div>
     <section id="theses" className={s.section}><header className={s.sectionHead}><div><span className={s.eyebrow}><BookOpen size={15}/> ORIGINAL CLAIMS</span><h2>FOMO thesis log</h2></div><span className={s.status}>{w.theses.length} retained</span></header>
       <p className={s.description}>Latest cache receipt: {stamp(cacheAt??(research?.fomoAt?Date.parse(research.fomoAt):null))}. Published time and first retained receipt are distinct. Claims remain unverified.</p>
+      <p className={s.description}>Automatic check: {research?.status??"Not yet checked"} · Last attempt: {date(research?.attemptAt)} · Provider-reported total: {research?.total??"Unknown"}. <a href="/research/fomo">View refresh queue</a>.</p>
       {publishedBefore!=null&&<p className={s.description}>{publishedBefore} published before lock · {receivedBefore} received before lock (among retained records). Cache-only receipts are latest observed cache times, not reconstructed first receipts.</p>}
       {w.theses.length?<><div className={s.claims}>{w.theses.slice(0,6).map(t=><Thesis key={t.id} t={t}/>)}</div>{w.theses.length>6&&<details className={s.details}><summary>Show remaining {w.theses.length-6} theses</summary><div className={s.claims}>{w.theses.slice(6).map(t=><Thesis key={t.id} t={t}/>)}</div></details>}</>:<p className={s.empty}>{available?"No retained theses yet.":"FOMO history unavailable. No claim inferred."}</p>}
     </section>

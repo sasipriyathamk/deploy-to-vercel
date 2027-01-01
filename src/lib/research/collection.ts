@@ -3,6 +3,8 @@ import type { AppDb } from "@/lib/db";
 import { asRows,asNumber,asDate,asJson } from "@/lib/db/rows";
 import { CONF80_LOCK_VETO_SQL } from "@/lib/logic/lock-vetoes";
 import { refreshResearchTheses } from "@/lib/fomo/theses";
+import { fomoCap } from "@/lib/fomo/admission";
+import { FOMO_BATCH, pacedAllowance, selectFomoCandidates, enrollFomoCandidate } from "./fomo-schedule";
 import { ResearchAiSchema } from "./ai-types";
 import { QUALITATIVE_REVISION } from "./qualitative";
 import type { ResearchEvidence } from "./types";
@@ -20,8 +22,7 @@ export function summarizeTheses(items:{text:string}[],authors:number):string {
   const found=themes.map(([label,re])=>({label,n:items.filter(t=>re.test(t.text)).length})).filter(t=>t.n).sort((a,b)=>b.n-a.n);
   return `${items.length} retained thesis records · ${authors} known authors. ${found.length?"Claim themes: "+found.map(t=>t.label+" ("+t.n+")").join(", ")+". ":"No tracked theme keywords. "}Poster claims unverified; publication and receipt differ.`;
 }
-export const RESEARCH_BATCH=2;
-export const RESEARCH_DAILY_LIMIT=40;
+export const RESEARCH_BATCH=FOMO_BATCH;
 export async function enrollResearchWatch(db:AppDb) {
   // Only existing tracked tokens. PRO reference is historical; enrolled_at is the actual receipt.
   await db.execute(sql`INSERT INTO keel_research_watch(mint,reference_at,reference_mc,reference_confidence,reference_source,first_lock_present)
@@ -51,39 +52,14 @@ export async function captureResearchQuotes(db:AppDb) {
         WHEN NOT (${sql.raw(CONF80_LOCK_VETO_SQL)}) THEN 'other hard veto at collection'
         ELSE 'no hard veto at collection; other gates may apply' END
     FROM keel_research_watch r JOIN tokens t USING(mint) LEFT JOIN conf80_lock_ledger l USING(mint)
-    WHERE r.enrolled_at>=now()-interval '10 days' AND t.price_at>=r.enrolled_at
+    WHERE r.enrolled_at>=now()-interval '10 days' AND r.reference_source NOT LIKE 'FOMO queue:%' AND t.price_at>=r.enrolled_at
       AND t.price_at<=now() AND t.last_mcap_usd>0
       AND NOT EXISTS(SELECT 1 FROM keel_research_quotes q WHERE q.mint=t.mint AND q.observed_at=t.price_at)
       AND NOT EXISTS(SELECT 1 FROM market_quote_quarantine q WHERE q.mint=t.mint AND q.observed_at=t.price_at)
     ON CONFLICT DO NOTHING`);
 }
 
-// Reserve at most one existing slot for a new first lock without a post-lock receipt.
-// A failed priority request must cool off; older research remains in normal rotation.
-export async function selectResearchCandidates(db:AppDb,slots:number) {
-  const limit=Math.max(0,Math.min(RESEARCH_BATCH,Math.floor(slots)));
-  return asRows<{mint:string}>(await db.execute(sql`WITH due AS MATERIALIZED (
-    SELECT r.mint,r.last_attempt_at,r.enrolled_at,r.last_success_at,l.first_locked_at
-    FROM keel_research_watch r JOIN tokens t USING(mint)
-    LEFT JOIN conf80_lock_ledger l USING(mint)
-    WHERE r.enrolled_at>=now()-interval '10 days'
-      AND (r.last_attempt_at IS NULL OR r.last_attempt_at<=now()-interval '5 minutes')
-  ), priority AS (
-    SELECT mint FROM due WHERE first_locked_at BETWEEN now()-interval '1 day' AND now()
-      AND (last_success_at IS NULL OR last_success_at<first_locked_at)
-      AND (last_attempt_at IS NULL OR last_attempt_at<first_locked_at OR last_attempt_at<=now()-interval '30 minutes')
-    ORDER BY first_locked_at,mint LIMIT ${limit>=2?1:0}
-  ), rotation AS (
-    SELECT mint,last_attempt_at,enrolled_at FROM due
-    WHERE mint NOT IN (SELECT mint FROM priority)
-    ORDER BY last_attempt_at ASC NULLS FIRST,enrolled_at ASC,mint
-    LIMIT greatest(0,${limit}-(SELECT count(*)::int FROM priority))
-  )
-  SELECT mint FROM (
-    SELECT mint,0 lane,NULL::timestamptz last_attempt_at,NULL::timestamptz enrolled_at FROM priority
-    UNION ALL SELECT mint,1 lane,last_attempt_at,enrolled_at FROM rotation
-  ) picked ORDER BY lane,last_attempt_at ASC NULLS FIRST,enrolled_at ASC,mint`));
-}
+export const selectResearchCandidates=selectFomoCandidates;
 
 export async function runResearchCollection(db:AppDb) {
   if(process.env.FOMO_COLLECTION_ENABLED!=="1"||process.env.FOMO_PROVIDER_ENABLED!=="1")return {skipped:"FOMO collection disabled"};
@@ -96,19 +72,25 @@ export async function runResearchCollection(db:AppDb) {
   if(!lease.length)return {skipped:"lease"};
   let fetched=0,failed=0;
   try {
-    await enrollResearchWatch(db);
     if(!process.env.FOMO_PRIVY_REFRESH_TOKEN?.trim())return {skipped:"FOMO not configured"};
-    const [budget]=asRows<{n:number;paused:boolean}>(await db.execute(sql`SELECT
-      count(*)::int n, coalesce(bool_or(status IN ('rate_limited','blocked','auth','unauthorized')
-      AND attempted_at>now()-interval '30 minutes'),false) paused
+    await enrollResearchWatch(db);
+    const cap=fomoCap("fomo");
+    const [budget]=asRows<{n:number;today:number;admitted:number;auth:number;paused:boolean}>(await db.execute(sql`SELECT
+      count(*)::int n,count(*) FILTER(WHERE (attempted_at AT TIME ZONE 'UTC')::date=(now() AT TIME ZONE 'UTC')::date)::int today,
+      coalesce((SELECT admitted FROM fomo_daily_admissions WHERE kind='fomo' AND day_utc=(now() AT TIME ZONE 'UTC')::date),0)::int admitted,
+      coalesce((SELECT admitted FROM fomo_daily_admissions WHERE kind='fomo_privy' AND day_utc=(now() AT TIME ZONE 'UTC')::date),0)::int auth,
+      coalesce(bool_or(status IN ('rate_limited','blocked','auth','unauthorized') AND attempted_at>now()-interval '30 minutes'),false)
+      OR EXISTS(SELECT 1 FROM provider_slots WHERE provider IN ('fomo','fomo_privy') AND backoff_until>now()) paused
       FROM keel_research_fomo_runs WHERE attempted_at>now()-interval '24 hours'`));
-    if(!budget||budget.n==null||!Number.isSafeInteger(Number(budget.n))||Number(budget.n)<0||typeof budget.paused!=="boolean")return {skipped:"budget evidence unavailable"};
+    if(!budget||![budget.n,budget.today,budget.admitted,budget.auth].every(v=>v!=null&&Number.isSafeInteger(Number(v))&&Number(v)>=0)||typeof budget.paused!=="boolean")return {skipped:"budget evidence unavailable"};
     if(budget.paused)return {skipped:"provider cooldown"};
-    const slots=Math.min(RESEARCH_BATCH,Math.max(0,RESEARCH_DAILY_LIMIT-Number(budget.n)));
-    if(!slots)return {skipped:"daily budget"};
-    const rows=await selectResearchCandidates(db,slots);
+    if(Number(budget.auth)>=fomoCap("fomo_privy"))return {skipped:"authentication quota"};
+    const slots=Math.min(RESEARCH_BATCH,Math.max(0,cap-Number(budget.n)),Math.max(0,pacedAllowance(cap)-Math.max(Number(budget.today),Number(budget.admitted))));
+    if(!slots)return {skipped:"daily or paced budget"};
+    const rows=await selectResearchCandidates(db,slots,Number(budget.today));
     for(const {mint} of rows){
       if(Date.now()>=deadline)break;
+      await enrollFomoCandidate(db,mint);
       // Reserve before contacting upstream, so failed attempts also count.
       const [reservation]=asRows<{attempted_at:string}>(await db.execute(sql`INSERT INTO keel_research_fomo_runs(mint,status)
         VALUES(${mint},'pending') RETURNING attempted_at::text`));
@@ -136,7 +118,7 @@ export async function runResearchCollection(db:AppDb) {
         thesis_count=${items.length},total=${log.total} WHERE mint=${mint} AND attempted_at=${reservation.attempted_at}::timestamptz`);
       fetched++;
     }
-    return {fetched,failed,limit:RESEARCH_DAILY_LIMIT};
+    return {fetched,failed,limit:cap};
   } finally {await db.execute(sql`UPDATE pipeline_runs SET finished_at=now() WHERE route='unified-research'`);}
 }
 const iso=(v:unknown)=>asDate(v)?.toISOString()??null;

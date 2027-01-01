@@ -102,7 +102,7 @@ export async function runResearchAi(db:AppDb,call=requestResearchAi){
       SELECT mint,max(completed_at) AS saved_at FROM keel_pump_thesis_attempts
       WHERE status='ok' AND completed_at>=now()-interval '10 days' GROUP BY mint
     ), pool AS (
-      SELECT mint FROM keel_research_watch WHERE enrolled_at>=now()-interval '10 days'
+      SELECT mint FROM keel_research_watch WHERE enrolled_at>=now()-interval '10 days' AND reference_source NOT LIKE 'FOMO queue:%'
       UNION SELECT mint FROM recent_pump
     ), due AS (
       SELECT t.mint,w.enrolled_at,w.thesis_count,w.newest_thesis_at,w.thesis_authors,a.attempted_at,

@@ -12,7 +12,7 @@ const PRIVY_APP_ID = "cm6h485o300n3zj9yl6vpedq7";
 const SOLANA_NETWORK_ID = 1399811149;
 const GAP_MS = 250;
 
-export type FomoFail = "missing_env" | "auth" | "unauthorized" | "rate_limited" | "blocked" | "http_error" | "timeout" | "bad_json";
+export type FomoFail = "missing_env" | "auth" | "unauthorized" | "rate_limited" | "blocked" | "http_error" | "timeout" | "bad_json" | "queue_only";
 export type FomoResult = { ok: true; json: unknown } | { ok: false; reason: FomoFail };
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -91,8 +91,9 @@ async function once(db:Db,pathAndQuery: string, token: string, deadline: number,
 }
 
 /** GET one path+query through a single sequential queue. Retries on 429 (backoff) and once on 401/431 after re-minting. */
-export function fomoGet(db:Db,path: string, query: Record<string, string | number>, deadline: number): Promise<FomoResult> {
+export function fomoGet(db:Db,path: string, query: Record<string, string | number>, deadline: number,purpose:"scheduled"|"other"="other"): Promise<FomoResult> {
   const run = async (): Promise<FomoResult> => {
+    if(process.env.FOMO_COLLECTION_ENABLED==="1"&&purpose!=="scheduled")return {ok:false,reason:"queue_only"};
     if(process.env.FOMO_PROVIDER_ENABLED!=="1"||!["/feed/token/thesis","/feed/token/sortedThesis"].includes(path)||Date.now()>=deadline)return {ok:false,reason:"missing_env"};
     if (!process.env.FOMO_PRIVY_REFRESH_TOKEN?.trim()) return { ok: false, reason: "missing_env" };
     const qs = new URLSearchParams(Object.entries(query).map(([k, v]) => [k, String(v)])).toString();

@@ -5,24 +5,25 @@ import * as schema from "@/lib/db/schema";
 import { readRecoveryStudy } from "@/lib/research/recoveries";
 import { selectResearchCandidates } from "@/lib/research/collection";
 
-it("reserves one recent lock receipt while older work rotates, and skips satisfied or recently failed priority",async()=>{
+it("prioritizes surfaced tokens, rotates active and historical locks, and cools failed requests",async()=>{
  const client=new PGlite(),db=drizzle(client,{schema});
  try{
- await client.exec(`CREATE TABLE tokens(mint text PRIMARY KEY);
- CREATE TABLE conf80_lock_ledger(mint text PRIMARY KEY,first_locked_at timestamptz);
- CREATE TABLE keel_research_watch(mint text PRIMARY KEY,enrolled_at timestamptz,last_attempt_at timestamptz,last_success_at timestamptz);
- INSERT INTO tokens VALUES ('old'),('new'),('failed'),('done');
+ await client.exec(`CREATE TABLE tokens(mint text PRIMARY KEY,symbol text,name text,image_url text,last_mcap_usd float8,price_at timestamptz);
+ CREATE TABLE conf80_lock_ledger(mint text PRIMARY KEY,first_locked_at timestamptz,first_entry_mcap_usd float8);
+ CREATE TABLE keel_entry_signals_v1(mint text,surfaced_at timestamptz,surfaced_mc float8);
+ CREATE TABLE pro_suggested_alerts(mint text,entry_at timestamptz,entry_mcap float8);
+ CREATE TABLE keel_research_watch(mint text PRIMARY KEY,enrolled_at timestamptz,last_attempt_at timestamptz,last_success_at timestamptz,thesis_count int,status text);
+ INSERT INTO tokens(mint) VALUES ('old'),('new'),('failed'),('done'),('signal'),('pro');
  INSERT INTO keel_research_watch VALUES
- ('old',now()-interval '3 days',NULL,NULL),
- ('new',now()-interval '1 hour',now()-interval '50 minutes',now()-interval '50 minutes'),
- ('failed',now()-interval '1 hour',now()-interval '10 minutes',NULL),
- ('done',now()-interval '1 hour',now()-interval '10 minutes',now()-interval '10 minutes');
- INSERT INTO conf80_lock_ledger VALUES ('new',now()-interval '40 minutes'),('failed',now()-interval '30 minutes'),('done',now()-interval '20 minutes');`);
- expect(await selectResearchCandidates(db,2)).toEqual([{mint:"new"},{mint:"old"}]);
- expect(await selectResearchCandidates(db,1)).toEqual([{mint:"old"}]);
+ ('old',now()-interval '30 days',NULL,NULL,NULL,'queued'),
+ ('failed',now()-interval '1 hour',now()-interval '10 minutes',NULL,NULL,'timeout'),
+ ('done',now()-interval '1 hour',now()-interval '10 minutes',now()-interval '10 minutes',0,'ok');
+ INSERT INTO conf80_lock_ledger VALUES ('old',now()-interval '30 days',20000),('new',now()-interval '40 minutes',20000),('failed',now()-interval '30 minutes',20000),('done',now()-interval '20 minutes',20000);
+ INSERT INTO keel_entry_signals_v1 VALUES ('signal',now()-interval '5 minutes',20000);
+ INSERT INTO pro_suggested_alerts VALUES ('pro',now()-interval '1 hour',20000);`);
+ expect(await selectResearchCandidates(db,4)).toEqual([{mint:"signal"},{mint:"pro"},{mint:"new"},{mint:"old"}]);
+ expect(await selectResearchCandidates(db,1,3)).toEqual([{mint:"old"}]);
  expect(await selectResearchCandidates(db,0)).toEqual([]);
- await client.exec("UPDATE keel_research_watch SET last_success_at=now() WHERE mint='new'");
- expect((await selectResearchCandidates(db,2))[0]).toEqual({mint:"old"});
  }finally{await client.close();}
 },30000);
 
