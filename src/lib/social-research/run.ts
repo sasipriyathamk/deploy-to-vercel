@@ -206,7 +206,7 @@ export async function fetchSocialResearch(db: AppDb, key: string, mint: string, 
 
   const fomoJob = loadThesisLog(db, mint, lockAt).then((result) => {
     if (!result.ok) {
-      note(notes, "FOMO", "error", "Theses could not be loaded.");
+      note(notes, "FOMO", result.reason==="queue_only"?"skipped":"error", result.reason==="queue_only"?"Waiting for scheduled FOMO receipt.":"Theses could not be loaded.");
       return;
     }
     const before = result.log.preLock?.fetched ?? (lockAt == null ? 0 : result.log.items.filter((item) => item.at <= lockAt).length);

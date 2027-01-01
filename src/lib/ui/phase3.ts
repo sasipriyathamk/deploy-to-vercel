@@ -19,9 +19,9 @@ export async function loadFomoFeed(db:AppDb,page:number,now=Date.now()){
  const offset=(pageOf(page)-1)*PAGE_SIZE,at=new Date(now).toISOString(),cacheSince=new Date(now-7*86400000).toISOString(),watchSince=new Date(now-86400000).toISOString();
  // Two different retained datasets. Keep page counts separate: the same mint can be in both.
  const [cache,research]=await Promise.all([
-  db.execute(sql`SELECT f.mint,t.symbol,t.name,t.image_url,f.fetched_at,t.status FROM fomo_cache f LEFT JOIN tokens t ON t.mint=f.mint WHERE f.fetched_at BETWEEN ${cacheSince}::timestamptz AND ${at}::timestamptz ORDER BY f.fetched_at DESC,f.mint LIMIT ${PAGE_SIZE+1} OFFSET ${offset}`).then(r=>boundedPage(asRows<FomoRow>(r))).catch(()=>null),
+  db.execute(sql`SELECT CASE WHEN f.mint LIKE 'thesis2:%' THEN substr(f.mint,9) ELSE f.mint END mint,t.symbol,t.name,t.image_url,f.fetched_at,t.status FROM fomo_cache f LEFT JOIN tokens t ON t.mint=CASE WHEN f.mint LIKE 'thesis2:%' THEN substr(f.mint,9) ELSE f.mint END WHERE f.fetched_at BETWEEN ${cacheSince}::timestamptz AND ${at}::timestamptz ORDER BY f.fetched_at DESC,f.mint LIMIT ${PAGE_SIZE+1} OFFSET ${offset}`).then(r=>boundedPage(asRows<FomoRow>(r))).catch(()=>null),
   db.execute(sql`SELECT w.mint,t.symbol,t.name,t.image_url,w.status,w.last_attempt_at,w.last_success_at,w.thesis_count,w.newest_thesis_at FROM keel_research_watch w JOIN tokens t USING(mint)
-    WHERE w.enrolled_at BETWEEN ${watchSince}::timestamptz AND ${at}::timestamptz AND w.last_attempt_at BETWEEN ${watchSince}::timestamptz AND ${at}::timestamptz
+    WHERE w.last_attempt_at BETWEEN ${watchSince}::timestamptz AND ${at}::timestamptz
     ORDER BY w.last_attempt_at DESC,w.mint LIMIT ${PAGE_SIZE+1} OFFSET ${offset}`).then(r=>boundedPage(asRows<FomoResearchRow>(r))).catch(()=>null)
  ]);
  return {cache,research,asOf:at,more:!!(cache?.more||research?.more)};

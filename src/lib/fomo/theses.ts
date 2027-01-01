@@ -111,6 +111,7 @@ export function loadThesisLog(db: Db, mint: string, lockAt: number | null, force
   const p = (async (): Promise<ThesisResult> => {
     const cached = await readCache(db, mint).catch(() => null);
     if (cached && !force && Date.now() - cached.fetchedAt < THESIS_TTL_MS) return { ok: true, log: cached, stale: false, cached: true };
+    if(process.env.FOMO_COLLECTION_ENABLED==="1")return cached?{ok:true,log:cached,stale:Date.now()-cached.fetchedAt>=THESIS_TTL_MS,cached:true}:{ok:false,reason:"queue_only"};
     const fresh = await fetchLog(db,mint, lockAt).catch(() => ({ ok: false as const, reason: "http_error" as FomoFail }));
     if (fresh.ok) {
       await writeCache(db, mint, fresh.log).catch(() => undefined);
@@ -129,11 +130,12 @@ export function loadThesisLog(db: Db, mint: string, lockAt: number | null, force
 export async function refreshResearchTheses(db: Db, mint: string,deadline=Date.now()+15_000): Promise<ThesisResult> {
   const previous = await readCache(db,mint);
   if(previous && Date.now()-previous.fetchedAt<5*MIN) return {ok:true,log:previous,stale:false,cached:true};
-  const result=await fomoGet(db,"/feed/token/thesis",{tokenAddress:mint,networkId:SOLANA_NETWORK_ID,limit:40,threshold:0},deadline);
+  const result=await fomoGet(db,"/feed/token/thesis",{tokenAddress:mint,networkId:SOLANA_NETWORK_ID,limit:40,threshold:0},deadline,"scheduled");
   if(!result.ok)return result;
   const root=rec(result.json), box=rec(root.responseObject??root.data??root);
   if(!Array.isArray(box.items))return {ok:false,reason:"bad_json"};
   const parsed=parseTheses(result.json);
+  if(box.items.length>0&&!parsed.items.length)return {ok:false,reason:"bad_json"};
   const items=[...new Map([...(previous?.items??[]),...parsed.items].map(t=>[t.id,t])).values()]
     .filter(t=>t.at<=Date.now()).sort((a,b)=>b.at-a.at).slice(0,KEEP);
   const log:ThesisLog={v:2,fetchedAt:Date.now(),total:parsed.count,items,preLock:previous?.preLock??null};
