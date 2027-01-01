@@ -6,12 +6,12 @@ import {Activity,ArrowUpRight,Bell,BellRing,ChevronDown,History,Search,SlidersHo
 import {TTL,labels,weights,type Entry} from "@/lib/signals/entry";
 import {Avatar} from "@/components/ui/avatar";
 import {tokenTitle,tokenSubtitle} from "@/lib/logic/metadata";
+import {entryState as state,notifyRecorded} from "@/lib/signals/entry-state";
 import type {Signal,EntryView} from "@/lib/signals/store";
 const money=(x:number|null)=>x==null?"—":"$"+x.toLocaleString("en-US",{maximumFractionDigits:0});
 const clock=(n:number)=>new Date(n).toLocaleTimeString("en-GB",{timeZone:"Asia/Kolkata",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"});
 const pct=(v:number|null)=>v==null?"—":(v>0?"+":"")+v.toFixed(1)+"%";
-const filters=["Ranked","Ready","Survivors","Locked","Watching","Blocked","Alerts"] as const;
-const state=(e:Entry,now:number)=>now-e.at>=TTL||e.score==null?"Blocked":e.ready?"Ready":e.reasons.some(s=>/risk|safety|excluded|liquidity|outside|extended/i.test(s))?"Blocked":"Watching";
+const filters=["Ranked","Runners","Ready","Survivors","Locked","Watching","Data pending","Cooldown","Blocked","Alerts"] as const;
 const href=(e:Entry)=>"/tokens/"+encodeURIComponent(e.mint);
 function Line({e,now,first,history=false}:{e:EntryView;now:number;first?:Signal;history?:boolean}){
   const mode=history?"Recorded":state(e,now),expired=!history&&now-e.at>=TTL;
@@ -24,7 +24,7 @@ function Line({e,now,first,history=false}:{e:EntryView;now:number;first?:Signal;
   return <details className="er-line" data-state={mode}>
     <summary>
       <div className="er-asset"><Avatar src={e.imageUrl} label={title} size={40}/><div><b>{title}</b><small>{tokenSubtitle(e.symbol,e.name) ?? (e.mint.slice(0,5)+"…"+e.mint.slice(-5))}</small></div></div>
-      <div className="er-rank"><div style={{background:"conic-gradient(var(--tone) "+(score??0)+"%, #253341 0)"}}><b>{score??"–"}</b></div><span>{mode}</span><small>{e.wave??"Original signal"}</small></div>
+      <div className="er-rank"><div style={{background:"conic-gradient(var(--tone) "+(score??0)+"%, #253341 0)"}}><b>{score??"–"}</b></div><span>{mode}</span><small>{e.runnerMultiple!=null?e.runnerMultiple.toFixed(2)+"× lock · runner":e.wave??"Original signal"}</small></div>
       <div><small>{history?"Surfaced MC":"Quote MC"}</small><b>{money(e.mc)}</b><em>{clock(e.at)} IST</em></div>
       <div><small>{history?"Alert time":"Surfaced MC"}</small><b>{history&&first?clock(first.at):money(first?.entry.mc??null)}</b><em>{history?"IST":first?clock(first.at)+" IST":"Awaiting signal"}</em></div>
       <div><small>Liquidity</small><b>{money(e.liq)}</b><em>Conf {e.conf}</em></div>
@@ -78,26 +78,26 @@ export default function Radar({rows,signals,now}:{rows:EntryView[]|null;signals:
     }catch{setNote("Browser alerts unavailable. The Alerts tab still records signals.")}
   }
   useEffect(()=>{
-    if(!enabled||!signals||!rows)return;
+    if(!enabled||!signals)return;
     try{
       const start=Number(localStorage.getItem("keel.entry.start")||Infinity);
       for(const a of signals){
         const e=a.entry,key="keel.entry."+e.mint;
-        if(a.at<=start||a.at>time||time-e.at>=TTL||!rows.some(r=>r.mint===e.mint&&r.setupReady&&r.at>=e.at&&time-r.at<TTL)
-          ||Number(localStorage.getItem(key))>=a.at)continue;
+        if(!notifyRecorded(a,time,start,Number(localStorage.getItem(key))))continue;
         const alert=new Notification("KEEL · "+(e.symbol||e.mint.slice(0,8)),{body:"Entry review · "+e.score+"/100 · Surfaced "+money(e.mc)+" · "+clock(a.at)+" IST",tag:key});
         alert.onclick=()=>{window.focus();router.push(href(e));alert.close()};
         localStorage.setItem(key,String(a.at));
       }
     }catch{window.setTimeout(()=>{enable(false);setNote("Browser delivery failed. Use the Alerts tab.")},0)}
-  },[enabled,signals,rows,time,router]);
+  },[enabled,signals,time,router]);
   const all=rows??[],log=signals??[],ready=all.filter(e=>state(e,time)==="Ready");
-  const active=log.find(s=>time-s.entry.at<TTL&&all.some(r=>r.setupReady&&r.mint===s.entry.mint&&r.at>=s.entry.at));
+  const active=log.find(s=>notifyRecorded(s,time,0,0));
+  const runners=all.filter(e=>e.runnerMultiple!=null),runnerTotal=all[0]?.runnerTotal??0;
   const q=query.trim().toLowerCase(),history=kind==="Alerts";
-  const list=(history?log.map(first=>({e:first.entry,first})):all.filter(e=>kind==="Ranked"||(kind==="Survivors"?e.sampledSurvival:kind==="Locked"?e.lockCap!=null:state(e,time)===kind)).map(e=>({e,first:log.find(s=>s.entry.mint===e.mint)})))
+  const list=(history?log.map(first=>({e:first.entry,first})):all.filter(e=>kind==="Ranked"||(kind==="Runners"?e.runnerMultiple!=null:kind==="Survivors"?e.sampledSurvival:kind==="Locked"?e.lockCap!=null:state(e,time)===kind)).map(e=>({e,first:log.find(s=>s.entry.mint===e.mint)})))
     .filter(({e})=>!q||e.mint.toLowerCase().includes(q)||e.symbol?.toLowerCase().includes(q)||e.name?.toLowerCase().includes(q));
   const value=(e:Entry)=>order==="Latest"?e.at:order==="Liquidity"?e.liq??0:order==="Confidence"?e.conf:e.score??-1;
-  const tier=(e:Entry)=>state(e,time)==="Ready"?2:state(e,time)==="Watching"?1:0;
+  const tier=(e:EntryView)=>state(e,time)==="Ready"?4:e.runnerMultiple!=null?3:state(e,time)==="Watching"?2:state(e,time)==="Data pending"?1:0;
   if(!history)list.sort((a,b)=>tier(b.e)-tier(a.e)||value(b.e)-value(a.e)||b.e.at-a.e.at);
   const unavailable=history?!signals:!rows;
   return <main className="er">
@@ -106,7 +106,7 @@ export default function Radar({rows,signals,now}:{rows:EntryView[]|null;signals:
       <div className="er-actions"><Link prefetch={false} href="/research/fomo">FOMO coverage</Link><Link prefetch={false} href="/scores/history"><History size={16}/> Lock history</Link>
       <button onClick={toggle} aria-pressed={enabled}>{enabled?<BellRing size={16}/>:<Bell size={16}/>}{enabled?"Alerts on":"Browser alerts"}</button></div></header>
     {note&&<p role="status">{note}</p>}
-    <div className="er-stats">{[["Ready now",rows?ready.length:"—"],["Watching",rows?all.filter(e=>state(e,time)==="Watching").length:"—"],["Blocked / stale",rows?all.filter(e=>state(e,time)==="Blocked").length:"—"],["Alerts · 24h",signals?log.filter(s=>time-s.at<86400000).length:"—"]].map(([key,v])=><div key={key}><small>{key}</small><strong>{v}</strong></div>)}</div>
+    <div className="er-stats">{[["Ready now",rows?ready.length:"—"],["Watching",rows?all.filter(e=>state(e,time)==="Watching").length:"—"],["Runners covered",rows?runners.length+" / "+runnerTotal:"—"],["Data pending",rows?all.filter(e=>state(e,time)==="Data pending").length:"—"],["Cooldown",rows?all.filter(e=>state(e,time)==="Cooldown").length:"—"],["Blocked",rows?all.filter(e=>state(e,time)==="Blocked").length:"—"],["Alerts · 24h",signals?log.filter(s=>time-s.at<86400000).length:"—"]].map(([key,v])=><div key={key}><small>{key}</small><strong>{v}</strong></div>)}</div>
     <section className="er-banner" role="status"><Activity size={21}/><div><b>{!rows?"Scan unavailable":active?"New signal · "+(active.entry.symbol||active.entry.mint.slice(0,7))+" · "+money(active.entry.mc):ready.length?"Conditions met · "+ready.length+" ready for review":"Waiting for a qualifying setup"}</b>
     <p>{active?"Surfaced "+clock(active.at)+" IST · Score "+active.entry.score+"/100":"Signals need an 80+ entry score and passing market, confidence and safety checks."}</p></div>
     <button onClick={()=>{setKind("Alerts");setQuery("");show(15)}}>View alerts <ArrowUpRight size={15}/></button></section>
@@ -115,7 +115,7 @@ export default function Radar({rows,signals,now}:{rows:EntryView[]|null;signals:
       <label><Search size={16}/><input type="search" aria-label="Search tokens" placeholder="Symbol, name or mint" value={query} onChange={e=>{setQuery(e.target.value);show(15)}}/></label>
       {!history&&<label><SlidersHorizontal size={15}/><select aria-label="Sort within status" value={order} onChange={e=>setOrder(e.target.value)}>{["Score","Latest","Confidence","Liquidity"].map(o=><option key={o}>{o}</option>)}</select></label>}
     </section>
-    <p className="er-caption">{history?"Recorded entry signals · Last 7 days (latest 100) · Rolling 24h cooldown":"Up to 120 unlocked + 120 locked candidates · Confidence ≥70 · Quotes in the past hour · Ready first"} · {list.length} matches</p>
+    <p className="er-caption">{history?"Recorded entry signals · Last 7 days (latest 100) · Rolling 24h cooldown":"Runner-first coverage · Up to 300 runners + 60 other locked + 60 unlocked · Readiness remains separate"} · {list.length} matches</p>
     {!list.length?<div className="er-empty">{unavailable?"Data unavailable. Refresh to retry.":history?"No matching recorded signals in the past 7 days.":"No matches. Try Ranked or change your search."}</div>:list.slice(0,limit).map(({e,first})=><Line e={e} key={e.mint+":"+kind+":"+e.at} now={time} first={first} history={history}/>)}
     {limit<list.length&&<button className="er-more" onClick={()=>show(limit+15)}>Show 15 more</button>}
     <details className="er-method"><summary>Scoring rules and limits · v2</summary>
