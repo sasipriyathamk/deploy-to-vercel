@@ -28,7 +28,8 @@ describe("Phase 1 stabilization",()=>{
  it("post work is due fairly and a recent receipt does not rerun",()=>{
    const now=Date.now();
    const all=duePostStages(now,new Map());
-   expect(all).toHaveLength(10);
+   expect(all).toHaveLength(11);
+   expect(all).toContain("post:confidence-v2");
    const receipts=new Map(all.map(name=>[name,now]));
    expect(duePostStages(now+60_000,receipts)).toEqual([]);
    receipts.set("post:sniper-hold",now-10*60_000);
@@ -54,7 +55,8 @@ describe("Phase 1 stabilization",()=>{
    const now=Date.now();
    const all=duePostStages(now,new Map(),new Map([["post:priority-prices",now-1000]]));
    expect(all.at(-1)).toBe("post:priority-prices");
-   expect(all).toHaveLength(10);
+   expect(all).toHaveLength(11);
+   expect(all).toContain("post:confidence-v2");
  });
  it("runtime flag is false for false env and absent value",()=>{
    vi.stubEnv("KEEL_AI_FAIL_OPEN","false");expect(aiFailOpen()).toBe(false);

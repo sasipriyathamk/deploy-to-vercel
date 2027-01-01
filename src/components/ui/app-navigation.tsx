@@ -2,12 +2,13 @@
 
 import Link, { useLinkStatus } from "next/link";
 import { usePathname } from "next/navigation";
-import { TrendingUp, Sailboat, SlidersHorizontal, BookOpen } from "lucide-react";
+import { TrendingUp, Sailboat, SlidersHorizontal, BookOpen, FlaskConical } from "lucide-react";
 import { Refresh } from "./refresh";
 
 const nav = [
  ["/","Running now",TrendingUp],
  ["/scores","Entry signals",SlidersHorizontal],
+ ["/confidence-v2","Confidence V2",FlaskConical],
  ["/research/fomo","FOMO",BookOpen],
 ] as const;
 

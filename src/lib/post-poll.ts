@@ -1,3 +1,4 @@
+import {runConfidenceV2} from "@/lib/confidence-v2/store";
 import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db";
 import { asRows } from "@/lib/db/rows";
@@ -44,6 +45,7 @@ const stages: Stage[] = ([
   }},
   // The V1 feed reads its own pipzo.tokens quote clock, not public.tokens.
   // Refresh only existing feed prices; do not start additional discovery/lock workflows.
+  { name:"confidence-v2", intervalMs:30*MIN, budgetMs:6_000, work:runConfidenceV2 },
   { name:"v01-prices", intervalMs:15*MIN, budgetMs:24_000, work:pollPipzoPrices },
 ] satisfies Stage[]).map(stage=>({...stage,name:"post:"+stage.name}));
 
