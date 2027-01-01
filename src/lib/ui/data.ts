@@ -30,6 +30,7 @@ export function listScope(total: number,page:number) {
 export const LOSS_X = 0.15;
 /** "Running now" needs a price seen in the last 2 hours. */
 export const LIVE_FRESH_MS = 2 * 3_600_000;
+export const RUNNER_LIMIT = 30;
 
 export const tabOf = (v: unknown): Tab => (v === "locked" || v === "intel" ? v : "all");
 export const confOf = (v: unknown): ConfStep => {
@@ -213,7 +214,7 @@ export async function loadCounts(db: AppDb, conf: ConfStep): Promise<Record<Tab,
  * Performers: locked tokens running now, ranked by current MC vs lock entry MC.
  * Running = price seen within 2h, current MC at or above $5K, above the lock entry. Log-only (> $15M entry) excluded.
  */
-export async function loadPerformers(db: AppDb, limit = 8): Promise<TokenItem[]> {
+export async function loadPerformers(db: AppDb, limit = RUNNER_LIMIT): Promise<TokenItem[]> {
   const rows = asRows<Record<string, unknown>>(await db.execute(sql.raw(`
     SELECT ${ITEM_SELECT} ${ITEM_JOINS}
     CROSS JOIN LATERAL (SELECT v.mc,v.at FROM
@@ -222,12 +223,12 @@ export async function loadPerformers(db: AppDb, limit = 8): Promise<TokenItem[]>
     WHERE c.mint IS NOT NULL AND c.entry_mcap_usd >= ${INTEL_MIN_MCAP_USD} AND c.entry_mcap_usd <= ${INTEL_MAX_MCAP_USD}
       AND NOT COALESCE(c.relock, false) AND ${WALLET_ORIGIN_SQL}
       AND q.mc>=${DEAD_MC_USD} AND q.mc>c.entry_mcap_usd
-      AND q.at>=now()-make_interval(secs=>${LIVE_FRESH_MS/1000}) AND q.at<=now()
+      AND q.at>=c.locked_at AND q.at>=now()-make_interval(secs=>${LIVE_FRESH_MS/1000}) AND q.at<=now()
     ORDER BY q.mc/c.entry_mcap_usd DESC,t.mint
     LIMIT ${Math.max(0,Math.min(100,Math.floor(limit)||0))}`)));
-  const cutoff = Date.now() - LIVE_FRESH_MS;
+  const now = Date.now(), cutoff = now - LIVE_FRESH_MS;
   return rows.map(itemFromRow)
-    .filter((t) => t.nowX != null && t.nowX > 1 && t.mcap != null && t.mcap >= DEAD_MC_USD && (t.priceAt ?? 0) >= cutoff)
+    .filter((t) => t.nowX != null && t.nowX > 1 && t.mcap != null && t.mcap >= DEAD_MC_USD && t.priceAt != null && t.priceAt >= cutoff && t.priceAt <= now && t.lock != null && t.priceAt >= t.lock.at)
     .sort((a, b) => b.nowX! - a.nowX!)
     .slice(0, limit);
 }
