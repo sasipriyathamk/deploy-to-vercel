@@ -1,3 +1,5 @@
+import {loadLifecycleResearch} from "@/lib/lifecycle-research/store";
+import {LifecycleResearchPanel} from "@/components/ui/lifecycle-research";
 import { graduationForMint } from "@/lib/graduation/watch";
 import { GraduationDetail } from "@/components/ui/graduation-watch";
 import {TokenEntrySummary} from "@/components/ui/token-entry-summary";
@@ -98,13 +100,14 @@ export default async function TokenPage({params,searchParams}:{
   const t = d.item;
   const life=wave.evidence?.life??null;
   const entryNow=Date.now();
-  const [incidentsRes, smartObservations, walletHistory, researchObservation,entryAssessment,entryAlerts] = await Promise.all([
+  const [incidentsRes, smartObservations, walletHistory, researchObservation,entryAssessment,entryAlerts,lifecycleResearch] = await Promise.all([
     db.execute(sql`SELECT observed_at,source,reason,price_usd,mcap_usd,baseline_mcap FROM market_quote_quarantine WHERE mint=${mint} ORDER BY observed_at DESC LIMIT 5`),
     overview ? loadSmartObservations(db,mint,{seenAt:t.seenAt,lockAt:t.lock?.at??null,lockMc:t.lock?.entry??null}).catch(()=>null) : null,
     evidence ? loadWalletBuyHistory(db,mint,walletDays,walletPage).catch(()=>null) : null,
     overview ? loadResearchToken(db,mint).catch(()=>null) : null,
     overview ? entryForMint(db,mint,entryNow).catch(()=>null) : null,
     overview ? inbox(db,mint).catch(()=>null) : null,
+    overview||timeline ? loadLifecycleResearch(db,mint).catch(()=>null) : null,
   ]);
   const incidents=asRows<{observed_at:string;source:string;reason:string;price_usd:unknown;mcap_usd:unknown;baseline_mcap:unknown}>(incidentsRes);
   // eslint-disable-next-line react-hooks/purity
@@ -158,7 +161,14 @@ export default async function TokenPage({params,searchParams}:{
       </nav>
       {incidents.length>0&&<section className="card pad" role="status" style={{border:"1px solid #eab308",background:"#eab3080c"}}><div className="sec-h"><h2>⚠ Market data integrity</h2><span className="dim">Rejected observations</span></div><p>One or more price readings could not be verified. These observations are retained for audit, not used as valid gains, peaks or milestones. Other readings may still be incomplete.</p><details><summary>View rejected readings ({incidents.length} recent)</summary>{incidents.map(r=><p key={r.observed_at+r.source}><b>{istDateTime(Date.parse(r.observed_at))} IST</b> · {r.source} · {r.reason.replaceAll("_"," ")} · reported MC {usd(asNumber(r.mcap_usd))} · prior MC {usd(asNumber(r.baseline_mcap))}</p>)}</details></section>}
 
+      {(overview||timeline)&&<LifecycleResearchPanel data={lifecycleResearch} mint={mint} anchors={[
+        ...(lifecycleResearch?.discovery?[{...lifecycleResearch.discovery,title:"First discovery quote",note:"Recorded market quote"}]:lifecycleResearch?.first?[{at:lifecycleResearch.first.at,mc:lifecycleResearch.first.mc,title:"First available rank snapshot",note:"Not necessarily first seen"}]:[]),
+        ...(t.lock?[{at:t.lock.at,mc:t.lock.entry,title:"Actual KEEL lock",note:"Frozen lock · confidence "+t.lock.conf}]:[]),
+        ...(lifecycleResearch?.alert?[{at:lifecycleResearch.alert.at,mc:lifecycleResearch.alert.mc,title:"Actual entry alert",note:"Real KEEL signal"}]:[]),
+        ...(exactPeakClock&&t.lock?.peak?[{at:exactPeakClock,mc:t.lock.peak,title:"Recorded peak after lock",note:"Historical outcome"}]:[])
+      ]}/>}
       {overview && <>
+        <details className="card pad k-fold"><summary>Existing entry score &amp; market chart</summary>
         <TokenEntrySummary entry={entryAssessment} signals={entryAlerts} now={now} mint={mint}/>
         <div className="k-over">
         <section className="card pad">
@@ -179,9 +189,10 @@ export default async function TokenPage({params,searchParams}:{
           </dl>
           <p className="dim">Stored provider market flow, not tracked-wallet buys. Individual flow observation time is not recorded separately; token price clock is shown for context only.</p>
           <Link href={tokenPath+"?view=evidence#tracked-wallet-buys"} prefetch={false}>Inspect tracked wallet evidence →</Link>
-        </aside></div>
+        </aside></div></details>
+        <details className="card pad k-fold"><summary>Existing graduation &amp; wave diagnostics</summary>
         {graduation&&<GraduationDetail item={graduation} now={now}/>}
-        <WaveEvidencePanel read={wave} now={now} mint={mint} compact/>
+        <WaveEvidencePanel read={wave} now={now} mint={mint} compact/></details>
         <details className="card pad k-fold terminal-diagnostics"><summary>Advanced market evidence &amp; lifecycle observations</summary>
         <ResearchOverview data={researchObservation}/>
         <SmartObservationCard data={smartObservations}/>
