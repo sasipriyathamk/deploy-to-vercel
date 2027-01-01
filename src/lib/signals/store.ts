@@ -3,10 +3,10 @@ import type {AppDb} from "@/lib/db";
 import {asRows,asDate,asJson} from "@/lib/db/rows";
 import {evaluateEntry,type Entry,type Check,type PriorSignal,type Survival} from "./entry";
 import {blankToNull,httpsUrl} from "@/lib/logic/metadata";
-import {loadRug,type RugReport} from "@/lib/market";
+import {loadRug,RateLimitError,type RugReport} from "@/lib/market";
 import {validMarketReceipt,trueMarketCap,type MarketReceipt} from "@/lib/logic/market-receipt.mjs";
 import {RUNNER_QUOTE_JOIN_SQL,RUNNER_QUALIFICATION_SQL,RUNNER_LIMIT,OTHER_LIMIT} from "./priority";
-import {safetyRefreshCandidate} from "./entry-state";
+import {safetyRefreshCandidate,safetyCoverageBatch} from "./entry-state";
 const at=(v:unknown)=>asDate(v)?.getTime()??0;
 const num=(v:unknown)=>typeof v==="number"&&Number.isFinite(v)?v:null;
 
@@ -113,6 +113,34 @@ export async function entryForMint(db:AppDb,mint:string,now:number){
   return row?{...row,revision:undefined}:null;
 }
 
+/** Refresh full RugCheck reports for displayed Scores rows whose report is missing or older than 50 minutes.
+ * Bounded: at most 10 reports, ~25s total, stop early on rate limits or repeated failures. Never throws. */
+const SAFETY_COVERAGE_BUDGET_MS=25_000;
+const SAFETY_COVERAGE_CALL_MS=7_000;
+async function refreshScoresSafetyCoverage(db:AppDb){
+  const out={safetyCoverageDue:0,safetyCoverageTried:0,safetyCoverageOk:0,safetyCoverageFailed:0};
+  const deadline=Date.now()+SAFETY_COVERAGE_BUDGET_MS;
+  try{
+    const displayed=await readCandidates(db,Date.now());
+    const due=displayed.filter(e=>e.reasons.includes("Incomplete or stale safety checks"));
+    const batch=safetyCoverageBatch(due,Date.now());
+    out.safetyCoverageDue=safetyCoverageBatch(due,Date.now(),Number.MAX_SAFE_INTEGER).length;
+    let misses=0;
+    for(const mint of batch){
+      if(Date.now()+SAFETY_COVERAGE_CALL_MS>deadline||misses>=3)break;
+      out.safetyCoverageTried++;
+      try{
+        const report=await loadRug(db,mint,{fullOnly:true});
+        if(report?.full){out.safetyCoverageOk++;misses=0;}else{out.safetyCoverageFailed++;misses++;}
+      }catch(error){
+        out.safetyCoverageFailed++;misses++;
+        if(error instanceof RateLimitError)break;
+      }
+    }
+  }catch{/* coverage refresh is best effort; the scan continues with stored evidence */}
+  return out;
+}
+
 export async function scanEntries(db:AppDb){
   let entries=await readCandidates(db,Date.now(),true);
   // Spend at most one existing quota-gated, free full RugCheck request per scan;
@@ -122,12 +150,14 @@ export async function scanEntries(db:AppDb){
   if(retry){
     try{const report=await loadRug(db,retry.mint,{fullOnly:true});if(report?.full){safetyRefresh=1;entries=await readCandidates(db,Date.now(),true)}}catch{/* quota or upstream error: fail closed */}
   }
+  const coverageRefresh=await refreshScoresSafetyCoverage(db);
+  if(coverageRefresh.safetyCoverageOk>0)entries=await readCandidates(db,Date.now(),true);
   const locked=entries.filter(e=>e.lockCap!=null).length;
   const runners=entries.filter(e=>e.runnerMultiple!=null).length;
   const reasons:Record<string,number>={};for(const e of entries)for(const reason of e.reasons)reasons[reason]=(reasons[reason]??0)+1;
   const coverage={safetyAttempted:Number(!!retry),locked,unlocked:entries.length-locked,runners,runnerTotal:entries[0]?.runnerTotal??null,capReached:runners>=RUNNER_LIMIT||locked-runners>=OTHER_LIMIT||entries.length-locked>=OTHER_LIMIT,reasons};
   const ready=entries.filter(e=>e.ready).map(({name,imageUrl,runnerTotal,...e})=>e);
-  if(!ready.length)return {checked:entries.length,surfaced:0,safetyRefresh,...coverage};
+  if(!ready.length)return {checked:entries.length,surfaced:0,safetyRefresh,...coverageRefresh,...coverage};
   // Recheck quote, prior alert and atomically claim a rolling 24h slot.
   const inserted=asRows(await db.execute(sql`
     WITH eligible AS MATERIALIZED (
@@ -159,7 +189,7 @@ export async function scanEntries(db:AppDb){
     SELECT q.mint,(now() AT TIME ZONE 'Asia/Kolkata')::date,now(),q.mcap_at,q.last_mcap_usd,(q.e->>'score')::int,q.e-'revision'
     FROM eligible q JOIN claimed c USING(mint)
     ON CONFLICT (mint,session_day) DO NOTHING RETURNING mint`));
-  return {checked:entries.length,surfaced:inserted.length,safetyRefresh,...coverage};
+  return {checked:entries.length,surfaced:inserted.length,safetyRefresh,...coverageRefresh,...coverage};
 }
 export type Signal={at:number;entry:EntryView;followup:{at:number;mc:number}|null};
 export async function inbox(db:AppDb,mint?:string){

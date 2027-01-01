@@ -27,6 +27,20 @@ export function safetyRefreshCandidate(entries:EntryView[],now:number){
   return candidates.length?candidates[Math.floor(now/120000)%Math.min(5,candidates.length)]:undefined;
 }
 
+/** Scores safety coverage: displayed rows whose full RugCheck report is missing or older than 50 minutes.
+ * Missing first, then oldest report. Selection only; the 1-hour staleness rule on the page is unchanged. */
+export const SAFETY_COVERAGE_AGE_MS=50*60000;
+export const SAFETY_COVERAGE_BATCH=10;
+export function safetyCoverageBatch(entries:{mint:string;safetyAt:number}[],now:number,limit=SAFETY_COVERAGE_BATCH){
+  const seen=new Set<string>();
+  return entries.filter(e=>{
+    if(seen.has(e.mint))return false;
+    seen.add(e.mint);
+    return !(e.safetyAt>0)||now-e.safetyAt>=SAFETY_COVERAGE_AGE_MS;
+  }).sort((a,b)=>(a.safetyAt>0?a.safetyAt:0)-(b.safetyAt>0?b.safetyAt:0)||a.mint.localeCompare(b.mint))
+    .slice(0,Math.max(0,limit)).map(e=>e.mint);
+}
+
 // The server recorded an immutable qualifying event; a later sample cannot erase it.
 export function notifyRecorded(s:Signal,now:number,optIn:number,last:number){
   return s.at>optIn&&s.at<=now&&s.entry.at<=s.at&&now-s.entry.at<TTL&&s.at>last;
