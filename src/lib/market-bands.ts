@@ -6,6 +6,8 @@ export const LATE_MCAP_USD = 200_000;
 export const CONVICTION_MIN_MCAP_USD = 500_000;
 /** Tokens whose known MC is above this are ignored everywhere. */
 export const MAX_MCAP_USD = 50_000_000;
+/** Live entry ceiling; continue observing above this for outcomes. */
+export const ENTRY_MAX_MCAP_USD = 15_000_000;
 /**
  * Conf80 minimum entry market cap. NOT a veto: a token that passes every other Conf80 check
  * below this goes to "ready, waiting for $11K" (conf80_ready), is price-refreshed every tick,

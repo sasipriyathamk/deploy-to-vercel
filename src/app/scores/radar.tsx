@@ -10,20 +10,21 @@ import type {Signal,EntryView} from "@/lib/signals/store";
 const money=(x:number|null)=>x==null?"—":"$"+x.toLocaleString("en-US",{maximumFractionDigits:0});
 const clock=(n:number)=>new Date(n).toLocaleTimeString("en-GB",{timeZone:"Asia/Kolkata",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"});
 const pct=(v:number|null)=>v==null?"—":(v>0?"+":"")+v.toFixed(1)+"%";
-const filters=["Ranked","Ready","Watching","Blocked","Alerts"] as const;
+const filters=["Ranked","Ready","Survivors","Locked","Watching","Blocked","Alerts"] as const;
 const state=(e:Entry,now:number)=>now-e.at>=TTL||e.score==null?"Blocked":e.ready?"Ready":e.reasons.some(s=>/risk|safety|excluded|liquidity|outside|extended/i.test(s))?"Blocked":"Watching";
 const href=(e:Entry)=>"/tokens/"+encodeURIComponent(e.mint);
 function Line({e,now,first,history=false}:{e:EntryView;now:number;first?:Signal;history?:boolean}){
   const mode=history?"Recorded":state(e,now),expired=!history&&now-e.at>=TTL;
   const score=expired?null:e.score;
-  const since=first&&e.mc&&first.entry.mc?100*(e.mc/first.entry.mc-1):null;
+  const observed=history?first?.followup?.mc:e.mc;
+  const since=first&&observed&&first.entry.mc?100*(observed/first.entry.mc-1):null;
   const title=tokenTitle(e.symbol,e.name,e.mint);
   const why=history?"Original signal · check current conditions":expired?"Expired · awaiting a new quote":e.ready?
-    (first?"Signal recorded · first MC retained":"Conditions met · awaiting scheduled capture"):e.reasons[0];
+    (first?"Signal recorded · previous MC retained":"Conditions met · awaiting scheduled capture"):e.reasons[0];
   return <details className="er-line" data-state={mode}>
     <summary>
       <div className="er-asset"><Avatar src={e.imageUrl} label={title} size={40}/><div><b>{title}</b><small>{tokenSubtitle(e.symbol,e.name) ?? (e.mint.slice(0,5)+"…"+e.mint.slice(-5))}</small></div></div>
-      <div className="er-rank"><div style={{background:"conic-gradient(var(--tone) "+(score??0)+"%, #253341 0)"}}><b>{score??"–"}</b></div><span>{mode}</span></div>
+      <div className="er-rank"><div style={{background:"conic-gradient(var(--tone) "+(score??0)+"%, #253341 0)"}}><b>{score??"–"}</b></div><span>{mode}</span><small>{e.wave??"Original signal"}</small></div>
       <div><small>{history?"Surfaced MC":"Quote MC"}</small><b>{money(e.mc)}</b><em>{clock(e.at)} IST</em></div>
       <div><small>{history?"Alert time":"Surfaced MC"}</small><b>{history&&first?clock(first.at):money(first?.entry.mc??null)}</b><em>{history?"IST":first?clock(first.at)+" IST":"Awaiting signal"}</em></div>
       <div><small>Liquidity</small><b>{money(e.liq)}</b><em>Conf {e.conf}</em></div>
@@ -33,11 +34,17 @@ function Line({e,now,first,history=false}:{e:EntryView;now:number;first?:Signal;
     <div className="er-detail">
       <section><strong>Score breakdown</strong>{labels.map((name,i)=><div className="er-factor" key={name}><span>{name}</span><div><i style={{width:(score==null?0:100*e.parts[i]/weights[i])+"%"}}/></div><b>{score==null?"—":e.parts[i]+" / "+weights[i]}</b></div>)}</section>
       <section><strong>Market evidence</strong>
+        <p>Base score <b>{e.baseScore??e.score??"—"}</b> · Survival bonus <b>+{e.survivalBonus??0}</b></p>
+        {!history&&e.previousAt!=null&&<p>Survival evidence <b>{e.survivalBuckets}/4</b> · Next eligible {e.cooldownUntil?new Date(e.cooldownUntil).toLocaleString("en-GB",{timeZone:"Asia/Kolkata"}):"—"} IST</p>}
         <p>Pool MC change <b>{pct(e.move)}</b>{e.priorAt?" from "+clock(e.priorAt)+" IST":""}</p>
         <p>5m volume <b>{money(e.volume)}</b> · Pace <b>{e.pace==null?"—":e.pace.toFixed(2)+"×"}</b></p>
         <p>Flow <b>{e.flow??"Missing"}</b> · Tracked buyers <b>{e.wallets}</b></p>
+        <p>Observed post-lock peak <b>{money(e.peak??null)}</b> · Drawdown <b>{pct(e.drawdown??null)}</b></p>
+        <p>Qualification <b>{e.qualification??"Not met"}</b></p>
+        <p>Lock age <b>{e.lockAgeHours==null?"—":e.lockAgeHours.toFixed(1)+"h"}</b> · Survival windows <b>{e.survivalBuckets??0}/4</b></p>
         <p>Lock MC <b>{money(e.lockCap)}</b> · Lock confidence <b>{e.lockConf??"—"}</b></p>
-        {!history&&first&&<p>Since signal <b>{pct(since)}</b> · First score {first.entry.score}</p>}
+        {first&&<p>Since signal <b>{pct(since)}</b> · Previous score {first.entry.score}</p>}
+        {history&&<p>Latest verified observation <b>{money(first?.followup?.mc??null)}</b>{first?.followup?" · "+new Date(first.followup.at).toLocaleString("en-GB",{timeZone:"Asia/Kolkata"})+" IST":""}</p>}
       </section>
       <section><strong>{history?"Recorded signal":e.ready&&!expired?"Conditions met":"What is missing"}</strong>
         {expired&&<p>Quote expired. Waiting for an updated observation.</p>}
@@ -76,7 +83,7 @@ export default function Radar({rows,signals,now}:{rows:EntryView[]|null;signals:
       const start=Number(localStorage.getItem("keel.entry.start")||Infinity);
       for(const a of signals){
         const e=a.entry,key="keel.entry."+e.mint;
-        if(a.at<=start||a.at>time||time-e.at>=TTL||!rows.some(r=>r.mint===e.mint&&r.ready&&r.at>=e.at&&time-r.at<TTL)
+        if(a.at<=start||a.at>time||time-e.at>=TTL||!rows.some(r=>r.mint===e.mint&&r.setupReady&&r.at>=e.at&&time-r.at<TTL)
           ||Number(localStorage.getItem(key))>=a.at)continue;
         const alert=new Notification("KEEL · "+(e.symbol||e.mint.slice(0,8)),{body:"Entry review · "+e.score+"/100 · Surfaced "+money(e.mc)+" · "+clock(a.at)+" IST",tag:key});
         alert.onclick=()=>{window.focus();router.push(href(e));alert.close()};
@@ -85,9 +92,9 @@ export default function Radar({rows,signals,now}:{rows:EntryView[]|null;signals:
     }catch{window.setTimeout(()=>{enable(false);setNote("Browser delivery failed. Use the Alerts tab.")},0)}
   },[enabled,signals,rows,time,router]);
   const all=rows??[],log=signals??[],ready=all.filter(e=>state(e,time)==="Ready");
-  const active=log.find(s=>time-s.entry.at<TTL&&ready.some(r=>r.mint===s.entry.mint&&r.at>=s.entry.at));
+  const active=log.find(s=>time-s.entry.at<TTL&&all.some(r=>r.setupReady&&r.mint===s.entry.mint&&r.at>=s.entry.at));
   const q=query.trim().toLowerCase(),history=kind==="Alerts";
-  const list=(history?log.map(first=>({e:first.entry,first})):all.filter(e=>kind==="Ranked"||state(e,time)===kind).map(e=>({e,first:log.find(s=>s.entry.mint===e.mint)})))
+  const list=(history?log.map(first=>({e:first.entry,first})):all.filter(e=>kind==="Ranked"||(kind==="Survivors"?e.sampledSurvival:kind==="Locked"?e.lockCap!=null:state(e,time)===kind)).map(e=>({e,first:log.find(s=>s.entry.mint===e.mint)})))
     .filter(({e})=>!q||e.mint.toLowerCase().includes(q)||e.symbol?.toLowerCase().includes(q)||e.name?.toLowerCase().includes(q));
   const value=(e:Entry)=>order==="Latest"?e.at:order==="Liquidity"?e.liq??0:order==="Confidence"?e.conf:e.score??-1;
   const tier=(e:Entry)=>state(e,time)==="Ready"?2:state(e,time)==="Watching"?1:0;
@@ -99,7 +106,7 @@ export default function Radar({rows,signals,now}:{rows:EntryView[]|null;signals:
       <div className="er-actions"><Link prefetch={false} href="/scores/history"><History size={16}/> Lock history</Link>
       <button onClick={toggle} aria-pressed={enabled}>{enabled?<BellRing size={16}/>:<Bell size={16}/>}{enabled?"Alerts on":"Browser alerts"}</button></div></header>
     {note&&<p role="status">{note}</p>}
-    <div className="er-stats">{[["Ready now",rows?ready.length:"—"],["Watching",rows?all.filter(e=>state(e,time)==="Watching").length:"—"],["Blocked / stale",rows?all.filter(e=>state(e,time)==="Blocked").length:"—"],["Alerts · 24h",signals?log.length===100?"100+":log.length:"—"]].map(([key,v])=><div key={key}><small>{key}</small><strong>{v}</strong></div>)}</div>
+    <div className="er-stats">{[["Ready now",rows?ready.length:"—"],["Watching",rows?all.filter(e=>state(e,time)==="Watching").length:"—"],["Blocked / stale",rows?all.filter(e=>state(e,time)==="Blocked").length:"—"],["Alerts · 24h",signals?log.filter(s=>time-s.at<86400000).length:"—"]].map(([key,v])=><div key={key}><small>{key}</small><strong>{v}</strong></div>)}</div>
     <section className="er-banner" role="status"><Activity size={21}/><div><b>{!rows?"Scan unavailable":active?"New signal · "+(active.entry.symbol||active.entry.mint.slice(0,7))+" · "+money(active.entry.mc):ready.length?"Conditions met · "+ready.length+" ready for review":"Waiting for a qualifying setup"}</b>
     <p>{active?"Surfaced "+clock(active.at)+" IST · Score "+active.entry.score+"/100":"Signals need an 80+ entry score and passing market, confidence and safety checks."}</p></div>
     <button onClick={()=>{setKind("Alerts");setQuery("");show(15)}}>View alerts <ArrowUpRight size={15}/></button></section>
@@ -108,13 +115,13 @@ export default function Radar({rows,signals,now}:{rows:EntryView[]|null;signals:
       <label><Search size={16}/><input type="search" aria-label="Search tokens" placeholder="Symbol, name or mint" value={query} onChange={e=>{setQuery(e.target.value);show(15)}}/></label>
       {!history&&<label><SlidersHorizontal size={15}/><select aria-label="Sort within status" value={order} onChange={e=>setOrder(e.target.value)}>{["Score","Latest","Confidence","Liquidity"].map(o=><option key={o}>{o}</option>)}</select></label>}
     </section>
-    <p className="er-caption">{history?"First scheduled match per token per IST day · Last 24h · Historical observations":"Up to 120 candidates · Confidence ≥70 · Quotes in the past hour · Ready first"} · {list.length} matches</p>
-    {!list.length?<div className="er-empty">{unavailable?"Data unavailable. Refresh to retry.":history?"No matching recorded signals in the past 24 hours.":"No matches. Try Ranked or change your search."}</div>:list.slice(0,limit).map(({e,first})=><Line e={e} key={e.mint+":"+kind+":"+e.at} now={time} first={first} history={history}/>)}
+    <p className="er-caption">{history?"Recorded entry signals · Last 7 days (latest 100) · Rolling 24h cooldown":"Up to 120 unlocked + 120 locked candidates · Confidence ≥70 · Quotes in the past hour · Ready first"} · {list.length} matches</p>
+    {!list.length?<div className="er-empty">{unavailable?"Data unavailable. Refresh to retry.":history?"No matching recorded signals in the past 7 days.":"No matches. Try Ranked or change your search."}</div>:list.slice(0,limit).map(({e,first})=><Line e={e} key={e.mint+":"+kind+":"+e.at} now={time} first={first} history={history}/>)}
     {limit<list.length&&<button className="er-more" onClick={()=>show(limit+15)}>Show 15 more</button>}
-    <details className="er-method"><summary>Scoring rules and limits · v1</summary>
+    <details className="er-method"><summary>Scoring rules and limits · v2</summary>
       <p>Priority points, not a probability or a buy instruction. Confidence contributes 25, liquidity and depth 20, five-minute buy share 20, volume pace 15, same-pool trend 15 and recent GMGN flow 5. Missing flow earns zero. These weights are experimental.</p>
-      <p>Ready requires ≥80 points. Confidence must be ≥85 now and at lock, or ≥80 with two tracked buyers. Verified quote age ≤5m, MC $11K–$600K, liquidity ≥$8,500. Two same-pool observations 30s–15m apart must confirm a positive move ≤30%. Five-minute buy share ≥52% across ≥10 swaps, volume pace ≥0.8× the hourly average. Safety checks and vetoes apply.</p>
-      <p>Surfaced MC is the quote captured on the first passing scheduled scan that IST day. It can differ from lock MC or a trade fill. The Alerts tab stores these observations even when closed. Optional browser notifications need this page open and permission. No automatic orders.</p>
+      <p>Ready requires ≥80 points. Confidence must be ≥85 now and at lock, or ≥80 with two tracked buyers. A lock aged ≥24h with original confidence ≥80, current confidence ≥85 and four verified survival windows can also qualify. Verified quote age ≤5m, MC $11K–$15M, liquidity ≥$8,500. Two same-pool observations 30s–15m apart must confirm a positive move ≤30%. Five-minute buy share ≥52% across ≥10 swaps, volume pace ≥0.8× the hourly average. Safety checks and vetoes apply.</p>
+      <p>Surfaced MC is immutable per alert. A repeat requires at least 24 rolling hours, a fresh qualifying quote, four sampled six-hour windows above the MC and liquidity floors, and a meaningful improvement in base score or a new catalyst. Verified survival adds up to five points, never bypassing a hard gate. Samples do not prove continuous survival. It can differ from lock MC or a trade fill. The Alerts tab stores these observations even when closed. Optional browser notifications need this page open and permission. No automatic orders.</p>
     </details>
   </main>;
 }

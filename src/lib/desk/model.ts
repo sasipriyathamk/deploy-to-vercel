@@ -160,8 +160,8 @@ export function score(t: Token, mc = t.latest.mc): Scored {
     delta: t.auto != null && t.lockScore != null ? t.auto - t.lockScore : null,
     manual: t.review.manual,
     status: t.review.status,
-    logOnly: (t.lock ?? 0) > 600000,
-    gain: (t.lock ?? 0) > 600000 ? null : change(mc, t.lock),
+    logOnly: (t.lock ?? 0) > 15000000,
+    gain: (t.lock ?? 0) > 15000000 ? null : change(mc, t.lock),
     deepnets: dnScore(t.dn),
   };
 }

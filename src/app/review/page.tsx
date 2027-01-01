@@ -80,7 +80,7 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
         <Stat label="Median now" value={xs(s.medNowX)} toneX={s.medNowX} />
         <Stat label="At or above lock" value={s.alive} sub="now ≥ 1x" />
       </section>
-      <p className="note">Retained logs: {all.length} · visible in discovery: {visible.length} · below $5K: {all.length - visible.length}. Stats exclude re-locks and entries outside $11K–$600K or with unknown entry MC. Permanently purged locks are not in these metrics.</p>
+      <p className="note">Retained logs: {all.length} · visible in discovery: {visible.length} · below $5K: {all.length - visible.length}. Stats exclude re-locks and entries outside $11K–$15M or with unknown entry MC. Permanently purged locks are not in these metrics.</p>
       {purged && purged.rugged + purged.ranThenRugged > 0 ? <p className="dim purged-note">Purged under $5K: {purged.rugged} rugged, {purged.ranThenRugged} ran then rugged.</p> : null}
       <details className="card pad"><summary>Deepnets capture queue · {captureCandidates.length} eligible</summary><DeepnetsQueue candidates={captureCandidates} /></details>
       <div className="toolbar">

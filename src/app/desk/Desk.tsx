@@ -252,7 +252,7 @@ export default function Desk({ initial }: { initial: PageData }) {
             {page.otherGains || full
               ? "Live prices where available, stored prices elsewhere."
               : "Stored all-time prices."}{" "}
-            Performance uses first lock MC and excludes entries above $600K. Above lock measures current positive returns, not Review’s sticky 2x win rate.
+            Performance uses first lock MC and excludes entries above $15M. Above lock measures current positive returns, not Review’s sticky 2x win rate.
             Live sorting applies within each page.
           </p>
         </details>

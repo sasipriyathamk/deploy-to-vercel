@@ -22,7 +22,7 @@ function Badges({ t, compact=false }: { t: TokenItem; compact?: boolean }) {
       <Tag kind={t.status==="rejected_junk"?"loss":"muted"} title={statusLabel(t.status,t.lock).reason}>{statusLabel(t.status,t.lock).label}</Tag>
       {!compact&&<small className="dim">{statusLabel(t.status,t.lock).reason}</small>}
       {t.lock ? <a href={`/tokens/${t.mint}?view=evidence#observations`} aria-label={`Model observations for ${t.symbol}`}><Tag kind="lock" title={`Locked ${istTime(t.lock.at)} IST at conf ${t.lock.conf}`}>Locked {t.lock.conf}</Tag></a> : null}
-      {t.lock && !eligibleLockEntry(t.lock.entry, t.lock.relock) ? <Tag kind="muted">{t.lock.relock ? "re-lock" : (t.lock.entry ?? 0) > 600000 ? "log only" : "out of band"}</Tag> : null}
+      {t.lock && !eligibleLockEntry(t.lock.entry, t.lock.relock) ? <Tag kind="muted">{t.lock.relock ? "re-lock" : (t.lock.entry ?? 0) > 15000000 ? "log only" : "out of band"}</Tag> : null}
       {t.intel ? <Tag kind="intel" title={`Keel Intel ${istTime(t.intel.at)} IST`}>Intel</Tag> : null}
       {t.graduated ? <Tag kind="grad" title="Graduated from the bonding curve">Grad</Tag> : null}
     </span>

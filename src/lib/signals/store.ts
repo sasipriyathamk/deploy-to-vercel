@@ -1,48 +1,88 @@
 import {sql} from "drizzle-orm";
 import type {AppDb} from "@/lib/db";
 import {asRows,asDate,asJson} from "@/lib/db/rows";
-import {evaluateEntry,type Entry,type Check} from "./entry";
+import {evaluateEntry,type Entry,type Check,type PriorSignal,type Survival} from "./entry";
 import {blankToNull,httpsUrl} from "@/lib/logic/metadata";
-import type {MarketReceipt} from "@/lib/logic/market-receipt.mjs";
+import {loadRug,type RugReport} from "@/lib/market";
+import {validMarketReceipt,trueMarketCap,type MarketReceipt} from "@/lib/logic/market-receipt.mjs";
 const at=(v:unknown)=>asDate(v)?.getTime()??0;
 const num=(v:unknown)=>typeof v==="number"&&Number.isFinite(v)?v:null;
 
 async function readCandidates(db:AppDb,now:number,liveOnly=false){
   const end=new Date(now).toISOString(),start=new Date(now-(liveOnly?300000:3600000)).toISOString();
   const rows=asRows<Record<string,unknown>>(await db.execute(sql`
-    WITH sample AS MATERIALIZED (
+    WITH eligible AS MATERIALIZED (
       SELECT xmin::text AS revision,mint,symbol,name,image_url,confidence,confidence_pending,market_receipt,last_mcap_usd,last_liq_usd,
-        last_price_usd,mcap_at,price_at,first_seen_at,pair_created_at,top10_pct,rug_insiders,insider_supply_pct,
+        last_price_usd,mcap_at,price_at,first_seen_at,pair_created_at,ath_mcap_usd,ath_at,status,top10_pct,rug_insiders,insider_supply_pct,
         total_holders,rugcheck_normalised,rug_full_at,mint_revoked,freeze_revoked,gmgn_at,gmgn->'at' AS flow_clock,gmgn->'flow' AS flow
       FROM tokens WHERE mcap_at BETWEEN ${start}::timestamptz AND ${end}::timestamptz
-        AND confidence BETWEEN ${liveOnly?80:70} AND 100 AND status IN ('watching','candidate')
-      ORDER BY (mcap_at>=${new Date(now-300000).toISOString()}::timestamptz) DESC,confidence DESC,mcap_at DESC,mint LIMIT 120
+        AND confidence BETWEEN ${liveOnly?80:70} AND 100 AND (status IN ('watching','candidate')
+          OR (NOT ${liveOnly} AND status='archived' AND EXISTS(SELECT 1 FROM conf80_locks l WHERE l.mint=tokens.mint)))
+        AND (NOT ${liveOnly} OR last_mcap_usd BETWEEN 11000 AND 15000000)
+    ), sample AS MATERIALIZED (
+      (SELECT t.* FROM eligible t WHERE NOT EXISTS(SELECT 1 FROM conf80_locks c WHERE c.mint=t.mint)
+        ORDER BY (mcap_at>=${new Date(now-300000).toISOString()}::timestamptz) DESC,
+          md5(mint || floor(extract(epoch from ${end}::timestamptz)/120)::text) LIMIT 120)
+      UNION ALL
+      (SELECT t.* FROM eligible t WHERE EXISTS(SELECT 1 FROM conf80_locks c WHERE c.mint=t.mint)
+        ORDER BY (mcap_at>=${new Date(now-300000).toISOString()}::timestamptz) DESC,
+          md5(mint || floor(extract(epoch from ${end}::timestamptz)/120)::text) LIMIT 120)
     )
     SELECT t.*,c.entry_confidence,c.entry_mcap_usd,c.locked_at,m.wallet_count,
       (EXISTS(SELECT 1 FROM intel_entries e WHERE e.mint=t.mint AND e.excluded_at IS NOT NULL)
       OR EXISTS(SELECT 1 FROM conf80_lock_audit_flags f WHERE f.mint=t.mint AND f.locked_at=c.locked_at)
       OR EXISTS(SELECT 1 FROM market_quote_quarantine q WHERE q.mint=t.mint
         AND q.observed_at BETWEEN t.mcap_at-interval '15 minutes' AND t.mcap_at)
-      OR c.holders_unverified IS TRUE OR c.relock IS TRUE OR t.price_at IS DISTINCT FROM t.mcap_at) AS blocked,
-      points.checks
+      OR t.status='archived' OR c.holders_unverified IS TRUE OR c.relock IS TRUE OR t.price_at IS DISTINCT FROM t.mcap_at) AS blocked,
+      points.checks,prev.previous,survival.stats,rc.payload AS risk_report,rc.fetched_at AS risk_at
     FROM sample t LEFT JOIN conf80_locks c USING(mint) LEFT JOIN multi_intel m USING(mint)
+    LEFT JOIN market_cache rc ON rc.cache_key='rug:v4:'||t.mint AND rc.fetched_at<=${end}::timestamptz
     LEFT JOIN LATERAL (
-      SELECT jsonb_agg(jsonb_build_object('receipt',snap->'marketReceipt','at',floor(extract(epoch from checked_at)*1000),
-        'buys',snap->'buysM5','sells',snap->'sellsM5','volume',snap->'volM5')) AS checks
-      FROM (SELECT checked_at,coalesce(payload->'snap',payload) snap FROM token_checks
-        WHERE mint=t.mint AND checked_at BETWEEN t.mcap_at-interval '15 minutes' AND ${end}::timestamptz
-        ORDER BY checked_at DESC,id DESC LIMIT 12) p
-    ) points ON true`));
-  return rows.map(r=>({...evaluateEntry({
-    revision:String(r.revision),mint:String(r.mint),symbol:typeof r.symbol==="string"?r.symbol:null,conf:Number(r.confidence),
+      SELECT s.surfaced_at,s.quote_at,s.evidence,
+        jsonb_build_object('at',floor(extract(epoch from s.surfaced_at)*1000),'score',s.score,
+          'quoteAt',floor(extract(epoch from s.quote_at)*1000),'baseScore',s.evidence->'baseScore',
+          'share',s.evidence->'share','flow',s.evidence->'flow','wallets',s.evidence->'wallets',
+          'pool',s.evidence->'pool') AS previous
+      FROM keel_entry_signals_v1 s WHERE s.mint=t.mint AND s.surfaced_at<=${end}::timestamptz
+      ORDER BY s.surfaced_at DESC LIMIT 1
+    ) prev ON true
+    LEFT JOIN LATERAL (
+      SELECT jsonb_agg(jsonb_build_object('receipt',receipt,'at',floor(extract(epoch from checked_at)*1000),
+        'buys',buys,'sells',sells,'volume',volume)) AS checks
+      FROM (
+        SELECT checked_at,receipt, to_jsonb(buys) buys,to_jsonb(sells) sells,to_jsonb(volume) volume
+        FROM keel_entry_observations WHERE mint=t.mint AND observed_at BETWEEN t.mcap_at-interval '15 minutes' AND t.mcap_at
+        UNION ALL
+        SELECT checked_at,snap->'marketReceipt',snap->'buysM5',snap->'sellsM5',snap->'volM5'
+        FROM (SELECT checked_at,coalesce(payload->'snap',payload) snap FROM token_checks
+          WHERE mint=t.mint AND checked_at BETWEEN t.mcap_at-interval '15 minutes' AND ${end}::timestamptz
+          ORDER BY checked_at DESC,id DESC LIMIT 30) h
+      ) p
+    ) points ON true
+    LEFT JOIN LATERAL (
+      SELECT jsonb_build_object('buckets',count(DISTINCT floor(extract(epoch from (o.observed_at-(${end}::timestamptz-interval '24 hours')))/21600)),
+        'minMc',min((o.receipt->'fields'->>'mc')::float8),'minLiq',min(coalesce((o.receipt->'fields'->>'liq')::float8,0)),
+        'pool',t.market_receipt->>'pool') stats
+      FROM keel_entry_observations o
+      WHERE coalesce(prev.surfaced_at,c.locked_at)<=${end}::timestamptz-interval '24 hours'
+        AND o.mint=t.mint AND o.pool=t.market_receipt->>'pool'
+        AND o.observed_at>=${end}::timestamptz-interval '24 hours' AND o.observed_at<${end}::timestamptz
+        AND o.checked_at<=${end}::timestamptz
+        AND o.receipt->>'source'='dexscreener' AND o.receipt->>'capOrigin'='dexscreener.marketCap'
+        AND o.receipt->'fields'->>'mc' IS NOT NULL
+        AND NOT EXISTS(SELECT 1 FROM market_quote_quarantine q WHERE q.mint=o.mint AND q.observed_at=o.observed_at)
+    ) survival ON true`));
+  return rows.map(r=>{const risk=asJson<RugReport>(r.risk_report);return {...evaluateEntry({
+    previous:asJson<PriorSignal>(r.previous),survival:asJson<Survival>(r.stats),revision:String(r.revision),mint:String(r.mint),symbol:typeof r.symbol==="string"?r.symbol:null,conf:Number(r.confidence),
     pending:r.confidence_pending!=null,receipt:asJson<MarketReceipt>(r.market_receipt),
     cap:num(r.last_mcap_usd),liq:num(r.last_liq_usd),price:num(r.last_price_usd),at:at(r.mcap_at),
     checks:asJson<Check[]>(r.checks)??[],wallets:Number(r.wallet_count??0),lockConf:num(r.entry_confidence),
-    lockCap:num(r.entry_mcap_usd),lockAt:at(r.locked_at)||null,blocked:r.blocked!==false,
-    top:num(r.top10_pct),insiders:num(r.rug_insiders),share:num(r.insider_supply_pct),holders:num(r.total_holders),
-    rug:num(r.rugcheck_normalised),rugAt:at(r.rug_full_at),revoked:r.mint_revoked===true&&r.freeze_revoked===true,
+    peak:num(r.ath_mcap_usd),peakAt:at(r.ath_at),lockCap:num(r.entry_mcap_usd),lockAt:at(r.locked_at)||null,blocked:r.blocked!==false,
+    top:num(risk?.top10Pct),insiders:num(risk?.graphInsiders),share:num(risk?.insiderSupplyPct),holders:num(risk?.totalHolders),
+    rug:num(risk?.normalised),rugAt:risk?.full===true?at(r.risk_at):0,rugged:risk?.rugged??null,
+    revoked:risk?.mintRevoked===true&&risk?.freezeRevoked===true&&r.mint_revoked!==false&&r.freeze_revoked!==false,
     born:at(r.pair_created_at??r.first_seen_at),flow:num(r.flow),flowAt:num(r.flow_clock)??0,
-  },now),name:blankToNull(typeof r.name==="string"?r.name:null),imageUrl:httpsUrl(r.image_url)})).sort((a,b)=>Number(b.ready)-Number(a.ready)||(b.score??-1)-(a.score??-1)||b.at-a.at);
+  },now),name:blankToNull(typeof r.name==="string"?r.name:null),imageUrl:httpsUrl(r.image_url)}}).sort((a,b)=>Number(b.ready)-Number(a.ready)||(b.score??-1)-(a.score??-1)||b.at-a.at);
 }
 
 export type EntryView=Entry & {name:string|null;imageUrl:string|null};
@@ -51,13 +91,23 @@ export async function candidates(db:AppDb,now:number){
 }
 
 export async function scanEntries(db:AppDb){
-  const entries=await readCandidates(db,Date.now(),true);
+  let entries=await readCandidates(db,Date.now(),true);
+  // Spend at most one existing quota-gated, free full RugCheck request per scan;
+  // never delay the lock collector or use cached job time as the report clock.
+  const retry=entries.find(e=>e.score!=null&&e.score>=80&&e.reasons.length===1&&e.reasons[0]==="Incomplete or stale safety checks");
+  let safetyRefresh=0;
+  if(retry){
+    try{const report=await loadRug(db,retry.mint,{fullOnly:true});if(report?.full){safetyRefresh=1;entries=await readCandidates(db,Date.now(),true)}}catch{/* quota or upstream error: fail closed */}
+  }
+  const locked=entries.filter(e=>e.lockCap!=null).length;
+  const coverage={locked,unlocked:entries.length-locked,capReached:locked>=120||entries.length-locked>=120};
   const ready=entries.filter(e=>e.ready).map(({name,imageUrl,...e})=>e);
-  if(!ready.length)return {checked:entries.length,surfaced:0};
-  // One immutable surface per mint per IST day. Compare the exact quote again at write time.
+  if(!ready.length)return {checked:entries.length,surfaced:0,safetyRefresh,...coverage};
+  // Recheck quote, prior alert and atomically claim a rolling 24h slot.
   const inserted=asRows(await db.execute(sql`
-    INSERT INTO keel_entry_signals_v1(mint,session_day,surfaced_at,quote_at,surfaced_mc,score,evidence)
-    SELECT t.mint,(now() AT TIME ZONE 'Asia/Kolkata')::date,now(),t.mcap_at,t.last_mcap_usd,(e->>'score')::int,e-'revision'
+    WITH eligible AS MATERIALIZED (
+    SELECT t.mint,t.mcap_at,t.last_mcap_usd,e
+
     FROM jsonb_array_elements(${JSON.stringify(ready)}::jsonb) AS e JOIN tokens t ON t.mint=e->>'mint'
     WHERE t.xmin::text=e->>'revision' AND t.mcap_at BETWEEN now()-interval '5 minutes' AND now()
       AND floor(extract(epoch from t.mcap_at)*1000)=(e->>'at')::bigint AND t.last_mcap_usd=(e->>'mc')::float8
@@ -65,14 +115,33 @@ export async function scanEntries(db:AppDb){
       AND t.status IN ('candidate','watching') AND t.market_receipt->>'pool'=e->>'pool'
       AND NOT EXISTS(SELECT 1 FROM market_quote_quarantine q WHERE q.mint=t.mint
         AND q.observed_at BETWEEN t.mcap_at-interval '15 minutes' AND t.mcap_at)
-      AND NOT EXISTS(SELECT 1 FROM keel_entry_signals_v1 s WHERE s.mint=t.mint AND s.quote_at=t.mcap_at)
+      AND t.last_mcap_usd BETWEEN 11000 AND 15000000
+      AND EXISTS(SELECT 1 FROM market_cache rc WHERE rc.cache_key='rug:v4:'||t.mint
+        AND rc.fetched_at BETWEEN now()-interval '1 hour' AND now()
+        AND floor(extract(epoch from rc.fetched_at)*1000)=(e->>'safetyAt')::bigint)
+      AND NOT EXISTS(SELECT 1 FROM keel_entry_signals_v1 s WHERE s.mint=t.mint AND
+        (s.quote_at=t.mcap_at OR s.surfaced_at>now()-interval '24 hours'))
+      AND (SELECT floor(extract(epoch FROM max(s.surfaced_at))*1000)::bigint FROM keel_entry_signals_v1 s WHERE s.mint=t.mint)
+        IS NOT DISTINCT FROM (e->>'previousAt')::bigint
+    ), claimed AS (
+      INSERT INTO keel_entry_signal_guard(mint,last_surface_at)
+      SELECT mint,now() FROM eligible ORDER BY mint
+      ON CONFLICT(mint) DO UPDATE SET last_surface_at=excluded.last_surface_at
+        WHERE keel_entry_signal_guard.last_surface_at<=excluded.last_surface_at-interval '24 hours'
+      RETURNING mint
+    )
+    INSERT INTO keel_entry_signals_v1(mint,session_day,surfaced_at,quote_at,surfaced_mc,score,evidence)
+    SELECT q.mint,(now() AT TIME ZONE 'Asia/Kolkata')::date,now(),q.mcap_at,q.last_mcap_usd,(q.e->>'score')::int,q.e-'revision'
+    FROM eligible q JOIN claimed c USING(mint)
     ON CONFLICT (mint,session_day) DO NOTHING RETURNING mint`));
-  return {checked:entries.length,surfaced:inserted.length};
+  return {checked:entries.length,surfaced:inserted.length,safetyRefresh,...coverage};
 }
-export type Signal={at:number;entry:EntryView};
+export type Signal={at:number;entry:EntryView;followup:{at:number;mc:number}|null};
 export async function inbox(db:AppDb){
-  const rows=asRows<{surfaced_at:unknown;evidence:Entry;name:string|null;image_url:string|null;symbol:string|null}>(await db.execute(sql`
-    SELECT s.surfaced_at,s.evidence,t.symbol,t.name,t.image_url FROM keel_entry_signals_v1 s LEFT JOIN tokens t USING(mint)
-    WHERE s.surfaced_at>=now()-interval '24 hours' AND s.surfaced_at<=now() ORDER BY s.surfaced_at DESC,s.mint LIMIT 100`));
-  return rows.map(r=>({at:at(r.surfaced_at),entry:{...r.evidence,symbol:blankToNull(r.symbol)??r.evidence.symbol,name:blankToNull(r.name),imageUrl:httpsUrl(r.image_url)}}));
+  const rows=asRows<{surfaced_at:unknown;evidence:Entry;name:string|null;image_url:string|null;symbol:string|null;market_receipt:unknown;mcap_at:unknown;last_mcap_usd:number|null}>(await db.execute(sql`
+    SELECT s.surfaced_at,s.evidence,t.symbol,t.name,t.image_url,t.market_receipt,t.mcap_at,t.last_mcap_usd FROM keel_entry_signals_v1 s LEFT JOIN tokens t USING(mint)
+    WHERE s.surfaced_at>=now()-interval '7 days' AND s.surfaced_at<=now() ORDER BY s.surfaced_at DESC,s.mint LIMIT 100`));
+  return rows.map(r=>{const receipt=asJson<MarketReceipt>(r.market_receipt),mc=trueMarketCap(receipt),ts=at(r.mcap_at);
+    const followup=receipt&&validMarketReceipt(receipt,r.evidence.mint,Date.now(),7*86400000)&&mc!=null&&mc===r.last_mcap_usd&&ts===receipt.observedAt&&ts>at(r.surfaced_at)?{at:ts,mc}:null;
+    return {at:at(r.surfaced_at),followup,entry:{...r.evidence,symbol:blankToNull(r.symbol)??r.evidence.symbol,name:blankToNull(r.name),imageUrl:httpsUrl(r.image_url)}}});
 }

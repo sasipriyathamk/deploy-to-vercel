@@ -89,7 +89,7 @@ export const STALE_MS = 60 * 60_000;
  * (hit 2×, or Keel has stopped watching them without a 2×). The 2× win is sticky: a later
  * dump or rug does not undo it. Still-watched tokens that have not hit 2× are left out of
  * the denominator. Hit 2x counts any token whose after-entry peak reached 2×, including
- * those still being watched. Entries above the $600K cap (card.lo) are log only: they are
+ * those still being watched. Entries above the $15M cap (card.lo) are log only: they are
  * in no count at all, whatever block they are passed to.
  */
 export function statBlock(all: IntelCard[], nowMs: number = Date.now()): IntelStatBlock {
@@ -141,7 +141,7 @@ export function statBlock(all: IntelCard[], nowMs: number = Date.now()): IntelSt
   };
 }
 
-export type IntelStats = { all: IntelStatBlock; h24: IntelStatBlock; today: IntelStatBlock; /** entries above the $600K cap: logged, not counted */ logOnly: number };
+export type IntelStats = { all: IntelStatBlock; h24: IntelStatBlock; today: IntelStatBlock; /** entries above the $15M cap: logged, not counted */ logOnly: number };
 
 /** IST has no DST: midnight is a fixed +05:30 offset. */
 export function istMidnightMs(nowMs: number): number {
