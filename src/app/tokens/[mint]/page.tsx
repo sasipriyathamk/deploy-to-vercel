@@ -1,3 +1,4 @@
+import {ModelNavigation} from "@/components/ui/model-navigation";
 import {loadLifecycleResearch} from "@/lib/lifecycle-research/store";
 import {LifecycleResearchPanel} from "@/components/ui/lifecycle-research";
 import { graduationForMint } from "@/lib/graduation/watch";
@@ -159,6 +160,7 @@ export default async function TokenPage({params,searchParams}:{
       <nav className="k-tabs" aria-label="Token sections">
         {(["overview","timeline","evidence"] as const).map(key=><Link prefetch={false} aria-current={view===key?"page":undefined} key={key} href={key==="overview"?tokenPath:tokenPath+"?view="+key}>{key==="evidence"?"FOMO & buys":key==="timeline"?"Timeline":"Overview"}</Link>)}
       </nav>
+      <ModelNavigation mint={mint} active="token"/>
       {incidents.length>0&&<section className="card pad" role="status" style={{border:"1px solid #eab308",background:"#eab3080c"}}><div className="sec-h"><h2>⚠ Market data integrity</h2><span className="dim">Rejected observations</span></div><p>One or more price readings could not be verified. These observations are retained for audit, not used as valid gains, peaks or milestones. Other readings may still be incomplete.</p><details><summary>View rejected readings ({incidents.length} recent)</summary>{incidents.map(r=><p key={r.observed_at+r.source}><b>{istDateTime(Date.parse(r.observed_at))} IST</b> · {r.source} · {r.reason.replaceAll("_"," ")} · reported MC {usd(asNumber(r.mcap_usd))} · prior MC {usd(asNumber(r.baseline_mcap))}</p>)}</details></section>}
 
       {(overview||timeline)&&<LifecycleResearchPanel data={lifecycleResearch} mint={mint} anchors={[
