@@ -42,3 +42,13 @@ describe('parse timing is observational only',()=>{
    expect(repo.getRawEvent).toHaveBeenCalledTimes(1);expect(repo.finishJob).toHaveBeenCalledTimes(1);
  });
 });
+
+it('reserves each tenth RPC batch for catch-up even without telemetry',async()=>{
+  for(let id=1;id<=21;id++){
+    vi.mocked(repo.claimJobs).mockResolvedValueOnce([{id,type:'parse_rpc',payload:{signature:'fixture'},attempts:1}]);
+  }
+  vi.mocked(repo.getRawEvent).mockImplementation(work('raw',undefined) as never);
+  const out=await processQueue(db,12,200000,{flush:false});
+  expect(out.done).toBe(21);
+  expect(vi.mocked(repo.claimJobs).mock.calls.flatMap((call,i)=>call[3]?[i+1]:[])).toEqual([10,20]);
+});

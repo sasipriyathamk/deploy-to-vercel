@@ -1160,9 +1160,13 @@ export async function processQueue(db: AppDb, limit = 12, budgetMs = 8_000, opti
     await queueTimed(options?.timing, "orphanMs", () => backfillOrphanMints(db, 40));
     await queueTimed(options?.timing, "rescueMs", () => rescueStuckSeenTokens(db, 40));
   }
+  // Count only batches that actually admitted RPC work. Urgent jobs retain
+  // their priority. Both modes spill into the other age group when underfull.
+  let rpcBatches = 0;
   while (Date.now() + CLAIM_HEADROOM_MS < deadline) {
     if (options?.timing) options.timing.claimCalls++;
-    const jobs = await queueTimed(options?.timing, "claimMs", () => claimJobs(db, limit, options?.types));
+    const jobs = await queueTimed(options?.timing, "claimMs", () => claimJobs(db, limit, options?.types, rpcBatches % 10 === 9));
+    if (jobs.some(job => job.type === "parse_rpc")) rpcBatches++;
     if (jobs.length === 0) break;
     claimed += jobs.length;
     const batch = await queueTimed(options?.timing, "dispatchMs", () => runClaimed(db, jobs, deadline, diagnostic));

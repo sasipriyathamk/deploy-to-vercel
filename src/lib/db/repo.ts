@@ -644,7 +644,19 @@ export type ClaimedJob = {
   attempts: number;
 };
 
-export async function claimJobs(db: AppDb, limit: number, types?: readonly string[]): Promise<ClaimedJob[]> {
+// Use the same ordering for selection, inverse T60 displacement, and dispatch.
+// Classify by creation time so retry delays cannot turn old jobs into new arrivals.
+function parseOrder(backlogFirst: boolean, reverse = false) {
+  const dir = reverse ? "DESC" : "ASC";
+  const old = "type='parse_rpc' AND created_at <= now() - interval '15 minutes'";
+  return sql.raw(`
+    CASE WHEN ${old} THEN ${backlogFirst ? 0 : 2} ELSE 1 END ${dir},
+    CASE WHEN ${old} THEN extract(epoch from created_at) ELSE 0 END ${dir},
+    CASE WHEN type='parse_rpc' THEN -extract(epoch from created_at) ELSE 0 END ${dir},
+    run_after ${dir}, id ${dir}`);
+}
+
+export async function claimJobs(db: AppDb, limit: number, types?: readonly string[], backlogFirst = false): Promise<ClaimedJob[]> {
   if (types?.length === 0) return [];
   const typeFilter = types ? sql`AND j.type IN (${sql.join(types.map(type => sql`${type}`), sql`, `)})` : sql``;
   const permitOverdueT60 = !types || types.includes("recheck_t60");
@@ -656,18 +668,13 @@ export async function claimJobs(db: AppDb, limit: number, types?: readonly strin
       EXISTS (SELECT 1 FROM multi_intel mi WHERE mi.mint=j.payload->>'mint' AND mi.wallet_count>=2) AS multi
     FROM pipeline_jobs j WHERE j.status='pending' AND j.run_after<=now() ${typeFilter}
     ORDER BY multi DESC, ${sql.raw(JOB_PRIORITY_SQL)},
-      CASE WHEN j.type='parse_rpc' AND j.run_after<=now()-interval '15 minutes' THEN 0 ELSE 1 END,
-      CASE WHEN j.type='parse_rpc' AND j.run_after<=now()-interval '15 minutes' THEN extract(epoch from j.created_at) ELSE 0 END,
-      CASE WHEN j.type='parse_rpc' THEN -extract(epoch from j.created_at) ELSE 0 END,
-      j.run_after,j.id
+      ${parseOrder(backlogFirst)}
     LIMIT ${limit} FOR UPDATE OF j SKIP LOCKED
   ), displaced AS MATERIALIZED (
     SELECT id FROM baseline WHERE type IN ('parse','parse_rpc') AND NOT multi
       AND ${permitOverdueT60} AND ${limit}>=12 AND (SELECT count(*) FROM baseline)=${limit}
       AND NOT EXISTS (SELECT 1 FROM baseline WHERE type='recheck_t60' AND run_after<now()-interval '30 minutes')
-    ORDER BY CASE WHEN type='parse_rpc' AND run_after<=now()-interval '15 minutes' THEN 0 ELSE 1 END DESC,
-      CASE WHEN type='parse_rpc' AND run_after<=now()-interval '15 minutes' THEN extract(epoch from created_at) ELSE 0 END DESC,
-      CASE WHEN type='parse_rpc' THEN -extract(epoch from created_at) ELSE 0 END DESC, run_after DESC,id DESC
+    ORDER BY ${parseOrder(backlogFirst, true)}
     LIMIT 1
   ), overdue AS MATERIALIZED (
     SELECT j.id FROM pipeline_jobs j
@@ -684,10 +691,7 @@ export async function claimJobs(db: AppDb, limit: number, types?: readonly strin
   SELECT id,type,payload,attempts FROM claimed j
   ORDER BY (EXISTS (SELECT 1 FROM multi_intel mi WHERE mi.mint=j.payload->>'mint' AND mi.wallet_count>=2)) DESC,
     ${sql.raw(JOB_PRIORITY_SQL)},
-    CASE WHEN j.type='parse_rpc' AND j.run_after<=now()-interval '15 minutes' THEN 0 ELSE 1 END,
-    CASE WHEN j.type='parse_rpc' AND j.run_after<=now()-interval '15 minutes' THEN extract(epoch from j.created_at) ELSE 0 END,
-    CASE WHEN j.type='parse_rpc' THEN -extract(epoch from j.created_at) ELSE 0 END,
-    j.run_after,j.id`);
+    ${parseOrder(backlogFirst)}`);
   return asRows<{ id: number | string; type: string; payload: Record<string, unknown>; attempts: number }>(result).map(
     (row) => ({
       id: Number(row.id),

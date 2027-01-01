@@ -61,3 +61,42 @@ it("never displaces multi-intel parse or an urgent-only batch; preserves small-c
     expect(small).toHaveLength(6);expect(small.every(j=>j.type==="parse_rpc")).toBe(true);
   } finally {await client.close();}
 });
+
+it("admits recent RPC jobs through a 21k backlog and still services old work",async()=>{
+  const {client,db}=await fixture();
+  try {
+    await client.exec(`
+      INSERT INTO pipeline_jobs(type,payload,run_after,created_at)
+        SELECT 'parse_rpc', jsonb_build_object('old',n), now()-interval '95 minutes',now()-interval '95 minutes'-n*interval '1 ms'
+        FROM generate_series(1,21000)n;
+      INSERT INTO pipeline_jobs(type,payload,run_after,created_at)
+        SELECT 'parse_rpc', jsonb_build_object('fresh',n), now()-interval '1 min',now()-n*interval '1 second'
+        FROM generate_series(1,109)n;
+      INSERT INTO pipeline_jobs(type,payload,run_after,created_at) VALUES
+        ('parse_rpc','{"future":true}',now()+interval '1 hour',now()),
+        ('recheck_t60','{"late":true}',now()-interval '50 minutes',now()-interval '50 minutes'),
+        ('enrich_t0','{"urgent":true}',now(),now());`);
+    const ids=new Set<number>();
+    for(let i=0;i<9;i++){
+      const jobs=await claimJobs(db as unknown as AppDb,12);
+      if(i===0){
+        expect(jobs[0].payload.urgent).toBe(true);
+        expect(jobs[1].payload.fresh).toBe(1);
+        expect(jobs[11].payload.late).toBe(true);
+      }
+      for(const j of jobs){
+        if(j.type==="parse_rpc")expect(j.payload.fresh).toBeDefined();
+        ids.add(j.id);
+      }
+    }
+    const oldest=await claimJobs(db as unknown as AppDb,12,["parse_rpc"],true);
+    expect(oldest[0].payload.old).toBe(21000);
+    expect(oldest.every(j=>j.payload.old)).toBe(true);
+    const spill=await claimJobs(db as unknown as AppDb,12);
+    expect(spill.filter(j=>j.payload.fresh)).toHaveLength(3);
+    expect(spill.filter(j=>j.payload.old)).toHaveLength(9);
+    for(const j of [...oldest,...spill])ids.add(j.id);
+    expect(ids.size).toBe(132);
+    expect((await client.query("SELECT count(*)::int n FROM pipeline_jobs WHERE status='pending' AND attempts=0")).rows).toEqual([{n:20980}]);
+  } finally {await client.close();}
+},30000);
