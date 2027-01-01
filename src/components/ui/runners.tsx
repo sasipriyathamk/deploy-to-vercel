@@ -23,7 +23,7 @@ export function RunnersBoard({rows,now}:{rows:TokenItem[]|null;now:number}){
    <RunnerRefresh/>
    <header className="runner-heading">
      <div><h1>Running now</h1><p>Top {RUNNER_LIMIT} tokens above their original lock market cap.</p><span className="runner-clock">Snapshot {istTime(now)} IST · refresh every 60s</span></div>
-     <div className="runner-actions"><Link className="runner-primary" prefetch={false} href="/scores"><SlidersHorizontal size={17}/> Entry signals <ArrowUpRight size={15}/></Link><Link prefetch={false} href="/scores?view=alerts"><Bell size={16}/> Alert history</Link></div>
+     <div className="runner-actions"><Link prefetch={false} href="/?lane=runners&view=graduated">Graduated after capture <ArrowUpRight size={15}/></Link><Link className="runner-primary" prefetch={false} href="/scores"><SlidersHorizontal size={17}/> Entry signals <ArrowUpRight size={15}/></Link><Link prefetch={false} href="/scores?view=alerts"><Bell size={16}/> Alert history</Link></div>
    </header>
    <div className="runner-directory"><form action="/" role="search"><input type="hidden" name="lane" value="discovery"/><Search size={16} aria-hidden/><input type="search" name="q" aria-label="Search all tracked tokens" placeholder="Search tracked tokens" maxLength={100}/><button type="submit">Search</button></form><Link prefetch={false} href="/?lane=discovery">All tracked tokens <ArrowUpRight size={14}/></Link></div>
    {rows===null?<div className="runner-empty" role="alert">Runner data unavailable. No results assumed.</div>:<>

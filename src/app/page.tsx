@@ -1,3 +1,5 @@
+import { GraduationBoard } from "@/components/ui/graduation-watch";
+import { loadGraduationWatch } from "@/lib/graduation/watch";
 import {TokenIdentity} from "@/components/ui/token-identity";
 import Link from "next/link";
 import { unstable_cache } from "next/cache";
@@ -131,12 +133,18 @@ async function loadPage(args: PageArgs) {
   }
 }
 
+const graduationData=unstable_cache(async()=>loadGraduationWatch(await getDb()),["keel-graduation-watch-v1"],{revalidate:300});
+
 export default async function Home({
   searchParams,
 }: {
   searchParams: Promise<Record<string, string | undefined>>;
 }) {
   const sp = await searchParams;
+  if(sp.lane==="runners"&&sp.view==="graduated"){
+    const data=await graduationData().catch(()=>null);
+    return <GraduationBoard data={data} now={Date.now()}/>;
+  }
   if(sp.lane==="runners"||(!sp.lane&&!["tab","conf","q","dn","page","mc","view"].some(key=>sp[key]!==undefined))){
     const rows=await getDb().then(db=>loadPerformers(db,RUNNER_LIMIT)).catch(()=>null);
     return <RunnersBoard rows={rows} now={Date.now()}/>;
