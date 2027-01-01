@@ -3,7 +3,7 @@ import {PGlite} from "@electric-sql/pglite";
 import {drizzle} from "drizzle-orm/pglite";
 import * as schema from "@/lib/db/schema";
 import {applyMigrations} from "@/lib/db/migrate";
-import {candidates,inbox} from "@/lib/signals/store";
+import {candidates,inbox,entryForMint} from "@/lib/signals/store";
 import {archiveConfirmedDormant,quietPair} from "@/lib/signals/dormancy";
 import {marketReceipt} from "@/lib/logic/market-receipt.mjs";
 import {entryState,notifyRecorded,safetyRefreshCandidate} from "@/lib/signals/entry-state";
@@ -28,6 +28,7 @@ it("covers 203 runners independently of confidence or quote readiness, excludes 
   const rows=await candidates(db,Date.now());
   expect(rows).toHaveLength(203);expect(rows.every(r=>r.runnerMultiple!>1&&r.runnerTotal===203)).toBe(true);
   expect(rows.some(r=>r.conf===60)).toBe(true);expect(rows.every(r=>!r.ready)).toBe(true);
+  expect(await entryForMint(db,"dead10",Date.now())).toMatchObject({mint:"dead10",ready:false,runnerMultiple:null});
   const now=Date.now(),at=now-60000,old=at-3600000;
   const make=(mint:string,time:number,mc:number,vol:number|null)=>marketReceipt({mint,baseMint:mint,source:"dexscreener",pool:"pool",observedAt:time,receivedAt:time,capOrigin:"dexscreener.marketCap",mc,price:mc/1e9,liq:2000,volH1:vol,changeH1:0})!;
   for(const mint of ["dead1","dead2","dead3","dead4","dead5"]){

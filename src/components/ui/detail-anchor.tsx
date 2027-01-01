@@ -7,7 +7,7 @@ export function DetailAnchor({view}:{view:string}) {
     function follow(){
       const {hash,pathname}=window.location;
       const target=hash==="#market-history"?"timeline":
-        ["#observations","#socials","#keywords","#research-brief"].includes(hash)?"evidence":null;
+        ["#observations","#socials","#keywords","#research-brief","#theses","#tracked-wallet-buys"].includes(hash)?"evidence":null;
       if(target && target!==view) router.replace(pathname+"?view="+target+hash);
     }
     follow();

@@ -7,7 +7,7 @@ import {marketReceipt} from "@/lib/logic/market-receipt.mjs";
 import {evaluateEntry,type Input} from "@/lib/signals/entry";
 import {sql} from "drizzle-orm";
 import {captureEntryObservations} from "@/lib/signals/observation";
-import {scanEntries,candidates,inbox} from "@/lib/signals/store";
+import {scanEntries,candidates,inbox,entryForMint} from "@/lib/signals/store";
 const mint="So11111111111111111111111111111111111111112";
 const pool="So11111111111111111111111111111111111111113";
 const sample=(now:number)=>{
@@ -55,7 +55,14 @@ it("records one server-side surface, preserves it when the quote changes and rej
    for(const c of x.checks)await client.query("INSERT INTO token_checks(mint,stage,checked_at,payload) VALUES($1,'trade_recheck',$2,$3)",
     [mint,new Date(c.at),JSON.stringify({snap:{marketReceipt:c.receipt,buysM5:c.buys,sellsM5:c.sells,volM5:c.volume}})]);
    await client.query("UPDATE tokens SET name='Test token',image_url='https://cdn.example/test.png' WHERE mint=$1",[mint]);
-   expect((await candidates(db,Date.now()))[0]).toMatchObject({reasons:[],name:"Test token",imageUrl:"https://cdn.example/test.png"});
+   const now=Date.now();
+   const desk=(await candidates(db,now))[0];
+   expect(desk).toMatchObject({reasons:[],name:"Test token",imageUrl:"https://cdn.example/test.png"});
+   const detail=await entryForMint(db,mint,now);
+   expect(detail).toMatchObject({mint,score:desk.score,parts:desk.parts,reasons:desk.reasons,ready:desk.ready,mc:desk.mc,lockCap:desk.lockCap,imageUrl:desk.imageUrl});
+   expect(await entryForMint(db,"missing-token",now)).toBeNull();
+   expect(await inbox(db,mint)).toEqual([]);
+   expect((await client.query("SELECT count(*)::int n FROM keel_entry_signals_v1")).rows).toEqual([{n:0}]);
    expect((await scanEntries(db)).surfaced).toBe(1);
    expect((await scanEntries(db)).surfaced).toBe(0);
    // Prior day is not a free reset: keep a previous alert less than 24 hours old.
@@ -74,6 +81,8 @@ it("records one server-side surface, preserves it when the quote changes and rej
    expect(stored.rows[0].evidence).not.toHaveProperty("name");
    await client.query("UPDATE tokens SET last_mcap_usd=72000,image_url='https://cdn.example/new.png' WHERE mint=$1",[mint]);
    expect(await inbox(db)).toMatchObject([{entry:{mc:55000,lockCap:42000,name:"Test token",imageUrl:"https://cdn.example/new.png"}}]);
+   expect(await inbox(db,mint)).toMatchObject([{entry:{mc:55000,lockCap:42000}}]);
+   expect(await inbox(db,"missing-token")).toEqual([]);
    // Simulate a previous-day signal, with verified survival and genuinely better base evidence.
    await client.query("DELETE FROM market_quote_quarantine WHERE mint=$1",[mint]);
    await client.query("UPDATE keel_entry_signals_v1 SET surfaced_at=now()-interval '25 hours',quote_at=now()-interval '25 hours 1 minute',session_day=((now()-interval '25 hours') AT TIME ZONE 'Asia/Kolkata')::date,score=80,evidence=jsonb_set(evidence,'{baseScore}','80') WHERE mint=$1",[mint]);

@@ -2,7 +2,7 @@
 import Link from "next/link";
 import {useRouter} from "next/navigation";
 import {useEffect,useState} from "react";
-import {Activity,ArrowUpRight,Bell,BellRing,ChevronDown,History,Search,SlidersHorizontal,Radio} from "lucide-react";
+import {Activity,ArrowUpRight,Bell,BellRing,ChevronDown,History,Search,SlidersHorizontal} from "lucide-react";
 import {TTL,labels,weights,type Entry} from "@/lib/signals/entry";
 import {Avatar} from "@/components/ui/avatar";
 import {tokenTitle,tokenSubtitle} from "@/lib/logic/metadata";
@@ -11,7 +11,9 @@ import type {Signal,EntryView} from "@/lib/signals/store";
 const money=(x:number|null)=>x==null?"—":"$"+x.toLocaleString("en-US",{maximumFractionDigits:0});
 const clock=(n:number)=>new Date(n).toLocaleTimeString("en-GB",{timeZone:"Asia/Kolkata",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"});
 const pct=(v:number|null)=>v==null?"—":(v>0?"+":"")+v.toFixed(1)+"%";
-const filters=["Ranked","Runners","Ready","Survivors","Locked","Watching","Data pending","Cooldown","Blocked","Alerts"] as const;
+const primaryFilters=["Ranked","Runners","Ready","Alerts"] as const;
+const secondaryFilters=["Survivors","Locked","Watching","Data pending","Cooldown","Blocked"] as const;
+type Filter=typeof primaryFilters[number]|typeof secondaryFilters[number];
 const href=(e:Entry)=>"/tokens/"+encodeURIComponent(e.mint);
 function Line({e,now,first,history=false}:{e:EntryView;now:number;first?:Signal;history?:boolean}){
   const mode=history?"Recorded":state(e,now),expired=!history&&now-e.at>=TTL;
@@ -56,9 +58,9 @@ function Line({e,now,first,history=false}:{e:EntryView;now:number;first?:Signal;
   </details>;
 }
 
-export default function Radar({rows,signals,now}:{rows:EntryView[]|null;signals:Signal[]|null;now:number}){
+export default function Radar({rows,signals,now,initialKind="Ranked"}:{rows:EntryView[]|null;signals:Signal[]|null;now:number;initialKind?:Filter}){
   const router=useRouter();
-  const [kind,setKind]=useState<typeof filters[number]>("Ranked"),[query,setQuery]=useState(""),[order,setOrder]=useState("Score");
+  const [kind,setKind]=useState<Filter>(initialKind),[query,setQuery]=useState(""),[order,setOrder]=useState("Score");
   const [limit,show]=useState(15),[tick,setTick]=useState(now),[enabled,enable]=useState(false),[note,setNote]=useState("");
   const time=Math.max(tick,now);
   useEffect(()=>{
@@ -101,18 +103,20 @@ export default function Radar({rows,signals,now}:{rows:EntryView[]|null;signals:
   if(!history)list.sort((a,b)=>tier(b.e)-tier(a.e)||value(b.e)-value(a.e)||b.e.at-a.e.at);
   const unavailable=history?!signals:!rows;
   return <main className="er">
-    <header className="er-head"><div><div className="er-kicker"><Radio size={15}/> KEEL &nbsp; / &nbsp; ENTRY DESK</div>
+    <header className="er-head"><div>
       <h1>Entry signals</h1><p>Snapshot {clock(now)} IST · Updates every 45s while visible</p></div>
-      <div className="er-actions"><Link prefetch={false} href="/research/fomo">FOMO coverage</Link><Link prefetch={false} href="/scores/history"><History size={16}/> Lock history</Link>
+      <div className="er-actions"><Link prefetch={false} href="/scores/history"><History size={16}/> Lock history</Link>
       <button onClick={toggle} aria-pressed={enabled}>{enabled?<BellRing size={16}/>:<Bell size={16}/>}{enabled?"Alerts on":"Browser alerts"}</button></div></header>
     {note&&<p role="status">{note}</p>}
-    <div className="er-stats">{[["Ready now",rows?ready.length:"—"],["Watching",rows?all.filter(e=>state(e,time)==="Watching").length:"—"],["Runners covered",rows?runners.length+" / "+runnerTotal:"—"],["Data pending",rows?all.filter(e=>state(e,time)==="Data pending").length:"—"],["Cooldown",rows?all.filter(e=>state(e,time)==="Cooldown").length:"—"],["Blocked",rows?all.filter(e=>state(e,time)==="Blocked").length:"—"],["Alerts · 24h",signals?log.filter(s=>time-s.at<86400000).length:"—"]].map(([key,v])=><div key={key}><small>{key}</small><strong>{v}</strong></div>)}</div>
+    <div className="er-stats er-entry-stats">{[["Ready now",rows?ready.length:"—"],["Runners covered",rows?runners.length+" / "+runnerTotal:"—"],["Data pending",rows?all.filter(e=>state(e,time)==="Data pending").length:"—"],["Alerts · 24h",signals?log.filter(s=>time-s.at<86400000).length:"—"]].map(([key,v])=><div key={key}><small>{key}</small><strong>{v}</strong></div>)}</div>
+    <div className="er-status-strip" aria-label="Other entry statuses">{(["Watching","Cooldown","Blocked"] as const).map(label=><button key={label} aria-pressed={kind===label} data-mode={label} onClick={()=>{setKind(label);show(15)}}><i/>{label} <b>{rows?all.filter(e=>state(e,time)===label).length:"—"}</b></button>)}</div>
     <section className="er-banner" role="status"><Activity size={21}/><div><b>{!rows?"Scan unavailable":active?"New signal · "+(active.entry.symbol||active.entry.mint.slice(0,7))+" · "+money(active.entry.mc):ready.length?"Conditions met · "+ready.length+" ready for review":"Waiting for a qualifying setup"}</b>
     <p>{active?"Surfaced "+clock(active.at)+" IST · Score "+active.entry.score+"/100":"Signals need an 80+ entry score and passing market, confidence and safety checks."}</p></div>
     <button onClick={()=>{setKind("Alerts");setQuery("");show(15)}}>View alerts <ArrowUpRight size={15}/></button></section>
     {!signals&&<p role="alert">Alert history unavailable. No alert delivery assumed.</p>}
-    <section className="er-tools"><div className="er-tabs">{filters.map(f=><button key={f} aria-pressed={f===kind} onClick={()=>{setKind(f);show(15)}}>{f}</button>)}</div>
+    <section className="er-tools"><div className="er-tabs">{primaryFilters.map(f=><button key={f} aria-pressed={f===kind} onClick={()=>{setKind(f);show(15)}}>{f}</button>)}</div>
       <label><Search size={16}/><input type="search" aria-label="Search tokens" placeholder="Symbol, name or mint" value={query} onChange={e=>{setQuery(e.target.value);show(15)}}/></label>
+      {!history&&<label><SlidersHorizontal size={15}/><select aria-label="Filter status or cohort" value={(secondaryFilters as readonly string[]).includes(kind)?kind:""} onChange={e=>{setKind((e.target.value||"Ranked") as Filter);show(15)}}><option value="">More filters</option>{secondaryFilters.map(f=><option key={f}>{f}</option>)}</select></label>}
       {!history&&<label><SlidersHorizontal size={15}/><select aria-label="Sort within status" value={order} onChange={e=>setOrder(e.target.value)}>{["Score","Latest","Confidence","Liquidity"].map(o=><option key={o}>{o}</option>)}</select></label>}
     </section>
     <p className="er-caption">{history?"Recorded entry signals · Last 7 days (latest 100) · Rolling 24h cooldown":"Runner-first coverage · Up to 300 runners + 60 other locked + 60 unlocked · Readiness remains separate"} · {list.length} matches</p>

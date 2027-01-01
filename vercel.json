@@ -19,7 +19,8 @@
       "fix/fomo-priority-20270101": false,
       "fix/running-top30-20270101": false,
       "fix/runner-alert-priority-20270101": false,
-      "fix/runner-safety-prewarm-20270101": false
+      "fix/runner-safety-prewarm-20270101": false,
+      "fix/frozen-workspace-ui-20270101": false
     }
   },
   "regions": [
