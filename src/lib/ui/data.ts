@@ -1,3 +1,4 @@
+import {RUNNER_QUOTE_JOIN_SQL,RUNNER_QUALIFICATION_SQL,RUNNER_FRESH_MS} from "@/lib/signals/priority";
 import {storedMarketClockDisplay} from "./checkpoint-evidence";
 import { quarantinedPeak } from "@/lib/conf80/integrity";
 /**
@@ -29,7 +30,7 @@ export function listScope(total: number,page:number) {
 /** Win = sticky 2x. Loss = never 2x and now at or below 0.15x of entry, or under the $5K dead line. */
 export const LOSS_X = 0.15;
 /** "Running now" needs a price seen in the last 2 hours. */
-export const LIVE_FRESH_MS = 2 * 3_600_000;
+export const LIVE_FRESH_MS = RUNNER_FRESH_MS;
 export const RUNNER_LIMIT = 30;
 
 export const tabOf = (v: unknown): Tab => (v === "locked" || v === "intel" ? v : "all");
@@ -217,13 +218,8 @@ export async function loadCounts(db: AppDb, conf: ConfStep): Promise<Record<Tab,
 export async function loadPerformers(db: AppDb, limit = RUNNER_LIMIT): Promise<TokenItem[]> {
   const rows = asRows<Record<string, unknown>>(await db.execute(sql.raw(`
     SELECT ${ITEM_SELECT} ${ITEM_JOINS}
-    CROSS JOIN LATERAL (SELECT v.mc,v.at FROM
-      (VALUES (t.last_mcap_usd,t.price_at,1),(l.mcap_usd,l.price_at,2),(c.cur_mcap_usd,NULL::timestamptz,3)) v(mc,at,src)
-      WHERE v.mc>0 ORDER BY v.at DESC NULLS LAST,v.src LIMIT 1) q
-    WHERE c.mint IS NOT NULL AND c.entry_mcap_usd >= ${INTEL_MIN_MCAP_USD} AND c.entry_mcap_usd <= ${INTEL_MAX_MCAP_USD}
-      AND NOT COALESCE(c.relock, false) AND ${WALLET_ORIGIN_SQL}
-      AND q.mc>=${DEAD_MC_USD} AND q.mc>c.entry_mcap_usd
-      AND q.at>=c.locked_at AND q.at>=now()-make_interval(secs=>${LIVE_FRESH_MS/1000}) AND q.at<=now()
+    ${RUNNER_QUOTE_JOIN_SQL}
+    WHERE ${RUNNER_QUALIFICATION_SQL}
     ORDER BY q.mc/c.entry_mcap_usd DESC,t.mint
     LIMIT ${Math.max(0,Math.min(100,Math.floor(limit)||0))}`)));
   const now = Date.now(), cutoff = now - LIVE_FRESH_MS;

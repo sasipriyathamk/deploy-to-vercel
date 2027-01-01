@@ -1,3 +1,4 @@
+import {archiveConfirmedDormant} from "@/lib/signals/dormancy";
 import { rpcUrl } from "@/lib/budgets";
 import { ParseRpcDiagnostic, type ParseRpcMethods } from "@/lib/logic/parse-rpc-diagnostic";
 import { flushAlerts } from "@/lib/alerts/telegram";
@@ -935,7 +936,7 @@ async function runTradeRecheck(db: AppDb, mint: string): Promise<void> {
   // Same existing RugCheck fetch, but atomically apply the original anchor + status + market reading.
   const rug=await safeRug(db,mint),alert=reviveFirstAlert(token,verifiedAnchorQuote(snap,mint,now),now);
   const patch=marketPatch(token,snap,rug,now,{keepPerformance:skipPerformance(token,alert),alert});
-  patch.status="watching";patch.reviveCount=token.reviveCount+1;patch.revivedAt=now;entryIfWatching(token,patch);
+  patch.status="watching";patch.archiveReason=null;patch.reviveCount=token.reviveCount+1;patch.revivedAt=now;entryIfWatching(token,patch);
   if(patch.marketReceipt){
    if(!await persistMarketCheck(db,mint,patch,{mint,stage:"trade_recheck",passed:true,flags:{liqUsd:snap.liqUsd,volH1:snap.volH1,priceUsd:snap.priceUsd},payload:{snap,score:patch.scoreBreakdown,targetAt:null}},
       {priceAt:token.priceAt??null,lastCheckedAt:token.lastCheckedAt,observedAt:snap.observedAt?new Date(snap.observedAt):null,rowRevision:token.rowRevision}))throw new MarketWriteConflict();
@@ -1394,7 +1395,12 @@ export async function runArchiveAndRevive(
   options?: { deadline?: number; dueLimit?: number; reviveLimit?: number },
 ): Promise<{ archived: number; revived: number; promoted: number;requested:number;attempted:number;failed:number;deferred:number }> {
   let attempted=0,failed=0;
+  // Bounded, evidence-only archive: no extra provider requests or loss of lock history.
   let archived = 0;
+  if(options?.deadline==null||Date.now()+5000<options.deadline){
+    try{archived=await archiveConfirmedDormant(db,Math.min(options?.dueLimit??8,8));if(archived)console.info("[keel] quiet_archive",archived)}
+    catch{console.warn("[keel] quiet_archive failed")}
+  }
   let revived = 0;
   let promoted = 0;
   const due = await archiveCandidates(db, options?.dueLimit ?? 40);
@@ -1503,6 +1509,7 @@ export async function runArchiveAndRevive(
     const now = new Date();
     const revivePatch:TokenPatch={
       status: "watching",
+      archiveReason: null,
       reviveCount: token.reviveCount + 1,
       revivedAt: now,
       lastCheckedAt: now,

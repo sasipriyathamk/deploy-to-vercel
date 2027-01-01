@@ -5,35 +5,50 @@ import {evaluateEntry,type Entry,type Check,type PriorSignal,type Survival} from
 import {blankToNull,httpsUrl} from "@/lib/logic/metadata";
 import {loadRug,type RugReport} from "@/lib/market";
 import {validMarketReceipt,trueMarketCap,type MarketReceipt} from "@/lib/logic/market-receipt.mjs";
+import {RUNNER_QUOTE_JOIN_SQL,RUNNER_QUALIFICATION_SQL,RUNNER_LIMIT,OTHER_LIMIT} from "./priority";
+import {safetyRefreshCandidate} from "./entry-state";
 const at=(v:unknown)=>asDate(v)?.getTime()??0;
 const num=(v:unknown)=>typeof v==="number"&&Number.isFinite(v)?v:null;
 
 async function readCandidates(db:AppDb,now:number,liveOnly=false){
   const end=new Date(now).toISOString(),start=new Date(now-(liveOnly?300000:3600000)).toISOString();
   const rows=asRows<Record<string,unknown>>(await db.execute(sql`
-    WITH eligible AS MATERIALIZED (
-      SELECT xmin::text AS revision,mint,symbol,name,image_url,confidence,confidence_pending,market_receipt,last_mcap_usd,last_liq_usd,
-        last_price_usd,mcap_at,price_at,first_seen_at,pair_created_at,ath_mcap_usd,ath_at,status,top10_pct,rug_insiders,insider_supply_pct,
-        total_holders,rugcheck_normalised,rug_full_at,mint_revoked,freeze_revoked,gmgn_at,gmgn->'at' AS flow_clock,gmgn->'flow' AS flow
-      FROM tokens WHERE mcap_at BETWEEN ${start}::timestamptz AND ${end}::timestamptz
-        AND confidence BETWEEN ${liveOnly?80:70} AND 100 AND (status IN ('watching','candidate')
-          OR (NOT ${liveOnly} AND status='archived' AND EXISTS(SELECT 1 FROM conf80_locks l WHERE l.mint=tokens.mint)))
-        AND (NOT ${liveOnly} OR last_mcap_usd BETWEEN 11000 AND 15000000)
+    WITH runners AS MATERIALIZED (
+      SELECT t.mint,q.mc runner_mc,q.at runner_at,q.mc/c.entry_mcap_usd runner_multiple
+      FROM conf80_locks c JOIN tokens t USING(mint) LEFT JOIN intel_live l USING(mint)
+      ${sql.raw(RUNNER_QUOTE_JOIN_SQL)}
+      WHERE ${sql.raw(RUNNER_QUALIFICATION_SQL)}
+    ), eligible AS MATERIALIZED (
+      SELECT t.xmin::text AS revision,t.mint,t.symbol,t.name,t.image_url,t.confidence,t.confidence_pending,t.market_receipt,t.last_mcap_usd,t.last_liq_usd,
+        t.last_price_usd,t.mcap_at,t.price_at,t.first_seen_at,t.pair_created_at,t.ath_mcap_usd,t.ath_at,t.status,t.top10_pct,t.rug_insiders,t.insider_supply_pct,
+        t.total_holders,t.rugcheck_normalised,t.rug_full_at,t.mint_revoked,t.freeze_revoked,t.gmgn_at,t.gmgn->'at' AS flow_clock,t.gmgn->'flow' AS flow,
+        r.runner_mc,r.runner_at,r.runner_multiple,(c.mint IS NOT NULL) locked
+      FROM tokens t LEFT JOIN runners r USING(mint) LEFT JOIN conf80_locks c USING(mint)
+      WHERE (r.mint IS NOT NULL AND (NOT ${liveOnly} OR
+          (t.status IN ('watching','candidate') AND t.mcap_at BETWEEN ${start}::timestamptz AND ${end}::timestamptz
+            AND t.last_mcap_usd BETWEEN 11000 AND 15000000)))
+        OR (r.mint IS NULL AND t.status IN ('watching','candidate')
+          AND t.mcap_at BETWEEN ${start}::timestamptz AND ${end}::timestamptz
+          AND t.confidence BETWEEN ${liveOnly?80:70} AND 100 AND t.last_mcap_usd BETWEEN 11000 AND 15000000)
     ), sample AS MATERIALIZED (
-      (SELECT t.* FROM eligible t WHERE NOT EXISTS(SELECT 1 FROM conf80_locks c WHERE c.mint=t.mint)
-        ORDER BY (mcap_at>=${new Date(now-300000).toISOString()}::timestamptz) DESC,
-          md5(mint || floor(extract(epoch from ${end}::timestamptz)/120)::text) LIMIT 120)
+      (SELECT t.* FROM eligible t WHERE t.runner_multiple IS NOT NULL
+        ORDER BY (${liveOnly} AND t.confidence>=80) DESC,
+          md5(t.mint || floor(extract(epoch from ${end}::timestamptz)/120)::text) LIMIT ${RUNNER_LIMIT})
       UNION ALL
-      (SELECT t.* FROM eligible t WHERE EXISTS(SELECT 1 FROM conf80_locks c WHERE c.mint=t.mint)
-        ORDER BY (mcap_at>=${new Date(now-300000).toISOString()}::timestamptz) DESC,
-          md5(mint || floor(extract(epoch from ${end}::timestamptz)/120)::text) LIMIT 120)
+      (SELECT t.* FROM eligible t WHERE t.runner_multiple IS NULL AND t.locked
+        ORDER BY (t.mcap_at>=${new Date(now-300000).toISOString()}::timestamptz) DESC,
+          md5(t.mint || floor(extract(epoch from ${end}::timestamptz)/120)::text) LIMIT ${OTHER_LIMIT})
+      UNION ALL
+      (SELECT t.* FROM eligible t WHERE t.runner_multiple IS NULL AND NOT t.locked
+        ORDER BY (t.mcap_at>=${new Date(now-300000).toISOString()}::timestamptz) DESC,
+          md5(t.mint || floor(extract(epoch from ${end}::timestamptz)/120)::text) LIMIT ${OTHER_LIMIT})
     )
-    SELECT t.*,c.entry_confidence,c.entry_mcap_usd,c.locked_at,m.wallet_count,
+    SELECT t.*,(SELECT count(*)::int FROM runners) runner_total,c.entry_confidence,c.entry_mcap_usd,c.locked_at,m.wallet_count,
       (EXISTS(SELECT 1 FROM intel_entries e WHERE e.mint=t.mint AND e.excluded_at IS NOT NULL)
       OR EXISTS(SELECT 1 FROM conf80_lock_audit_flags f WHERE f.mint=t.mint AND f.locked_at=c.locked_at)
       OR EXISTS(SELECT 1 FROM market_quote_quarantine q WHERE q.mint=t.mint
         AND q.observed_at BETWEEN t.mcap_at-interval '15 minutes' AND t.mcap_at)
-      OR t.status='archived' OR c.holders_unverified IS TRUE OR c.relock IS TRUE OR t.price_at IS DISTINCT FROM t.mcap_at) AS blocked,
+      OR t.status NOT IN ('watching','candidate') OR c.holders_unverified IS TRUE OR c.relock IS TRUE) AS blocked,
       points.checks,prev.previous,survival.stats,rc.payload AS risk_report,rc.fetched_at AS risk_at
     FROM sample t LEFT JOIN conf80_locks c USING(mint) LEFT JOIN multi_intel m USING(mint)
     LEFT JOIN market_cache rc ON rc.cache_key='rug:v4:'||t.mint AND rc.fetched_at<=${end}::timestamptz
@@ -74,7 +89,7 @@ async function readCandidates(db:AppDb,now:number,liveOnly=false){
     ) survival ON true`));
   return rows.map(r=>{const risk=asJson<RugReport>(r.risk_report);return {...evaluateEntry({
     previous:asJson<PriorSignal>(r.previous),survival:asJson<Survival>(r.stats),revision:String(r.revision),mint:String(r.mint),symbol:typeof r.symbol==="string"?r.symbol:null,conf:Number(r.confidence),
-    pending:r.confidence_pending!=null,receipt:asJson<MarketReceipt>(r.market_receipt),
+    pending:r.confidence_pending!=null,receipt:at(r.price_at)===at(r.mcap_at)?asJson<MarketReceipt>(r.market_receipt):null,
     cap:num(r.last_mcap_usd),liq:num(r.last_liq_usd),price:num(r.last_price_usd),at:at(r.mcap_at),
     checks:asJson<Check[]>(r.checks)??[],wallets:Number(r.wallet_count??0),lockConf:num(r.entry_confidence),
     peak:num(r.ath_mcap_usd),peakAt:at(r.ath_at),lockCap:num(r.entry_mcap_usd),lockAt:at(r.locked_at)||null,blocked:r.blocked!==false,
@@ -82,10 +97,10 @@ async function readCandidates(db:AppDb,now:number,liveOnly=false){
     rug:num(risk?.normalised),rugAt:risk?.full===true?at(r.risk_at):0,rugged:risk?.rugged??null,
     revoked:risk?.mintRevoked===true&&risk?.freezeRevoked===true&&r.mint_revoked!==false&&r.freeze_revoked!==false,
     born:at(r.pair_created_at??r.first_seen_at),flow:num(r.flow),flowAt:num(r.flow_clock)??0,
-  },now),name:blankToNull(typeof r.name==="string"?r.name:null),imageUrl:httpsUrl(r.image_url)}}).sort((a,b)=>Number(b.ready)-Number(a.ready)||(b.score??-1)-(a.score??-1)||b.at-a.at);
+  },now),runnerMultiple:num(r.runner_multiple),runnerMc:num(r.runner_mc),runnerAt:at(r.runner_at)||null,runnerTotal:Number(r.runner_total??0),name:blankToNull(typeof r.name==="string"?r.name:null),imageUrl:httpsUrl(r.image_url)}}).sort((a,b)=>Number(b.ready)-Number(a.ready)||(b.score??-1)-(a.score??-1)||b.at-a.at);
 }
 
-export type EntryView=Entry & {name:string|null;imageUrl:string|null};
+export type EntryView=Entry & {name:string|null;imageUrl:string|null;runnerMultiple?:number|null;runnerMc?:number|null;runnerAt?:number|null;runnerTotal?:number};
 export async function candidates(db:AppDb,now:number){
   return (await readCandidates(db,now)).map(row=>({...row,revision:undefined}));
 }
@@ -94,14 +109,16 @@ export async function scanEntries(db:AppDb){
   let entries=await readCandidates(db,Date.now(),true);
   // Spend at most one existing quota-gated, free full RugCheck request per scan;
   // never delay the lock collector or use cached job time as the report clock.
-  const retry=entries.find(e=>e.score!=null&&e.score>=80&&e.reasons.length===1&&e.reasons[0]==="Incomplete or stale safety checks");
+  const retry=safetyRefreshCandidate(entries,Date.now());
   let safetyRefresh=0;
   if(retry){
     try{const report=await loadRug(db,retry.mint,{fullOnly:true});if(report?.full){safetyRefresh=1;entries=await readCandidates(db,Date.now(),true)}}catch{/* quota or upstream error: fail closed */}
   }
   const locked=entries.filter(e=>e.lockCap!=null).length;
-  const coverage={locked,unlocked:entries.length-locked,capReached:locked>=120||entries.length-locked>=120};
-  const ready=entries.filter(e=>e.ready).map(({name,imageUrl,...e})=>e);
+  const runners=entries.filter(e=>e.runnerMultiple!=null).length;
+  const reasons:Record<string,number>={};for(const e of entries)for(const reason of e.reasons)reasons[reason]=(reasons[reason]??0)+1;
+  const coverage={locked,unlocked:entries.length-locked,runners,runnerTotal:entries[0]?.runnerTotal??null,capReached:runners>=RUNNER_LIMIT||locked-runners>=OTHER_LIMIT||entries.length-locked>=OTHER_LIMIT,reasons};
+  const ready=entries.filter(e=>e.ready).map(({name,imageUrl,runnerTotal,...e})=>e);
   if(!ready.length)return {checked:entries.length,surfaced:0,safetyRefresh,...coverage};
   // Recheck quote, prior alert and atomically claim a rolling 24h slot.
   const inserted=asRows(await db.execute(sql`
@@ -112,7 +129,7 @@ export async function scanEntries(db:AppDb){
     WHERE t.xmin::text=e->>'revision' AND t.mcap_at BETWEEN now()-interval '5 minutes' AND now()
       AND floor(extract(epoch from t.mcap_at)*1000)=(e->>'at')::bigint AND t.last_mcap_usd=(e->>'mc')::float8
       AND t.last_liq_usd=(e->>'liq')::float8 AND t.confidence=(e->>'conf')::int AND t.confidence_pending IS NULL
-      AND t.status IN ('candidate','watching') AND t.market_receipt->>'pool'=e->>'pool'
+      AND t.status IN ('candidate','watching') AND t.price_at=t.mcap_at AND t.market_receipt->>'pool'=e->>'pool'
       AND NOT EXISTS(SELECT 1 FROM market_quote_quarantine q WHERE q.mint=t.mint
         AND q.observed_at BETWEEN t.mcap_at-interval '15 minutes' AND t.mcap_at)
       AND t.last_mcap_usd BETWEEN 11000 AND 15000000

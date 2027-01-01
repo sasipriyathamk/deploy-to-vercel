@@ -90,7 +90,11 @@ export const LIVE_LOCK_WINDOW_H = 7 * 24;
 export const LIVE_WATCH_WINDOW_H = 24;
 
 export async function loadLiveTargets(db: AppDb, mints?: string[]): Promise<Target[]> {
-  const filter = mints?.length ? sql`AND t.mint IN (SELECT jsonb_array_elements_text(${JSON.stringify(mints)}::jsonb))` : sql``;
+  const filter = mints?.length ? sql`AND t.mint IN (SELECT jsonb_array_elements_text(${JSON.stringify(mints)}::jsonb))` : sql`
+    AND (t.status<>'archived' OR t.archive_reason IS DISTINCT FROM 'quiet_sub5k_24h'
+      OR greatest(t.price_at,t.archived_at)<now()-interval '24 hours'
+      OR EXISTS(SELECT 1 FROM raw_events b JOIN wallets w ON w.address=b.wallet AND w.enabled
+        WHERE b.mint=t.mint AND b.side='buy' AND NOT b.err AND greatest(b.block_time,b.ingested_at)>t.archived_at))`;
   const rows = asRows<Record<string, unknown>>(await db.execute(sql`
     WITH radar AS (
       SELECT mint,max(locked_at) radar_at FROM (

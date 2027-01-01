@@ -30,6 +30,8 @@ export async function omegaWindow(db: AppDb): Promise<{ mint: string; checked: n
         group by r.mint
       ) f on f.mint = t.mint
       left join multi_intel m on m.mint = t.mint
+      where (t.status<>'archived' or t.archive_reason is distinct from 'quiet_sub5k_24h'
+        or greatest(t.price_at,t.archived_at)<now()-interval '24 hours' or f.last_buy>t.archived_at)
       order by (f.last_buy > now() - interval '30 minutes') desc nulls last,
                greatest(coalesce(f.buyers, 0), coalesce(m.wallet_count, 0)) desc,
                t.last_checked_at asc nulls first, t.mint`),
@@ -87,19 +89,41 @@ async function lightPrices(db: AppDb, mints: string[], deadline: number) {
 /** One free, quota-gated batch reserved for older locked runners with stale quotes.
  * Does not fetch Helius/Jupiter/AI, modify locks, or expand the normal collector.
  */
+export async function entryQuoteTargets(db:AppDb){
+  return asRows<{mint:string;runner:boolean}>(await db.execute(sql`
+    WITH due AS MATERIALIZED (
+      SELECT t.mint,COALESCE(c.entry_mcap_usd>0 AND t.last_mcap_usd>c.entry_mcap_usd,false) runner,
+        (t.confidence>=85 OR (t.confidence>=80 AND m.wallet_count>=2)) qualified,
+        t.mcap_at,g.last_surface_at
+      FROM tokens t LEFT JOIN conf80_locks c USING(mint) LEFT JOIN multi_intel m USING(mint)
+      LEFT JOIN keel_entry_signal_guard g USING(mint)
+      WHERE t.status IN ('watching','candidate')
+        AND t.last_mcap_usd BETWEEN 11000 AND 15000000 AND t.last_liq_usd>=8500
+        AND t.price_at BETWEEN now()-interval '2 hours' AND now()
+        AND (t.mcap_at IS NULL OR t.mcap_at<now()-interval '3 minutes')
+        AND c.relock IS NOT TRUE AND c.holders_unverified IS NOT TRUE
+        AND ((c.entry_mcap_usd>0 AND t.last_mcap_usd>c.entry_mcap_usd)
+          OR (t.confidence>=80 AND (c.mint IS NOT NULL OR m.wallet_count>=2)))
+        AND NOT EXISTS(SELECT 1 FROM intel_entries e WHERE e.mint=t.mint AND e.excluded_at IS NOT NULL)
+    ), runners AS MATERIALIZED (
+      SELECT * FROM due WHERE runner ORDER BY qualified DESC NULLS LAST,
+        (last_surface_at IS NULL OR last_surface_at<=now()-interval '24 hours') DESC,mcap_at ASC NULLS FIRST,mint LIMIT 20
+    ), others AS MATERIALIZED (
+      SELECT * FROM due WHERE NOT runner ORDER BY qualified DESC NULLS LAST,
+        (last_surface_at IS NULL OR last_surface_at<=now()-interval '24 hours') DESC,mcap_at ASC NULLS FIRST,mint LIMIT 10
+    ), spill AS (
+      SELECT * FROM due d WHERE NOT EXISTS(SELECT 1 FROM runners r WHERE r.mint=d.mint)
+        AND NOT EXISTS(SELECT 1 FROM others o WHERE o.mint=d.mint)
+      ORDER BY qualified DESC NULLS LAST,mcap_at ASC NULLS FIRST,mint
+      LIMIT (30-(SELECT count(*) FROM runners)-(SELECT count(*) FROM others))
+    )
+    SELECT mint,runner FROM runners UNION ALL SELECT mint,runner FROM others UNION ALL SELECT mint,runner FROM spill`));
+}
 export async function refreshEntryQuoteLane(db:AppDb,deadline:number){
-  if(Date.now()+8000>=deadline)return {requested:0,priced:0,calls:0};
-  const rows=asRows<{mint:string}>(await db.execute(sql`
-    SELECT t.mint FROM tokens t JOIN conf80_locks c USING(mint)
-    WHERE t.status IN ('watching','candidate') AND t.confidence>=80
-      AND t.last_mcap_usd BETWEEN 11000 AND 15000000 AND t.last_liq_usd>=8500
-      AND t.mcap_at BETWEEN now()-interval '2 hours' AND now()-interval '3 minutes'
-      AND c.relock IS NOT TRUE AND c.holders_unverified IS NOT TRUE
-      AND NOT EXISTS(SELECT 1 FROM intel_entries e WHERE e.mint=t.mint AND e.excluded_at IS NOT NULL)
-      ORDER BY (t.mcap_at<now()-interval '10 minutes') DESC,
-        md5(t.mint||floor(extract(epoch from now())/120)::text) LIMIT 30`));
+  if(Date.now()+8000>=deadline)return {requested:0,runnerRequested:0,priced:0,calls:0};
+  const rows=await entryQuoteTargets(db);
   const result=await lightPrices(db,rows.map(r=>r.mint),deadline);
-  return {requested:rows.length,priced:result.priced,calls:result.calls};
+  return {requested:rows.length,runnerRequested:rows.filter(r=>r.runner).length,priced:result.priced,calls:result.calls};
 }
 
 const CURVE_PER_RUN = 40;

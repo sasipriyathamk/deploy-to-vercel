@@ -1138,14 +1138,25 @@ export async function watchingFreshness(db: AppDb) {
 
 /** Conf80-ready tokens first, then stalest watching tokens (gain refresh order). */
 export async function gainRefreshMints(db: AppDb, limit: number): Promise<string[]> {
-  // Conf80 "ready, waiting for $11K" tokens first (any status), then the stalest watching tokens.
-  // Multi Intel (2+ tracked wallets bought) first, then Conf80-ready, then the stalest watching tokens.
-  const result = await db.execute(sql`SELECT t.mint FROM tokens t
+  // Reserve most of the existing budget for active markets; a fair oldest-first
+  // tail still checks poorly priced / quiet tokens and detects recoveries.
+  const result = await db.execute(sql`WITH due AS MATERIALIZED (
+    SELECT t.mint,t.last_checked_at,t.score,(r.mint IS NOT NULL) ready,
+      (m.mint IS NOT NULL) multi, (t.last_mcap_usd>=5000 OR t.last_mcap_usd IS NULL) active
+    FROM tokens t
     LEFT JOIN conf80_ready r ON r.mint = t.mint AND r.locked_at IS NULL AND r.passing
     LEFT JOIN multi_intel m ON m.mint = t.mint AND m.wallet_count >= 2
     WHERE t.status = 'watching' OR r.mint IS NOT NULL OR (m.mint IS NOT NULL AND t.status = 'candidate')
-    ORDER BY (m.mint IS NOT NULL) DESC, (r.mint IS NOT NULL) DESC, t.last_checked_at ASC NULLS FIRST, t.score DESC, t.mint ASC
-    LIMIT ${limit}`);
+  ), hot AS MATERIALIZED (
+    SELECT * FROM due WHERE ready OR active
+    ORDER BY multi DESC,ready DESC,last_checked_at ASC NULLS FIRST,score DESC,mint
+    LIMIT ${Math.max(0,Math.ceil(limit*.8))}
+  ), tail AS (
+    SELECT * FROM due d WHERE NOT EXISTS(SELECT 1 FROM hot h WHERE h.mint=d.mint)
+    ORDER BY last_checked_at ASC NULLS FIRST,score DESC,mint
+    LIMIT greatest(0,${limit}-(SELECT count(*) FROM hot))
+  )
+  SELECT mint FROM hot UNION ALL SELECT mint FROM tail`);
   return asRows<{ mint: string }>(result).map((row) => row.mint);
 }
 
@@ -1164,6 +1175,11 @@ export async function reviveCandidates(db: AppDb, limit: number): Promise<string
       AND (archived_at IS NULL OR archived_at > now() - interval '14 days')
       -- Historical imports are available for research. Real wallet events can still trigger trade rechecks.
       AND archive_reason IS DISTINCT FROM 'Keel historical import 2026-12-18'
+      AND (archive_reason IS DISTINCT FROM 'quiet_sub5k_24h'
+        OR greatest(last_checked_at,archived_at)<now()-interval '24 hours'
+        OR EXISTS(SELECT 1 FROM raw_events r JOIN wallets w ON w.address=r.wallet AND w.enabled
+          WHERE r.mint=tokens.mint AND r.side='buy' AND NOT r.err
+           AND greatest(r.block_time,r.ingested_at)>tokens.archived_at))
       AND (archive_reason IS DISTINCT FROM 'transfer_only'
         OR EXISTS (SELECT 1 FROM raw_events r WHERE r.mint = tokens.mint AND r.side = 'buy' AND NOT COALESCE(r.err, false)))
     ORDER BY last_checked_at ASC NULLS FIRST
