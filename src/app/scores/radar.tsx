@@ -4,23 +4,25 @@ import {useRouter} from "next/navigation";
 import {useEffect,useState} from "react";
 import {Activity,ArrowUpRight,Bell,BellRing,ChevronDown,History,Search,SlidersHorizontal,Radio} from "lucide-react";
 import {TTL,labels,weights,type Entry} from "@/lib/signals/entry";
-import type {Signal} from "@/lib/signals/store";
+import {Avatar} from "@/components/ui/avatar";
+import {tokenTitle,tokenSubtitle} from "@/lib/logic/metadata";
+import type {Signal,EntryView} from "@/lib/signals/store";
 const money=(x:number|null)=>x==null?"—":"$"+x.toLocaleString("en-US",{maximumFractionDigits:0});
 const clock=(n:number)=>new Date(n).toLocaleTimeString("en-GB",{timeZone:"Asia/Kolkata",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"});
 const pct=(v:number|null)=>v==null?"—":(v>0?"+":"")+v.toFixed(1)+"%";
 const filters=["Ranked","Ready","Watching","Blocked","Alerts"] as const;
 const state=(e:Entry,now:number)=>now-e.at>=TTL||e.score==null?"Blocked":e.ready?"Ready":e.reasons.some(s=>/risk|safety|excluded|liquidity|outside|extended/i.test(s))?"Blocked":"Watching";
 const href=(e:Entry)=>"/tokens/"+encodeURIComponent(e.mint);
-function Line({e,now,first,history=false}:{e:Entry;now:number;first?:Signal;history?:boolean}){
+function Line({e,now,first,history=false}:{e:EntryView;now:number;first?:Signal;history?:boolean}){
   const mode=history?"Recorded":state(e,now),expired=!history&&now-e.at>=TTL;
   const score=expired?null:e.score;
   const since=first&&e.mc&&first.entry.mc?100*(e.mc/first.entry.mc-1):null;
-  const title=e.symbol||e.mint.slice(0,7);
+  const title=tokenTitle(e.symbol,e.name,e.mint);
   const why=history?"Original signal · check current conditions":expired?"Expired · awaiting a new quote":e.ready?
     (first?"Signal recorded · first MC retained":"Conditions met · awaiting scheduled capture"):e.reasons[0];
   return <details className="er-line" data-state={mode}>
     <summary>
-      <div className="er-asset"><span className="er-avatar">{title.slice(0,2).toUpperCase()}</span><div><b>{title}</b><small>{e.mint.slice(0,5)}…{e.mint.slice(-5)}</small></div></div>
+      <div className="er-asset"><Avatar src={e.imageUrl} label={title} size={40}/><div><b>{title}</b><small>{tokenSubtitle(e.symbol,e.name) ?? (e.mint.slice(0,5)+"…"+e.mint.slice(-5))}</small></div></div>
       <div className="er-rank"><div style={{background:"conic-gradient(var(--tone) "+(score??0)+"%, #253341 0)"}}><b>{score??"–"}</b></div><span>{mode}</span></div>
       <div><small>{history?"Surfaced MC":"Quote MC"}</small><b>{money(e.mc)}</b><em>{clock(e.at)} IST</em></div>
       <div><small>{history?"Alert time":"Surfaced MC"}</small><b>{history&&first?clock(first.at):money(first?.entry.mc??null)}</b><em>{history?"IST":first?clock(first.at)+" IST":"Awaiting signal"}</em></div>
@@ -47,7 +49,7 @@ function Line({e,now,first,history=false}:{e:Entry;now:number;first?:Signal;hist
   </details>;
 }
 
-export default function Radar({rows,signals,now}:{rows:Entry[]|null;signals:Signal[]|null;now:number}){
+export default function Radar({rows,signals,now}:{rows:EntryView[]|null;signals:Signal[]|null;now:number}){
   const router=useRouter();
   const [kind,setKind]=useState<typeof filters[number]>("Ranked"),[query,setQuery]=useState(""),[order,setOrder]=useState("Score");
   const [limit,show]=useState(15),[tick,setTick]=useState(now),[enabled,enable]=useState(false),[note,setNote]=useState("");
@@ -86,7 +88,7 @@ export default function Radar({rows,signals,now}:{rows:Entry[]|null;signals:Sign
   const active=log.find(s=>time-s.entry.at<TTL&&ready.some(r=>r.mint===s.entry.mint&&r.at>=s.entry.at));
   const q=query.trim().toLowerCase(),history=kind==="Alerts";
   const list=(history?log.map(first=>({e:first.entry,first})):all.filter(e=>kind==="Ranked"||state(e,time)===kind).map(e=>({e,first:log.find(s=>s.entry.mint===e.mint)})))
-    .filter(({e})=>!q||e.mint.toLowerCase().includes(q)||e.symbol?.toLowerCase().includes(q));
+    .filter(({e})=>!q||e.mint.toLowerCase().includes(q)||e.symbol?.toLowerCase().includes(q)||e.name?.toLowerCase().includes(q));
   const value=(e:Entry)=>order==="Latest"?e.at:order==="Liquidity"?e.liq??0:order==="Confidence"?e.conf:e.score??-1;
   const tier=(e:Entry)=>state(e,time)==="Ready"?2:state(e,time)==="Watching"?1:0;
   if(!history)list.sort((a,b)=>tier(b.e)-tier(a.e)||value(b.e)-value(a.e)||b.e.at-a.e.at);
@@ -103,7 +105,7 @@ export default function Radar({rows,signals,now}:{rows:Entry[]|null;signals:Sign
     <button onClick={()=>{setKind("Alerts");setQuery("");show(15)}}>View alerts <ArrowUpRight size={15}/></button></section>
     {!signals&&<p role="alert">Alert history unavailable. No alert delivery assumed.</p>}
     <section className="er-tools"><div className="er-tabs">{filters.map(f=><button key={f} aria-pressed={f===kind} onClick={()=>{setKind(f);show(15)}}>{f}</button>)}</div>
-      <label><Search size={16}/><input type="search" aria-label="Search tokens" placeholder="Symbol or mint" value={query} onChange={e=>{setQuery(e.target.value);show(15)}}/></label>
+      <label><Search size={16}/><input type="search" aria-label="Search tokens" placeholder="Symbol, name or mint" value={query} onChange={e=>{setQuery(e.target.value);show(15)}}/></label>
       {!history&&<label><SlidersHorizontal size={15}/><select aria-label="Sort within status" value={order} onChange={e=>setOrder(e.target.value)}>{["Score","Latest","Confidence","Liquidity"].map(o=><option key={o}>{o}</option>)}</select></label>}
     </section>
     <p className="er-caption">{history?"First scheduled match per token per IST day · Last 24h · Historical observations":"Up to 120 candidates · Confidence ≥70 · Quotes in the past hour · Ready first"} · {list.length} matches</p>

@@ -2,7 +2,7 @@ import { CodexLink } from "@/components/ui/codex-link";
 import { DeepnetsCaptureButton } from "@/components/ui/deepnets-capture-button";
 import Ratings from "./Ratings";
 import Coverage from "./Coverage";
-import Image from "next/image";
+import {Avatar} from "@/components/ui/avatar";
 import { useState } from "react";
 import {
   Copy,
@@ -180,7 +180,6 @@ export default function Card({
     r = t.review,
     g = grade(t);
   const mins = Math.max(0, Math.floor((now - t.at) / 60000));
-  const image = t.image;
   const links = [
     ["Keel", "/tokens/" + t.mint + "#observations"],
     ["Dex", "https://dexscreener.com/solana/" + t.mint],
@@ -199,19 +198,7 @@ export default function Card({
       className={s.card + " " + (focused ? s.selected : "")}
     >
       <div className={s.row}>
-        {image && /^https:\/\//i.test(image) ? (
-          <Image
-            unoptimized
-            src={image}
-            width="40"
-            height="40"
-            alt=""
-            loading="lazy"
-            referrerPolicy="no-referrer"
-          />
-        ) : (
-          <strong className={s.avatar}>{t.symbol.slice(0, 2)}</strong>
-        )}
+        <Avatar src={t.image??null} label={t.symbol} size={40}/>
         <div className={s.name}>
           <h2>{t.symbol}</h2>
           <small>

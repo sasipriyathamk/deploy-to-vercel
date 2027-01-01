@@ -50,12 +50,16 @@ it("records one server-side surface, preserves it when the quote changes and rej
    await client.query("INSERT INTO conf80_locks(mint,symbol,locked_at,entry_confidence,entry_mcap_usd,entry_liq_usd) VALUES($1,'TEST',now()-interval '3 minutes',85,42000,19000)",[mint]);
    for(const c of x.checks)await client.query("INSERT INTO token_checks(mint,stage,checked_at,payload) VALUES($1,'trade_recheck',$2,$3)",
     [mint,new Date(c.at),JSON.stringify({snap:{marketReceipt:c.receipt,buysM5:c.buys,sellsM5:c.sells,volM5:c.volume}})]);
-   expect((await candidates(db,Date.now()))[0].reasons).toEqual([]);
+   await client.query("UPDATE tokens SET name='Test token',image_url='https://cdn.example/test.png' WHERE mint=$1",[mint]);
+   expect((await candidates(db,Date.now()))[0]).toMatchObject({reasons:[],name:"Test token",imageUrl:"https://cdn.example/test.png"});
    expect((await scanEntries(db)).surfaced).toBe(1);
    expect((await scanEntries(db)).surfaced).toBe(0);
    await client.query("INSERT INTO market_quote_quarantine(mint,observed_at,source,reason,payload) VALUES($1,$2,'test','fixture','{}')",[mint,new Date(x.at)]);
    expect((await candidates(db,Date.now()))[0].ready).toBe(false);
-   await client.query("UPDATE tokens SET last_mcap_usd=72000 WHERE mint=$1",[mint]);
-   expect(await inbox(db)).toMatchObject([{entry:{mc:55000,lockCap:42000}}]);
+   const stored=await client.query<{evidence:Record<string,unknown>}>("SELECT evidence FROM keel_entry_signals_v1 WHERE mint=$1",[mint]);
+   expect(stored.rows[0].evidence).not.toHaveProperty("imageUrl");
+   expect(stored.rows[0].evidence).not.toHaveProperty("name");
+   await client.query("UPDATE tokens SET last_mcap_usd=72000,image_url='https://cdn.example/new.png' WHERE mint=$1",[mint]);
+   expect(await inbox(db)).toMatchObject([{entry:{mc:55000,lockCap:42000,name:"Test token",imageUrl:"https://cdn.example/new.png"}}]);
  }finally{await client.close()}
 },60000);

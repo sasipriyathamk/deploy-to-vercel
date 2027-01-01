@@ -1,9 +1,11 @@
 "use client";
 import {ArrowUpRight} from "lucide-react";
 import Link from "next/link";
+import {Avatar} from "@/components/ui/avatar";
+import {tokenTitle,tokenSubtitle} from "@/lib/logic/metadata";
 import {useState} from "react";
 
-type Row={mint:string;symbol:string|null;at:number|null;cap:number|null;conf:number|null;liq:number|null;
+type Row={mint:string;symbol:string|null;name:string|null;imageUrl:string|null;at:number|null;cap:number|null;conf:number|null;liq:number|null;
   issue:string|null;factors:(number|null)[];count:number;catalyst:number|null;opportunity:number|null;
   volume:number|null;change:number|null;source:string|null;quoteAt:number|null;gmgnAt:number|null};
 const stamp=(t:number|null)=>t==null?"—":new Date(t).toLocaleString("en-GB",{timeZone:"Asia/Kolkata",day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
@@ -11,10 +13,10 @@ const usd=(x:number|null)=>x==null?"—":"$"+x.toLocaleString("en-US",{maximumFr
 const names=["Safety","Momentum","Flow"];
 const sorts=["Latest lock","Opportunity","Catalysts","Confidence","Liquidity"];
 function Card({row:r,now}:{row:Row;now:number}){
-  const token=r.symbol||r.mint.slice(0,8);
+  const token=tokenTitle(r.symbol,r.name,r.mint);
   return <article className="sc-card">
-    <header><div><Link prefetch={false} href={"/tokens/"+encodeURIComponent(r.mint)}>{token} <ArrowUpRight size={15} aria-hidden style={{display:"inline"}}/></Link>
-      <small>{r.mint.slice(0,5)}…{r.mint.slice(-5)} · {stamp(r.at)} IST</small></div>
+    <header><div style={{display:"flex",alignItems:"center",gap:10,minWidth:0}}><Avatar src={r.imageUrl} label={token} size={36}/><div style={{minWidth:0}}><Link prefetch={false} href={"/tokens/"+encodeURIComponent(r.mint)}>{token} <ArrowUpRight size={15} aria-hidden style={{display:"inline"}}/></Link>
+      <small>{r.mint.slice(0,5)}…{r.mint.slice(-5)} · {stamp(r.at)} IST</small>{tokenSubtitle(r.symbol,r.name)&&<small>{r.name}</small>}</div></div>
       <span className="sc-tag">Conf {r.conf??"—"}</span></header>
     <small>{r.at!=null && r.at<=now ? (now-r.at>=7200000?"2h window ended":"Within 2h of lock") : "Timing unknown"}</small>
     <div className="sc-pair">
@@ -37,7 +39,7 @@ export default function Board({rows,now}:{rows:Row[]|null;now:number}){
   const all=rows??[],q=search.trim().toLowerCase();
   const ranked=all.filter(r=>r.opportunity!=null),full=all.filter(r=>r.catalyst!=null);
   const value=(r:Row)=>[r.at,r.opportunity,r.catalyst,r.conf,r.liq][sort]??-1;
-  const filtered=all.filter(r=>(!q||[r.symbol,r.mint].some(s=>s?.toLowerCase().includes(q)))&&
+  const filtered=all.filter(r=>(!q||[r.symbol,r.name,r.mint].some(s=>s?.toLowerCase().includes(q)))&&
     (filter==="All"|| (filter==="Scored"?r.opportunity!=null:filter==="Complete"?r.catalyst!=null:filter==="85+"?(r.conf??0)>=85:!!r.issue)))
     .sort((a,b)=>value(b)-value(a));
   return <main className="sc-board">

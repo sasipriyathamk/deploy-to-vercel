@@ -1,4 +1,5 @@
 "use client";
+import {TokenIdentity} from "@/components/ui/token-identity";
 import {useState} from "react";
 import { Shell } from "@/components/ui/shell";
 type Report={error?:string;cost?:string;left?:string;data?:unknown;fallbackReason?:string;actualKind?:string;providerStatus?:number};
@@ -12,7 +13,7 @@ function records(x:unknown):unknown[]{
 }
 export default function Research(){
  const [busy,setBusy]=useState(false);
- const [feed,setFeed]=useState<{mint:string;symbol:string|null;status:string;last_success_at:string|null;thesis_count:number|null}[]|null>(null);
+ const [feed,setFeed]=useState<{mint:string;symbol:string|null;name?:string|null;image_url?:string|null;status:string;last_success_at:string|null;thesis_count:number|null}[]|null>(null);
  const [result,set]=useState<{mint:string;kind:string;p:Report;k:Log}|null>(null);
  return <Shell current="pumpfomo"><div className="pf">
  <style>{`
@@ -29,7 +30,7 @@ export default function Research(){
  <a href="/desk">← Trader Desk</a><h1>PumpFomo research</h1>
  <p>Manual comparison · IST · No token added or score changed</p>
  <button type="button" disabled={busy} onClick={async()=>{setBusy(true);try{const response=await fetch("/api/fomo-feed?limit=20",{cache:"no-store"});const body=await response.json();setFeed(response.ok&&Array.isArray(body.items)?body.items:[])}catch{setFeed([])}finally{setBusy(false)}}}>Load recent recorded FOMO feed</button>
- {feed&&<section><article><h2>Recent retained FOMO receipts</h2>{feed.length===0?<p>No retained rows available; not evidence of zero activity.</p>:feed.map(row=><aside key={row.mint}><a href={"/tokens/"+encodeURIComponent(row.mint)}>{row.symbol??row.mint}</a><p>{row.status} · {row.thesis_count??"Unknown"} theses · {row.last_success_at?new Date(row.last_success_at).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"}):"No successful receipt"}</p></aside>)}</article></section>}
+ {feed&&<section><article><h2>Recent retained FOMO receipts</h2>{feed.length===0?<p>No retained rows available; not evidence of zero activity.</p>:feed.map(row=><aside key={row.mint}><a href={"/tokens/"+encodeURIComponent(row.mint)}><TokenIdentity row={row}/></a><p>{row.status} · {row.thesis_count??"Unknown"} theses · {row.last_success_at?new Date(row.last_success_at).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"}):"No successful receipt"}</p></aside>)}</article></section>}
  <form onSubmit={async e=>{
  e.preventDefault();if(busy)return;
  const f=new FormData(e.currentTarget);const mint=String(f.get("mint")).trim(),kind=String(f.get("kind"));

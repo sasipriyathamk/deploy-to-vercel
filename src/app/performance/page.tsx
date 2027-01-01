@@ -1,3 +1,4 @@
+import {TokenIdentity} from "@/components/ui/token-identity";
 import Link from "next/link";
 import {getDb} from "@/lib/db";
 import {loadOutcomes,summarizeOutcomes} from "@/lib/ui/phase3";
@@ -15,8 +16,8 @@ export default async function Performance(){
   <article className="p3-panel"><h2>Audit exclusions</h2><strong className="p3-big">{s.excludedAudit} / {s.cohortN}</strong><p>Recorded Phase 1 flags, matched to exact mint and lock timestamp. Removed from both numerator and denominator.</p><small>{s.excludedUnknown} additional rows excluded because flag state was unknown.</small></article>
  </div>
  <Empty>Validated win rate withheld pending Phase 5 fixed outcome definitions and validation. Absence of a recorded Phase 1 flag is not proof of audit clearance: flags cover a bounded audit window. No causal or predictive finding is asserted.</Empty>
- <section className="p3-panel"><h2>Latest included cohort members (up to 24)</h2>{rows!.filter(r=>r.audit_flagged===false).slice(0,24).map(r=><p key={r.mint}><Link prefetch={false} href={"/tokens/"+r.mint}>{r.symbol||r.mint.slice(0,10)}</Link> · <Stamp value={r.locked_at}/></p>)}{s.n===0&&<p>No included rows.</p>}</section>
- <section className="p3-panel"><h2>Flagged audit records (up to 24; up to 8 codes each)</h2><p className="p3-muted">Retained evidence flags, not rewritten outcomes or trade quality.</p>{rows!.filter(r=>r.audit_flagged===true).slice(0,24).map(r=><p key={r.mint}><Link prefetch={false} href={"/tokens/"+r.mint}>{r.symbol||r.mint.slice(0,10)}</Link> · <Stamp value={r.locked_at}/> · {r.audit_flag_codes??"Recorded audit flag"}</p>)}{s.excludedAudit===0&&<p>No flags recorded for these matched lock identities.</p>}</section>
+ <section className="p3-panel"><h2>Latest included cohort members (up to 24)</h2>{rows!.filter(r=>r.audit_flagged===false).slice(0,24).map(r=><p key={r.mint}><Link prefetch={false} href={"/tokens/"+r.mint}><TokenIdentity row={r}/></Link> · <Stamp value={r.locked_at}/></p>)}{s.n===0&&<p>No included rows.</p>}</section>
+ <section className="p3-panel"><h2>Flagged audit records (up to 24; up to 8 codes each)</h2><p className="p3-muted">Retained evidence flags, not rewritten outcomes or trade quality.</p>{rows!.filter(r=>r.audit_flagged===true).slice(0,24).map(r=><p key={r.mint}><Link prefetch={false} href={"/tokens/"+r.mint}><TokenIdentity row={r}/></Link> · <Stamp value={r.locked_at}/> · {r.audit_flag_codes??"Recorded audit flag"}</p>)}{s.excludedAudit===0&&<p>No flags recorded for these matched lock identities.</p>}</section>
  </>}
  <details className="p3-panel"><summary>Original research and review views (retained pending parity)</summary><p>{[["/review","Lock review"],["/pro-stats","PRO stats"],["/research/history","History"],["/research/buyer-quality","Buyer quality"],["/research/recoveries","Recoveries"],["/diamond/study","Diamond study"]].map(([href,title])=><span key={href}><Link prefetch={false} href={href}>{title}</Link> · </span>)}</p></details>
  </Frame>

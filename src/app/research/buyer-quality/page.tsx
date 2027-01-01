@@ -1,3 +1,5 @@
+import {readTokenIdentities} from "@/lib/ui/token-identity";
+import {TokenIdentity} from "@/components/ui/token-identity";
 import { AutoRefresh } from "@/components/ui/auto-refresh";
 import { Stat } from "@/components/ui/bits";
 import Link from "next/link";
@@ -15,6 +17,7 @@ export default async function Study({searchParams}: {
   const db=await getDb();
   const rows = await studyCoverage(db,original);
   const prospective=original?null:await readProspective(db).catch(()=>null);
+  const identities=await readTokenIdentities([...rows,...(prospective?.rows??[])].map(r=>r.mint));
   const scored = rows.filter((r) => r.score != null);
   return (
     <Shell current="quality"><AutoRefresh seconds={60}/>
@@ -42,7 +45,7 @@ export default async function Study({searchParams}: {
             </div>
             <p>Target: &gt;85% strict pre-lock numeric coverage. Partial points use the observed-factor denominator, not 60. At-lock observations never count toward pre-lock coverage.</p>
             {prospective.rows.map(({mint,symbol,snapshot:s})=><Link prefetch={false} key={mint} href={"/tokens/"+encodeURIComponent(mint)} className="study-row">
-              <b>{symbol||mint.slice(0,8)}</b>
+              <b><TokenIdentity row={{mint,symbol,...identities.get(mint)}}/></b>
               <span>{s.score!=null?`${s.score}/60`:s.partialScore!=null?`${s.partialScore}/${s.partialMax} partial`:s.atLock?.partialScore!=null?`${s.atLock.partialScore}/${s.atLock.partialMax} at-lock only`:"Missing"}</span>
               <span>{s.bqTiming} · {s.bqSourcesCount}/3 receipt streams</span>
               <span>{s.bqMissReason??s.bqCompleteness}</span>
@@ -84,7 +87,7 @@ export default async function Study({searchParams}: {
               className="study-row"
             >
               <span style={{ flex: "1 1 170px", overflowWrap: "anywhere" }}>
-                <b>{r.symbol || "Token"}</b>
+                <b><TokenIdentity row={{...r,...identities.get(r.mint)}}/></b>
                 <br />
                 {r.mint.slice(0, 6)}…{r.mint.slice(-6)}
               </span>

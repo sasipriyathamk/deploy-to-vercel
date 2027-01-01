@@ -35,7 +35,7 @@
 .er-tabs button{padding:6px 1px;font-size:clamp(10px,3.05vw,13px)}.er label:first-of-type{flex:1}.er input{width:100%;font-size:16px}.er label{padding:7px}
 .er-actions{display:grid;grid-template-columns:1fr 1fr;width:100%}.er-actions :is(a,button){font-size:12px;padding:8px 5px;gap:6px}
 .er-line summary{grid-template-columns:repeat(2,minmax(0,1fr));padding:15px;gap:14px}.er-rank{justify-content:end}.er-trigger{padding-top:10px;border-top:1px solid var(--line)}
-.er-detail{grid-template-columns:minmax(0,1fr);padding:15px;gap:18px}.er-line summary b{font-size:14px}.er-avatar{width:32px;height:34px;font-size:12px}.er-line small,.er-line em{font-size:11px}
+.er-detail{grid-template-columns:minmax(0,1fr);padding:15px;gap:18px}.er-line summary b{font-size:14px}.er-asset .av{width:32px!important;height:32px!important;font-size:12px!important}.er-line small,.er-line em{font-size:11px}
 }
 @media(max-width:760px){
   .er-head{gap:11px}.er h1{font-size:29px}.er-head p{font-size:11px}

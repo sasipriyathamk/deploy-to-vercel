@@ -1,4 +1,5 @@
 "use client";
+import {Avatar} from "@/components/ui/avatar";
 import { CodexLink } from "@/components/ui/codex-link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -51,17 +52,9 @@ function entryMc(t: V1TokenCard): number | null {
 function sourceLabel(t: V1TokenCard): string {return legacySelectedBuyerLabel(t);}
 
 function TokenAvatar({ t }: { t: V1TokenCard }) {
-  const [broken, setBroken] = useState(false);
-  if (t.image && !broken) {
-    // eslint-disable-next-line @next/next/no-img-element
-    return <img className="v1-avatar" src={t.image} alt="" loading="lazy" onError={() => setBroken(true)} />;
-  }
-  return (
-    <span className="v1-avatar v1-avatar-fallback" aria-hidden="true">
-      {(t.symbol || "?").replace(/^\$/, "").slice(0, 2).toUpperCase()}
-    </span>
-  );
+  return <Avatar src={t.image} label={t.symbol} size={44}/>;
 }
+
 
 function CopyMint({ mint }: { mint: string }) {
   const [done, setDone] = useState(false);
@@ -362,7 +355,7 @@ export function V1FeedClient({ initial }: { initial: V1FeedResponse }) {
                 {feed.items.map((t) => (
                   <tr key={t.mint}>
                     <td>
-                      <Link href={"/tokens/" + t.mint} prefetch={false} className="v1-table-link">{t.symbol}</Link><br/><Link href={"/v1/" + t.mint} prefetch={false} className="v1-muted">Archive</Link>
+                      <Link href={"/tokens/" + t.mint} prefetch={false} className="v1-table-link"><span style={{display:"inline-flex",alignItems:"center",gap:6}}><Avatar src={t.image} label={t.symbol} size={28}/>{t.symbol}</span></Link><br/><Link href={"/v1/" + t.mint} prefetch={false} className="v1-muted">Archive</Link>
                     </td>
                     <td>
                       <span className="v1-muted">{recordLabel(t)}{t.historicalVerdict.at?" · "+istDateTime(t.historicalVerdict.at)+" IST":""}</span>

@@ -9,7 +9,7 @@ export async function GET(request:Request){
  if(!/^\d{1,2}$/.test(raw)||Number(raw)<1||Number(raw)>50)return Response.json({error:"limit 1–50"},{status:400});
  try{
   const db=await getDb();
-  const rows=asRows(await db.execute(sql`SELECT w.mint,t.symbol,w.status,w.last_attempt_at,w.last_success_at,
+  const rows=asRows(await db.execute(sql`SELECT w.mint,t.symbol,t.name,t.image_url,w.status,w.last_attempt_at,w.last_success_at,
    w.thesis_count,w.newest_thesis_at,left(w.research_note,300) AS research_note FROM keel_research_watch w JOIN tokens t USING(mint)
    WHERE w.enrolled_at BETWEEN now()-interval '24 hours' AND now()
      AND w.last_attempt_at BETWEEN now()-interval '24 hours' AND now()
