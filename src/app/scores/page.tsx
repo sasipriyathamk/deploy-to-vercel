@@ -10,7 +10,8 @@ async function snapshot(){
   const [rows,signals]=await Promise.all([candidates(db,now).catch(()=>null),inbox(db).catch(()=>null)]);
   return {now,rows,signals};
 }
-export default async function Scores(){
-  const data=await snapshot();
-  return <Radar {...data}/>;
+export default async function Scores({searchParams}:{searchParams:Promise<{view?:string}>}){
+  const [data,sp]=await Promise.all([snapshot(),searchParams]);
+  const initialKind=sp.view==="alerts"?"Alerts":"Ranked";
+  return <Radar {...data} key={initialKind} initialKind={initialKind}/>;
 }

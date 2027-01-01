@@ -10,27 +10,28 @@ import {safetyRefreshCandidate} from "./entry-state";
 const at=(v:unknown)=>asDate(v)?.getTime()??0;
 const num=(v:unknown)=>typeof v==="number"&&Number.isFinite(v)?v:null;
 
-async function readCandidates(db:AppDb,now:number,liveOnly=false){
+async function readCandidates(db:AppDb,now:number,liveOnly=false,targetMint?:string){
   const end=new Date(now).toISOString(),start=new Date(now-(liveOnly?300000:3600000)).toISOString();
   const rows=asRows<Record<string,unknown>>(await db.execute(sql`
     WITH runners AS MATERIALIZED (
       SELECT t.mint,q.mc runner_mc,q.at runner_at,q.mc/c.entry_mcap_usd runner_multiple
       FROM conf80_locks c JOIN tokens t USING(mint) LEFT JOIN intel_live l USING(mint)
       ${sql.raw(RUNNER_QUOTE_JOIN_SQL)}
-      WHERE ${sql.raw(RUNNER_QUALIFICATION_SQL)}
+      WHERE ${sql.raw(RUNNER_QUALIFICATION_SQL)} ${targetMint?sql`AND t.mint=${targetMint}`:sql``}
     ), eligible AS MATERIALIZED (
       SELECT t.xmin::text AS revision,t.mint,t.symbol,t.name,t.image_url,t.confidence,t.confidence_pending,t.market_receipt,t.last_mcap_usd,t.last_liq_usd,
         t.last_price_usd,t.mcap_at,t.price_at,t.first_seen_at,t.pair_created_at,t.ath_mcap_usd,t.ath_at,t.status,t.top10_pct,t.rug_insiders,t.insider_supply_pct,
         t.total_holders,t.rugcheck_normalised,t.rug_full_at,t.mint_revoked,t.freeze_revoked,t.gmgn_at,t.gmgn->'at' AS flow_clock,t.gmgn->'flow' AS flow,
         r.runner_mc,r.runner_at,r.runner_multiple,(c.mint IS NOT NULL) locked
       FROM tokens t LEFT JOIN runners r USING(mint) LEFT JOIN conf80_locks c USING(mint)
-      WHERE (r.mint IS NOT NULL AND (NOT ${liveOnly} OR
+      WHERE ${targetMint?sql`t.mint=${targetMint}`:sql`(r.mint IS NOT NULL AND (NOT ${liveOnly} OR
           (t.status IN ('watching','candidate') AND t.mcap_at BETWEEN ${start}::timestamptz AND ${end}::timestamptz
             AND t.last_mcap_usd BETWEEN 11000 AND 15000000)))
         OR (r.mint IS NULL AND t.status IN ('watching','candidate')
           AND t.mcap_at BETWEEN ${start}::timestamptz AND ${end}::timestamptz
-          AND t.confidence BETWEEN ${liveOnly?80:70} AND 100 AND t.last_mcap_usd BETWEEN 11000 AND 15000000)
+          AND t.confidence BETWEEN ${liveOnly?80:70} AND 100 AND t.last_mcap_usd BETWEEN 11000 AND 15000000)`}
     ), sample AS MATERIALIZED (
+      ${targetMint?sql`SELECT t.* FROM eligible t`:sql`
       (SELECT t.* FROM eligible t WHERE t.runner_multiple IS NOT NULL
         ORDER BY (${liveOnly} AND t.confidence>=80) DESC,
           md5(t.mint || floor(extract(epoch from ${end}::timestamptz)/120)::text) LIMIT ${RUNNER_LIMIT})
@@ -41,7 +42,7 @@ async function readCandidates(db:AppDb,now:number,liveOnly=false){
       UNION ALL
       (SELECT t.* FROM eligible t WHERE t.runner_multiple IS NULL AND NOT t.locked
         ORDER BY (t.mcap_at>=${new Date(now-300000).toISOString()}::timestamptz) DESC,
-          md5(t.mint || floor(extract(epoch from ${end}::timestamptz)/120)::text) LIMIT ${OTHER_LIMIT})
+          md5(t.mint || floor(extract(epoch from ${end}::timestamptz)/120)::text) LIMIT ${OTHER_LIMIT})`}
     )
     SELECT t.*,(SELECT count(*)::int FROM runners) runner_total,c.entry_confidence,c.entry_mcap_usd,c.locked_at,m.wallet_count,
       (EXISTS(SELECT 1 FROM intel_entries e WHERE e.mint=t.mint AND e.excluded_at IS NOT NULL)
@@ -105,6 +106,13 @@ export async function candidates(db:AppDb,now:number){
   return (await readCandidates(db,now)).map(row=>({...row,revision:undefined}));
 }
 
+/** Read-only per-token view of the same evaluator, independent of desk sampling.
+ * No provider fetches, alert capture, or gate changes. */
+export async function entryForMint(db:AppDb,mint:string,now:number){
+  const row=(await readCandidates(db,now,false,mint))[0];
+  return row?{...row,revision:undefined}:null;
+}
+
 export async function scanEntries(db:AppDb){
   let entries=await readCandidates(db,Date.now(),true);
   // Spend at most one existing quota-gated, free full RugCheck request per scan;
@@ -154,10 +162,10 @@ export async function scanEntries(db:AppDb){
   return {checked:entries.length,surfaced:inserted.length,safetyRefresh,...coverage};
 }
 export type Signal={at:number;entry:EntryView;followup:{at:number;mc:number}|null};
-export async function inbox(db:AppDb){
+export async function inbox(db:AppDb,mint?:string){
   const rows=asRows<{surfaced_at:unknown;evidence:Entry;name:string|null;image_url:string|null;symbol:string|null;market_receipt:unknown;mcap_at:unknown;last_mcap_usd:number|null}>(await db.execute(sql`
     SELECT s.surfaced_at,s.evidence,t.symbol,t.name,t.image_url,t.market_receipt,t.mcap_at,t.last_mcap_usd FROM keel_entry_signals_v1 s LEFT JOIN tokens t USING(mint)
-    WHERE s.surfaced_at>=now()-interval '7 days' AND s.surfaced_at<=now() ORDER BY s.surfaced_at DESC,s.mint LIMIT 100`));
+    WHERE ${mint?sql`s.mint=${mint}`:sql`s.surfaced_at>=now()-interval '7 days'`} AND s.surfaced_at<=now() ORDER BY s.surfaced_at DESC,s.mint LIMIT ${mint?10:100}`));
   return rows.map(r=>{const receipt=asJson<MarketReceipt>(r.market_receipt),mc=trueMarketCap(receipt),ts=at(r.mcap_at);
     const followup=receipt&&validMarketReceipt(receipt,r.evidence.mint,Date.now(),7*86400000)&&mc!=null&&mc===r.last_mcap_usd&&ts===receipt.observedAt&&ts>at(r.surfaced_at)?{at:ts,mc}:null;
     return {at:at(r.surfaced_at),followup,entry:{...r.evidence,symbol:blankToNull(r.symbol)??r.evidence.symbol,name:blankToNull(r.name),imageUrl:httpsUrl(r.image_url)}}});

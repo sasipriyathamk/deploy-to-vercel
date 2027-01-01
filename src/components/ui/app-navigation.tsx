@@ -2,15 +2,13 @@
 
 import Link, { useLinkStatus } from "next/link";
 import { usePathname } from "next/navigation";
-import { Compass, Wallet, ChartNoAxesCombined, Sailboat, Gauge, SlidersHorizontal } from "lucide-react";
+import { TrendingUp, Sailboat, SlidersHorizontal, BookOpen } from "lucide-react";
 import { Refresh } from "./refresh";
 
 const nav = [
- ["/","Live",Compass],
- ["/scores","Scores",SlidersHorizontal],
- ["/wallets","Wallets",Wallet],
- ["/performance","Performance",ChartNoAxesCombined],
- ["/system","Health",Gauge],
+ ["/","Running now",TrendingUp],
+ ["/scores","Entry signals",SlidersHorizontal],
+ ["/research/fomo","FOMO",BookOpen],
 ] as const;
 
 function Pending() {

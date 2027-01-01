@@ -1,3 +1,5 @@
+import {TokenEntrySummary} from "@/components/ui/token-entry-summary";
+import {entryForMint,inbox} from "@/lib/signals/store";
 import { recoveryJoin, recoveryProjection, type Recovery } from "@/lib/recovery";
 import { WalletBuyHistoryCard } from "@/components/phase3/wallet-buy-history";
 import { loadWalletBuyHistory,walletHistoryDays,walletHistoryPage } from "@/lib/ui/wallet-participation";
@@ -90,11 +92,14 @@ export default async function TokenPage({params,searchParams}:{
   ]);
   if (!d) notFound();
   const t = d.item;
-  const [incidentsRes, smartObservations, walletHistory, researchObservation] = await Promise.all([
+  const entryNow=Date.now();
+  const [incidentsRes, smartObservations, walletHistory, researchObservation,entryAssessment,entryAlerts] = await Promise.all([
     db.execute(sql`SELECT observed_at,source,reason,price_usd,mcap_usd,baseline_mcap FROM market_quote_quarantine WHERE mint=${mint} ORDER BY observed_at DESC LIMIT 5`),
     overview ? loadSmartObservations(db,mint,{seenAt:t.seenAt,lockAt:t.lock?.at??null,lockMc:t.lock?.entry??null}).catch(()=>null) : null,
     evidence ? loadWalletBuyHistory(db,mint,walletDays,walletPage).catch(()=>null) : null,
     overview ? loadResearchToken(db,mint).catch(()=>null) : null,
+    overview ? entryForMint(db,mint,entryNow).catch(()=>null) : null,
+    overview ? inbox(db,mint).catch(()=>null) : null,
   ]);
   const incidents=asRows<{observed_at:string;source:string;reason:string;price_usd:unknown;mcap_usd:unknown;baseline_mcap:unknown}>(incidentsRes);
   // eslint-disable-next-line react-hooks/purity
@@ -114,11 +119,11 @@ export default async function TokenPage({params,searchParams}:{
       <DetailAnchor view={view}/>
 
       <div className="k-detail keel-terminal-detail">
-      <div className="k-path"><Link href="/" prefetch={false}>← Live feed</Link>
+      <div className="k-path"><Link href="/" prefetch={false}>← Running now</Link>
       <span data-good={quote==="Recent quote"}>{quote}{!t.priceTimeUnknown && t.priceAt && t.priceAt<=now ? " · "+istDateTime(t.priceAt)+" IST":""}</span></div>
       <section className="card hero">
         <div className="hero-id">
-          <Avatar src={t.image} label={t.symbol} size={64} />
+          <Avatar src={t.image} label={t.symbol||t.name||mint} size={56} />
           <div>
             <h1>{t.symbol} <span className="nm">{t.name ?? ""}</span></h1>
             <div className="hero-tags">
@@ -132,7 +137,7 @@ export default async function TokenPage({params,searchParams}:{
           </div>
         </div>
         <div className="hero-mc">
-          <span className="terminal-hero-label">Stored headline cap</span><span className="big-num">{usd(t.mcap)}</span>
+          <span className="terminal-hero-label">Current market cap</span><span className="big-num">{usd(t.mcap)}</span>
           <span className="hero-sub"><GainPill x={t.nowX} big /> <span className="dim">{t.basis === "lock" ? "since lock" : t.basis === "intel" ? "since Intel entry" : t.basis === "seen" ? "since first seen" : "No ratio basis"} · stored ratio</span></span>
         </div>
         <div className="terminal-hero-facts">
@@ -144,11 +149,12 @@ export default async function TokenPage({params,searchParams}:{
       </section>
 
       <nav className="k-tabs" aria-label="Token sections">
-        {(["overview","timeline","evidence"] as const).map(key=><Link prefetch={false} aria-current={view===key?"page":undefined} key={key} href={key==="overview"?tokenPath:tokenPath+"?view="+key}>{key}</Link>)}
+        {(["overview","timeline","evidence"] as const).map(key=><Link prefetch={false} aria-current={view===key?"page":undefined} key={key} href={key==="overview"?tokenPath:tokenPath+"?view="+key}>{key==="evidence"?"FOMO & buys":key==="timeline"?"Timeline":"Overview"}</Link>)}
       </nav>
       {incidents.length>0&&<section className="card pad" role="status" style={{border:"1px solid #eab308",background:"#eab3080c"}}><div className="sec-h"><h2>⚠ Market data integrity</h2><span className="dim">Rejected observations</span></div><p>One or more price readings could not be verified. These observations are retained for audit, not used as valid gains, peaks or milestones. Other readings may still be incomplete.</p><details><summary>View rejected readings ({incidents.length} recent)</summary>{incidents.map(r=><p key={r.observed_at+r.source}><b>{istDateTime(Date.parse(r.observed_at))} IST</b> · {r.source} · {r.reason.replaceAll("_"," ")} · reported MC {usd(asNumber(r.mcap_usd))} · prior MC {usd(asNumber(r.baseline_mcap))}</p>)}</details></section>}
 
       {overview && <>
+        <TokenEntrySummary entry={entryAssessment} signals={entryAlerts} now={now} mint={mint}/>
         <div className="k-over">
         <section className="card pad">
           <div className="sec-h"><h2>Market cap</h2><span className="dim">{d.chart.length} stored snapshots{d.chart.length ? ` · ${istTime(d.chart[0]!.t)}–${istTime(d.chart[d.chart.length - 1]!.t)} IST` : ""}</span></div>
@@ -169,15 +175,16 @@ export default async function TokenPage({params,searchParams}:{
           <p className="dim">Stored provider market flow, not tracked-wallet buys. Individual flow observation time is not recorded separately; token price clock is shown for context only.</p>
           <Link href={tokenPath+"?view=evidence#tracked-wallet-buys"} prefetch={false}>Inspect tracked wallet evidence →</Link>
         </aside></div>
+        <details className="card pad k-fold terminal-diagnostics"><summary>Advanced market evidence &amp; lifecycle observations</summary>
         <ResearchOverview data={researchObservation}/>
         <SmartObservationCard data={smartObservations}/>
         <MarketEvidenceCard token={t} research={researchObservation?.observation??null} now={now} stored={d.storedClockEvidence}/>
-        <details className="card pad k-fold terminal-diagnostics"><summary>Forecast policy · no live probability</summary><ForecastAbstention mint={mint}/></details>
+        <details><summary>Forecast policy · no live probability</summary><ForecastAbstention mint={mint}/></details>
+        </details>
 
       </>}
       {timeline && <div id="market-history">
         <div className="k-path"><Link href={"/research/history?mint="+mint} prefetch={false}>Historical research ↗</Link>
-        {t.lock&&<Link href={`/degen?mint=${encodeURIComponent(mint)}`} prefetch={false}>View previous market model replay ↗</Link>}
         </div>
       <div className="two">
         <section className="card pad">

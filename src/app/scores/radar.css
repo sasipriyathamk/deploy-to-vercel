@@ -51,3 +51,11 @@
 @media(max-width:760px){.er-tabs{grid-template-columns:repeat(4,minmax(0,1fr));}.er-rank>small{text-align:right}.er-rank{justify-content:flex-end}}
 
 .er-stats{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}.er-line[data-state="Data pending"]{--tone:#e6aa52}.er-line[data-state="Cooldown"]{--tone:#94a3b8}
+/* Frozen daily workspace: four primary metrics and secondary status filters. */
+.er-entry-stats{grid-template-columns:repeat(4,minmax(0,1fr));margin:20px 0 8px}
+.er-status-strip{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 13px}
+.er-status-strip>button{min-height:32px;padding:5px 11px;border-radius:7px;font-size:12px;background:#111923}
+.er-status-strip i{width:7px;height:7px;border-radius:50%;background:#b9a5ff}
+.er-status-strip [data-mode="Cooldown"] i{background:#94a3b8}.er-status-strip [data-mode="Blocked"] i{background:#fb9876}
+.er-status-strip b{font-variant-numeric:tabular-nums}.er-actions{flex-wrap:wrap}
+@media(max-width:760px){.er-entry-stats{grid-template-columns:repeat(2,minmax(0,1fr));margin:13px 0 8px;gap:7px}.er-entry-stats>div{padding:11px 12px}.er-entry-stats strong{font-size:26px}.er-tools .er-tabs{grid-template-columns:repeat(4,minmax(0,1fr))}.er-tools>label{flex:1 1 45%}.er-tools>label:first-of-type{flex:1 1 100%}.er-tools select{width:100%}.er-status-strip{gap:5px}.er-status-strip>button{min-height:34px;gap:5px;padding:5px 8px;font-size:11px}}

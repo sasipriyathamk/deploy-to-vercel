@@ -1,5 +1,5 @@
 import Link from "next/link";
-import {ArrowLeft,ArrowUpRight,TrendingUp} from "lucide-react";
+import {ArrowUpRight,TrendingUp,SlidersHorizontal,Bell,Search,Activity} from "lucide-react";
 import {type TokenItem,RUNNER_LIMIT} from "@/lib/ui/data";
 import {ago,gainPct,istTime,usd,xs} from "@/lib/ui/format";
 import {TokenIdentity} from "./token-identity";
@@ -21,10 +21,14 @@ export function RunnersBoard({rows,now}:{rows:TokenItem[]|null;now:number}){
  const count=rows?.length??0;
  return <main className="runners-board">
    <RunnerRefresh/>
-   <header className="runner-heading"><div><Link className="runner-back" href="/" prefetch={false}><ArrowLeft size={16}/> Live feed</Link><h1>Running now</h1><p>Top {RUNNER_LIMIT} locked tokens ranked by current market cap ÷ original lock market cap.</p></div><span className="runner-clock">Snapshot {istTime(now)} IST · refresh every 60s</span></header>
+   <header className="runner-heading">
+     <div><h1>Running now</h1><p>Top {RUNNER_LIMIT} tokens above their original lock market cap.</p><span className="runner-clock">Snapshot {istTime(now)} IST · refresh every 60s</span></div>
+     <div className="runner-actions"><Link className="runner-primary" prefetch={false} href="/scores"><SlidersHorizontal size={17}/> Entry signals <ArrowUpRight size={15}/></Link><Link prefetch={false} href="/scores?view=alerts"><Bell size={16}/> Alert history</Link></div>
+   </header>
+   <div className="runner-directory"><form action="/" role="search"><input type="hidden" name="lane" value="discovery"/><Search size={16} aria-hidden/><input type="search" name="q" aria-label="Search all tracked tokens" placeholder="Search tracked tokens" maxLength={100}/><button type="submit">Search</button></form><Link prefetch={false} href="/?lane=discovery">All tracked tokens <ArrowUpRight size={14}/></Link></div>
    {rows===null?<div className="runner-empty" role="alert">Runner data unavailable. No results assumed.</div>:<>
-    <div className="runner-board-metrics"><div><small>Qualifying rows shown</small><b>{count} / {RUNNER_LIMIT}</b></div><div><small>Leading current multiple</small><b>{xs(rows[0]?.nowX)}</b></div><div><small>Quote eligibility</small><b>Last 2h</b></div></div>
-    <div className="runner-board-note">Entry MC $11K–$15M · latest dated quote must be after lock, above entry and no older than 2h. Historical peak is shown separately. Stored observations, not executable returns or entry alerts.</div>
+    <div className="runner-board-metrics"><div><small>Qualifying rows shown</small><b>{count} / {RUNNER_LIMIT}</b></div><div><small>Leading current multiple</small><b>{xs(rows[0]?.nowX)}</b></div><div><small>Quote eligibility</small><b>≤ 2h</b></div></div>
+    <div className="runner-board-note">Ranked by current MC ÷ lock MC. Entry band $11K–$15M. Runner performance is not an entry signal.</div>
     {count?<div className="runner-list" aria-label="Ranked runners">
      <div className="runner-list-head" aria-hidden><span>Rank / token</span><span>Entry MC</span><span>Current MC</span><span>Current gain</span><span>Recorded peak</span><span>Lock conf.</span><span>Research</span></div>
      {rows.map((t,i)=><article className="runner-row" key={t.mint} data-runner-rank={i+1}>
@@ -38,5 +42,6 @@ export function RunnersBoard({rows,now}:{rows:TokenItem[]|null;now:number}){
      </article>)}
     </div>:<div className="runner-empty">No locked tokens with qualifying recent quotes above their entry.</div>}
    </>}
+   <footer className="runner-footer"><Link prefetch={false} href="/scores/history">Lock history</Link><Link prefetch={false} href="/system"><Activity size={14}/> System health</Link><span>Manual review · real money OFF</span></footer>
  </main>;
 }

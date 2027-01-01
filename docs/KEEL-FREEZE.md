@@ -1,0 +1,17 @@
+# KEEL — frozen daily workflow (2027-01-01)
+
+## Production scope
+- Running now is the daily landing page: top 30 locked tokens with a recent market-cap reading above their frozen lock MC. This is not an entry recommendation.
+- Entry Signals: current score, runner coverage, pending evidence, readiness, cooldown, blocked, immutable recorded alerts. Secondary filters remain available. Alert history is directly reachable via /scores?view=alerts.
+- /tokens/[mint]: identical entry evaluator for one mint, original lock and surfaced MC, market/flow and safety evidence, the original timeline, FOMO claims and tracked buys. A token-specific read does not call a provider, capture an alert, or claim a cooldown.
+- /research/fomo: rate-limited thesis coverage. /scores/history and /system are secondary audit/operations pages. The searchable original token directory remains at /?lane=discovery and its prior query links work. Legacy routes, evidence and data remain accessible by direct URL but are not promoted in daily navigation.
+
+## Freeze
+Freeze the existing entry-v2.1 evaluator, confidence gates (80/85), score floor 80, $11K–$15M current and entry bands as implemented, liquidity floor $8,500, primary quote TTL five minutes, 24-hour repeat cooldown and four sampled six-hour windows, quota ceilings, tracked wallets, collector behavior, archive criteria, and historical rows. No paid providers, no automatic orders, no new trading model or dashboard while the observation window is active. Operational repairs for broken data or collection require evidence and regression tests; they must not silently change eligibility.
+
+## Improvement plan (research first; not a scheduled promise)
+1. Observe at least 24–72 hours of production data, longer if outcomes immature. Report eligible runner count, coverage and five-minute-quote coverage, fresh safety coverage among qualifying candidates, reason distribution, legitimate alerts and duplicates, first-to-lock / lock-to-alert lag, archives and tracked-buy revivals, provider call/429 counts. Distinguish no data from a genuine market veto.
+2. Use immutable lock, observation, alert and outcome receipts. Replay **as of** each historical observation, without future peaks or outcomes as inputs, across all locked tokens (including losers and quiet archived tokens). Compare current v2 to shadow wave labels: accumulation, breakout, pullback/reclaim, renewed tracked buying, survival and exhaustion. Never rank wallets.
+3. Score candidate episodes, not a token's eventual peak. Assess 1h/6h/24h/72h later observed cap, max adverse excursion, time to 1.5x/2x, sub-$5K rate, quote and safety completeness; forward chronological holdout and uncertainty; simulated fees/slippage if reliable pool data permits. Missing outcomes are censored and reported, never assumed wins/losses; no real-money testing.
+4. Prioritize efficient data work, not wider risk thresholds. Audit fresh direct quotes and safety near eligibility; deduplicate fetches across collectors; evaluate free FOMO coverage against actual daily capacity. Record changes in provider calls and rate limits. Keep archival reversible and protected from new wallet buying; do not delete locks or outcomes.
+5. Release gate: report baseline/shadow tradeoffs, coverage loss, alert frequency, precision proxy, drawdown, and provider consumption; establish a time-separated validation cohort and minimum evidence/sample targets before proposing a change. Get explicit approval before changing production scoring. Keep the UI and labels stable.
