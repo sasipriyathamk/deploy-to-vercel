@@ -1,3 +1,4 @@
+import {captureEntryObservations} from "@/lib/signals/observation";
 import { canonicalMarketClockFence } from "@/lib/db/market-cas";
 import { marketReceiptPatch, trueMarketCap } from "@/lib/logic/market-receipt.mjs";
 import { PSEUDO_DEX } from "@/lib/market-fallback";
@@ -255,7 +256,7 @@ async function pricePhase(
       // Keep the snapshot clock for analytics. Only the token price uses the price source clock.
       const priceTime = snap.priceObservedAt === null ? null : new Date(snap.priceObservedAt ?? snap.observedAt);
       if (receipt.marketReceipt && priceTime && priceTime.getTime()>0 && priceTime.getTime()<=Date.now()) updates.push({
-        mint: t.mint,revision:t.rowRevision??null,price, mc: receipt.marketReceipt.fields.mc, liq: receipt.marketReceipt.fields.liq, receipt:receipt.marketReceipt, mcap_at:receipt.mcapAt?.toISOString()??null, symbol:snap.symbol,name:snap.name,image:snap.imageUrl, observed: priceTime.toISOString(),
+        mint: t.mint,revision:t.rowRevision??null,price, mc: receipt.marketReceipt.fields.mc, liq: receipt.marketReceipt.fields.liq, receipt:receipt.marketReceipt,buys:snap.buysM5,sells:snap.sellsM5,volume:snap.volM5, mcap_at:receipt.mcapAt?.toISOString()??null, symbol:snap.symbol,name:snap.name,image:snap.imageUrl, observed: priceTime.toISOString(),
         gain: gainPct, basis: gainBasis, high: ath.athPriceUsd, high_mc: ath.athMcapUsd,
         high_at: ath.athAt?.toISOString() ?? null, high_gain: ath.athGainPct,
         dex: snap.dexId && !PSEUDO_DEX.has(snap.dexId) ? snap.dexId : null, pairs: snap.pairCount || null,
@@ -291,7 +292,7 @@ async function pricePhase(
     // One Neon round trip per 30-token batch. A later quote always wins.
     if (updates.length) {
       const saved=asRows<{mint:string}>(await db.execute(sql`
-      UPDATE tokens t SET
+      WITH saved AS (UPDATE tokens t SET
         symbol=COALESCE(NULLIF(t.symbol,''),u.symbol),name=COALESCE(NULLIF(t.name,''),u.name),image_url=COALESCE(NULLIF(t.image_url,''),u.image),
         last_price_usd = u.price, last_mcap_usd = u.mc,
         last_liq_usd = u.liq, price_at = u.observed, market_receipt=u.receipt,mcap_at=u.mcap_at,market_source=u.receipt->>'source',
@@ -321,7 +322,7 @@ async function pricePhase(
           OR GREATEST(t.ath_mcap_usd,u.high_mc) IS DISTINCT FROM t.ath_mcap_usd
           OR COALESCE(u.dex, t.dex_id) IS DISTINCT FROM t.dex_id
           OR COALESCE(u.pairs, t.pair_count) IS DISTINCT FROM t.pair_count
-        ) RETURNING t.mint`));
+        ) RETURNING t.mint,t.confidence), captured AS (${captureEntryObservations(sql`jsonb_to_recordset(${JSON.stringify(updates)}::jsonb) AS q0(mint text,receipt jsonb,buys int,sells int,volume float8)`)}) SELECT mint FROM saved`));
       priced+=saved.length;
       const applied=new Set(saved.map(r=>r.mint));
       for(const t of batch)if(t.lockedAt&&applied.has(t.mint))lockMints.push(t.mint);

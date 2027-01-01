@@ -95,11 +95,11 @@ export async function flushIntelAlerts(db: AppDb, options?: { fetcher?: typeof f
       const mint = String(row.mint);
       const source = row.entry_source === "lock" ? "lock" : "multi";
       const wallets = Math.max(asNumber(row.wallet_count) ?? 0, source === "multi" ? asNumber(row.entry_count) ?? 0 : 0);
-      // CRY-53: entry MC above $600K is log only. Settle the entry row as covered (never sent, never retried) and move on.
+      // CRY-53: entry MC above $15M is log only. Settle the entry row as covered (never sent, never retried) and move on.
       if (isLogOnly(asNumber(row.entry_mcap_usd))) {
         if (await leaseIntelAlert(db, mint, 0, "entry", wallets, source).catch(() => false)) {
-          await db.execute(sql`UPDATE intel_alerts SET status = 'covered', last_error = 'log_only_above_600k' WHERE mint = ${mint} AND tier = 0`);
-          await coverTiers(db, mint, INTEL_TIERS, wallets, source, "log_only_above_600k");
+          await db.execute(sql`UPDATE intel_alerts SET status = 'covered', last_error = 'log_only_above_15m' WHERE mint = ${mint} AND tier = 0`);
+          await coverTiers(db, mint, INTEL_TIERS, wallets, source, "log_only_above_15m");
           out.skipped += 1;
         }
         continue;

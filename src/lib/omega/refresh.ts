@@ -1,3 +1,4 @@
+import {captureEntryObservations} from "@/lib/signals/observation";
 import { canonicalMarketClockFence } from "@/lib/db/market-cas";
 import { stampSnapshotReceipt, marketReceiptPatch } from "@/lib/logic/market-receipt.mjs";
 import { guardQuotes } from "@/lib/logic/quote-integrity";
@@ -61,7 +62,7 @@ async function lightPrices(db: AppDb, mints: string[], deadline: number) {
     const quotes=[...accepted].map(([mint,snap])=>({mint,snap}));
     const rows = quotes
       .filter((x) => (x.snap.priceUsd ?? 0) > 0)
-       .flatMap(x=>{const r=marketReceiptPatch(x.snap,x.mint);return r.marketReceipt?[{mint:x.mint,price:x.snap.priceUsd,mcap:r.marketReceipt.fields.mc,liq:r.marketReceipt.fields.liq,at:new Date(r.marketReceipt.observedAt).toISOString(),receipt:r.marketReceipt,mcap_at:r.mcapAt?.toISOString()??null}]:[]});
+       .flatMap(x=>{const r=marketReceiptPatch(x.snap,x.mint);return r.marketReceipt?[{mint:x.mint,price:x.snap.priceUsd,mcap:r.marketReceipt.fields.mc,liq:r.marketReceipt.fields.liq,at:new Date(r.marketReceipt.observedAt).toISOString(),receipt:r.marketReceipt,buys:x.snap.buysM5,sells:x.snap.sellsM5,volume:x.snap.volM5,mcap_at:r.mcapAt?.toISOString()??null}]:[]});
     for (const x of quotes) {
       const dex = (x.snap.dexId ?? "").toLowerCase();
       if ((x.snap.liqUsd ?? 0) <= 0 && x.snap.poolAddress && (dex === "pumpfun" || dex === "pump.fun")) curve.push({ mint: x.mint, pool: x.snap.poolAddress });
@@ -71,16 +72,34 @@ async function lightPrices(db: AppDb, mints: string[], deadline: number) {
       .map(({mint,snap}) => [mint,snap.mcapUsd,snap.capOrigin]);
     if (origins.length) console.info("[omega:cap]", at, JSON.stringify(origins));
     const saved=asRows<{mint:string}>(await db.execute(sql`
-      update tokens t set
+      WITH saved AS (update tokens t set
         last_price_usd = v.price,
         last_mcap_usd = v.mcap,
         last_liq_usd = v.liq,
         price_at = v.at,market_receipt=v.receipt,mcap_at=v.mcap_at,market_source=v.receipt->>'source'
       from jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) as v(mint text, price float8, mcap float8, liq float8, at timestamptz,receipt jsonb,mcap_at timestamptz)
-      where t.mint = v.mint and ${canonicalMarketClockFence({receipt:sql`t.market_receipt`,priceAt:sql`t.price_at`,mcapAt:sql`t.mcap_at`,incomingReceipt:sql`v.receipt`,incomingAt:sql`v.at`})} returning t.mint`));
+      where t.mint = v.mint and ${canonicalMarketClockFence({receipt:sql`t.market_receipt`,priceAt:sql`t.price_at`,mcapAt:sql`t.mcap_at`,incomingReceipt:sql`v.receipt`,incomingAt:sql`v.at`})} returning t.mint,t.confidence), captured AS (${captureEntryObservations(sql`jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) AS q0(mint text,receipt jsonb,buys int,sells int,volume float8)`)}) SELECT mint FROM saved`));
     priced += saved.length;
   }
   return { priced, calls, curve };
+}
+
+/** One free, quota-gated batch reserved for older locked runners with stale quotes.
+ * Does not fetch Helius/Jupiter/AI, modify locks, or expand the normal collector.
+ */
+export async function refreshEntryQuoteLane(db:AppDb,deadline:number){
+  if(Date.now()+8000>=deadline)return {requested:0,priced:0,calls:0};
+  const rows=asRows<{mint:string}>(await db.execute(sql`
+    SELECT t.mint FROM tokens t JOIN conf80_locks c USING(mint)
+    WHERE t.status IN ('watching','candidate') AND t.confidence>=80
+      AND t.last_mcap_usd BETWEEN 11000 AND 15000000 AND t.last_liq_usd>=8500
+      AND t.mcap_at BETWEEN now()-interval '2 hours' AND now()-interval '3 minutes'
+      AND c.relock IS NOT TRUE AND c.holders_unverified IS NOT TRUE
+      AND NOT EXISTS(SELECT 1 FROM intel_entries e WHERE e.mint=t.mint AND e.excluded_at IS NOT NULL)
+      ORDER BY (t.mcap_at<now()-interval '10 minutes') DESC,
+        md5(t.mint||floor(extract(epoch from now())/120)::text) LIMIT 30`));
+  const result=await lightPrices(db,rows.map(r=>r.mint),deadline);
+  return {requested:rows.length,priced:result.priced,calls:result.calls};
 }
 
 const CURVE_PER_RUN = 40;

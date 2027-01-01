@@ -4,7 +4,7 @@ import { sql } from "drizzle-orm";
 import type { AppDb } from "@/lib/db/index";
 import { asRows } from "@/lib/db/rows";
 import type { GmgnMetrics } from "@/lib/gmgn/scores";
-import { CONF80_MCAP_FRESH_MIN, CONF80_MIN_MCAP_USD, MAX_MCAP_USD, MCAP_BANDS, exceedsMaxMcap, mcapFlags } from "@/lib/market-bands";
+import { CONF80_MCAP_FRESH_MIN, CONF80_MIN_MCAP_USD, ENTRY_MAX_MCAP_USD, MAX_MCAP_USD, MCAP_BANDS, exceedsMaxMcap, mcapFlags } from "@/lib/market-bands";
 import { CONF80_LOCK_VETO_SQL, INSIDER_COUNT_NEEDS_SHARE } from "@/lib/logic/lock-vetoes";
 import { isBelowDeadMc } from "@/lib/logic/lifecycle";
 import { winRateOutcome } from "@/lib/intel/stats";
@@ -191,7 +191,7 @@ export async function syncConf80(db: AppDb): Promise<{ locked: number; updated: 
         JOIN tokens t ON t.mint = cand.mint
         LEFT JOIN conf80_ready r ON r.mint = cand.mint AND r.locked_at IS NULL
         LEFT JOIN conf80_lock_ledger lg ON lg.mint = cand.mint
-        WHERE cand.eff_mcap BETWEEN ${CONF80_MIN_MCAP_USD} AND ${MAX_MCAP_USD}
+        WHERE cand.eff_mcap BETWEEN ${CONF80_MIN_MCAP_USD} AND ${ENTRY_MAX_MCAP_USD}
           AND (cand.holders_known OR (r.holders_pending_at <= now() - interval '${HOLDERS_HOLD_MIN} minutes'
             AND COALESCE(t.rug_insiders, 0) < ${INSIDER_COUNT_NEEDS_SHARE}))
         RETURNING mint, locked_at, entry_mcap_usd, entry_price_usd, entry_liq_usd, entry_confidence, pre_graduation
@@ -238,7 +238,7 @@ export async function syncConf80(db: AppDb): Promise<{ locked: number; updated: 
         e.m, now(), true, CASE WHEN ${HOLDERS_KNOWN_SQL} THEN NULL ELSE now() END
       FROM tokens t CROSS JOIN LATERAL (SELECT ${CONF80_EFF_MCAP_SQL} AS m) e
       WHERE ${CONF80_BASE_SQL}
-        AND (e.m IS NULL OR e.m <= ${MAX_MCAP_USD})
+        AND (e.m IS NULL OR e.m <= ${ENTRY_MAX_MCAP_USD})
         AND (e.m IS NULL OR e.m < ${CONF80_MIN_MCAP_USD} OR NOT ${HOLDERS_KNOWN_SQL})
       ON CONFLICT (mint) DO UPDATE SET
         symbol = COALESCE(EXCLUDED.symbol, conf80_ready.symbol),

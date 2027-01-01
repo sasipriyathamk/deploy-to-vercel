@@ -211,7 +211,7 @@ export async function loadCounts(db: AppDb, conf: ConfStep): Promise<Record<Tab,
 
 /**
  * Performers: locked tokens running now, ranked by current MC vs lock entry MC.
- * Running = price seen within 2h, current MC at or above $5K, above the lock entry. Log-only (> $600K entry) excluded.
+ * Running = price seen within 2h, current MC at or above $5K, above the lock entry. Log-only (> $15M entry) excluded.
  */
 export async function loadPerformers(db: AppDb, limit = 8): Promise<TokenItem[]> {
   const rows = asRows<Record<string, unknown>>(await db.execute(sql.raw(`
@@ -280,7 +280,7 @@ const median = (v: number[]): number | null => {
   const m = Math.floor(s.length / 2);
   return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2;
 };
-/** Stats over first locks in the $11K–$600K band (log-only and re-locks excluded). Win rate = win / (win + loss). */
+/** Stats over first locks in the $11K–$15M band (log-only and re-locks excluded). Win rate = win / (win + loss). */
 export function reviewStats(rows: ReviewRow[]): ReviewStats {
   const s = rows.filter(statsEligible);
   const win = s.filter((r) => r.outcome === "win").length;

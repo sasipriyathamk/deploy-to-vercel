@@ -20,7 +20,7 @@ it("reconciles retained and discovery-visible lock cohorts, sticky milestones, w
         ('A','Won then fell',now(),10000,3000,now(),75,true,now()-interval '2 hours'),
         ('B','Hidden loss',now(),10000,4000,now(),90,false,null),
         ('C','Visible open',now(),10000,21000,now(),65,true,now()),
-        ('D','Log only',now(),10000,1500000,now(),95,true,now()),
+        ('D','Log only',now(),10000,35000000,now(),95,true,now()),
         ('E','Re-lock',now(),10000,30000,now(),92,false,null),
         ('F','Lower entry',now(),10000,15000,now(),90,false,null);
       INSERT INTO conf80_locks(mint,locked_at,entry_confidence,entry_mcap_usd,cur_mcap_usd,peak_mcap_usd,hit_2x_at,pre_graduation,relock)
@@ -28,7 +28,7 @@ it("reconciles retained and discovery-visible lock cohorts, sticky milestones, w
         ('A',now()-interval '1 hour',85,20000,3000,100000,now()-interval '30 minutes',true,false),
         ('B',now()-interval '1 hour',90,20000,4000,25000,null,true,false),
         ('C',now()-interval '1 hour',90,20000,20000,30000,null,true,false),
-        ('D',now()-interval '1 hour',95,700000,1500000,1500000,now(),false,false),
+        ('D',now()-interval '1 hour',95,17000000,35000000,35000000,now(),false,false),
         ('E',now()-interval '1 hour',87,20000,30000,80000,null,false,true),
         ('F',now()-interval '1 hour',87,10000,15000,30000,null,false,false);
       INSERT INTO raw_events(signature,wallet,mint,side,err,ingested_at)
@@ -43,6 +43,8 @@ it("reconciles retained and discovery-visible lock cohorts, sticky milestones, w
     expect((await loadList(db, "locked", 0, "", "any", 1, "11-25")).items.map(r => r.mint).sort()).toEqual(visible.filter(r => matchesEntryBand(r.lock?.entry, "11-25")).map(r => r.mint).sort());
     expect(matchesEntryBand(600000, "200-600")).toBe(true);
     expect(matchesEntryBand(600000, "over600")).toBe(false);
+    expect(matchesEntryBand(15000000, "over600")).toBe(true);
+    expect(matchesEntryBand(15000001, "over15m")).toBe(true);
     expect(matchesEntryBand(25000, "11-25")).toBe(false);
     expect(matchesEntryBand(25000, "25-50")).toBe(true);
     expect(all.filter(statsEligible).map(r => r.mint).sort()).toEqual(["A", "B", "C"]);

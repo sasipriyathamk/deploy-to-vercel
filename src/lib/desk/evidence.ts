@@ -14,7 +14,7 @@ export async function recordEvidence(db: AppDb) {
  left join lateral (select recorded_at,price_at,confidence from desk_evidence where mint=c.mint order by recorded_at desc limit 1) prev on true
  where t.price_at between now()-interval '10 minutes' and now()
  and t.price_at>coalesce(prev.price_at,coalesce(c.first_locked_at,c.locked_at)-interval '1 microsecond')
- and t.last_mcap_usd>=0 and coalesce(c.first_entry_mcap_usd,c.entry_mcap_usd)<=600000
+ and t.last_mcap_usd>=0 and coalesce(c.first_entry_mcap_usd,c.entry_mcap_usd)<=15000000
  and (t.confidence is distinct from prev.confidence or
  (coalesce(c.first_locked_at,c.locked_at)>=now()-interval '8 hours' and (prev.recorded_at is null or prev.recorded_at<=now()-interval '10 minutes')))
  on conflict do nothing`);
@@ -71,7 +71,7 @@ export async function daily(db: AppDb, date: string, now: number) {
         ? "No pre-lock demand record"
         : !lock || lock <= 0
           ? "No baseline"
-          : lock < 11000 || lock > 600000
+          : lock < 11000 || lock > 15000000
             ? "Log only"
             : null;
     return {

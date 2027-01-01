@@ -28,7 +28,7 @@ const stamp = (iso: string) => {
   const ms = Date.parse(iso);
   return Number.isFinite(ms) ? new Date(ms + 19800000).toISOString().slice(5,16).replace("T", " ") : "—";
 };
-const eligible = (mc: number) => mc >= 11000 && mc <= 600000;
+const eligible = (mc: number) => mc >= 11000 && mc <= 15000000;
 const multiple = (v: number | null) => v == null || !Number.isFinite(v) ? "—" : v.toFixed(2) + "×";
 const since = (iso: string, now: number) => ago(Date.parse(iso), now);
 const matches = (kind: Kind, group: Group) => {
@@ -307,10 +307,10 @@ export default function Radar({ initial }: { initial: Board }) {
         <option value="Wallets">Tracked wallets</option><option value="Social">Social</option>
       </select>
       <select aria-label="First lock market cap" value={scope} onChange={e => {setScope(e.target.value);setLimit(30);}}>
-        <option value="eligible">Lock $11K–600K</option>
+        <option value="eligible">Lock $11K–15M</option>
         <option value="low">$11K to &lt;$25K</option>
         <option value="mid">$25K to &lt;$50K</option>
-        <option value="high">$50K–600K</option>
+        <option value="high">$50K–15M</option>
         <option value="all">Include log-only</option>
       </select>
       <select aria-label="Quote and risk" value={state} onChange={e => {setState(e.target.value);setLimit(30);}}>
@@ -346,7 +346,7 @@ export default function Radar({ initial }: { initial: Board }) {
       <summary>How to read the radar</summary>
       <p>Counts overlap. Candidates require a fresh quote, no recorded risk flags, at least 60% input coverage and two distinct positive signal types in 24 hours. The other groups include past signals among each mint’s 24 latest events. Quote age is measured against the current time. Full historical timelines load when expanded.</p>
       <p>Opportunity ranks research leads using recent catalysts, liquidity, trading activity and holder growth. Inputs show evidence coverage. Neither a high rank nor an absence of flags establishes safety.</p>
-      <p>Observed peaks count one latest matching signal per mint with a later quote. Both first lock and signal must be $11K–$600K. Results use sampled market caps with varying follow-up, before trading costs.</p>
+      <p>Observed peaks count one latest matching signal per mint with a later quote. Both first lock and signal must be $11K–$15M. Results use sampled market caps with varying follow-up, before trading costs.</p>
     </details>
   </section>;
 }

@@ -262,7 +262,7 @@ export default function Card({
           )}
         />
         <strong className={tone(gain)} title="Stored legacy change; not validated return">
-          {(t.lock ?? 0) > 600000 ? "Log only" : pct(gain)}
+          {(t.lock ?? 0) > 15000000 ? "Log only" : pct(gain)}
         </strong>
         {t.hitAt && <small>2× recorded</small>}
       </div>
