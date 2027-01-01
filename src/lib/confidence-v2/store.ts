@@ -48,9 +48,9 @@ export function evaluateRow(r:R){
     safetyFresh:stamp(r.rug_full_at)>0&&now-stamp(r.rug_full_at)>=0&&now-stamp(r.rug_full_at)<=3600000,
     holders:n("holders"),priorHolders:n("prior_holders"),peakHolders:n("peak_holders"),priorMc:n("prior_mc"),priorLiq:n("prior_liq"),peakMc:n("peak_mc"),peakLiq:n("peak_liq"),
     buyShare:buys!=null&&sells!=null&&buys+sells>=10?buys/(buys+sells):null,buys,sells,vol5:n("last_vol_m5"),vol60:n("last_vol_h1"),graduated:r.graduated===true,migrationObserved:r.migration_observed===true,
-    walletCount:n("wallet_count")??0,theses:n("thesis_count"),bundler:n("bundler"),dev:n("dev"),rankFresh:r.rank_at!=null,matchingHistory:r.prior_mc!=null&&r.peak_mc!=null};
+    walletCount:n("wallet_count")??0,theses:n("thesis_count"),bundler:n("bundler"),dev:n("dev"),rankFresh:r.rank_at!=null,matchingHistory:r.prior_mc!=null&&r.peak_mc!=null,quoteRankGapMs:r.rank_at!=null?Math.abs(stamp(r.rank_at)-stamp(r.mcap_at)):null};
   const result=scoreV2(x);
-  return {mint:r.mint,bucket:r.bucket,evaluated_at:r.evaluated_at,quote_at:r.mcap_at,mc:x.mc,liq:x.liq,v1:x.v1,score:result.score,evidence:result.evidence,label:result.label,details:{...result,inputs:x,symbol:r.symbol,rankAt:r.rank_at,lockAt:r.locked_at,lockMc:r.entry_mcap_usd,lockConfidence:r.entry_confidence}};
+  return {mint:r.mint,bucket:r.bucket,evaluated_at:r.evaluated_at,quote_at:r.mcap_at,mc:x.mc,liq:x.liq,v1:x.v1,score:result.score,evidence:result.evidence,label:result.label,details:{...result,revision:"2.1",inputs:x,symbol:r.symbol,rankAt:r.rank_at,lockAt:r.locked_at,lockMc:r.entry_mcap_usd,lockConfidence:r.entry_confidence}};
 }
 export async function runConfidenceV2(db:AppDb,deadline:number){
   if(Date.now()+1200>=deadline)return {note:"partial deadline"};

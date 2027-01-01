@@ -5,7 +5,7 @@ export type Evidence = {
   priorLiq:number|null; peakMc:number|null; peakLiq:number|null; buyShare:number|null;
   buys:number|null; sells:number|null; vol5:number|null; vol60:number|null;
   graduated:boolean; migrationObserved:boolean; walletCount:number; theses:number|null;
-  bundler:number|null; dev:number|null; rankFresh:boolean; matchingHistory:boolean;
+  bundler:number|null; dev:number|null; rankFresh:boolean; matchingHistory:boolean; quoteRankGapMs:number|null;
 };
 const clamp=(x:number)=>Math.max(0,Math.min(1,x));
 const ramp=(x:number|null,a:number,b:number)=>x==null?0:clamp((x-a)/(b-a));
@@ -29,11 +29,13 @@ export function scoreV2(x:Evidence){
     // Thesis count is recorded, but no points until catalyst content is verified.
     narrative:0,
   };
-  const evidence=Math.min(100, 20+(securityKnown?25:0)+(x.rankFresh?10:0)+(x.matchingHistory?20:0)+(x.holders!=null&&retention!=null?10:0)+(x.buyShare!=null&&x.vol5!=null?10:0)+(x.liq!=null?5:0));
+  const sourceConflict=x.rankMc!=null&&x.rankMc>0&&Math.abs(x.mc-x.rankMc)/Math.max(x.mc,x.rankMc)>.20;
+  const asynchronous=x.quoteRankGapMs==null||x.quoteRankGapMs>5*60000;
+  const evidence=Math.min(sourceConflict||asynchronous?65:100, 20+(securityKnown?25:0)+(x.rankFresh?10:0)+(x.matchingHistory?20:0)+(x.holders!=null&&retention!=null?10:0)+(x.buyShare!=null&&x.vol5!=null?10:0)+(x.liq!=null?5:0));
   const score=Math.round(Object.values(parts).reduce((a,b)=>a+b,0));
   const flowRisk=x.bundler!=null&&x.bundler>=.4;
   const inBand=x.mc>=11000&&x.mc<=15000000&&x.liq!=null&&x.liq>=8500;
   const lifecycle=x.migrationObserved?"Graduated after capture":drawdown!=null&&drawdown>=.25?(move!=null&&move>=1.08?"Recovery watch":"Correction"):move!=null&&move>=1.5?"Expansion watch":"Observation";
-  const label=veto?"Risk veto":!inBand?"Outside entry conditions":!securityKnown||evidence<70||!x.matchingHistory||x.pending?"Evidence pending":flowRisk?"Crowded activity":score>=65?"Conviction watch":lifecycle;
-  return {score,evidence,label,parts,drawdown,retention,liqRetention,growth,move,liquidityChange,lifecycle,flowRisk,veto,inBand,qualified:label==="Conviction watch"};
+  const label=veto?"Risk veto":!inBand?"Outside entry conditions":sourceConflict?"Cross-source discrepancy":asynchronous?"Evidence pending":!securityKnown||evidence<70||!x.matchingHistory||x.pending?"Evidence pending":flowRisk?"Crowded activity":score>=65?"Conviction watch":lifecycle;
+  return {score,evidence,label,parts,drawdown,retention,liqRetention,growth,move,liquidityChange,lifecycle,flowRisk,sourceConflict,asynchronous,veto,inBand,qualified:label==="Conviction watch"};
 }
