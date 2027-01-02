@@ -13,7 +13,7 @@ import { z } from "zod";
 import type { AppDb } from "@/lib/db/index";
 import { asDate, asJson, asNumber, asRows } from "@/lib/db/rows";
 import { loadThesisLog, type Thesis, type ThesisLog } from "@/lib/fomo/theses";
-import { loadSnapshots, SNAP_KIND_LABEL, type SnapRow } from "@/lib/ui/snapshots";
+import { loadSnapshots, SNAP_KIND_LABEL, snapshotTiming, type SnapRow } from "@/lib/ui/snapshots";
 import { loadTokenDetail, type TokenDetail } from "@/lib/ui/data";
 import { after } from "next/server";
 import { istDateTime, usd } from "@/lib/ui/format";
@@ -78,7 +78,7 @@ export async function buildContext(db: Db, mint: string, opts: { asOf?: number |
   if (!d) return null;
   const asOf = opts.asOf ?? null;
   const lockAt = d.item.lock?.at ?? null;
-  const snaps = (await loadSnapshots(db, mint)).filter((s) => asOf == null || (s.at != null && s.at <= asOf));
+  const snaps = (await loadSnapshots(db, mint)).filter((s) => asOf == null || (s.availableAt != null && s.availableAt <= asOf));
   const path = d.chart.filter((p) => asOf == null || p.t <= asOf);
   const log = opts.theses ?? null;
   const theses = (log?.items ?? []).filter((t) => asOf == null || t.at <= asOf);
@@ -112,7 +112,7 @@ const fmt = (n: number | null, digits = 0, suffix = ""): string => (n == null ? 
 export function snapLine(s: SnapRow, lockAt: number | null): string {
   const rel = lockAt != null && s.at != null ? ` (${s.at >= lockAt ? "+" : "-"}${Math.round(Math.abs(s.at - lockAt) / 60_000)}m vs lock)` : "";
   return [
-    `${SNAP_KIND_LABEL[s.kind] ?? s.kind}${s.kind === "lock" ? " [AT LOCK]" : ""} ${s.at ? istDateTime(s.at) : "?"} IST${rel}`,
+    `${SNAP_KIND_LABEL[s.kind] ?? s.kind}${s.kind === "lock" ? " [LOCK-RELATED, NOT EXECUTION]" : ""} ${snapshotTiming(s)} IST${rel}`,
     `conf ${fmt(s.conf)}`, `safety ${fmt(s.safety)} momentum ${fmt(s.momentum)} flow ${fmt(s.flow)}`,
     `liq ${usd(s.liq)}`, `holders ${fmt(s.holders)}`, `bundler ${fmt(s.bundler, 1, "%")}`, `top10 ${fmt(s.top10, 1, "%")}`,
     `insiders ${fmt(s.insiders, 1, "%")}`, `dev ${fmt(s.dev, 1, "%")}`, `KOL ${fmt(s.kol)} smart ${fmt(s.smart)}`,

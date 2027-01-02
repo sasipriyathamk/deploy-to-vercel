@@ -38,7 +38,7 @@ import { getDb } from "@/lib/db/index";
 import { loadTokenDetail } from "@/lib/ui/data";
 import { readWaveEvidence } from "@/lib/lifecycle/wave-evidence";
 import { WaveEvidencePanel } from "@/components/ui/wave-evidence";
-import { loadSnapshots, SNAP_KIND_LABEL, type SnapRow } from "@/lib/ui/snapshots";
+import { loadSnapshots, SNAP_KIND_LABEL, snapshotTiming, type SnapRow } from "@/lib/ui/snapshots";
 import { isSolanaAddress } from "@/lib/logic/address";
 import { ago, gainPct, istDateTime, istTime, short, usd, xs } from "@/lib/ui/format";
 import { Shell } from "@/components/ui/shell";
@@ -116,7 +116,7 @@ export default async function TokenPage({params,searchParams}:{
   const supplementalAi=research[0]?.ai??(pump?.savedAt?await readSupplementalAi(db,mint).catch(()=>null):null);
   const workspace=receipts && buildQualitativeWorkspace(mint,receipts.items,social,report,t.lock?.at??null,now);
   const lockSnap = snaps?.find((x) => x.kind === "lock") ?? null;
-  const lockMc = t.lock?.entry ?? lockSnap?.mcap ?? null;
+  const lockMc = t.lock?.entry ?? null;
   const lockMcDiff = t.lock?.entry != null && t.lock.entry > 0 && lockSnap?.mcap != null && Math.abs(lockSnap.mcap / t.lock.entry - 1) > 0.01;
   const milestones = (life?.milestones ?? []).slice(-14).reverse().map(m=>({...m,toNowPct:t.mcap!=null&&m.mcapUsd!=null&&m.mcapUsd>0?(t.mcap/m.mcapUsd-1)*100:null}));
   const quote=t.priceTimeUnknown ? "Price timestamp unknown" : quoteState(t.mcap,t.priceAt,now);
@@ -248,7 +248,7 @@ export default async function TokenPage({params,searchParams}:{
 
       {snaps ? <>
       <section className="card pad">
-        <div className="sec-h"><h2>Snapshots</h2><span className="dim">{snaps.length} stored · {lockSnap ? "lock row highlighted, later rows show change vs lock MC" : "no lock snapshot"}</span></div>
+        <div className="sec-h"><h2>Snapshots</h2><span className="dim">{snaps.length} stored · {lockSnap ? "lock-related row highlighted · MC fetch time shown · multiples vs frozen entry" : "no lock snapshot"}</span></div>
         {snaps.length ? (
           <div className="tbl-wrap">
             <SortTable wrap={null} className="tbl snaps" cols={SNAP_COLS} rows={snaps.map((s): SortRow => ({
@@ -256,11 +256,11 @@ export default async function TokenPage({params,searchParams}:{
               cls: s.kind === "lock" ? "lock" : undefined,
               cc: [undefined, ...Array(14).fill("num"), "num"],
               cells: [
-                <><b>{SNAP_KIND_LABEL[s.kind] ?? s.kind}</b> <small>{istDateTime(s.at)}</small></>,
+                <><b>{SNAP_KIND_LABEL[s.kind] ?? s.kind}</b> <small>{snapshotTiming(s)}</small></>,
                 n0(s.conf), n0(s.safety), n0(s.momentum), n0(s.flow), usd(s.liq), n0(s.holders), pc(s.bundler), pc(s.top10), pc(s.insiders), pc(s.dev), n0(s.kol), n0(s.smart),
                 s.chgH1 == null ? "—" : <span className={s.chgH1 >= 0 ? "up" : "down"}>{`${s.chgH1 >= 0 ? "+" : "−"}${Math.abs(s.chgH1).toFixed(0)}%`}</span>,
                 s.volMc == null ? "—" : s.volMc.toFixed(2),
-                <>{usd(s.mcap)}{s.kind !== "lock" && lockMc && s.mcap && s.at && lockSnap?.at && s.at > lockSnap.at ? <small> {xs(s.mcap / lockMc)}</small> : null}</>,
+                <>{usd(s.mcap)}{s.kind !== "lock" && lockMc && s.mcap && s.marketAt && t.lock?.at && s.marketAt > t.lock.at ? <small> {xs(s.mcap / lockMc)}</small> : null}</>,
               ],
               sv: [s.at, s.conf, s.safety, s.momentum, s.flow, s.liq, s.holders, s.bundler, s.top10, s.insiders, s.dev, s.kol, s.smart, s.chgH1, s.volMc, s.mcap],
             }))} />
