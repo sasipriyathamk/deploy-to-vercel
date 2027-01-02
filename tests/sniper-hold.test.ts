@@ -7,6 +7,8 @@ import { backfillOrphanMints, insertRawEvent, insertTokenIfNew, rescueStuckSeenT
 import { asRows } from "@/lib/db/rows";
 import * as schema from "@/lib/db/schema";
 import { holdIfSniperOnly, onTradeForHeld, promoteHeld, runSniperHoldStep, RETIRED_RELEASE_BATCH, RETIRED_OPEN_QUEUE_HIGH_WATER } from "@/lib/sniper-hold";
+import { stampSnapshotReceipt } from "@/lib/logic/market-receipt.mjs";
+import { emptySnapshot } from "@/lib/market";
 import { refreshMultiIntel } from "@/lib/multi-intel";
 
 const SEED = "STorreSu8X6yPLmiEScNHSGDinqV7j84hWjmvH9SPwk";
@@ -111,9 +113,9 @@ describe("explicit rollback: sniper hold lane enabled", () => {
       await buy(db, SEED, m);
     }
     await backfillOrphanMints(db, 10);
-    const now = new Date().toISOString();
-    await db.execute(sql`INSERT INTO market_cache(cache_key,payload,fetched_at) VALUES (${"dex:" + mint}, ${JSON.stringify({ mcapUsd: 12500, observedAt: now, source: "dexscreener", pairCount: 1 })}::jsonb, now())`);
-    await db.execute(sql`INSERT INTO market_cache(cache_key,payload,fetched_at) VALUES (${"dex:" + low}, ${JSON.stringify({ mcapUsd: 6000, observedAt: now, source: "dexscreener", pairCount: 1 })}::jsonb, now())`);
+    const quote = (m: string, mc: number) => stampSnapshotReceipt({...emptySnapshot("dexscreener"),baseMint:m,poolAddress:"fixture-pool",capOrigin:"dexscreener.marketCap",mcapUsd:mc,priceUsd:mc/1e9,liqUsd:9000,volH1:1000,pairCount:1},m,"pool",Date.now()-1000);
+    await db.execute(sql`INSERT INTO market_cache(cache_key,payload,fetched_at) VALUES (${"dex:" + mint}, ${JSON.stringify(quote(mint,12500))}::jsonb, now())`);
+    await db.execute(sql`INSERT INTO market_cache(cache_key,payload,fetched_at) VALUES (${"dex:" + low}, ${JSON.stringify(quote(low,6000))}::jsonb, now())`);
     const r = await runSniperHoldStep(db);
     expect(r.promotedMcap).toBe(1);
     expect((await held(db, mint)).sniper_promote_reason).toBe("mcap");
@@ -222,4 +224,32 @@ describe("owner retires hold lane (default)", () => {
       expect(await jobs(db,mint)).toEqual(["enrich_t0"]);
     } finally {await client.close();}
   });
+});
+
+describe("rank priority under congestion",()=>{
+ beforeEach(()=>vi.stubEnv("KEEL_SNIPER_HOLD_ENABLED",""));
+ afterEach(()=>vi.unstubAllEnvs());
+ it("releases only fresh qualifying latest rank in reserved slots despite saturated parse queue",async()=>{
+ const {db,client}=await openDb();
+ try{
+ await db.execute(sql`INSERT INTO tokens(mint,status,score,first_seen_at,sniper_hold,sniper_hold_at)
+ SELECT 'priority-'||i,'seen',50,now()-interval '4 days',true,now()-interval '4 days' FROM generate_series(1,9) i`);
+ await db.execute(sql`INSERT INTO pipeline_jobs(type,payload,status) SELECT 'parse_rpc',jsonb_build_object('signature','busy-'||i),'pending' FROM generate_series(1,610) i`);
+ await db.execute(sql`INSERT INTO token_score_history(mint,source,observed_at,mcap_usd,liq_usd) SELECT 'priority-'||i,'rank',now()-interval '5 minutes',12000,9500 FROM generate_series(1,7) i`);
+ await db.execute(sql`INSERT INTO token_score_history(mint,source,observed_at,mcap_usd,liq_usd) VALUES ('priority-7','rank',now()-interval '1 minute',6000,9500),('priority-8','rank',now()-interval '20 minutes',20000,12000),('priority-9','rank',now()-interval '1 minute',20000,1000)`);
+ const r=await runSniperHoldStep(db);expect(r.promotedRetired).toBe(6);expect(r.held).toBe(3);
+ expect(asRows(await db.execute(sql`SELECT mint FROM tokens WHERE sniper_promote_reason='owner_hold_retired_rank' ORDER BY mint`)).map((x:any)=>x.mint)).toEqual([1,2,3,4,5,6].map(i=>'priority-'+i));
+ expect(asRows(await db.execute(sql`SELECT id FROM pipeline_jobs WHERE type='enrich_t0' AND payload->>'origin'='retired_rank'`))).toHaveLength(6);
+ expect((await runSniperHoldStep(db)).promotedRetired).toBe(0);
+ }finally{await client.close()}
+ });
+ it("keeps the reserved lane closed when enrichment itself is congested",async()=>{
+ const {db,client}=await openDb();try{
+ await db.execute(sql`INSERT INTO tokens(mint,status,score,sniper_hold,sniper_hold_at) VALUES ('hot','seen',50,true,now())`);
+ await db.execute(sql`INSERT INTO token_score_history(mint,source,observed_at,mcap_usd,liq_usd) VALUES ('hot','rank',now(),25000,10000)`);
+ await db.execute(sql`INSERT INTO pipeline_jobs(type,payload,status) SELECT 'parse_rpc',jsonb_build_object('signature','busy-'||i),'pending' FROM generate_series(1,610) i`);
+ await db.execute(sql`INSERT INTO pipeline_jobs(type,payload,status) SELECT 'enrich_t0',jsonb_build_object('mint','busy-'||i),'pending' FROM generate_series(1,12) i`);
+ expect((await runSniperHoldStep(db)).promotedRetired).toBe(0);expect((await held(db,'hot')).sniper_hold).toBe(true);
+ }finally{await client.close()}
+ });
 });

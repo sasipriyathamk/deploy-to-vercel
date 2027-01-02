@@ -114,6 +114,9 @@ export type TokenRecord = {
 
 type TokenRow = typeof tokens.$inferSelect;
 
+function recentSourceHolding(v:unknown):boolean {
+ const at=asDate(v)?.getTime();return at!=null&&at<=Date.now()&&at>=Date.now()-86400000;
+}
 export function mapToken(row: TokenRow | Record<string, unknown>): TokenRecord {
   const source = row as Record<string, unknown>;
   const basis = source.gainBasis ?? source.gain_basis;
@@ -166,7 +169,7 @@ export function mapToken(row: TokenRow | Record<string, unknown>): TokenRecord {
     archivedAt: asDate(source.archivedAt ?? source.archived_at),
     reviveCount: asNumber(source.reviveCount ?? source.revive_count) ?? 0,
     revivedAt: asDate(source.revivedAt ?? source.revived_at),
-    sniperStillHolding: asBoolean(source.sniperStillHolding ?? source.sniper_still_holding),
+    sniperStillHolding: recentSourceHolding(source.sniperHoldingObservedAt ?? source.sniper_holding_observed_at) ? asBoolean(source.sniperStillHolding ?? source.sniper_still_holding) : null,
     venue: (source.venue as string | null) ?? null,
     dexId: (source.dexId as string | null) ?? (source.dex_id as string | null) ?? null,
     marketSource: (source.marketSource as string | null) ?? (source.market_source as string | null) ?? null,
@@ -554,7 +557,7 @@ export async function updateRawFromRpc(db: AppDb, event: NormalizedEvent): Promi
       side: event.side,
       solDelta: event.solDelta,
       tokenDelta: event.tokenDelta,
-      rawJson: event.raw,
+      rawJson: event.raw && typeof event.raw==="object" && !Array.isArray(event.raw) && (event.raw as Record<string,unknown>).rpc===true && event.tokenAfter!=null && Number.isFinite(event.tokenAfter) && event.tokenAfter>=0 ? {...event.raw,keelSourceBalance:{mint:event.mint,wallet:event.wallet,amount:event.tokenAfter}} : event.raw,
       researchParsedAt: event.side === "buy" || event.side === "sell" ? sql`clock_timestamp()` : null,
     })
     .where(eq(rawEvents.signature, event.signature)).returning();
@@ -563,6 +566,20 @@ export async function updateRawFromRpc(db: AppDb, event: NormalizedEvent): Promi
   }
   };
   if (alertsEnabled()) await db.transaction(persist); else await persist(db);
+}
+
+/** Only the original source wallet's own dated RPC balance can update its holding observation. */
+export async function recordSourceHolding(db:AppDb,event:NormalizedEvent):Promise<boolean>{
+  if(!event.mint||event.err||!event.blockTime||event.blockTime.getTime()>Date.now()||event.slot==null||!Number.isSafeInteger(event.slot)||event.slot<0||
+     event.tokenAfter==null||!Number.isFinite(event.tokenAfter)||event.tokenAfter<0||
+     (event.side!=="buy"&&event.side!=="sell"))return false;
+  const rows=asRows(await db.execute(sql`UPDATE tokens SET sniper_still_holding=${event.tokenAfter>0},
+    sniper_holding_observed_at=${event.blockTime},sniper_holding_slot=${event.slot},sniper_holding_signature=${event.signature}
+    WHERE mint=${event.mint} AND sniper_wallet=${event.wallet}
+    AND (sniper_holding_slot IS NULL OR sniper_holding_slot<${event.slot})
+    AND (sniper_holding_observed_at IS NULL OR sniper_holding_observed_at<=${event.blockTime})
+    RETURNING mint`));
+  return rows.length>0;
 }
 
 export async function getRawEvent(db: AppDb, signature: string) {

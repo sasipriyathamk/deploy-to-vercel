@@ -27,6 +27,9 @@ const DEX_BATCH = 30;
 /** Old holds drain via the normal durable queue, never direct provider calls. */
 export const RETIRED_RELEASE_BATCH = 40;
 export const RETIRED_RECENT_SLICE = 20;
+/** A small, separately bounded lane for current rank evidence. No new market polling. */
+export const RETIRED_RANK_BATCH = 6;
+export const RETIRED_RANK_ENRICH_HIGH_WATER = 12;
 /** Historical backlog only: leave normal discovery admission untouched. */
 export const RETIRED_OPEN_QUEUE_HIGH_WATER = 600;
 export const sniperHoldEnabled = (env = process.env) => env.KEEL_SNIPER_HOLD_ENABLED === "1";
@@ -99,25 +102,41 @@ export async function releaseRetiredHeld(db: AppDb): Promise<number> {
     WITH capacity AS MATERIALIZED (
       SELECT greatest(0,least(${RETIRED_RELEASE_BATCH},${RETIRED_OPEN_QUEUE_HIGH_WATER}-count(*)::int)) AS n
       FROM pipeline_jobs WHERE type IN ('parse','parse_rpc','enrich_t0') AND status IN ('pending','running')
+    ), rank_capacity AS MATERIALIZED (
+      SELECT greatest(0,least(${RETIRED_RANK_BATCH},${RETIRED_RANK_ENRICH_HIGH_WATER}-count(*)::int)) AS n
+      FROM pipeline_jobs WHERE type='enrich_t0' AND status IN ('pending','running')
+    ), latest_rank AS MATERIALIZED (
+      SELECT DISTINCT ON(s.mint) s.mint,s.observed_at,s.mcap_usd,s.liq_usd
+      FROM token_score_history s JOIN tokens t ON t.mint=s.mint AND t.sniper_hold AND t.status='seen'
+      WHERE s.source='rank' AND s.observed_at BETWEEN now()-interval '15 minutes' AND now()
+      ORDER BY s.mint,s.observed_at DESC,s.id DESC
+    ), hot AS MATERIALIZED (
+      SELECT t.mint FROM latest_rank r JOIN tokens t ON t.mint=r.mint
+      WHERE t.sniper_hold AND t.status='seen' AND r.mcap_usd BETWEEN 11000 AND 15000000 AND r.liq_usd>=8500
+      AND NOT EXISTS(SELECT 1 FROM market_quote_quarantine q WHERE q.mint=r.mint AND q.observed_at=r.observed_at)
+      ORDER BY r.observed_at DESC,r.mint
+      LIMIT (SELECT n FROM rank_capacity) FOR UPDATE OF t SKIP LOCKED
     ), recent AS MATERIALIZED (
       SELECT mint FROM tokens WHERE sniper_hold AND first_seen_at >= now() - interval '24 hours'
+        AND NOT EXISTS(SELECT 1 FROM hot h WHERE h.mint=tokens.mint)
       ORDER BY first_seen_at DESC, mint ASC
-      LIMIT (SELECT least(n,${RETIRED_RECENT_SLICE}) FROM capacity)
+      LIMIT (SELECT greatest(0,least(n,${RETIRED_RECENT_SLICE},${RETIRED_RELEASE_BATCH}-(SELECT count(*)::int FROM hot))) FROM capacity)
       FOR UPDATE SKIP LOCKED
     ), oldest AS MATERIALIZED (
       SELECT t.mint FROM tokens t WHERE t.sniper_hold AND NOT EXISTS (SELECT 1 FROM recent r WHERE r.mint=t.mint)
+        AND NOT EXISTS(SELECT 1 FROM hot h WHERE h.mint=t.mint)
       ORDER BY t.sniper_hold_at ASC NULLS FIRST, t.mint ASC
-      LIMIT (SELECT n-(SELECT count(*)::int FROM recent) FROM capacity)
+      LIMIT (SELECT greatest(0,least(n,${RETIRED_RELEASE_BATCH}-(SELECT count(*)::int FROM hot))-(SELECT count(*)::int FROM recent)) FROM capacity)
       FOR UPDATE SKIP LOCKED
     ), batch AS (
-      SELECT mint FROM recent UNION ALL SELECT mint FROM oldest
+      SELECT mint,true AS rank_recovery FROM hot UNION ALL SELECT mint,false FROM recent UNION ALL SELECT mint,false FROM oldest
     ), released AS (
       UPDATE tokens t SET sniper_hold = false, sniper_promoted_at = now(),
-        sniper_promote_reason = 'owner_hold_retired'
-      FROM batch b WHERE t.mint = b.mint AND t.sniper_hold RETURNING t.mint
+        sniper_promote_reason = CASE WHEN b.rank_recovery THEN 'owner_hold_retired_rank' ELSE 'owner_hold_retired' END
+      FROM batch b WHERE t.mint = b.mint AND t.sniper_hold RETURNING t.mint,b.rank_recovery
     ), queued AS (
       INSERT INTO pipeline_jobs(type, payload, run_after, status, attempts)
-      SELECT 'enrich_t0', jsonb_build_object('mint', r.mint), now(), 'pending', 0 FROM released r
+      SELECT 'enrich_t0', jsonb_build_object('mint', r.mint) || CASE WHEN r.rank_recovery THEN '{"origin":"retired_rank"}'::jsonb ELSE '{}'::jsonb END, now(), 'pending', 0 FROM released r
       WHERE NOT EXISTS (
         SELECT 1 FROM pipeline_jobs j WHERE j.type = 'enrich_t0'
         AND j.payload->>'mint' = r.mint AND j.status IN ('pending','running')

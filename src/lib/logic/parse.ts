@@ -513,7 +513,7 @@ export function applyExternalTrade(
     solDelta: trade.solDelta ?? base?.solDelta ?? null,
     tokenDelta: trade.tokenDelta ?? base?.tokenDelta ?? null,
     decimals: base?.decimals ?? null,
-    tokenAfter: base?.tokenAfter,
+    tokenAfter: base?.mint===trade.mint?base?.tokenAfter:null,
     venue: venueFromPrograms(programs, trade.source),
     raw: base?.raw ?? { fallback: trade.source },
   };

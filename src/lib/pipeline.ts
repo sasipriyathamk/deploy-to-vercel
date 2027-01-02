@@ -1,3 +1,4 @@
+import {prioritizeRpcBacklog} from "@/lib/logic/queue";
 import {archiveConfirmedDormant} from "@/lib/signals/dormancy";
 import { rpcUrl } from "@/lib/budgets";
 import { ParseRpcDiagnostic, type ParseRpcMethods } from "@/lib/logic/parse-rpc-diagnostic";
@@ -31,6 +32,7 @@ import {
   countPendingParseRpc,
   dropStaleParseRpc,
   requeueStaleParseRpc,
+  recordSourceHolding,
   pendingCountsByType,
   releaseDrainLease,
   releaseJob,
@@ -349,8 +351,8 @@ function marketPatch(
     firstSeenQuoteAt: token.firstSeenQuoteAt ?? (token.firstSeenPriceUsd == null && token.firstSeenMcapUsd == null && verified && clock != null && (anchorQuote.priceUsd!=null||anchorQuote.mcapUsd!=null) ? new Date(clock) : undefined),
     firstSeenPriceUsd: token.firstSeenPriceUsd ?? anchorQuote.priceUsd,
     firstSeenMcapUsd: token.firstSeenMcapUsd ?? anchorQuote.mcapUsd,
-    sniperBuyPriceUsd: token.sniperBuyPriceUsd ?? positive(snap.priceUsd),
-    sniperBuyMcapUsd: token.sniperBuyMcapUsd ?? positive(snap.mcapUsd),
+    // A later market observation is not a transaction execution quote.
+    // Preserve historical anchors, but never fabricate a source-wallet buy price.
     weakSince: nextWeakSince(token.weakSince, snap.liqUsd ?? token.lastLiqUsd, snap.volH1 ?? token.lastVolH1, now),
     ...((verified && monotone) ? receiptPatch : {marketReceipt:null,mcapAt:null}),
     ...observedPricePatch(snap),
@@ -577,6 +579,8 @@ async function runParse(db: AppDb, signature: string, diagnostic: ParseRpcDiagno
   const row = await getRawEvent(db, signature);
   if (!row || row.err || (row.side !== "buy" && row.side !== "sell") || !row.mint) return;
   const watched = new Set<string>(await diagnostic.watched(() => isWatchedAddress(db, row.wallet)) ? [row.wallet] : []);
+  const raw=row.rawJson as {rpc?:boolean;keelSourceBalance?:{mint?:string;wallet?:string;amount?:number}}|null;
+  const balance=raw?.rpc===true&&raw.keelSourceBalance?.mint===row.mint&&raw.keelSourceBalance?.wallet===row.wallet?raw.keelSourceBalance.amount:null;
   const event: NormalizedEvent = {
     signature: row.signature,
     slot: row.slot,
@@ -590,10 +594,12 @@ async function runParse(db: AppDb, signature: string, diagnostic: ParseRpcDiagno
     solDelta: row.solDelta,
     tokenDelta: row.tokenDelta,
     decimals: null,
+    tokenAfter: balance,
     venue: venueFromPrograms(row.programs ?? []),
     raw: row.rawJson,
   };
   await discover(db, event, watched, row.ingestedAt);
+  await recordSourceHolding(db,event);
 }
 
 function tradeResolved(event: NormalizedEvent | null): boolean {
@@ -659,9 +665,7 @@ async function runParseRpc(db: AppDb, signature: string, diagnostic: ParseRpcDia
   await updateRawFromRpc(db, event);
   const watched = new Set<string>(await diagnostic.watched(() => isWatchedAddress(db, event.wallet)) ? [event.wallet] : []);
   if (!event.err) await discover(db, event, watched, row.ingestedAt);
-  if (event.mint && event.tokenAfter != null && !event.err && isTradeSide(event.side)) {
-    await updateToken(db, event.mint, { sniperStillHolding: event.tokenAfter > 0 });
-  }
+  await recordSourceHolding(db,event);
 }
 
 /**
@@ -1148,7 +1152,8 @@ export async function processQueue(db: AppDb, limit = 12, budgetMs = 8_000, opti
   const diagnostic = new ParseRpcDiagnostic();
   if (options?.timing) options.timing.parseRpcMethods = diagnostic.stats;
   if (budgetMs <= 0 || limit <= 0) return emptyQueueRun(db);
-  const deadline = Date.now() + budgetMs;
+  const queueStartedAt=Date.now();
+  const deadline = queueStartedAt + budgetMs;
   let claimed = 0;
   let done = 0;
   let released = 0;
@@ -1166,7 +1171,7 @@ export async function processQueue(db: AppDb, limit = 12, budgetMs = 8_000, opti
   let rpcBatches = 0;
   while (Date.now() + CLAIM_HEADROOM_MS < deadline) {
     if (options?.timing) options.timing.claimCalls++;
-    const jobs = await queueTimed(options?.timing, "claimMs", () => claimJobs(db, limit, options?.types, rpcBatches % 10 === 9));
+    const jobs = await queueTimed(options?.timing, "claimMs", () => claimJobs(db, limit, options?.types, prioritizeRpcBacklog(rpcBatches,queueStartedAt)));
     if (jobs.some(job => job.type === "parse_rpc")) rpcBatches++;
     if (jobs.length === 0) break;
     claimed += jobs.length;
