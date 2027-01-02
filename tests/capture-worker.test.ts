@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { applyMigrations } from "@/lib/db/migrate";
 import { asRows } from "@/lib/db/rows";
 import * as schema from "@/lib/db/schema";
-import { ensureSnapshots, queueLockSnapshots, runCaptureStep } from "@/lib/capture/worker";
+import { ensureSnapshots, queueLockSnapshots, runCaptureStep, processSnapshots, MAX_SNAPSHOT_CLAIMS } from "@/lib/capture/worker";
 import { resetProviderGatesForTests } from "@/lib/market";
 
 const fx = (name: string) => JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures/capture", name), "utf8"));
@@ -131,4 +131,19 @@ describe("capture worker scenarios", () => {
     const b = asRows<{ status: string }>(await db.execute(sql`SELECT status FROM capture_snapshots WHERE mint = ${B}`))[0]!;
     expect(b.status).not.toBe("running");
   }, 60_000);
+  it("closes an ancient fallback retry without calling any provider or discarding evidence",async()=>{
+    const a=asRows<{id:number;fields:Record<string,unknown>}>(await db.execute(sql`SELECT id,fields FROM capture_snapshots WHERE mint=${A} AND kind='discovery'`))[0]!;
+    await db.execute(sql`INSERT INTO capture_sources(snapshot_id,mint,source,status,attempts,reason)
+      VALUES(${a.id},${A},'gecko','error',1,'pace limit')
+      ON CONFLICT(snapshot_id,source) DO UPDATE SET status='error',attempts=1`);
+    await db.execute(sql`UPDATE capture_snapshots SET attempts=5823,status='running' WHERE id=${a.id}`);
+    calls.length=0;
+    const out=await processSnapshots(db,[{id:Number(a.id),mint:A,kind:"discovery",groups:[1,2,3,4,5,6,7,8,9,10,11],attempts:MAX_SNAPSHOT_CLAIMS,decimals:6}],Date.now()+90000);
+    expect(out).toEqual({finished:1,released:0});
+    expect(calls).toHaveLength(0);
+    const after=asRows<{status:string;fields:Record<string,unknown>}>(await db.execute(sql`SELECT status,fields FROM capture_snapshots WHERE id=${a.id}`))[0]!;
+    expect(["partial","done"]).toContain(after.status);
+    expect(after.fields.mcap_usd).toEqual(a.fields.mcap_usd);
+  });
+
 });

@@ -174,4 +174,10 @@ describe("helius once-trace analysis", () => {
     expect(s.largest_shared_funder).toBe(2);
     expect(s.funded_by_deployer).toBe(2);
   });
+  it("does not retry Gecko after Dex recovers, but keeps fallback eligible if Dex is still missing",()=>{
+    const gecko:SourceResult={source:"gecko",status:"error",attempts:1};
+    expect(retryableSources([gecko,{source:"dex",status:"ok",parsed:{pair_count:1}}],4)).toEqual([]);
+    expect(retryableSources([gecko,{source:"dex",status:"ok",parsed:{pair_count:0}}],4)).toEqual(["gecko"]);
+  });
+
 });
