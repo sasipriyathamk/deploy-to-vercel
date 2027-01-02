@@ -12,7 +12,7 @@ import { listResearchSnapshots } from "@/lib/v1/research-snapshots";
 import { ForecastAbstention } from "@/components/ui/forecast-abstention";
 import { ProAlertCard } from "@/components/ui/pro-alert-card";
 import { PumpThesisCard } from "@/components/ui/pump-thesis-card";
-import { SNAP_KIND_LABEL } from "@/lib/ui/snapshots";
+import { SNAP_KIND_LABEL, snapshotTiming } from "@/lib/ui/snapshots";
 import { istDateTime, short, usd } from "@/lib/ui/format";
 
 export const dynamic = "force-dynamic";
@@ -37,7 +37,7 @@ export default async function PipzoV1TokenPage({ params }: { params: Promise<{ m
   const strongAt=historicalVerdict.at;
   const t = v01.detail.item;
   const lockSnap = v01.snaps.find((x) => x.kind === "lock") ?? null;
-  const lockMc = t.lock?.entry ?? lockSnap?.mcap ?? null;
+  const lockMc = t.lock?.entry ?? null;
 
   return (
     <div className="v1-root">
@@ -176,7 +176,7 @@ export default async function PipzoV1TokenPage({ params }: { params: Promise<{ m
                 <tbody>
                   {v01.snaps.slice(0, 25).map((s) => (
                     <tr key={s.id}>
-                      <td>{istDateTime(s.at)}</td>
+                      <td>{snapshotTiming(s)}</td>
                       <td>{SNAP_KIND_LABEL[s.kind] ?? s.kind}</td>
                       <td>{usd(s.mcap)}</td>
                       <td>{s.conf != null ? Math.round(s.conf) : "N/A"}</td>

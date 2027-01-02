@@ -52,7 +52,7 @@ const GECKO_PER_RUN = 3;
 /** Frozen copy of what Keel itself knew (tokens row) when the snapshot was created. */
 export const KEEL_STATE_SQL = `jsonb_build_object(
   'at', now(), 'status', t.status, 'confidence', t.confidence, 'score', t.score,
-  'price_usd', t.last_price_usd, 'mcap_usd', t.last_mcap_usd, 'liq_usd', t.last_liq_usd,
+  'price_usd', t.last_price_usd, 'mcap_at', t.mcap_at, 'mcap_usd', t.last_mcap_usd, 'liq_usd', t.last_liq_usd,
   'vol_m5', t.last_vol_m5, 'vol_h1', t.last_vol_h1, 'vol_h24', t.last_vol_h24,
   'buys_m5', t.last_buys_m5, 'sells_m5', t.last_sells_m5, 'chg_h1', t.last_price_change_h1,
   'top10_pct', t.top10_pct, 'top_holder_pct', t.top_holder_pct, 'rug_score', t.rugcheck_normalised,
@@ -99,9 +99,9 @@ export async function ensureSnapshots(db: AppDb): Promise<{ discovery: number; l
         FROM capture_snapshots d JOIN tokens t ON t.mint = d.mint
         WHERE d.kind = 'discovery'
           AND d.created_at + interval '${f.minutes} minutes' <= now()
-          AND d.created_at + interval '${f.minutes} minutes' > now() - interval '24 hours'
+          AND d.created_at + interval '${f.minutes} minutes' > now() - interval '${FOLLOWUP_MAX_LATE}'
           AND NOT EXISTS (SELECT 1 FROM capture_snapshots s WHERE s.mint = d.mint AND s.kind = '${f.kind}')
-        ORDER BY d.created_at DESC LIMIT 40
+        ORDER BY d.created_at ASC LIMIT 40
         ON CONFLICT DO NOTHING RETURNING mint)
       SELECT count(*)::int AS n FROM ins`))) || 0;
   }

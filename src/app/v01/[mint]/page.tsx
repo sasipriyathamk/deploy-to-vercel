@@ -10,7 +10,7 @@ import { ForecastAbstention } from "@/components/ui/forecast-abstention";
 import { ProAlertCard } from "@/components/ui/pro-alert-card";
 import { PumpThesisCard } from "@/components/ui/pump-thesis-card";
 import { McChart } from "@/components/ui/mc-chart";
-import { SNAP_KIND_LABEL } from "@/lib/ui/snapshots";
+import { SNAP_KIND_LABEL, snapshotTiming } from "@/lib/ui/snapshots";
 import { istDateTime, istTime, short, usd, xs } from "@/lib/ui/format";
 
 export const dynamic = "force-dynamic";
@@ -49,7 +49,7 @@ export default async function PipzoV01TokenPage({ params }: { params: Promise<{ 
   const { detail, life, allMilestones, snaps, proAlert, pumpTheses, verdicts, quality, selectedBuyers } = data;
   const t = detail.item;
   const lockSnap = snaps.find((x) => x.kind === "lock") ?? null;
-  const lockMc = t.lock?.entry ?? lockSnap?.mcap ?? null;
+  const lockMc = t.lock?.entry ?? null;
 
   return (
     <div className="v01-root"><div className="terminal-archive-link"><Link href={"/tokens/"+mint} prefetch={false}>Unified token detail ↗</Link><span>V0.1 historical context</span></div>
@@ -176,7 +176,7 @@ export default async function PipzoV01TokenPage({ params }: { params: Promise<{ 
         <section className="v01-section v01-panel">
           <div className="v01-sec-head">
             <h2>Snapshots History ({snaps.length})</h2>
-            <span className="v01-muted">{lockSnap ? "Lock snapshot highlighted · oldest 40 retained sample" : "Oldest 40 retained captures · later records may exist"}</span>
+            <span className="v01-muted">{lockSnap ? "Lock-related row highlighted · MC fetch time shown · oldest 40 retained sample" : "Oldest 40 retained captures · later records may exist"}</span>
           </div>
           {snaps.length > 0 ? (
             <div className="v01-table-wrap v01-scroll-box" style={{ maxHeight: 420 }}>
@@ -206,11 +206,11 @@ export default async function PipzoV01TokenPage({ params }: { params: Promise<{ 
                     <tr key={s.id} style={s.kind === "lock" ? { background: "rgba(56, 189, 248, 0.1)" } : undefined}>
                       <td style={{ whiteSpace: "nowrap" }}>
                         <strong>{SNAP_KIND_LABEL[s.kind] ?? s.kind}</strong>{" "}
-                        <span className="v01-muted">{istDateTime(s.at)}</span>
+                        <span className="v01-muted">{snapshotTiming(s)}</span>
                       </td>
                       <td className="r" style={{ whiteSpace: "nowrap" }}>
                         <strong>{usd(s.mcap)}</strong>
-                        {s.kind !== "lock" && lockMc && s.mcap && s.at && lockSnap?.at && s.at > lockSnap.at && (
+                        {s.kind !== "lock" && lockMc && s.mcap && s.marketAt && t.lock?.at && s.marketAt > t.lock.at && (
                           <span className="v01-muted"> {xs(s.mcap / lockMc)}</span>
                         )}
                       </td>

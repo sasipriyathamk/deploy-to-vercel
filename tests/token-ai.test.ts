@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseTheses, cleanText } from "@/lib/fomo/theses";
-import { snapFromRow } from "@/lib/ui/snapshots";
+import { snapFromRow, snapshotTiming } from "@/lib/ui/snapshots";
 import { pickTheses, thesisStats, storyDue, pathLine, VerdictSchema } from "@/lib/ai/token-ai";
 
 const th = (i: number, text = `thesis ${i}`, handle = `u${i}`) => ({ id: String(i), handle, text, mcap: 1000 * i, likes: 0, at: i * 60_000 });
@@ -21,13 +21,23 @@ describe("fomo thesis parse", () => {
 
 describe("snapshot flatten", () => {
   it("keeps market fields but uses dated GMGN ownership instead of mixed-source holder_count", () => {
-    const s = snapFromRow({ id: 1, kind: "lock", completed_at: "2026-12-05T10:00:00Z", status: "complete",
-      fields: { mcap_usd: { v: 50000 }, vol_h1: { v: 25000 }, liq_usd: { v: 9000 }, holder_count: { v: 321 }, bundler_pct: { v: 4.5 } },
+    const s = snapFromRow({ id: 1, kind: "lock", created_at: "2026-12-05T10:00:00Z", completed_at: "2026-12-05T10:00:00Z", status: "complete", source_times:{dex:"2026-12-05T10:00:00Z"},
+      fields: { mcap_usd: { v: 50000, s:"dex" }, vol_h1: { v: 25000, s:"dex" }, liq_usd: { v: 9000 }, holder_count: { v: 321 }, bundler_pct: { v: 4.5 } },
       keel_state: { confidence: 82, gmgn: { at: Date.parse("2026-12-05T09:59:00Z"), holderCount: 111, safety: 70, momentum: 60, flow: 55, renowned: 2, smartDegen: 1 } } });
     expect(s).toMatchObject({ kind: "lock", conf: 82, safety: 70, mcap: 50000, liq: 9000, holders: 111, bundler: 4.5, kol: 2, smart: 1, volMc: 0.5 });
   });
   it("rejects stale ownership even with a recent failed refresh",()=>{
     expect(snapFromRow({created_at:new Date(200000),keel_state:{gmgn_at:new Date(199999),gmgn:{at:1,holderCount:42,top10Rate:0.3}},fields:{holder_count:{v:500}}})).toMatchObject({holders:null,top10:null});
+  });
+  it("keeps frozen state separate from delayed source data and excludes look-ahead",()=>{
+    const frozen="2026-12-05T10:00:00Z", complete="2026-12-05T10:01:00Z", later="2026-12-05T10:15:00Z";
+    const row={id:3,kind:"f15",created_at:frozen,due_at:frozen,completed_at:complete,status:"retrying",
+      fields:{mcap_usd:{v:45000,s:"dex"},vol_h1:{v:10000,s:"jup"}},source_times:{dex:later,jup:complete},keel_state:{confidence:85,gmgn:{at:1,safety:90}}};
+    const snap=snapFromRow(row);
+    expect(snap).toMatchObject({at:Date.parse(frozen),marketAt:Date.parse(later),availableAt:Date.parse(later),conf:85,safety:null,volMc:null});
+    expect(snapshotTiming(snap)).toContain("+15m vs due");
+    expect(snapFromRow({...row,source_times:{}}).availableAt).toBeNull();
+    expect(snapFromRow({...row,fields:{},keel_state:{mcap_usd:20000,mcap_at:frozen}})).toMatchObject({marketAt:Date.parse(frozen),marketSource:"keel_state"});
   });
   it("missing fields stay null", () => expect(snapFromRow({ id: 2, kind: "f15", fields: {}, keel_state: {} })).toMatchObject({ conf: null, mcap: null, volMc: null }));
 });
