@@ -97,7 +97,7 @@ import {
   type RpcTransaction,
 } from "@/lib/logic/parse";
 import { hasStoredSocials } from "@/lib/logic/quality";
-import { PARSE_RPC_CEILING, POLL_WALLET_BUDGET_MS, SIGS_PER_WALLET, STALE_PARSE_RPC_MINUTES, WALLET_POLL_CONCURRENCY, WALLET_POLL_LIMIT, parseRpcRoom, poolMap, signaturePageSize, planWalletPoll, shouldStartWallet } from "@/lib/logic/poll-guard";
+import { PARSE_RPC_CEILING, POLL_WALLET_BUDGET_MS, SIGS_PER_WALLET, STALE_PARSE_RPC_MINUTES, WALLET_POLL_CONCURRENCY, WALLET_POLL_LIMIT, parseRpcRoom, poolMap, signaturePageSize, planWalletPoll, shouldStartWallet, type PollTier } from "@/lib/logic/poll-guard";
 import { CRON_HARD_DEADLINE_MS, RECHECK_WORK_BUDGET_MS, recheckQueueBudgetMs } from "@/lib/logic/cron-deadline";
 import { scoreLifeContext, loadScoreContexts } from "@/lib/lifecycle/sync";
 import { scoreToken, type ScoreBreakdown } from "@/lib/logic/score";
@@ -565,7 +565,7 @@ export async function ingestHelius(db: AppDb, body: unknown): Promise<{ received
   const txs = coerceWebhookBody(body);
   for (const tx of txs) {
     const event = normalizeHelius(tx, watched);
-    if (!event) continue;
+    if (!event || !watched.has(event.wallet)) continue;
     const needsParse=shouldDiscoverToken(event,watched);
     const fresh = await insertRawEvent(db, event, needsParse ? "parse" : undefined);
     if (!fresh) continue;
@@ -1601,6 +1601,8 @@ async function walkSignatures(
   db: AppDb,
   address: string,
   until: string | null,
+  before: string | null,
+  tier: PollTier | undefined,
   deadline?: number,
 ): Promise<{ rows: SignatureRow[]; exhausted: boolean; newest: string | null; blocked: boolean; attempted: boolean; malformed: boolean }> {
   if (deadline != null && Date.now() + 2_000 > deadline) {
@@ -1608,15 +1610,15 @@ async function walkSignatures(
   }
   let batch: SignatureRow[];
   try {
-    batch = await getSignatures(db, address, until, null, signaturePageSize(until));
+    batch = await getSignatures(db, address, until, before, signaturePageSize(until,tier));
   } catch (error) {
     if (error instanceof RateLimitError) return { rows: [], exhausted: false, newest: null, blocked: true, attempted: true, malformed:false };
     throw error;
   }
   const rows=Array.isArray(batch)?batch.filter(row=>row&&typeof row.signature==="string"&&Boolean(row.signature)):[];
-  const malformed=!Array.isArray(batch)||rows.length!==batch.length;
+  const malformed=!Array.isArray(batch)||rows.length!==batch.length||new Set(rows.map(r=>r.signature)).size!==rows.length||rows.some(r=>r.signature===before||r.signature===until);
   const newest = malformed ? null : (rows[0]?.signature ?? null);
-  return { rows, exhausted: !malformed && batch.length < signaturePageSize(until), newest, blocked: false, attempted: true, malformed };
+  return { rows, exhausted: !malformed && batch.length < signaturePageSize(until,tier), newest, blocked: false, attempted: true, malformed };
 }
 
 async function storePolledSignatures(db:AppDb,wallet:string,rows:SignatureRow[],_room:number):Promise<{signatures:number;queued:number}> {
@@ -1641,7 +1643,7 @@ export async function pollWallets(
   let queued = 0;
   let throttled = 0;
   let skipped = 0;
-  // Telemetry only: preserve legacy polling, cursor/checkpoint and skip behavior.
+  // Report partial pages and provider failures separately from durable completion.
   let attempted=0, completed=0, timedOut=0, late=0, rateLimited=0, blockedBeforeStart=0, discarded=0;
   let pending = await countPendingParseRpc(db);
   let blocked = false;
@@ -1668,19 +1670,22 @@ export async function pollWallets(
     attempted += 1;
     try {
       const until = wallet.last_signature;
-      const tip = await walkSignatures(db, wallet.address, until, deadline);
+      const pendingHead=wallet.poll_head_signature??null;
+      const before=pendingHead?wallet.resume_before:null;
+      const tip = await walkSignatures(db, wallet.address, until, before, wallet.poll_tier, deadline);
       if (!tip.attempted) { attempted -= 1; timedOut += 1; }
       if (tip.blocked) {
         rateLimited += 1;
         await locked(async () => {
-          await markWalletPolled(db, wallet.address, null, null);
+          await markWalletPolled(db, wallet.address, null, wallet.resume_before);
           blocked = true;
           skipped += 1;
         });
         return;
       }
       await locked(async () => {
-        if (blocked) { skipped += 1; if (tip.attempted) discarded += 1; return; }
+        // A concurrent rate limit stops new requests, not persistence of already acquired pages.
+        if (!tip.attempted) return;
         const room = parseRpcRoom(pending, PARSE_RPC_CEILING);
         const stored = await storePolledSignatures(db, wallet.address, tip.rows, Math.max(0, room));
         signatures += stored.signatures;
@@ -1695,18 +1700,20 @@ export async function pollWallets(
         const checkpoint = planWalletPoll({
           previousCursor: until,
           newest: tip.newest,
+          pendingHead,
+          oldest: tip.rows.at(-1)?.signature??null,
           fetched: tip.rows.length,
-          cap: signaturePageSize(until),
+          cap: signaturePageSize(until,wallet.poll_tier),
           exhausted: tip.exhausted,
         });
-        const burst = checkpoint.throttled || Boolean(wallet.resume_before);
-        await markWalletPolled(db, wallet.address, checkpoint.lastSignature, null, burst);
+        const burst = checkpoint.throttled;
+        await markWalletPolled(db, wallet.address, checkpoint.lastSignature, checkpoint.resumeBefore, burst, checkpoint.resumeHead);
         if (burst) throttled += 1;
         if (tip.attempted) { completed += 1; if (Date.now() >= deadline) late += 1; }
       });
     } catch (error) {
       await locked(async () => {
-        await markWalletPolled(db, wallet.address, null, null);
+        await markWalletPolled(db, wallet.address, null, wallet.resume_before);
         if (error instanceof RateLimitError) { blocked = true; rateLimited += 1; }
       });
       if (!(error instanceof RateLimitError)) {

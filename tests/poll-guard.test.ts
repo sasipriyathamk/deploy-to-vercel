@@ -6,24 +6,31 @@ describe("planWalletPoll", () => {
     expect(planWalletPoll({ previousCursor: "old", newest: "new", fetched: 3, exhausted: true })).toEqual({
       lastSignature: "new",
       resumeBefore: null,
+      resumeHead: null,
       throttled: false,
     });
   });
 
-  it("fast-forwards a noisy wallet to the tip after sampling the cap, instead of backfilling", () => {
+  it("pins a full page and does not skip older unread signatures", () => {
     const planned = planWalletPoll({
       previousCursor: "old",
       newest: "tip",
+      oldest: "page-end",
       fetched: SIGS_PER_WALLET,
       exhausted: false,
     });
-    expect(planned).toEqual({ lastSignature: "tip", resumeBefore: null, throttled: true });
+    expect(planned).toEqual({ lastSignature: "old", resumeBefore: "page-end", resumeHead: "tip", throttled: true });
   });
 
+  it("advances to the pinned head only after the final page",()=>{
+    expect(planWalletPoll({previousCursor:"old",pendingHead:"tip",newest:"older",oldest:"oldest",fetched:2,exhausted:true})).toEqual({lastSignature:"tip",resumeBefore:null,resumeHead:null,throttled:false});
+    expect(planWalletPoll({previousCursor:"old",pendingHead:"tip",newest:null,fetched:0,exhausted:true})).toEqual({lastSignature:"tip",resumeBefore:null,resumeHead:null,throttled:false});
+  });
   it("keeps the previous cursor when the wallet has no new signatures", () => {
     expect(planWalletPoll({ previousCursor: "parked", newest: null, fetched: 0, exhausted: true })).toEqual({
       lastSignature: "parked",
       resumeBefore: null,
+      resumeHead: null,
       throttled: false,
     });
   });

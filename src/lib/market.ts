@@ -977,7 +977,9 @@ export async function getSignatures(db: AppDb, address: string, until: string | 
     "getSignaturesForAddress",
     [address, config],
   );
-  return result ?? [];
+  // A null/malformed receipt cannot certify that the signature interval was exhausted.
+  if (!Array.isArray(result)) throw new Error("Invalid signature page receipt");
+  return result;
 }
 
 export async function getTransaction(db: AppDb, signature: string, endpoint?: string, onHttpAttempt?: () => void) {

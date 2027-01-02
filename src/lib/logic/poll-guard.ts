@@ -1,15 +1,12 @@
 /** Caps so a large tracked-wallet list cannot flood Helius or the parse_rpc queue. */
 
 export const SIGS_PER_WALLET = 25;
-/**
- * Page size once a wallet has a cursor. getSignaturesForAddress costs the same at 25 or 100,
- * and with `until` it only returns sigs newer than the cursor, so a busy wallet's burst
- * (>25 txs between polls) is no longer fast-forwarded past. First poll (no cursor) stays at 25.
- */
+/** Larger pages cost the same signature RPC; keep one page per wallet per run. */
 export const SIGS_PER_WALLET_CURSOR = 100;
-
-export function signaturePageSize(cursor: string | null): number {
-  return cursor ? SIGS_PER_WALLET_CURSOR : SIGS_PER_WALLET;
+export type PollTier = "primary" | "secondary" | "reserve";
+export const SECONDARY_POLL_MINUTES = 15;
+export function signaturePageSize(cursor: string | null, tier?: PollTier): number {
+  return cursor ? tier === "primary" ? 500 : tier === "secondary" ? 250 : SIGS_PER_WALLET_CURSOR : SIGS_PER_WALLET;
 }
 export const PARSE_RPC_CEILING = 300;
 export const STALE_PARSE_RPC_MINUTES = 30;
@@ -30,22 +27,25 @@ export function parseRpcRoom(pending: number, ceiling = PARSE_RPC_CEILING): numb
   return Math.max(0, Math.floor(ceiling - Math.max(0, pending)));
 }
 
-/**
- * One page, newest first, capped at SIGS_PER_WALLET.
- * If the wallet still has older unread signatures, fast-forward last_signature
- * to the newest tip after sampling those recent sigs — never resume a historical backfill.
+/** Pin a full page's head while walking backwards toward the last committed cursor.
+ * A crash/retry replays stored signatures safely. A brand new wallet bootstraps only its first page.
  */
 export function planWalletPoll(input: {
   previousCursor: string | null;
+  pendingHead?: string | null;
   newest: string | null;
+  oldest?: string | null;
   fetched: number;
   cap?: number;
   exhausted: boolean;
-}): { lastSignature: string | null; resumeBefore: null; throttled: boolean } {
+}): { lastSignature: string | null; resumeBefore: string | null; resumeHead: string | null; throttled: boolean } {
   const cap = input.cap ?? SIGS_PER_WALLET;
-  const tip = input.newest ?? input.previousCursor;
-  const throttled = !input.exhausted && input.fetched >= cap && Boolean(input.newest);
-  return { lastSignature: tip, resumeBefore: null, throttled };
+  const head = input.pendingHead ?? input.newest ?? input.previousCursor;
+  const full = !input.exhausted && input.fetched >= cap && Boolean(input.newest);
+  if (full && input.previousCursor && input.oldest && head) {
+    return { lastSignature: input.previousCursor, resumeBefore: input.oldest, resumeHead: head, throttled: true };
+  }
+  return { lastSignature: head, resumeBefore: null, resumeHead: null, throttled: full };
 }
 
 /** Run `fn` over items with at most `concurrency` in flight. */
