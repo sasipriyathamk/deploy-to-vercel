@@ -161,7 +161,7 @@ async function loadRow(db: AppDb, mint: string): Promise<Record<string, unknown>
   const rows = asRows<Record<string, unknown>>(await db.execute(sql`SELECT
       t.mint,t.xmin::text AS token_revision,t.symbol, t.confidence, t.first_seen_at, t.first_seen_mcap_usd, t.last_mcap_usd, t.ath_mcap_usd, t.ath_at,
       t.last_vol_h1, t.last_vol_h24, t.last_vol_m5, t.last_buys_m5, t.last_sells_m5,
-      t.last_buys_h1, t.last_sells_h1, t.sniper_buy_sol, t.sniper_still_holding, t.gmgn, t.pair_created_at,
+      t.last_buys_h1, t.last_sells_h1, t.sniper_buy_sol, CASE WHEN t.sniper_holding_observed_at BETWEEN now()-interval '24 hours' AND now() THEN t.sniper_still_holding END AS sniper_still_holding, t.gmgn, t.pair_created_at,
       t.last_liq_usd, t.last_price_usd, t.ath_price_usd, t.entry_at, t.entry_mcap_usd,
       t.first_alert_mcap_usd, t.venue, t.graduated, t.top_holder_pct, t.mint_revoked,
       t.freeze_revoked, t.rugcheck_normalised, t.score, t.score_pending, t.score_breakdown,

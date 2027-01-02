@@ -46,3 +46,9 @@ export function planSignatureCheckpoint(input: {
   }
   return { lastSignature: input.previousCursor, resumeBefore: input.oldest };
 }
+
+/** The local batch counter resets at every invocation. Reserve the first RPC
+ * batch in one of five wall-clock windows so short runs cannot starve old jobs. */
+export function prioritizeRpcBacklog(rpcBatches:number,startedAt:number):boolean {
+  return rpcBatches%10===9 || (rpcBatches===0 && Math.floor(startedAt/120000)%5===0);
+}
