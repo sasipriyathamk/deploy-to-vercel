@@ -12,6 +12,7 @@ import { RateLimitError, redactSecrets } from "@/lib/market";
 import {
   MAX_SOURCE_ATTEMPTS,
   mergeSources,
+  needsGecko,
   retryDelayMs,
   retryableSources,
   type MergeResult,
@@ -48,6 +49,8 @@ export const TRIGGER_RULES = {
   maxPerRun: 5,
 };
 const GECKO_PER_RUN = 3;
+// Safety net for historical or pathological retries; keep evidence and errors, never delete.
+export const MAX_SNAPSHOT_CLAIMS = 20;
 
 /** Frozen copy of what Keel itself knew (tokens row) when the snapshot was created. */
 export const KEEL_STATE_SQL = `jsonb_build_object(
@@ -273,8 +276,9 @@ async function finish(db: AppDb, snap: Claimed, sources: Map<SourceId, StoredSou
   const merged = mergeSources(snap.groups, list, { lightSnapshot: !FULL_KINDS.has(snap.kind) });
   const retry = retryableSources([...sources.values()], MAX_SOURCE_ATTEMPTS);
   const maxAttempts = Math.max(1, ...[...sources.values()].filter((s) => retry.includes(s.source)).map((s) => s.attempts));
-  const status = retry.length ? "retrying" : merged.errors > 0 ? "partial" : "done";
-  const next = retry.length ? new Date(Date.now() + retryDelayMs(maxAttempts)).toISOString() : new Date().toISOString();
+  const canRetry=retry.length>0 && snap.attempts<MAX_SNAPSHOT_CLAIMS;
+  const status = canRetry ? "retrying" : merged.errors > 0 || retry.length > 0 ? "partial" : "done";
+  const next = canRetry ? new Date(Date.now() + retryDelayMs(maxAttempts)).toISOString() : new Date().toISOString();
   await db.execute(sql`UPDATE capture_snapshots SET status = ${status}, lease_until = NULL, next_attempt_at = ${next}::timestamptz,
     completed_at = CASE WHEN ${status} <> 'retrying' OR jsonb_typeof(${JSON.stringify(merged.fields)}::jsonb#>'{mcap_usd,v}') = 'number'
       THEN COALESCE(completed_at, now()) ELSE completed_at END,
@@ -334,6 +338,17 @@ export async function processSnapshots(db: AppDb, snaps: Claimed[], deadline: nu
     return m;
   };
 
+  // Close pathological historical retries with their existing evidence only.
+  // Do this before the batched pulls so an exhausted snapshot cannot spend quota.
+  const exhausted=snaps.filter(s=>s.attempts>=MAX_SNAPSHOT_CLAIMS);
+  let closed=0;
+  const closeFailed:number[]=[];
+  for (const snap of exhausted) {
+    try { await finish(db,snap,sourcesOf(snap.id)); closed++; }
+    catch {closeFailed.push(snap.id);}
+  }
+  snaps=snaps.filter(s=>s.attempts<MAX_SNAPSHOT_CLAIMS);
+  if(!snaps.length){await release(db,closeFailed);return {finished:closed,released:closeFailed.length};}
   // Batched pulls first.
   const dexMints = snaps.filter((s) => need(sourcesOf(s.id).get("dex"))).map((s) => s.mint);
   const jupMints = snaps.filter((s) => need(sourcesOf(s.id).get("jup"))).map((s) => s.mint);
@@ -361,10 +376,10 @@ export async function processSnapshots(db: AppDb, snaps: Claimed[], deadline: nu
   const runResults=memo.results;
   const pausedSources=memo.paused;
   const jupThrottle=[...jup.values()].find(r=>r.status==="error"&&(r.http===429||/429|rate limited|budget limit/i.test(r.reason??"")));
-  if(jupThrottle){pausedSources.set("jup",jupThrottle.reason??"HTTP 429");pausedSources.set("jup_quote",jupThrottle.reason??"HTTP 429");}
-  let finished = 0;
+  if(jupThrottle){const reason=(jupThrottle.reason??"HTTP 429").replace(/^(Deferred in this run after )+/i,"").slice(0,200);pausedSources.set("jup",reason);pausedSources.set("jup_quote",reason);}
+  let finished = closed;
   let geckoLeft = GECKO_PER_RUN;
-  const leftover: number[] = [];
+  const leftover: number[] = [...closeFailed];
   for (const snap of snaps) {
     if (deadline - Date.now() < 9_000) {
       leftover.push(snap.id);
@@ -391,7 +406,7 @@ export async function processSnapshots(db: AppDb, snaps: Claimed[], deadline: nu
       res={...res,fetchedAt:res.fetchedAt??new Date().toISOString()};
       // Jupiter quote size depends on the snapshot-specific reference price: never share its result.
       if(id!=="jup_quote"&&res.status==="ok")runResults.set(key,res);
-      if(res.status==="error"&&(res.http===429||/429|rate limited|budget limit|hourly cap/i.test(res.reason??"")))pausedSources.set(id,res.reason??"HTTP 429");
+      if(res.status==="error"&&(res.http===429||/429|rate limited|budget limit|hourly cap/i.test(res.reason??"")))pausedSources.set(id,(res.reason??"HTTP 429").replace(/^(Deferred in this run after )+/i,"").slice(0,200));
       await put(res);
     };
     try {
@@ -403,7 +418,7 @@ export async function processSnapshots(db: AppDb, snaps: Claimed[], deadline: nu
       await guarded("jup_quote", () => fetchQuotes(db, snap.mint, typeof price === "number" ? price : null, decimals ?? null));
       // Fallback for market + pool groups when DexScreener failed or has no pair.
       const dexRes = src.get("dex");
-      const dexEmpty = !dexRes || dexRes.status === "error" || dexRes.parsed?.pair_count === 0;
+      const dexEmpty = needsGecko(dexRes);
       if (dexEmpty && geckoLeft > 0 && need(src.get("gecko"))) {
         geckoLeft -= 1;
         await guarded("gecko", () => fetchGecko(db, snap.mint));

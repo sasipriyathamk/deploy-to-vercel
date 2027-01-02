@@ -343,10 +343,14 @@ export function mergeSources(groups: number[], results: SourceResult[], ctx: Mer
   return { fields, landed, missing, errors, na, total: defs.length, disagreements };
 }
 
+/** Gecko is a fallback, not a required source after Dex recovered. */
+export function needsGecko(dex: SourceResult | undefined): boolean {
+  return !dex || dex.status === "error" || dex.parsed?.pair_count === 0;
+}
 /** True when the snapshot should go back on the retry list. */
 export function retryableSources(results: SourceResult[], maxAttempts: number): SourceId[] {
   return results
-    .filter((r) => r.status === "error" && (r.attempts ?? 1) < maxAttempts && r.source !== "helius_once")
+    .filter((r) => r.status === "error" && (r.attempts ?? 1) < maxAttempts && r.source !== "helius_once" && (r.source !== "gecko" || needsGecko(results.find(x=>x.source==="dex"))))
     .map((r) => r.source);
 }
 
