@@ -22,6 +22,8 @@ export const wallets = pgTable("wallets", {
   createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
   lastSignature: text("last_signature"),
   resumeBefore: text("resume_before"),
+  pollTier: text("poll_tier").notNull().default("primary"),
+  pollHeadSignature: text("poll_head_signature"),
   lastPolledAt: timestamp("last_polled_at", { withTimezone: true, mode: "date" }),
   lastIngestAt: timestamp("last_ingest_at", { withTimezone: true, mode: "date" }),
   throttleCount: integer("throttle_count").notNull().default(0),

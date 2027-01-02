@@ -26,10 +26,18 @@ export async function loadFomoFeed(db:AppDb,page:number,now=Date.now()){
  ]);
  return {cache,research,asOf:at,more:!!(cache?.more||research?.more)};
 }
-export type WalletRow={address:string;label:string;enabled:boolean;last_polled_at:unknown;last_ingest_at:unknown};
+export type WalletRow={address:string;label:string;enabled:boolean;poll_tier:string;resume_before:string|null;last_polled_at:unknown;last_ingest_at:unknown};
 export async function loadWallets(db:AppDb,page:number,q:string){
  const needle=q.trim().slice(0,100).replace(/[\\%_]/g,"\\$&");
- const rows=asRows<WalletRow>(await db.execute(sql`SELECT address,label,enabled,last_polled_at,last_ingest_at FROM wallets WHERE ${needle}='' OR label ILIKE ${"%"+needle+"%"} OR address=${q} ORDER BY label,address LIMIT ${PAGE_SIZE+1} OFFSET ${(page-1)*PAGE_SIZE}`));return {rows:rows.slice(0,PAGE_SIZE),more:rows.length>PAGE_SIZE}
+ const rows=asRows<WalletRow>(await db.execute(sql`SELECT address,label,enabled,poll_tier,resume_before,last_polled_at,last_ingest_at FROM wallets WHERE ${needle}='' OR label ILIKE ${"%"+needle+"%"} OR address=${q} ORDER BY CASE WHEN enabled AND poll_tier='primary' THEN 0 WHEN enabled AND poll_tier='secondary' THEN 1 WHEN enabled THEN 2 ELSE 3 END,label,address LIMIT ${PAGE_SIZE+1} OFFSET ${(page-1)*PAGE_SIZE}`));return {rows:rows.slice(0,PAGE_SIZE),more:rows.length>PAGE_SIZE}
+}
+export async function loadWalletPollCounts(db:AppDb){
+ const rows=asRows<{primary:number;secondary:number;reserve:number;disabled:number}>(await db.execute(sql`SELECT
+ count(*) FILTER(WHERE enabled AND poll_tier='primary')::int AS primary,
+ count(*) FILTER(WHERE enabled AND poll_tier='secondary')::int AS secondary,
+ count(*) FILTER(WHERE enabled AND poll_tier='reserve')::int AS reserve,
+ count(*) FILTER(WHERE NOT enabled)::int AS disabled FROM wallets`));
+ return rows[0]??null;
 }
 export type ActivityRow={mint:string;symbol:string|null;name?:string|null;image_url?:string|null;block_time:unknown;ingested_at:unknown};
 export async function loadWalletActivity(db:AppDb,address:string){return asRows<ActivityRow>(await db.execute(sql`SELECT r.mint,t.symbol,t.name,t.image_url,r.block_time,r.ingested_at FROM raw_events r LEFT JOIN tokens t ON t.mint=r.mint WHERE r.wallet=${address} AND r.mint IS NOT NULL AND r.side='buy' AND r.err=false AND r.block_time>=now()-interval '7 days' ORDER BY r.block_time DESC,r.signature LIMIT 25`))}

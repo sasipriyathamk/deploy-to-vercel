@@ -22,6 +22,7 @@ import { positive } from "@/lib/logic/gains";
 import { planDiscovery, isQuoteMint } from "@/lib/logic/junk";
 import { blankToNull, httpsUrl } from "@/lib/logic/metadata";
 import { parseSocials, type TokenSocials } from "@/lib/logic/quality";
+import { SECONDARY_POLL_MINUTES, type PollTier } from "@/lib/logic/poll-guard";
 import { JOB_PRIORITY_SQL } from "@/lib/logic/queue";
 import { isMultiIntelActive } from "@/lib/multi-intel";
 import { TRADE_RECHECK_DEDUPE_MS } from "@/lib/logic/trade-touch";
@@ -532,7 +533,7 @@ export async function insertPolledPage(db: AppDb, wallet: string, rows: readonly
       FROM input ORDER BY signature ON CONFLICT(signature) DO NOTHING RETURNING signature,err
     ), queued AS (
       INSERT INTO pipeline_jobs(type,payload,status,attempts,run_after,created_at)
-      SELECT 'parse_rpc',jsonb_build_object('signature',r.signature),'pending',0,clock_timestamp(),clock_timestamp()
+      SELECT 'parse_rpc',jsonb_build_object('signature',r.signature,'pollTier',COALESCE((SELECT poll_tier FROM wallets WHERE address=${wallet}),'primary')),'pending',0,clock_timestamp(),clock_timestamp()
       FROM inserted r JOIN input i USING(signature) WHERE NOT r.err ORDER BY i.ord
       ON CONFLICT DO NOTHING RETURNING id
     ), wallet_seen AS (
@@ -669,6 +670,7 @@ function parseOrder(backlogFirst: boolean, reverse = false) {
   const old = "type='parse_rpc' AND created_at <= now() - interval '15 minutes'";
   return sql.raw(`
     CASE WHEN ${old} THEN ${backlogFirst ? 0 : 2} ELSE 1 END ${dir},
+    CASE WHEN NOT (${old}) AND type='parse_rpc' AND payload->>'pollTier'='primary' THEN 0 ELSE 1 END ${dir},
     CASE WHEN ${old} THEN extract(epoch from created_at) ELSE 0 END ${dir},
     CASE WHEN type='parse_rpc' THEN -extract(epoch from created_at) ELSE 0 END ${dir},
     run_after ${dir}, id ${dir}`);
@@ -682,7 +684,7 @@ export async function claimJobs(db: AppDb, limit: number, types?: readonly strin
   // exchange one lowest-priority non-multi parse slot for the oldest overdue T60.
   // Both selections are locked in the same statement; no work is dropped.
   const result = await db.execute(sql`WITH baseline AS MATERIALIZED (
-    SELECT j.id,j.type,j.run_after,j.created_at,
+    SELECT j.id,j.type,j.payload,j.run_after,j.created_at,
       EXISTS (SELECT 1 FROM multi_intel mi WHERE mi.mint=j.payload->>'mint' AND mi.wallet_count>=2) AS multi
     FROM pipeline_jobs j WHERE j.status='pending' AND j.run_after<=now() ${typeFilter}
     ORDER BY multi DESC, ${sql.raw(JOB_PRIORITY_SQL)},
@@ -765,40 +767,22 @@ export async function sweepStaleJobs(db: AppDb): Promise<void> {
 }
 
 export async function enabledWallets(db: AppDb, limit: number, only?: string[]) {
-  const filter = only && only.length ? sql`AND address IN (${sql.join(only.map((a) => sql`${a}`), sql`, `)})` : sql``;
-  const result = await db.execute(sql`SELECT address, label, last_signature, resume_before
-    FROM wallets
-    WHERE enabled = true ${filter}
-    ORDER BY last_polled_at ASC NULLS FIRST
-    LIMIT ${limit}`);
-  return asRows<{ address: string; label: string; last_signature: string | null; resume_before: string | null }>(result);
+  if (only && !only.length) return [];
+  const filter = only ? sql`AND address IN (${sql.join(only.map((a) => sql`${a}`), sql`, `)})` : sql`AND (poll_tier='primary' OR resume_before IS NOT NULL OR last_polled_at IS NULL OR last_polled_at<=now()-${SECONDARY_POLL_MINUTES}*interval '1 minute')`;
+  const result = await db.execute(sql`SELECT address,label,last_signature,resume_before,poll_tier,poll_head_signature
+    FROM wallets WHERE enabled=true AND poll_tier IN ('primary','secondary') ${filter}
+    ORDER BY CASE WHEN poll_tier='primary' THEN 0 ELSE 1 END,last_polled_at ASC NULLS FIRST,address LIMIT ${limit}`);
+  return asRows<{ address:string;label:string;last_signature:string|null;resume_before:string|null;poll_tier?:PollTier;poll_head_signature?:string|null }>(result);
 }
 
-export async function markWalletPolled(
-  db: AppDb,
-  address: string,
-  signature: string | null,
-  resumeBefore: string | null = null,
-  throttled = false,
-): Promise<void> {
-  if (throttled) {
-    await db.execute(sql`UPDATE wallets SET
-      last_polled_at = now(),
-      resume_before = ${resumeBefore},
-      last_signature = COALESCE(${signature}, last_signature),
-      throttle_count = COALESCE(throttle_count, 0) + 1,
-      last_throttled_at = now()
-      WHERE address = ${address}`);
-    return;
-  }
-  await db
-    .update(wallets)
-    .set({
-      lastPolledAt: new Date(),
-      resumeBefore,
-      ...(signature ? { lastSignature: signature } : {}),
-    })
-    .where(eq(wallets.address, address));
+/** Commit the checkpoint only after durable raw+job writes; preserve the pinned head on errors. */
+export async function markWalletPolled(db:AppDb,address:string,signature:string|null,resumeBefore:string|null=null,throttled=false,resumeHead?:string|null):Promise<void>{
+  await db.execute(sql`UPDATE wallets SET last_polled_at=now(),resume_before=${resumeBefore},
+    last_signature=COALESCE(${signature},last_signature),
+    poll_head_signature=CASE WHEN ${resumeHead!==undefined} THEN ${resumeHead??null} ELSE poll_head_signature END,
+    throttle_count=COALESCE(throttle_count,0)+CASE WHEN ${throttled} THEN 1 ELSE 0 END,
+    last_throttled_at=CASE WHEN ${throttled} THEN now() ELSE last_throttled_at END
+    WHERE address=${address}`);
 }
 
 export async function countPendingParseRpc(db: AppDb): Promise<number> {
@@ -1401,7 +1385,7 @@ export async function isWatchedAddress(db: AppDb, address: string): Promise<bool
 }
 
 export async function watchedAddressSet(db: AppDb): Promise<Set<string>> {
-  const rows = await db.select({ address: wallets.address }).from(wallets).where(eq(wallets.enabled, true));
+  const rows = await db.select({ address: wallets.address }).from(wallets).where(and(eq(wallets.enabled, true),sql`${wallets.pollTier} IN ('primary','secondary')`));
   return new Set(rows.map((row) => row.address));
 }
 
